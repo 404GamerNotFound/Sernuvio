@@ -1,0 +1,117 @@
+<?php
+declare(strict_types=1);
+
+namespace Sernuvio\Core;
+
+use Sernuvio\Controllers\ComposerController;
+use Sernuvio\Controllers\HostedWebsiteController;
+use Sernuvio\Controllers\WebsiteController;
+use Sernuvio\Repositories\WebsiteRepository;
+
+final class Router
+{
+    /**
+     * @var list<array{
+     *     method: string, regex: string, handler: array{0: class-string, 1: string},
+     *     auth: bool, admin: bool, csrf: bool
+     * }>
+     */
+    private array $routes = [];
+
+    /** @param array{0: class-string, 1: string} $handler */
+    public function get(string $path, array $handler, bool $auth = true, bool $admin = false): void
+    {
+        $this->add('GET', $path, $handler, $auth, $admin);
+    }
+
+    /**
+     * @param array{0: class-string, 1: string} $handler
+     * @param bool $csrf Sitzungsmerkmal gegen fremde Formulare verlangen.
+     *                   Nur dort abschalten, wo kein Browser ruft und sich
+     *                   der Aufrufer anders ausweist — siehe /oauth/token.
+     */
+    public function post(string $path, array $handler, bool $auth = true, bool $admin = false, bool $csrf = true): void
+    {
+        $this->add('POST', $path, $handler, $auth, $admin, $csrf);
+    }
+
+    /** @param array{0: class-string, 1: string} $handler */
+    private function add(string $method, string $path, array $handler, bool $auth, bool $admin, bool $csrf = true): void
+    {
+        // "{id}" wird zu einer benannten Regex-Gruppe
+        $regex = (string) preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $path);
+
+        $this->routes[] = [
+            'method' => $method,
+            'regex' => '#^' . $regex . '$#',
+            'handler' => $handler,
+            'auth' => $auth,
+            'admin' => $admin,
+            'csrf' => $csrf,
+        ];
+    }
+
+    public function dispatch(string $method, string $uri): void
+    {
+        $path = '/' . trim((string) (parse_url($uri, PHP_URL_PATH) ?? '/'), '/');
+        $pathFound = false;
+
+        foreach ($this->routes as $route) {
+            if (preg_match($route['regex'], $path, $matches) !== 1) {
+                continue;
+            }
+            $pathFound = true;
+
+            if ($route['method'] !== $method) {
+                continue;
+            }
+
+            if ($method === 'POST' && $route['csrf'] && !Csrf::verify($_POST['_token'] ?? null)) {
+                $this->fail(419, 'error.419');
+                return;
+            }
+
+            if ($route['auth'] && !Auth::check()) {
+                Response::redirect('/login');
+            }
+
+            if ($route['admin'] && !Auth::isAdmin()) {
+                $this->fail(403, 'error.403');
+                return;
+            }
+
+            $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
+            [$class, $action] = $route['handler'];
+            if ($class !== HostedWebsiteController::class
+                && !($class === WebsiteController::class && in_array($action, ['show', 'retryCms', 'destroy'], true))
+                && str_starts_with($path, '/websites/') && isset($params['id'])) {
+                $website = (new WebsiteRepository())->find((int) $params['id']);
+                if ($website !== null && HostedSite::needsRemoteView($website)
+                    && !($class === ComposerController::class && ComposerManager::isRemote($website) && $website['status'] === 'active')) {
+                    $this->fail(404, 'error.404');
+                    return;
+                }
+            }
+            (new $class())->$action($params);
+
+            return;
+        }
+
+        $this->fail($pathFound ? 405 : 404, $pathFound ? 'error.405' : 'error.404');
+    }
+
+    /** @param string $messageKey Übersetzungsschlüssel der Fehlermeldung */
+    private function fail(int $code, string $messageKey): void
+    {
+        http_response_code($code);
+        View::render(
+            'error',
+            [
+                'title' => t('error.title', ['code' => $code]),
+                'code' => $code,
+                'message' => t($messageKey),
+            ],
+            Auth::check() ? 'layout' : 'layout-plain'
+        );
+    }
+}

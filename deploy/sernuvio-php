@@ -1,0 +1,334 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Sernuvio: Installiert PHP-Versionen und Erweiterungen.
+ *
+ * Läuft als root über eine eng gefasste sudo-Regel und nimmt deshalb
+ * ABSICHTLICH KEINE ARGUMENTE entgegen. Er liest Aufträge aus dem
+ * Auftragsordner und seine eigenen Vorgaben aus /etc/sernuvio/php.conf,
+ * einer Datei, die root gehört.
+ *
+ * Wichtig: Ein Auftrag enthält nur Auswahlwerte (Version, Erweiterungen).
+ * Die Paketnamen setzt dieser Helfer aus den unten fest eingebauten Profilen
+ * zusammen. Selbst eine manipulierte Auftragsdatei kann damit nichts
+ * installieren, was nicht in der Positivliste steht.
+ */
+
+const CONFIG_FILE = '/etc/sernuvio/php.conf';
+const LOCK_FILE = '/run/sernuvio-php.lock';
+
+/** Fest eingebaute Paketprofile. Bewusst nicht aus der Anwendung gelesen. */
+const PROFILES = [
+    'debian' => [
+        'fpm_package' => 'php{v}-fpm',
+        'cli_package' => 'php{v}-cli',
+        'extension_package' => 'php{v}-{ext}',
+        'fpm_service' => 'php{v}-fpm',
+        'update' => 'DEBIAN_FRONTEND=noninteractive apt-get update -qq',
+        'install' => 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends',
+        'available' => 'apt-cache search --names-only \'^php[0-9]+\\.[0-9]+-fpm$\'',
+        'available_pattern' => '/^php(\d+\.\d+)-fpm\s/m',
+    ],
+    'rhel' => [
+        'fpm_package' => 'php{vs}-php-fpm',
+        'cli_package' => 'php{vs}-php-cli',
+        'extension_package' => 'php{vs}-php-{ext}',
+        'fpm_service' => 'php{vs}-php-fpm',
+        'update' => 'dnf makecache -q',
+        'install' => 'dnf install -y',
+        'available' => 'dnf --quiet repoquery --queryformat \'%{name}\\n\' \'php*-php-fpm\'',
+        'available_pattern' => '/^php(\d)(\d+)-php-fpm$/m',
+    ],
+];
+
+function fail(string $message): never
+{
+    fwrite(STDERR, "Fehler: $message\n");
+    exit(1);
+}
+
+/** Eine Datei ist nur vertrauenswürdig, wenn sie root gehört und sonst niemand schreiben darf. */
+function requireRootOwned(string $path, string $label): void
+{
+    $stat = @stat($path);
+    if ($stat === false) {
+        fail("$label nicht gefunden: $path");
+    }
+    if ($stat['uid'] !== 0) {
+        fail("$label muss root gehören: $path");
+    }
+    if (($stat['mode'] & 0022) !== 0) {
+        fail("$label darf nicht für Gruppe oder alle beschreibbar sein: $path");
+    }
+}
+
+/** @return array<string, mixed> */
+function readConfig(): array
+{
+    requireRootOwned(CONFIG_FILE, 'Die Konfiguration');
+
+    $values = parse_ini_file(CONFIG_FILE, false, INI_SCANNER_TYPED);
+    if ($values === false) {
+        fail('Konfiguration konnte nicht gelesen werden: ' . CONFIG_FILE);
+    }
+
+    $jobsDir = rtrim(trim((string) ($values['jobs_dir'] ?? '')), '/');
+    if ($jobsDir === '' || !str_starts_with($jobsDir, '/') || !is_dir($jobsDir)) {
+        fail('jobs_dir fehlt oder ist kein Verzeichnis: ' . $jobsDir);
+    }
+
+    $profile = trim((string) ($values['profile'] ?? ''));
+    if (!isset(PROFILES[$profile])) {
+        fail('Unbekanntes Profil: ' . $profile);
+    }
+
+    $split = static function (string $value): array {
+        $parts = preg_split('/[\s,]+/', trim($value)) ?: [];
+
+        return array_values(array_filter($parts, static fn (string $p): bool => $p !== ''));
+    };
+
+    // 'auto' heißt: nicht diese Liste, sondern was die Paketquelle hergibt.
+    // Die Schranke wandert damit von "welche Version" zu "welches Paket aus
+    // welcher Quelle" — und das ist ohnehin der tragende Teil, denn die
+    // Paketnamen entstehen unten aus dem fest eingebauten Profil. Was die
+    // Quelle nicht führt, lässt sich auch so nicht installieren.
+    $versionsRoh = trim((string) ($values['allowed_versions'] ?? ''));
+    $auto = strcasecmp($versionsRoh, 'auto') === 0;
+    $versions = $auto ? [] : $split($versionsRoh);
+    $extensions = $split((string) ($values['allowed_extensions'] ?? ''));
+
+    foreach ($versions as $version) {
+        if (preg_match('/^\d\.\d{1,2}$/', $version) !== 1) {
+            fail('Ungültige Version in allowed_versions: ' . $version);
+        }
+    }
+
+    // Untergrenze, damit 'auto' nicht eines Tages einen uralten Zweig
+    // mitnimmt, den eine fremde Quelle noch führt.
+    $minimum = trim((string) ($values['min_version'] ?? '8.1'));
+    if (preg_match('/^\d\.\d{1,2}$/', $minimum) !== 1) {
+        fail('Ungültige min_version: ' . $minimum);
+    }
+    foreach ($extensions as $extension) {
+        if (preg_match('/^[a-z][a-z0-9_]{0,30}$/', $extension) !== 1) {
+            fail('Ungültige Erweiterung in allowed_extensions: ' . $extension);
+        }
+    }
+
+    if (!$auto && $versions === []) {
+        fail('allowed_versions ist leer.');
+    }
+
+    return [
+        'jobs_dir' => $jobsDir,
+        'profile' => $profile,
+        'auto_versions' => $auto,
+        'versions' => $versions,
+        'min_version' => $minimum,
+        'extensions' => $extensions,
+        'update_first' => (bool) ($values['update_first'] ?? true),
+    ];
+}
+
+/**
+ * Darf diese Version installiert werden?
+ *
+ * Bei einer festen Liste ist die Frage schnell beantwortet. Bei 'auto' wird
+ * die Paketquelle gefragt — derselbe Index, aus dem apt ohnehin installieren
+ * würde. Das Ergebnis wird für den Lauf gemerkt: ein Helferlauf arbeitet
+ * mehrere Aufträge ab, und apt-cache ist nicht umsonst.
+ *
+ * @param array<string, mixed> $config
+ */
+function versionAllowed(string $version, array $config): bool
+{
+    if (preg_match('/^\d\.\d{1,2}$/', $version) !== 1) {
+        return false;
+    }
+
+    if (!($config['auto_versions'] ?? false)) {
+        return in_array($version, $config['versions'], true);
+    }
+
+    if (version_compare($version, (string) $config['min_version'], '<')) {
+        return false;
+    }
+
+    static $verfuegbar = null;
+    if ($verfuegbar === null) {
+        $verfuegbar = [];
+        $profile = PROFILES[$config['profile']];
+        $befehl = (string) ($profile['available'] ?? '');
+        $muster = (string) ($profile['available_pattern'] ?? '');
+
+        if ($befehl !== '' && $muster !== '') {
+            $ausgabe = run($befehl);
+            preg_match_all($muster, $ausgabe['output'] . "\n", $treffer);
+
+            foreach (array_keys($treffer[1] ?? []) as $i) {
+                $verfuegbar[] = isset($treffer[2][$i]) && $treffer[2][$i] !== ''
+                    ? $treffer[1][$i] . '.' . $treffer[2][$i]
+                    : $treffer[1][$i];
+            }
+        }
+    }
+
+    return in_array($version, $verfuegbar, true);
+}
+
+function expand(string $pattern, string $version, string $extension = ''): string
+{
+    return strtr($pattern, [
+        '{v}' => $version,
+        '{vs}' => str_replace('.', '', $version),
+        '{ext}' => $extension,
+    ]);
+}
+
+/** @return array{code: int, output: string} */
+function run(string $command): array
+{
+    $output = [];
+    $code = 0;
+    exec($command . ' 2>&1', $output, $code);
+
+    return ['code' => $code, 'output' => implode("\n", $output)];
+}
+
+// ---------------------------------------------------------------------------
+
+if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+    fail('Dieser Helfer muss als root laufen (über die sudo-Regel).');
+}
+
+requireRootOwned(__FILE__, 'Der Helfer');
+$config = readConfig();
+
+// Nur ein Lauf gleichzeitig, sonst streiten sich zwei apt-Prozesse
+$lock = fopen(LOCK_FILE, 'c');
+if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+    echo "Es läuft bereits eine Installation.\n";
+    exit(0);
+}
+
+$files = glob($config['jobs_dir'] . '/*.json') ?: [];
+sort($files, SORT_STRING);
+
+$handled = 0;
+
+foreach ($files as $file) {
+    $id = basename($file, '.json');
+    if (preg_match('/^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/', $id) !== 1) {
+        continue;
+    }
+
+    $base = $config['jobs_dir'] . '/' . $id;
+
+    // Schon abgearbeitet?
+    if (is_file($base . '.done') || is_file($base . '.failed') || is_file($base . '.running')) {
+        continue;
+    }
+
+    $job = json_decode((string) file_get_contents($file), true);
+    if (!is_array($job)) {
+        touch($base . '.failed');
+        continue;
+    }
+
+    touch($base . '.running');
+    $log = static function (string $line) use ($base): void {
+        file_put_contents($base . '.log', $line . "\n", FILE_APPEND | LOCK_EX);
+        @chmod($base . '.log', 0644);
+    };
+
+    $log('Auftrag ' . $id . ' gestartet um ' . gmdate('c'));
+
+    $version = (string) ($job['version'] ?? '');
+    $extensions = is_array($job['extensions'] ?? null) ? $job['extensions'] : [];
+    $withFpm = (bool) ($job['fpm'] ?? false);
+
+    // Jede Angabe gegen die eigene Positivliste prüfen. Was im Auftrag steht,
+    // ist für diesen Helfer nur ein Wunsch, keine Anweisung.
+    $problem = null;
+    if (!versionAllowed($version, $config)) {
+        $problem = 'Version nicht erlaubt: ' . $version;
+    }
+    foreach ($extensions as $extension) {
+        if (!is_string($extension) || !in_array($extension, $config['extensions'], true)) {
+            $problem = 'Erweiterung nicht erlaubt: ' . (is_string($extension) ? $extension : '(kein Text)');
+            break;
+        }
+    }
+
+    if ($problem !== null) {
+        $log($problem);
+        unlink($base . '.running');
+        touch($base . '.failed');
+        $handled++;
+        continue;
+    }
+
+    $profile = PROFILES[$config['profile']];
+    $packages = [];
+    if ($withFpm) {
+        $packages[] = expand($profile['fpm_package'], $version);
+        $packages[] = expand($profile['cli_package'], $version);
+    }
+    foreach ($extensions as $extension) {
+        $packages[] = expand($profile['extension_package'], $version, $extension);
+    }
+    $packages = array_values(array_unique($packages));
+
+    // Letzte Sicherung: nur harmlose Zeichen in Paketnamen
+    foreach ($packages as $package) {
+        if (preg_match('/^[a-z0-9][a-z0-9.+-]{0,60}$/', $package) !== 1) {
+            $log('Paketname abgelehnt: ' . $package);
+            unlink($base . '.running');
+            touch($base . '.failed');
+            continue 2;
+        }
+    }
+
+    $log('Pakete: ' . implode(' ', $packages));
+
+    if ($config['update_first']) {
+        $log('--- Paketliste aktualisieren');
+        $result = run($profile['update']);
+        $log($result['output']);
+    }
+
+    $log('--- Installieren');
+    $result = run($profile['install'] . ' ' . implode(' ', array_map('escapeshellarg', $packages)));
+    $log($result['output']);
+
+    if ($result['code'] !== 0) {
+        $log('Installation fehlgeschlagen (Rückgabewert ' . $result['code'] . ').');
+        unlink($base . '.running');
+        touch($base . '.failed');
+        $handled++;
+        continue;
+    }
+
+    // FPM neu starten, damit neue Erweiterungen greifen. Läuft der Dienst nicht,
+    // ist das kein Fehler des Auftrags.
+    $service = expand($profile['fpm_service'], $version);
+    if (preg_match('/^[a-z0-9.@-]+$/', $service) === 1) {
+        $log('--- Dienst neu starten: ' . $service);
+        $restart = run('systemctl try-restart ' . escapeshellarg($service));
+        $log($restart['output'] === '' ? '(keine Ausgabe)' : $restart['output']);
+    }
+
+    $log('Fertig um ' . gmdate('c'));
+    unlink($base . '.running');
+    touch($base . '.done');
+    $handled++;
+}
+
+flock($lock, LOCK_UN);
+fclose($lock);
+
+echo $handled === 0 ? "Keine offenen Aufträge.\n" : "$handled Auftrag/Aufträge abgearbeitet.\n";
+exit(0);

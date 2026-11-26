@@ -1,0 +1,21 @@
+; Einstellungen des Web-Terminals. Gehört root, Rechte 0644:
+;     install -o root -g root -m 0644 terminal.ini.example /etc/sernuvio/terminal.ini
+
+; Der Benutzer, unter dem die Oberfläche läuft.
+panel_user = www-data
+
+; Das Konto für die Shell eines Administrators.
+;
+; LEER LASSEN, solange es keinen zwingenden Grund gibt. Leer heißt: die
+; Adminshell läuft als Panel-Benutzer, also mit genau den Rechten, die das
+; Panel ohnehin hat, und der privilegierte Helfer wird dafür gar nicht erst
+; aufgerufen.
+;
+; Trägt man hier root ein, wird aus jeder Lücke, die das Panel eine Zeile
+; ausführen lässt, sofort root. Dass diese Entscheidung nur als root auf dem
+; Server zu treffen ist und nicht über die Oberfläche, ist Absicht.
+admin_user =
+
+; Die statische Shell, die in das Chroot einer isolierten Webseite kopiert
+; wird. Debian/Ubuntu: apt-get install busybox-static
+busybox = /usr/bin/busybox

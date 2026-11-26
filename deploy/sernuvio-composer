@@ -1,0 +1,736 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Fixed privileged operations for Composer.
+ *
+ * WHY THIS EXISTS AT ALL. The CMS installer and the Git integration both work
+ * as the panel user, and both are right to: they move files the panel already
+ * has access to. Composer is different in one decisive way — it runs code the
+ * customer wrote. A composer.json may declare `post-install-cmd`, and
+ * `composer install` will dutifully execute it. Run as the panel user, that
+ * is arbitrary code execution as the one account allowed to call the root
+ * helpers. Run as the website's own account, it is the customer running their
+ * own code in their own directory, which is what they pay for.
+ *
+ * So: this helper exists to drop privileges, not to gain them.
+ *
+ * TWO SHAPES, because not every website is isolated. An isolated website has
+ * an account of its own, derived here from its id and domain; Composer runs
+ * as that. A website without isolation has no such account, so Composer runs
+ * as the **web server's** user — the account that owns and serves those files
+ * anyway. That is less separation, but the boundary that matters still
+ * holds: the web server's user may call none of the root helpers.
+ *
+ * If the panel and the web server share one account, this helper refuses.
+ * There would be nothing to drop, and the argument above would collapse.
+ *
+ * NO CHROOT HERE, unlike the terminal. Composer needs php-cli, git, unzip and
+ * the CA bundle, and putting all of that into every jail would mean carrying
+ * a second copy of the toolchain per website and keeping it in step with
+ * every PHP update. The account is unprivileged either way; the jail protects
+ * interactive sessions, not this.
+ *
+ * WHAT IS CHECKED, because every one of these is a way in:
+ *
+ *   - The subcommand comes from a fixed list. Not a pattern, a list.
+ *     Composer has subcommands that write outside the project and ones that
+ *     run arbitrary scripts by name.
+ *   - Package names match a strict shape and may never begin with a dash.
+ *     `composer require --working-dir=/etc something` would otherwise be a
+ *     request this helper happily carried out.
+ *   - For an isolated website the working directory is derived from the
+ *     website's id and domain, the same way the terminal derives its account.
+ *     A path in the request is ignored, because a path in a request is a
+ *     wish, not a fact.
+ *   - Without isolation there is nothing to derive from, so the directory
+ *     does come from the request — and is then checked: absolute, no `..`,
+ *     resolved, and below one of the roots listed in composer.ini. A request
+ *     cannot widen that list; only root can, by editing the file.
+ *
+ * The request arrives in an environment variable for the same reason as the
+ * terminal's: sudo closes spare descriptors, and the option that stops it
+ * would let the caller hand any open descriptor to a privileged process.
+ */
+
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const SETTINGS = '/etc/sernuvio/composer.ini';
+const GROUP = 'sernuvio-sftp';
+const REQUEST = 'SERNUVIO_COMPOSER';
+const HOMES = BASE . '/composer-homes';
+
+/**
+ * What a website may ask Composer to do.
+ *
+ * Deliberately short. Everything here either resolves dependencies or reports
+ * on them. Absent on purpose: `run-script` and `exec` (they run a named
+ * script, which turns this allowlist into a formality), `config` (it writes
+ * settings that change what later runs do, including repository URLs),
+ * `create-project` (it writes a whole tree wherever it is pointed), and
+ * `self-update` (the phar belongs to the server, not to a website).
+ */
+const ACTIONS = [
+    'install' => ['install', '--no-progress', '--no-interaction', '--prefer-dist'],
+    'update' => ['update', '--no-progress', '--no-interaction', '--prefer-dist'],
+    'require' => ['require', '--no-progress', '--no-interaction', '--prefer-dist'],
+    'remove' => ['remove', '--no-progress', '--no-interaction'],
+    'dump-autoload' => ['dump-autoload', '--no-interaction'],
+    'show' => ['show', '--no-interaction', '--format=json'],
+    'outdated' => ['outdated', '--no-interaction', '--format=json', '--direct'],
+    'validate' => ['validate', '--no-interaction', '--no-check-publish'],
+];
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+/**
+ * Gehören alle Verzeichnisse auf dem Weg dorthin root?
+ *
+ * Wer eines davon beschreiben darf, kann den Pfad umhängen — unabhängig
+ * davon, wie die Datei am Ende aussieht.
+ */
+function rootPath(string $path): bool
+{
+    for ($dir = dirname($path); ; $dir = dirname($dir)) {
+        $stat = @lstat($dir);
+
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            return false;
+        }
+
+        if ($dir === '/' || $dir === dirname($dir)) {
+            return true;
+        }
+    }
+}
+
+/**
+ * Ein Programm, das aufgerufen werden darf — Symlinks ausdrücklich erlaubt.
+ *
+ * `trusted()` verlangt, dass der Pfad schon sein eigenes Ziel ist. Für
+ * Verzeichnisse und Dateien unter unserer Kontrolle ist das richtig; für
+ * `/usr/bin/php` ist es falsch. Auf Debian und Ubuntu ist das ein Symlink
+ * über das Alternatives-System, und eine Prüfung, die darauf besteht, lässt
+ * Composer auf praktisch keinem Server anlaufen.
+ *
+ * Die Rechtebits eines Symlinks sind dabei **kein** Maßstab: sie stehen
+ * immer auf rwxrwxrwx und werden vom Kernel ignoriert. Wer einen Symlink
+ * umhängen kann, muss das Verzeichnis beschreiben dürfen, in dem er liegt —
+ * also wird das geprüft, auf dem ganzen Weg, für den angegebenen Pfad wie
+ * für sein Ziel.
+ */
+function program(string $path): ?string
+{
+    $stat = @lstat($path);
+
+    if ($stat === false || $stat['uid'] !== 0 || !rootPath($path)) {
+        return null;
+    }
+
+    $ziel = realpath($path);
+
+    if ($ziel === false || !rootPath($ziel) || !trusted($ziel) || !is_executable($ziel)) {
+        return null;
+    }
+
+    return $ziel;
+}
+
+/**
+ * A package as Composer names them: vendor/name, optionally with a constraint.
+ *
+ * The leading-dash check is not redundant with the pattern — it is the point.
+ * Anything that could be read as an option has to be refused before it
+ * reaches the command line, and refusing it twice is cheaper than being
+ * wrong once.
+ */
+function package(string $value): bool
+{
+    if ($value === '' || strlen($value) > 160 || str_starts_with($value, '-')) {
+        return false;
+    }
+
+    return (bool) preg_match(
+        '#^[a-z0-9]([_.-]?[a-z0-9]+)*/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*(:[^\s:/\\\\]{1,40})?$#D',
+        $value
+    );
+}
+
+/**
+ * Einen Befehl als root ausführen und seine Ausgabe mitnehmen.
+ *
+ * @return array{code: int, output: string}
+ */
+function laufen(string $befehl, int $sekunden = 600): array
+{
+    $ausgabe = [];
+    $code = 0;
+    exec('timeout ' . $sekunden . ' ' . $befehl . ' 2>&1', $ausgabe, $code);
+
+    return ['code' => $code, 'output' => implode("\n", $ausgabe)];
+}
+
+/**
+ * Den Pfad zu Composer in der Konfiguration festhalten.
+ *
+ * Geschrieben wird über eine Zwischendatei im selben Verzeichnis und
+ * `rename()`: ein abgebrochener Schreibvorgang hinterlässt sonst eine halbe
+ * Konfiguration, und die liest der Helfer beim nächsten Mal.
+ */
+function merken(string $pfad): bool
+{
+    $inhalt = @file_get_contents(SETTINGS);
+
+    if ($inhalt === false) {
+        return false;
+    }
+
+    $neu = preg_replace('/^[ \t]*composer[ \t]*=.*$/m', 'composer = ' . $pfad, $inhalt, 1, $treffer);
+
+    if ($neu === null) {
+        return false;
+    }
+
+    if ($treffer === 0) {
+        $neu = rtrim($inhalt, "\n") . "\ncomposer = " . $pfad . "\n";
+    }
+
+    $temp = SETTINGS . '.neu';
+
+    if (@file_put_contents($temp, $neu) === false) {
+        @unlink($temp);
+
+        return false;
+    }
+
+    chown($temp, 0);
+    chgrp($temp, 0);
+    chmod($temp, 0644);
+
+    return rename($temp, SETTINGS);
+}
+
+/**
+ * Composer auf diesem Server einrichten.
+ *
+ * **Erst die Paketverwaltung, dann der geprüfte Download.** Was aus dem
+ * Paketarchiv der Distribution kommt, wird mit dem System aktualisiert und
+ * ist signiert, bevor es diesen Rechner erreicht — das ist der bessere Weg,
+ * auch wenn die Version dort manchmal ein halbes Jahr hinterherhinkt.
+ * Composer aktualisiert sich innerhalb eines Projekts ohnehin nicht selbst,
+ * und `self-update` steht aus gutem Grund nicht auf der Liste der erlaubten
+ * Unterbefehle.
+ *
+ * Der Download ist der Rückfall für Distributionen ohne Paket. Geprüft wird
+ * dabei die Prüfsumme des Installers gegen die von composer.github.io
+ * veröffentlichte Signatur — das ist das von Composer selbst dokumentierte
+ * Verfahren. Es schützt gegen eine unterwegs veränderte Datei, nicht gegen
+ * einen übernommenen Herausgeber; etwas Besseres gibt es an dieser Stelle
+ * nicht.
+ *
+ * Ausgeführt wird der Installer als **nobody**, nicht als root. Er ist ein
+ * PHP-Programm aus dem Netz, und nichts an seiner Aufgabe verlangt Rechte:
+ * er lädt ein Archiv und legt es ab. Das Ablegen an der endgültigen Stelle
+ * erledigt danach dieser Helfer.
+ */
+function provision(string $ziel, string $php): never
+{
+    $log = [];
+    $fertig = static function (bool $ok, array $log): never {
+        fwrite($ok ? STDOUT : STDERR, implode("\n", $log) . "\n");
+        exit($ok ? 0 : 1);
+    };
+
+    if (program($ziel) !== null) {
+        $fertig(true, ['Composer ist bereits eingerichtet: ' . $ziel]);
+    }
+
+    // Schritt 1: die Paketverwaltung.
+    $paket = null;
+    if (is_executable('/usr/bin/apt-get')) {
+        // `env` davor, weil `timeout` in `laufen()` eine Zuweisung am Anfang
+        // nicht als Befehl ausführen kann — ohne das scheitert der Lauf mit
+        // „failed to run command ‚DEBIAN_FRONTEND=…'".
+        $paket = '/usr/bin/env DEBIAN_FRONTEND=noninteractive '
+            . '/usr/bin/apt-get install -y --no-install-recommends composer';
+    } elseif (is_executable('/usr/bin/dnf')) {
+        $paket = '/usr/bin/dnf install -y composer';
+    }
+
+    if ($paket !== null) {
+        $log[] = '--- ' . $paket;
+        $ergebnis = laufen($paket);
+        $log[] = $ergebnis['output'];
+
+        foreach (['/usr/bin/composer', '/usr/local/bin/composer', $ziel] as $kandidat) {
+            if (program($kandidat) === null) {
+                continue;
+            }
+
+            $log[] = 'Composer aus dem Paketarchiv: ' . $kandidat;
+
+            // Die Paketverwaltung legt dorthin ab, wo sie es für richtig
+            // hält, und das ist selten der Pfad aus der Konfiguration. Ohne
+            // diesen Eintrag hätte der Server Composer, und jeder Lauf
+            // scheiterte trotzdem an einem Pfad, der ins Leere zeigt. Die
+            // Datei gehört root und damit diesem Helfer.
+            if ($kandidat !== $ziel) {
+                $log[] = merken($kandidat)
+                    ? 'composer.ini auf ' . $kandidat . ' gesetzt.'
+                    : 'Achtung: composer.ini zeigt weiter auf ' . $ziel . ' — bitte von Hand anpassen.';
+            }
+
+            $fertig(true, $log);
+        }
+
+        $log[] = 'Kein Composer-Paket in diesem Paketarchiv. Weiter mit dem geprüften Download.';
+    }
+
+    // Schritt 2: der geprüfte Download.
+    if (!str_starts_with($ziel, '/') || str_contains($ziel, '..')
+        || preg_match('#^[A-Za-z0-9/._-]+$#D', $ziel) !== 1 || !rootPath($ziel)) {
+        $fertig(false, [...$log, 'Kein brauchbarer Zielpfad für Composer: ' . $ziel]);
+    }
+
+    $curl = is_executable('/usr/bin/curl') ? '/usr/bin/curl' : null;
+
+    if ($curl === null) {
+        $fertig(false, [...$log, 'Für den Download fehlt curl. Bitte curl installieren oder Composer von Hand ablegen.']);
+    }
+
+    $arbeit = '/var/lib/sernuvio/composer-setup';
+    if (!is_dir($arbeit) && !mkdir($arbeit, 0700, true)) {
+        $fertig(false, [...$log, 'Arbeitsverzeichnis lässt sich nicht anlegen: ' . $arbeit]);
+    }
+    chown($arbeit, 0);
+    chmod($arbeit, 0755);
+
+    $setup = $arbeit . '/composer-setup.php';
+    @unlink($setup);
+
+    $sig = laufen(escapeshellarg($curl) . ' -fsSL --max-time 60 https://composer.github.io/installer.sig', 90);
+    $erwartet = trim($sig['output']);
+
+    if ($sig['code'] !== 0 || preg_match('/^[a-f0-9]{96}$/D', $erwartet) !== 1) {
+        $fertig(false, [...$log, 'Die Signatur des Installers ließ sich nicht holen: ' . $sig['output']]);
+    }
+
+    $hol = laufen(escapeshellarg($curl) . ' -fsSL --max-time 120 -o ' . escapeshellarg($setup)
+        . ' https://getcomposer.org/installer', 150);
+
+    if ($hol['code'] !== 0 || !is_file($setup)) {
+        $fertig(false, [...$log, 'Der Installer ließ sich nicht holen: ' . $hol['output']]);
+    }
+
+    $gefunden = hash_file('sha384', $setup);
+
+    if (!hash_equals($erwartet, (string) $gefunden)) {
+        @unlink($setup);
+        $fertig(false, [...$log, 'Prüfsumme des Installers passt nicht. Nichts installiert.']);
+    }
+
+    $log[] = 'Installer geholt, Prüfsumme stimmt.';
+    chmod($setup, 0644);
+
+    $verzeichnis = dirname($ziel);
+    if (!is_dir($verzeichnis) && !mkdir($verzeichnis, 0755, true)) {
+        $fertig(false, [...$log, 'Zielverzeichnis fehlt und lässt sich nicht anlegen: ' . $verzeichnis]);
+    }
+
+    // Ablegen darf der Installer nur in einem eigenen Verzeichnis, das
+    // ihm gehört und das sonst niemand betreten kann (0700). Das Skript
+    // selbst bleibt außerhalb und root-eigen, damit es nicht sich selbst
+    // unter den Füßen wegtauschen kann.
+    $lauf = $arbeit . '/run';
+    laufen('rm -rf ' . escapeshellarg($lauf), 30);
+
+    if (!mkdir($lauf, 0700) || !chown($lauf, 65534) || !chgrp($lauf, 65534)) {
+        $fertig(false, [...$log, 'Arbeitsverzeichnis für den Installer lässt sich nicht anlegen.']);
+    }
+
+    $ergebnis = laufen('/usr/bin/setpriv --reuid=65534 --regid=65534 --clear-groups '
+        . escapeshellarg($php) . ' ' . escapeshellarg($setup)
+        . ' --install-dir=' . escapeshellarg($lauf) . ' --filename=composer.phar', 300);
+    $log[] = $ergebnis['output'];
+    @unlink($setup);
+
+    $fertigePhar = $lauf . '/composer.phar';
+    $stat = @lstat($fertigePhar);
+
+    // Geprüft, bevor auch nur eine Zeile gelesen wird: das Verzeichnis
+    // gehört nobody, und nobody ist auf einem Server kein exklusives Konto.
+    // Ein Symlink an dieser Stelle hieße sonst, dass dieser Helfer als root
+    // eine beliebige Datei nach /usr/local/bin kopiert.
+    if ($ergebnis['code'] !== 0 || $stat === false
+        || ($stat['mode'] & 0170000) !== 0100000 || $stat['uid'] !== 65534) {
+        laufen('rm -rf ' . escapeshellarg($lauf), 30);
+        $fertig(false, [...$log, 'Der Installer ist nicht durchgelaufen.']);
+    }
+
+    $quelle = @fopen($fertigePhar, 'rb');
+    $offen = $quelle === false ? false : fstat($quelle);
+
+    if ($quelle === false || $offen === false
+        || $offen['ino'] !== $stat['ino'] || $offen['dev'] !== $stat['dev']) {
+        if ($quelle !== false) {
+            fclose($quelle);
+        }
+        laufen('rm -rf ' . escapeshellarg($lauf), 30);
+        $fertig(false, [...$log, 'Die abgelegte Datei hat sich zwischen Prüfung und Lesen verändert.']);
+    }
+
+    // Kopiert statt verschoben: so entsteht die endgültige Datei in einem
+    // Verzeichnis, das root gehört, und niemand sonst hat sie je in der Hand.
+    $temp = $ziel . '.neu';
+    $ablage = @fopen($temp, 'wb');
+
+    if ($ablage === false || stream_copy_to_stream($quelle, $ablage) === false) {
+        fclose($quelle);
+        if ($ablage !== false) {
+            fclose($ablage);
+        }
+        @unlink($temp);
+        laufen('rm -rf ' . escapeshellarg($lauf), 30);
+        $fertig(false, [...$log, 'Composer ließ sich nicht nach ' . $ziel . ' legen.']);
+    }
+
+    fclose($quelle);
+    fclose($ablage);
+    laufen('rm -rf ' . escapeshellarg($lauf), 30);
+
+    chown($temp, 0);
+    chgrp($temp, 0);
+    chmod($temp, 0755);
+
+    if (!rename($temp, $ziel)) {
+        @unlink($temp);
+        $fertig(false, [...$log, 'Composer ließ sich nicht nach ' . $ziel . ' legen.']);
+    }
+
+    if (program($ziel) === null) {
+        $fertig(false, [...$log, 'Composer liegt an Ort und Stelle, ist aber nicht aufrufbar: ' . $ziel]);
+    }
+
+    $fertig(true, [...$log, 'Composer eingerichtet: ' . $ziel]);
+}
+
+/**
+ * Composer starten — für beide Spielarten dieselbe Strecke.
+ *
+ * Alles, was sich zwischen isolierter und nicht isolierter Webseite
+ * unterscheidet, ist oben entschieden; hier steht nur noch, was in jedem Fall
+ * gleich ist. Zwei Kopien dieses Blocks wären zwei Stellen, an denen eine
+ * Prüfung beim nächsten Umbau verloren geht.
+ *
+ * @param list<string> $packages
+ */
+function run(string $php, string $phar, string $memory, string $action, array $packages,
+    bool $dev, string $site, string $home, string $temp, string $user, int $uid, int $gid): never
+{
+    $args = ACTIONS[$action];
+
+    if (in_array($action, ['require', 'remove'], true) && $dev) {
+        $args[] = '--dev';
+    }
+    if ($action === 'update' && $dev) {
+        $args[] = '--with-all-dependencies';
+    }
+    if (in_array($action, ['install', 'update'], true) && !$dev) {
+        $args[] = '--no-dev';
+    }
+
+    if ($packages !== []) {
+        // Alles danach ist ein Paketname und keine Option, was auch immer
+        // darin steht. Die Prüfung oben lässt ohnehin nichts durch, aber der
+        // Trenner kostet nichts.
+        $args[] = '--';
+        foreach ($packages as $name) {
+            $args[] = $name;
+        }
+    }
+
+    // sys_temp_dir zeigt auf das eigene Verzeichnis der Webseite. Composer
+    // legt beim Entpacken große Dateien ab; in /tmp lägen sie für alle
+    // Webseiten im selben Topf, und auf einem Server mit knappem /tmp
+    // scheitern Installationen mit einer Meldung, die nach einem Fehler des
+    // Projekts aussieht.
+    $befehl = array_merge([
+        $php,
+        '-d', 'memory_limit=' . $memory,
+        '-d', 'display_errors=0',
+        '-d', 'sys_temp_dir=' . $temp,
+        $phar,
+    ], $args);
+
+    $environment = [
+        'HOME' => $home,
+        'COMPOSER_HOME' => $home,
+        'COMPOSER_NO_INTERACTION' => '1',
+        'COMPOSER_DISABLE_XDEBUG_WARN' => '1',
+        'COMPOSER_CACHE_DIR' => $home . '/cache',
+        'TMPDIR' => $temp,
+        'PATH' => '/usr/local/bin:/usr/bin:/bin',
+        'LANG' => 'C.UTF-8',
+        'USER' => $user,
+        'LOGNAME' => $user,
+    ];
+
+    // Ab hier ohne Rechte. Die Reihenfolge ist dieselbe wie beim Terminal:
+    // zusätzliche Gruppen zuerst, solange es noch geht.
+    if (!posix_initgroups($user, $gid)
+        || !posix_setgid($gid) || !posix_setuid($uid)) {
+        throw new RuntimeException('Cannot drop privileges.');
+    }
+
+    if (posix_geteuid() !== $uid || posix_getuid() !== $uid) {
+        throw new RuntimeException('Privileges were not dropped.');
+    }
+
+    foreach (posix_getgroups() as $present) {
+        if ($present === 0) {
+            throw new RuntimeException('Privileges were not dropped.');
+        }
+    }
+
+    if (!chdir($site)) {
+        throw new RuntimeException('Cannot enter the website directory.');
+    }
+
+    pcntl_exec($php, array_slice($befehl, 1), $environment);
+
+    throw new RuntimeException('Cannot start Composer.');
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)
+        || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        throw new RuntimeException('Composer support is not installed.');
+    }
+    umask(0007);
+
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    $panel = (string) ($settings['panel_user'] ?? '');
+    if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $panel) || !posix_getpwnam($panel) || $panel === 'root') {
+        throw new RuntimeException('A separate panel user is required.');
+    }
+
+    $phar = (string) ($settings['composer'] ?? '/usr/local/bin/composer');
+    $php = (string) ($settings['php'] ?? '/usr/bin/php');
+    $memory = (string) ($settings['memory_limit'] ?? '1536M');
+    $webUser = trim((string) ($settings['web_user'] ?? 'www-data'));
+
+    // Verzeichnisse, unterhalb derer eine nicht isolierte Webseite liegen
+    // darf. Mehrere durch Komma getrennt.
+    $roots = array_values(array_filter(array_map(
+        static fn (string $pfad): string => rtrim(trim($pfad), '/'),
+        explode(',', (string) ($settings['roots'] ?? '/var/www'))
+    ), static fn (string $pfad): bool => $pfad !== ''));
+
+    $pharPfad = $phar;
+    $php = program($php);
+
+    if ($php === null || !preg_match('/^\d{2,5}[MG]$/D', $memory)) {
+        throw new RuntimeException('PHP is missing, or not owned by root.');
+    }
+
+    $raw = (string) getenv(REQUEST);
+    if ($raw === '' || strlen($raw) > 8192) {
+        throw new RuntimeException('Missing Composer request.');
+    }
+
+    $request = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+    if (!is_array($request)) {
+        throw new RuntimeException('Invalid Composer request.');
+    }
+    putenv(REQUEST);
+
+    $action = $request['action'] ?? '';
+
+    // Vor allem anderen: das Einrichten braucht weder Webseite noch Composer
+    // — es ist der Vorgang, der Composer überhaupt erst herbeischafft.
+    if ($action === 'provision') {
+        provision($pharPfad, $php);
+    }
+
+    $phar = program($pharPfad);
+
+    if ($phar === null) {
+        throw new RuntimeException('Composer is missing, or not owned by root: ' . $pharPfad);
+    }
+
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    $packages = $request['packages'] ?? [];
+    $dev = ($request['dev'] ?? false) === true;
+    $scope = $request['scope'] ?? 'site';
+
+    if (!in_array($scope, ['site', 'web'], true)) {
+        throw new RuntimeException('Invalid Composer request.');
+    }
+
+    if (!is_string($action) || !isset(ACTIONS[$action])
+        || !is_int($id) || $id < 1
+        || !is_string($domain) || strlen($domain) > 253
+        || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)
+        || !is_array($packages) || count($packages) > 40) {
+        throw new RuntimeException('Invalid Composer request.');
+    }
+
+    foreach ($packages as $name) {
+        if (!is_string($name) || !package($name)) {
+            throw new RuntimeException('Invalid package name.');
+        }
+    }
+
+    if ($packages === [] && in_array($action, ['require', 'remove'], true)) {
+        throw new RuntimeException('No package given.');
+    }
+
+    if ($scope === 'web') {
+        // Ohne Isolation gibt es kein abzuleitendes Konto und keinen
+        // abzuleitenden Pfad — beides steht in der Datenbank des Panels und
+        // kommt deshalb aus dem Auftrag. Die Garantie ist hier schwächer und
+        // soll es auch sein: geprüft wird, dass das Verzeichnis eines ist,
+        // unterhalb eines in dieser Datei erlaubten Pfades liegt und keine
+        // Sprünge nach oben enthält. Die Grenze, auf die es ankommt, bleibt
+        // unberührt — abgegeben wird an den Webserver-Benutzer, und der darf
+        // keinen der Helfer aufrufen.
+        if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $webUser) || $webUser === 'root') {
+            throw new RuntimeException('Invalid web server account.');
+        }
+
+        if ($webUser === $panel) {
+            throw new RuntimeException('Composer needs an account other than the panel user. '
+                . 'Either isolate the website, or run the web server under its own account.');
+        }
+
+        $konto = posix_getpwnam($webUser);
+
+        if ($konto === false || (int) $konto['uid'] === 0) {
+            throw new RuntimeException('The web server account does not exist.');
+        }
+
+        $pfad = $request['root'] ?? '';
+
+        if (!is_string($pfad) || $pfad === '' || strlen($pfad) > 4096
+            || !str_starts_with($pfad, '/') || str_contains($pfad, '..')
+            || preg_match('#^[A-Za-z0-9/._-]+$#D', $pfad) !== 1) {
+            throw new RuntimeException('Invalid website directory.');
+        }
+
+        // Verglichen wird das aufgelöste Verzeichnis: bei einer
+        // Release-Struktur zeigt der Pfad auf einen Symlink, gearbeitet wird
+        // im Ziel.
+        $wurzel = realpath($pfad);
+
+        if ($wurzel === false || !is_dir($wurzel)) {
+            throw new RuntimeException('The website directory is missing.');
+        }
+
+        $erlaubt = false;
+        foreach ($roots as $basis) {
+            $aufgeloest = realpath($basis);
+
+            if ($aufgeloest !== false && str_starts_with($wurzel, rtrim($aufgeloest, '/') . '/')) {
+                $erlaubt = true;
+                break;
+            }
+        }
+
+        if (!$erlaubt) {
+            throw new RuntimeException('The website directory is outside the allowed roots: ' . $wurzel);
+        }
+
+        // Nicht im Dokumentenverzeichnis. Dort läge der Zwischenspeicher von
+        // Composer — und alles, was eine auth.json darin enthielte — hinter
+        // der öffentlichen Adresse der Webseite. Ein Punkt am Anfang des
+        // Namens ist keine Zugriffsregel, sondern eine Konvention, die jede
+        // Webserver-Konfiguration anders behandelt. Also außerhalb, in einem
+        // Verzeichnis, das zu dieser Wurzel gehört und nur ihrem Konto.
+        $zuhause = HOMES . '/' . substr(hash('sha256', $wurzel), 0, 20);
+        $zwischen = $zuhause . '/tmp';
+
+        if (!is_dir(HOMES) && !mkdir(HOMES, 0711, true)) {
+            throw new RuntimeException('Cannot create the Composer home directory.');
+        }
+        chown(HOMES, 0);
+        chgrp(HOMES, 0);
+        chmod(HOMES, 0711);
+
+        foreach ([$zuhause, $zwischen] as $verzeichnis) {
+            if (!is_dir($verzeichnis) && !mkdir($verzeichnis, 0700, true)) {
+                throw new RuntimeException('Cannot create the Composer home directory.');
+            }
+            if (!chown($verzeichnis, (int) $konto['uid']) || !chgrp($verzeichnis, (int) $konto['gid'])
+                || !chmod($verzeichnis, 0700)) {
+                throw new RuntimeException('Cannot secure the Composer home directory.');
+            }
+        }
+
+        // Ohne Isolation teilen sich Webserver und Panel die Dateien über die
+        // Gruppe. 0007 nähme der Gruppe das Schreibrecht, und das Panel käme
+        // an nichts mehr heran, was Composer angelegt hat.
+        umask(0002);
+
+        run($php, $phar, $memory, $action, $packages, $dev, $wurzel, $zuhause, $zwischen,
+            $webUser, (int) $konto['uid'], (int) $konto['gid']);
+    }
+
+    // Abgeleitet, nicht übernommen — wie beim Terminal.
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $jail = JAILS . '/' . $user;
+    $site = $jail . '/site';
+    $identity = AUTH . '/' . $user . '/site.json';
+
+    if (!trusted(BASE, true) || !trusted(JAILS, true) || !trusted($jail, true) || !trusted($identity)) {
+        throw new RuntimeException('The website account is unavailable.');
+    }
+
+    $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+    if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+        throw new RuntimeException('Unexpected website identity.');
+    }
+
+    $account = posix_getpwnam($user);
+    $group = posix_getgrnam(GROUP);
+
+    if ($account === false || (int) $account['uid'] === 0 || $group === false
+        || ((int) $account['gid'] !== (int) $group['gid']
+            && !in_array($user, (array) $group['members'], true))) {
+        throw new RuntimeException('The website account is not a managed account.');
+    }
+
+    if (!is_dir($site) || is_link($site)) {
+        throw new RuntimeException('The website directory is missing.');
+    }
+
+    // Ein eigenes Composer-Zuhause je Webseite. Ohne das legt Composer seinen
+    // Zwischenspeicher im Heimverzeichnis des Kontos an — und bei einem
+    // gemeinsamen Zuhause teilten sich alle Webseiten Zwischenspeicher und
+    // hinterlegte Zugangsdaten, was genau einmal gut geht.
+    $home = $jail . '/composer';
+    $temp = $home . '/tmp';
+
+    foreach ([$home, $temp] as $verzeichnis) {
+        if (!is_dir($verzeichnis) && !mkdir($verzeichnis, 02770, true)) {
+            throw new RuntimeException('Cannot create the Composer home directory.');
+        }
+        if (!chown($verzeichnis, (int) $account['uid']) || !chgrp($verzeichnis, (int) $account['gid'])) {
+            throw new RuntimeException('Cannot secure the Composer home directory.');
+        }
+    }
+
+    run($php, $phar, $memory, $action, $packages, $dev, $site, $home, $temp,
+        $user, (int) $account['uid'], (int) $account['gid']);
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . "\n");
+    exit(1);
+}

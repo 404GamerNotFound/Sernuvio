@@ -1,0 +1,226 @@
+<?php
+declare(strict_types=1);
+
+namespace Sernuvio\Repositories;
+
+use Sernuvio\Core\Repository;
+
+final class WebsiteRepository extends Repository
+{
+    /** Zählt die Zugänge pro Webseite, damit die Übersichtskarten sie anzeigen können. */
+    private const WITH_COUNTS = 'w.*,
+        (SELECT COUNT(*) FROM access_credentials c WHERE c.website_id = w.id) AS credential_count';
+
+    /** Alle Webseiten. Nur für Administratoren. @return list<array<string, mixed>> */
+    public function all(): array
+    {
+        return $this->fetchAll('SELECT ' . self::WITH_COUNTS . ' FROM websites w ORDER BY w.name');
+    }
+
+    /**
+     * Webseiten, für die dem Benutzer mindestens ein Zugang zugewiesen ist.
+     * @return list<array<string, mixed>>
+     */
+    public function allForUser(int $userId): array
+    {
+        return $this->fetchAll(
+            'SELECT DISTINCT ' . self::WITH_COUNTS . '
+             FROM websites w
+             WHERE w.owner_id = ?
+                OR EXISTS (
+                    SELECT 1 FROM access_credentials c
+                    JOIN user_website_access a ON a.access_credential_id = c.id
+                    WHERE c.website_id = w.id AND a.user_id = ?
+                )
+             ORDER BY w.name',
+            [$userId, $userId]
+        );
+    }
+
+    /**
+     * Webseiten, die diesem Konto gehören.
+     * @return list<array<string, mixed>>
+     */
+    public function ownedBy(int $userId): array
+    {
+        return $this->fetchAll(
+            'SELECT ' . self::WITH_COUNTS . ' FROM websites w WHERE w.owner_id = ? ORDER BY w.name',
+            [$userId]
+        );
+    }
+
+    public function setOwner(int $id, ?int $ownerId): bool
+    {
+        return $this->execute('UPDATE websites SET owner_id = ? WHERE id = ?', [$ownerId, $id]) > 0;
+    }
+
+    public function find(int $id): ?array
+    {
+        return $this->fetchOne('SELECT ' . self::WITH_COUNTS . ' FROM websites w WHERE w.id = ?', [$id]);
+    }
+
+    public function findByDomain(string $domain): ?array
+    {
+        return $this->fetchOne('SELECT * FROM websites WHERE domain = ?', [$domain]);
+    }
+
+    public function findHosted(string $key): ?array
+    {
+        return $this->fetchOne('SELECT * FROM websites WHERE hosting_key = ?', [$key]);
+    }
+
+    public function reserveHosted(string $name, string $domain, string $key, ?int $owner, ?int $server, ?string $cms = null): int
+    {
+        $local = $server === null;
+        return $this->insert(
+            "INSERT INTO websites (name, domain, owner_id, hosting_server_id, hosting_key, document_root, status, vhost_managed, hosted_cms)
+             VALUES (?, ?, ?, ?, ?, ?, 'suspended', ?, ?)",
+            [$name, $domain, $owner, $server, $key, $local ? \Sernuvio\Core\Hosting::documentRoot($domain) : '', (int) $local, $cms]
+        );
+    }
+
+    public function publishHosted(int $id, string $root, string $version): void
+    {
+        $this->execute(
+            "UPDATE websites SET document_root = ?, php_version = ?, status = 'active' WHERE id = ? AND hosting_key IS NOT NULL",
+            [$root, $version, $id]
+        );
+    }
+
+    /** Wie find(), aber nur wenn der Benutzer Zugriff auf die Webseite hat. */
+    public function findForUser(int $id, int $userId): ?array
+    {
+        return $this->fetchOne(
+            'SELECT ' . self::WITH_COUNTS . '
+             FROM websites w
+             WHERE w.id = ?
+               AND (w.owner_id = ?
+                    OR EXISTS (
+                        SELECT 1 FROM access_credentials c
+                        JOIN user_website_access a ON a.access_credential_id = c.id
+                        WHERE c.website_id = w.id AND a.user_id = ?
+                    ))',
+            [$id, $userId, $userId]
+        );
+    }
+
+    public function create(
+        string $name,
+        string $domain,
+        string $documentRoot,
+        string $aliases = '',
+        bool $vhostManaged = false,
+        bool $sslEnabled = false,
+        string $phpVersion = '',
+        string $status = 'active'
+    ): int {
+        return $this->insert(
+            'INSERT INTO websites (name, domain, document_root, aliases, vhost_managed, ssl_enabled, php_version, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [$name, $domain, $documentRoot, $aliases, $vhostManaged ? 1 : 0, $sslEnabled ? 1 : 0, $phpVersion, $status]
+        );
+    }
+
+    /** @param array<string, mixed> $settings */
+    public function updateSettings(int $id, array $settings): bool
+    {
+        return $this->execute(
+            'UPDATE websites
+             SET name = ?, php_version = ?, ssl_enabled = ?, status = ?, document_root = ?,
+                 aliases = ?, vhost_managed = ?
+             WHERE id = ?',
+            [
+                (string) $settings['name'],
+                (string) $settings['php_version'],
+                $settings['ssl_enabled'] ? 1 : 0,
+                (string) $settings['status'],
+                (string) $settings['document_root'],
+                (string) $settings['aliases'],
+                $settings['vhost_managed'] ? 1 : 0,
+                $id,
+            ]
+        ) > 0;
+    }
+
+    public function activateIsolation(int $id, string $previous, string $root, string $version): void
+    {
+        $changed = $this->execute(
+            "UPDATE websites SET document_root = ?, php_version = ?
+             WHERE id = ? AND document_root = ? AND status = 'suspended' AND vhost_managed = 1",
+            [$root, $version, $id, $previous]
+        );
+        if ($changed !== 1) {
+            throw new \RuntimeException(t('isolation.website_changed'));
+        }
+    }
+
+    /** Zeitplan und Aufbewahrung der Sicherungen. */
+    public function updateBackupSettings(int $id, string $schedule, int $keep): bool
+    {
+        return $this->execute(
+            'UPDATE websites SET backup_schedule = ?, backup_keep = ? WHERE id = ?',
+            [$schedule, $keep, $id]
+        ) > 0;
+    }
+
+    public function setSslEnabled(int $id): void
+    {
+        $this->execute('UPDATE websites SET ssl_enabled = 1 WHERE id = ?', [$id]);
+    }
+
+    /** Die sechs Quoten einer Webseite. @param array<string, int> $werte */
+    /** Setzt nur den Status (active oder suspended). Die Serverkonfiguration folgt beim Schreiben. */
+    public function setStatus(int $id, string $status): bool
+    {
+        return $this->execute('UPDATE websites SET status = ? WHERE id = ?', [$status, $id]) > 0;
+    }
+
+    /** Aktion bei erreichtem Traffic-Limit, siehe QuotaManager::TRAFFIC_ACTIONS. */
+    public function updateBackupRemote(int $id, string $url, string $user, string $secret): bool
+    {
+        return $this->execute(
+            'UPDATE websites SET backup_remote_url = ?, backup_remote_user = ?, backup_remote_secret = ? WHERE id = ?',
+            [$url, $user, $secret, $id]
+        ) > 0;
+    }
+
+    public function updateBackupCopyDir(int $id, string $dir): bool
+    {
+        return $this->execute('UPDATE websites SET backup_copy_dir = ? WHERE id = ?', [$dir, $id]) > 0;
+    }
+
+    public function updateTrafficAction(int $id, string $aktion): bool
+    {
+        return $this->execute('UPDATE websites SET traffic_action = ? WHERE id = ?', [$aktion, $id]) > 0;
+    }
+
+    public function updateQuotas(int $id, array $werte): bool
+    {
+        return $this->execute(
+            'UPDATE websites
+             SET quota_disk_mb = ?, quota_db_mb = ?, quota_traffic_mb = ?,
+                 quota_databases = ?, quota_credentials = ?, quota_tasks = ?
+             WHERE id = ?',
+            [
+                (int) $werte['quota_disk_mb'],
+                (int) $werte['quota_db_mb'],
+                (int) $werte['quota_traffic_mb'],
+                (int) $werte['quota_databases'],
+                (int) $werte['quota_credentials'],
+                (int) $werte['quota_tasks'],
+                $id,
+            ]
+        ) > 0;
+    }
+
+    /** Pfad der Unterseite für das Vorschaubild. Die Prüfung liegt bei ScreenshotManager::pathProblem(). */
+    public function updateScreenshotPath(int $id, string $pfad): bool
+    {
+        return $this->execute('UPDATE websites SET screenshot_path = ? WHERE id = ?', [$pfad, $id]) > 0;
+    }
+
+    public function delete(int $id): bool
+    {
+        return $this->execute('DELETE FROM websites WHERE id = ?', [$id]) > 0;
+    }
+}

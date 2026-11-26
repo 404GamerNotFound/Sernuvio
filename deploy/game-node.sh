@@ -1,0 +1,136 @@
+# shellcheck shell=bash
+# Spielhost mit Wings (Phase 2).
+#
+# Wird von install.sh geladen, wenn --with-game-node angegeben ist. Auf dem
+# Spielhost läuft Docker und Wings. Wings holt seine Konfiguration aus dem Panel;
+# dafür braucht es den Knoten-Befehl aus dem Panel (Admin, Knoten, Konfiguration).
+
+GN_CONFIG_DIR=/etc/pterodactyl
+
+gn_docker() {
+    schritt "Docker auf dem Spielhost"
+    if [ "$PM" != "apt" ]; then
+        abbruch "Der Spielhost wird nur auf Debian/Ubuntu eingerichtet."
+    fi
+    local pakete=()
+    command -v docker >/dev/null 2>&1 || pakete+=(docker.io)
+    command -v curl >/dev/null 2>&1 || pakete+=(curl)
+    if [ "${#pakete[@]}" -gt 0 ]; then
+        [ "$OHNE_PAKETE" -eq 0 ] || abbruch "Es fehlen Pakete für Wings: ${pakete[*]}"
+        pakete_installieren "${pakete[@]}" || abbruch "Die Pakete für Wings fehlen."
+    fi
+    systemctl enable --now docker >/dev/null 2>&1 || abbruch "Docker startet nicht."
+    docker info >/dev/null 2>&1 || abbruch "Docker antwortet auf diesem Server nicht."
+    ok "Docker läuft."
+}
+
+gn_wings() (
+    schritt "Wings"
+    if [ -x /usr/local/bin/wings ]; then
+        ok "Vorhandenes Wings wird verwendet."
+        return 0
+    fi
+    local arch tmp
+    case "$(uname -m)" in
+        x86_64) arch=amd64 ;;
+        aarch64) arch=arm64 ;;
+        *) abbruch "Für diese Architektur ist kein Wings-Build vorgesehen." ;;
+    esac
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    curl -fsSL --proto '=https' --proto-redir '=https' --max-time 300 -o "$tmp" \
+        "https://github.com/pterodactyl/wings/releases/latest/download/wings_linux_$arch" \
+        || abbruch "Wings konnte nicht geladen werden."
+    install -o root -g root -m 0755 "$tmp" /usr/local/bin/wings
+    ok "Wings nach /usr/local/bin/wings installiert."
+)
+
+gn_konfigurieren() (
+    schritt "Verbindung zum Panel"
+    if [ -s "$GN_CONFIG_DIR/config.yml" ]; then
+        if [ -n "${GN_TOKEN:-}" ]; then
+            abbruch "Wings hat bereits eine Konfiguration unter $GN_CONFIG_DIR/config.yml."
+        fi
+        ok "Vorhandene Wings-Konfiguration wird verwendet."
+        return 0
+    fi
+    if [ -z "${GN_TOKEN:-}" ]; then
+        hinweis "Noch nicht verbunden. Im Panel den Knoten anlegen, dann unter Konfiguration den Befehl kopieren:"
+        hinweis "Erneut mit --with-game-node, --game-node-panel, --game-node-token-file und --game-node-id ausführen."
+        return 0
+    fi
+
+    local tmp
+    tmp="$(mktemp -d "$GN_CONFIG_DIR/.configure.XXXXXX")"
+    trap 'rm -f "$tmp/config.yml"; rmdir "$tmp"' EXIT
+    umask 077
+    # Wings kann die HTTP-Header mitsamt Token ausgeben.
+    if ! /usr/local/bin/wings configure --config-path "$tmp/config.yml" \
+            --panel-url "$GN_PANEL_URL" --token "$GN_TOKEN" --node "$GN_NODE" >/dev/null 2>&1 \
+        || [ ! -s "$tmp/config.yml" ]; then
+        abbruch "Wings konnte die Konfiguration nicht laden. Prüfe Panel-Adresse, HTTPS, Token und Knoten-ID."
+    fi
+    chmod 0600 "$tmp/config.yml"
+    mv -T "$tmp/config.yml" "$GN_CONFIG_DIR/config.yml"
+    ok "Wings ist mit dem Panel verbunden."
+)
+
+gn_dienst() {
+    cat > /etc/systemd/system/wings.service <<'UNIT'
+[Unit]
+Description=Pterodactyl Wings Daemon
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+User=root
+WorkingDirectory=/etc/pterodactyl
+LimitNOFILE=4096
+ExecStart=/usr/local/bin/wings
+Restart=on-failure
+StartLimitInterval=180
+StartLimitBurst=30
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload
+    if [ -s "$GN_CONFIG_DIR/config.yml" ]; then
+        systemctl enable --now wings >/dev/null 2>&1 \
+            && systemctl is-active --quiet wings \
+            || abbruch "Wings startet nicht. Auf dem Server mit journalctl -u wings prüfen."
+        ok "Wings-Dienst gestartet."
+    else
+        hinweis "Der Dienst wird erst nach dem Verbinden gestartet."
+    fi
+    hinweis "Spielports (Standard 25565 u. a.) müssen von außen erreichbar sein, Firewall prüfen."
+}
+
+gn_zertifikat() (
+    GP_HOST="$GN_HOST" gp_web_preflight sernuvio-game-node
+    GP_HOST="$GN_HOST" GP_ADMIN_MAIL="$GN_EMAIL" gp_acme_certificate
+
+    local ordner=/etc/letsencrypt/renewal-hooks/deploy hook
+    install -d -m 0755 "$ordner"
+    hook="$(mktemp "$ordner/.sernuvio-wings.XXXXXX")"
+    trap 'rm -f -- "$hook"' EXIT
+    printf '%s\n' '#!/bin/sh' \
+        "[ \"\${RENEWED_LINEAGE:-}\" = '/etc/letsencrypt/live/$GN_HOST' ] || exit 0" \
+        'exec systemctl try-restart wings.service' > "$hook"
+    chmod 0755 "$hook"
+    mv -T "$hook" "$ordner/sernuvio-wings"
+    ok "Wings-Zertifikat für $GN_HOST bereit."
+)
+
+gn_installieren() {
+    if [ -n "$GN_HOST" ]; then
+        gn_zertifikat
+    fi
+    gn_docker
+    gn_wings
+    install -d -o root -g root -m 0700 "$GN_CONFIG_DIR"
+    gn_konfigurieren
+    gn_dienst
+}

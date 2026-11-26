@@ -1,0 +1,13 @@
+[Unit]
+Description=Local Sernuvio mirror snapshot access
+
+[Socket]
+ListenStream=/run/sernuvio-sync-bridge.sock
+SocketUser=__WEB_USER__
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

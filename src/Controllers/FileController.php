@@ -1,0 +1,332 @@
+<?php
+declare(strict_types=1);
+
+namespace Sernuvio\Controllers;
+
+use RuntimeException;
+use Sernuvio\Core\Auth;
+use Sernuvio\Core\FileManager;
+use Sernuvio\Core\Flash;
+use Sernuvio\Core\Input;
+use Sernuvio\Core\PlanManager;
+
+use Sernuvio\Core\Response;
+use Sernuvio\Core\View;
+use Sernuvio\Repositories\WebsiteRepository;
+
+/**
+ * Dateimanager je Webseite. Erreichbar für alle, die die Webseite sehen dürfen:
+ * Wer einen FTP-Zugang dazu hat, käme ohnehin an dieselben Dateien.
+ */
+final class FileController
+{
+    public function index(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $path = $this->path();
+
+        try {
+            $entries = $manager->listDirectory($path);
+            $error = null;
+        } catch (RuntimeException $exception) {
+            $entries = [];
+            $error = $exception->getMessage();
+            $path = '';
+        }
+
+        View::render('files/index', [
+            'title' => t('files.title'),
+            'breadcrumb' => [
+                ['label' => t('websites.title'), 'url' => '/websites'],
+                ['label' => (string) $website['name'], 'url' => '/websites/' . (int) $website['id']],
+                ['label' => t('files.title')],
+            ],
+            'website' => $website,
+            'path' => $path,
+            'parent' => $path === '' ? null : $manager->parentOf($path),
+            'crumbs' => $manager->breadcrumb($path),
+            'entries' => $entries,
+            'error' => $error,
+            'root' => $manager->root(),
+            'rootWritable' => is_writable($manager->root()),
+            'maxUpload' => (int) \Sernuvio\Core\App::config('files.max_upload_bytes', 0),
+        ]);
+    }
+
+    public function download(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        try {
+            $absolute = $manager->resolve($this->path());
+            if (!is_file($absolute)) {
+                throw new RuntimeException('Keine Datei.');
+            }
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+            Response::redirect($this->back($website, $manager->parentOf($this->path())));
+        }
+
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . basename($absolute) . '"');
+        header('Content-Length: ' . (string) filesize($absolute));
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store');
+        readfile($absolute);
+        exit;
+    }
+
+    public function edit(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $path = $this->path();
+
+        try {
+            $content = $manager->read($path);
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+            Response::redirect($this->back($website, $manager->parentOf($path)));
+        }
+
+        View::render('files/edit', [
+            'title' => basename($path),
+            'breadcrumb' => [
+                ['label' => (string) $website['name'], 'url' => '/websites/' . (int) $website['id']],
+                ['label' => t('files.title'), 'url' => $this->back($website, $manager->parentOf($path))],
+                ['label' => basename($path)],
+            ],
+            'website' => $website,
+            'path' => $path,
+            'parent' => $manager->parentOf($path),
+            'content' => $content,
+            'writable' => is_writable($manager->resolve($path)),
+        ]);
+    }
+
+    public function save(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $path = Input::text('path');
+
+        try {
+            $inhalt = (string) ($_POST['content'] ?? '');
+
+            // Nur der Zuwachs zählt: eine Datei kleiner zu speichern muss
+            // auch über der Grenze noch gehen.
+            $vorher = 0;
+            try {
+                $absolut = $manager->resolve($path);
+                $vorher = is_file($absolut) ? (int) filesize($absolut) : 0;
+            } catch (RuntimeException) {
+                $vorher = 0;
+            }
+
+            $zuwachs = max(0, strlen($inhalt) - $vorher);
+            $quote = $zuwachs > 0 ? PlanManager::withQuota($website, 'disk', $zuwachs) : '';
+
+            if ($quote !== '') {
+                throw new RuntimeException($quote);
+            }
+
+            $manager->write($path, $inhalt);
+            Flash::set('success', t('flash.file_saved'));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+
+        Response::redirect('/websites/' . (int) $website['id'] . '/files/edit?path=' . rawurlencode($path));
+    }
+
+    public function upload(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $path = Input::text('path');
+        $files = $_FILES['files'] ?? null;
+        $done = 0;
+
+        try {
+            if (!is_array($files) || !is_array($files['name'] ?? null)) {
+                throw new RuntimeException('Es wurde nichts ausgewählt.');
+            }
+
+            // Quote vor dem ersten Schreiben prüfen: lieber gar nichts
+            // hochladen als die Hälfte und dann eine Fehlermeldung.
+            $zusammen = 0;
+            foreach (array_keys($files['name']) as $index) {
+                if ((int) $files['error'][$index] !== UPLOAD_ERR_NO_FILE) {
+                    $zusammen += (int) $files['size'][$index];
+                }
+            }
+
+            $quote = PlanManager::withQuota($website, 'disk', $zusammen);
+            if ($quote !== '') {
+                throw new RuntimeException($quote);
+            }
+
+            foreach (array_keys($files['name']) as $index) {
+                if ((int) $files['error'][$index] === UPLOAD_ERR_NO_FILE) {
+                    continue;
+                }
+
+                $manager->storeUpload($path, [
+                    'name' => $files['name'][$index],
+                    'tmp_name' => $files['tmp_name'][$index],
+                    'size' => $files['size'][$index],
+                    'error' => $files['error'][$index],
+                ]);
+                $done++;
+            }
+
+            Flash::set($done > 0 ? 'success' : 'error', $done > 0
+                ? t('flash.files_uploaded', ['count' => $done])
+                : t('flash.file_nothing'));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+
+        Response::redirect($this->back($website, $path));
+    }
+
+    public function create(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $path = Input::text('path');
+        $name = Input::text('name');
+        $isDirectory = Input::text('kind') !== 'file';
+
+        try {
+            if ($isDirectory) {
+                $manager->createDirectory($path, $name);
+            } else {
+                $manager->createFile($path, $name);
+            }
+            Flash::set('success', t($isDirectory ? 'flash.folder_created' : 'flash.file_created'));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+
+        Response::redirect($this->back($website, $path));
+    }
+
+    public function rename(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $path = Input::text('path');
+
+        try {
+            $manager->rename($path, Input::text('name'));
+            Flash::set('success', t('flash.file_renamed'));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+
+        Response::redirect($this->back($website, $manager->parentOf($path)));
+    }
+
+    public function delete(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $path = Input::text('path');
+        $parent = $manager->parentOf($path);
+
+        try {
+            $manager->delete($path);
+            Flash::set('success', t('flash.file_deleted'));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+
+        Response::redirect($this->back($website, $parent));
+    }
+
+    // -----------------------------------------------------------------------
+
+    /**
+     * Webseite laden, Sichtbarkeit prüfen und den Dateimanager öffnen.
+     * @return array{0: array<string, mixed>|null, 1: FileManager|null}
+     */
+    private function open(array $params): array
+    {
+        if (!FileManager::isEnabled()) {
+            $this->fail(404, t('files.disabled'));
+
+            return [null, null];
+        }
+
+        $repository = new WebsiteRepository();
+        $id = (int) ($params['id'] ?? 0);
+        $website = Auth::isAdmin()
+            ? $repository->find($id)
+            : $repository->findForUser($id, (int) Auth::id());
+
+        if ($website === null) {
+            $this->fail(404, t('flash.website_not_found'));
+
+            return [null, null];
+        }
+
+        try {
+            return [$website, new FileManager((string) $website['document_root'])];
+        } catch (RuntimeException $exception) {
+            $this->fail(404, $exception->getMessage());
+
+            return [null, null];
+        }
+    }
+
+    private function path(): string
+    {
+        $value = $_GET['path'] ?? '';
+
+        return is_string($value) ? $value : '';
+    }
+
+    /** @param array<string, mixed> $website */
+    private function back(array $website, string $path): string
+    {
+        $url = '/websites/' . (int) $website['id'] . '/files';
+
+        return $path === '' ? $url : $url . '?path=' . rawurlencode($path);
+    }
+
+    private function fail(int $code, string $message): void
+    {
+        http_response_code($code);
+        View::render('error', [
+            'title' => t('error.title', ['code' => $code]),
+            'code' => $code,
+            'message' => $message,
+        ]);
+    }
+}

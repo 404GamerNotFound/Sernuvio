@@ -1,0 +1,58 @@
+; Sernuvio: Konfiguration des privilegierten Helfers.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 apply.conf.example /etc/sernuvio/apply.conf
+;
+; Der Helfer liest ausschließlich diese Datei. Dadurch kann der Webserver-
+; Benutzer die Pfade nicht umbiegen, selbst wenn die Anwendung übernommen wird.
+
+; Ordner, in den Sernuvio die erzeugten Konfigurationen legt.
+; Muss mit hosting.staging_dir aus config/app.php übereinstimmen.
+staging_dir = /opt/sernuvio/storage/vhosts
+
+; --- nginx ---
+target_dir     = /etc/nginx/sites-enabled
+test_command   = /usr/sbin/nginx -t
+reload_command = /bin/systemctl reload nginx
+
+; --- Apache (dann die nginx-Zeilen auskommentieren) ---
+; target_dir     = /etc/apache2/sites-enabled
+; test_command   = /usr/sbin/apachectl configtest
+; reload_command = /bin/systemctl reload apache2
+
+; --- Dokumentenverzeichnisse ---
+; Leer lassen, um die Funktion abzuschalten. Der Helfer legt Verzeichnisse
+; ausschließlich unterhalb dieses Pfades an, niemals woanders.
+document_root_base = /var/www/vhosts
+
+; Wem das neue Verzeichnis gehören soll. Üblicherweise der Webserver-Benutzer,
+; damit der Dateimanager darin schreiben darf.
+document_root_owner = www-data
+document_root_group = www-data
+; setgid und Schreibrecht für die Gruppe: der Webserver liefert aus, die
+; Oberfläche verwaltet, und beide laufen unter verschiedenen Benutzern. Über
+; die gemeinsame Gruppe kommen beide an dieselben Dateien.
+document_root_mode = 2775
+
+; Eine schlichte Platzhalterseite anlegen
+create_index = 1
+
+; --- Schranken für die Inhaltsprüfung ---
+;
+; Der Helfer übernimmt nur Dateien, die ausschließlich die Anweisungen
+; enthalten, die Sernuvio selbst erzeugt. Zwei davon nennen Pfade, bei denen
+; der Ort zählt:
+;
+; log_bases: Ordner, in denen Protokolldateien liegen dürfen. In sie schreibt
+; der Webserver als root, und hinein gelangt, was Besucher schicken — sie
+; dürfen deshalb nicht irgendwo im System liegen. Zusätzlich gilt immer der
+; Ordner über dem Dokumentenverzeichnis, das in derselben Datei steht; eine
+; abweichende hosting.vhost_root führt also nicht dazu, dass keine Webseite
+; mehr aktiv wird. Mehrere Angaben mit Leerzeichen trennen.
+; Ohne Angabe: /var/log und document_root_base.
+log_bases = /var/log /var/www/vhosts
+
+; socket_bases: wo ein FPM-Socket liegen darf. Debian legt ihn unter
+; /run/php ab, RHEL unter /run/php-fpm.
+; Ohne Angabe: /run und /var/run.
+socket_bases = /run /var/run

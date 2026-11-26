@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail 'Run as root.'
+
+PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+CONFIG=/etc/sernuvio
+KEY="$CONFIG/sync.key"
+RECEIVER=/var/lib/sernuvio-sync
+USER_NAME=sernuvio-sync
+SERVICE=/etc/systemd/system/sernuvio-sync-receiver.service
+SSHD="$CONFIG/sync-receiver.conf"
+AUTHORIZED="$CONFIG/sync-receiver.keys"
+HOST_KEY=/etc/ssh/ssh_host_ed25519_key
+[ -d "$CONFIG" ] && [ ! -L "$CONFIG" ] && [ "$(stat -c '%u' "$CONFIG")" = 0 ] \
+    && (( (8#$(stat -c '%a' "$CONFIG") & 022) == 0 )) \
+    || fail 'Install Sernuvio first.'
+
+WORK="$(mktemp -d)"
+trap 'rm -rf -- "$WORK"' EXIT
+
+install_config() {
+    local source="$1" destination="$2" group="$3" mode="$4"
+    if [ -e "$destination" ] || [ -L "$destination" ]; then
+        [ -f "$destination" ] && [ ! -L "$destination" ] \
+            && [ "$(stat -c '%U:%G:%a' "$destination")" = "root:$group:$mode" ] \
+            && cmp -s "$source" "$destination" || fail "Existing configuration differs: $destination"
+        return
+    fi
+    install -o root -g "$group" -m "$mode" -- "$source" "$destination"
+}
+
+panel_user() {
+    local user
+    user="$(sed -n 's/^Oberflaeche: \([^:]*\):.*$/\1/p' "$CONFIG/installed")"
+    if [ -z "$user" ]; then
+        user="$(sed -n 's/^Webserver: .* Benutzer: //p' "$CONFIG/installed")"
+    fi
+    user="${user:-www-data}"
+    [[ "$user" =~ ^[a-z_][a-z0-9_-]*$ ]] && id "$user" >/dev/null || fail 'Invalid panel system user.'
+    printf '%s\n' "$user"
+}
+
+identity() {
+    local web_user web_group
+    web_user="$(panel_user)"
+    web_group="$(id -gn "$web_user")"
+
+    if [ -e "$KEY" ] || [ -L "$KEY" ]; then
+        [ -f "$KEY" ] && [ ! -L "$KEY" ] && [ "$(stat -c '%U:%G:%a' "$KEY")" = "root:$web_group:640" ] \
+            || fail "Unexpected identity owner or permissions: $KEY"
+    else
+        ssh-keygen -q -t ed25519 -N '' -C sernuvio-sync -f "$WORK/identity"
+        install_config "$WORK/identity" "$KEY" "$web_group" 640
+    fi
+    # Read the identity under the same account SFTP will actually use.
+    sudo -u "$web_user" ssh-keygen -y -f "$KEY" | awk '{print $1, $2}' > "$WORK/identity.pub"
+    install_config "$WORK/identity.pub" "$KEY.pub" root 644
+    cat "$KEY.pub"
+}
+
+catalog() {
+    local web_user unit
+    [ -f "$SSHD" ] && getent passwd "$USER_NAME" >/dev/null \
+        && [ -d "$RECEIVER/incoming" ] && [ ! -L "$RECEIVER/incoming" ] \
+        || fail 'Set up the Sernuvio receiver first.'
+    install -o root -g root -m 0644 "$PROJECT/deploy/sernuvio-sync-catalog.php" /usr/local/sbin/sernuvio-sync-catalog.php
+    for unit in sernuvio-sync-catalog.service sernuvio-sync-catalog.timer; do
+        install -o root -g root -m 0644 "$PROJECT/deploy/$unit" "/etc/systemd/system/$unit"
+    done
+    web_user="$(panel_user)"
+    [ ! -L "$RECEIVER/backsync" ] || fail 'Unexpected link in receiver directory.'
+    install -d -o "$USER_NAME" -g "$USER_NAME" -m 0700 "$RECEIVER/backsync"
+    install -o root -g root -m 0644 "$PROJECT/deploy/sernuvio-sync-bridge.php" /usr/local/sbin/sernuvio-sync-bridge.php
+    install -o root -g root -m 0644 "$PROJECT/deploy/sernuvio-sync-bridge@.service" /etc/systemd/system/
+    sed "s/__WEB_USER__/$web_user/" "$PROJECT/deploy/sernuvio-sync-bridge.socket" > "$WORK/bridge.socket"
+    install -o root -g root -m 0644 "$WORK/bridge.socket" /etc/systemd/system/sernuvio-sync-bridge.socket
+    systemctl daemon-reload
+    systemctl enable --now sernuvio-sync-bridge.socket
+    systemctl start sernuvio-sync-catalog.service
+    systemctl enable --now sernuvio-sync-catalog.timer
+}
+
+receive() {
+    local addresses listen source key account
+    local -a values
+    addresses="$(php -r '
+require $argv[1] . "/vendor/autoload.php";
+$listen = Sernuvio\Core\WebsiteSync::privateAddress($argv[2]);
+$source = Sernuvio\Core\WebsiteSync::privateAddress($argv[3]);
+$key = Sernuvio\Core\WebsiteSync::publicKey($argv[4]);
+if ($listen === null || $source === null || $listen === $source || $key === null) { exit(1); }
+echo $listen, "\n", $source, "\n", $key, "\n";
+' "$PROJECT" "$1" "$2" "$3")" || fail 'Enter distinct private IP addresses and a valid Ed25519 key.'
+    mapfile -t values <<< "$addresses"
+    listen="${values[0]}"; source="${values[1]}"; key="${values[2]}"
+    ip -j address | php -r '
+foreach (json_decode(stream_get_contents(STDIN), true) ?? [] as $interface) {
+    foreach ($interface["addr_info"] ?? [] as $address) {
+        if (inet_pton($address["local"]) === inet_pton($argv[1])) { exit(0); }
+    }
+}
+exit(1);
+' "$listen" || fail "IP address is not configured on this server: $listen"
+    [ -x /usr/sbin/sshd ] && [ -r "$HOST_KEY" ] || fail 'An installed OpenSSH server with an Ed25519 host key is required.'
+    mkdir -p /run/sshd
+
+    cat > "$WORK/sshd" <<EOF
+Port 2222
+ListenAddress $listen
+PidFile /run/sernuvio-sync-sshd.pid
+HostKey $HOST_KEY
+AuthorizedKeysFile $AUTHORIZED
+AllowUsers $USER_NAME@$source
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PermitTTY no
+DisableForwarding yes
+UsePAM yes
+ChrootDirectory $RECEIVER
+Subsystem sftp internal-sftp
+ForceCommand internal-sftp -d /incoming -u 077
+EOF
+    cat > "$WORK/service" <<EOF
+[Unit]
+Description=Sernuvio website copy receiver
+Wants=network-online.target
+After=network-online.target wg-quick@sernuvio.service
+
+[Service]
+ExecStartPre=/usr/sbin/sshd -t -f $SSHD
+ExecStart=/usr/sbin/sshd -D -e -f $SSHD
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    printf 'restrict %s\n' "$key" > "$WORK/authorized"
+    /usr/sbin/sshd -t -f "$WORK/sshd"
+
+    if account="$(getent passwd "$USER_NAME")"; then
+        [ -f "$SSHD" ] && cmp -s "$WORK/sshd" "$SSHD" && [[ "$account" == *:/incoming:/usr/sbin/nologin ]] \
+            || fail "Existing account requires manual review: $USER_NAME"
+    else
+        [ ! -e "$RECEIVER" ] && [ ! -L "$RECEIVER" ] || fail "Directory already exists: $RECEIVER"
+    fi
+    install_config "$WORK/sshd" "$SSHD" root 644
+    install_config "$WORK/authorized" "$AUTHORIZED" root 644
+    install_config "$WORK/service" "$SERVICE" root 644
+    if [ -z "$account" ]; then
+        useradd --system --user-group --home-dir /incoming --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
+    fi
+    [ ! -L "$RECEIVER" ] && [ ! -L "$RECEIVER/incoming" ] || fail "Unexpected link: $RECEIVER"
+    install -d -o root -g root -m 0755 "$RECEIVER"
+    install -d -o "$USER_NAME" -g "$USER_NAME" -m 0700 "$RECEIVER/incoming"
+    systemctl daemon-reload
+    systemctl enable --now sernuvio-sync-receiver.service
+    systemctl is-active --quiet sernuvio-sync-receiver.service
+    catalog
+    printf '\nSSH host key for Sernuvio:\n'
+    ssh-keygen -y -f "$HOST_KEY"
+}
+
+case "${1:-}" in
+    identity) [ "$#" = 1 ] && identity ;;
+    receive)  [ "$#" = 4 ] && receive "$2" "$3" "$4" ;;
+    catalog)  [ "$#" = 1 ] && catalog ;;
+    *) fail 'Usage: sernuvio-sync identity | receive DESTINATION_IP SOURCE_IP SOURCE_PUBLIC_KEY | catalog' ;;
+esac

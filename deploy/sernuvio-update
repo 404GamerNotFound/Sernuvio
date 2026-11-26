@@ -1,0 +1,341 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Sernuvio: Pakete des Servers aktualisieren.
+ *
+ * Läuft als root über eine eng gefasste sudo-Regel und nimmt deshalb
+ * ABSICHTLICH KEINE ARGUMENTE entgegen. Er liest Aufträge aus dem
+ * Auftragsordner und seine Vorgaben aus /etc/sernuvio/update.conf, einer
+ * Datei, die root gehört.
+ *
+ * Ein Auftrag enthält genau eine Angabe: 'check' oder 'upgrade'. Paketnamen
+ * stehen nie darin. Selbst eine manipulierte Auftragsdatei kann damit nichts
+ * Bestimmtes installieren — sie kann nur auslösen, was der Server ohnehin
+ * als Aktualisierung anstehen hat.
+ *
+ * Zwei Dinge sind hier Absicht:
+ *
+ *   - Aktualisiert wird mit 'upgrade', nicht mit 'dist-upgrade'. 'upgrade'
+ *     entfernt niemals ein Paket. Was einen Austausch bräuchte, bleibt
+ *     liegen und wird gemeldet, statt im Vorbeigehen etwas abzuräumen.
+ *   - Neustarts gibt es nicht. Ob einer nötig ist, wird gemeldet; auslösen
+ *     muss ihn ein Mensch. Ein Panel, das seinen eigenen Server neu startet,
+ *     ist ein Panel, das man beim nächsten Mal nicht mehr erreicht.
+ */
+
+const CONFIG_FILE = '/etc/sernuvio/update.conf';
+const LOCK_FILE = '/run/sernuvio-update.lock';
+const MAX_LOG = 256 * 1024;
+
+/** Fest eingebaute Profile. Bewusst nicht aus der Anwendung gelesen. */
+const PROFILES = [
+    'debian' => [
+        // Ohne "VAR=wert"-Präfix: die Befehle werden mit exec gestartet,
+        // damit sich der echte Prozess abbrechen lässt und nicht nur eine
+        // Shell davor. exec kann aber keine Zuweisung voranstellen — die
+        // Umgebung setzt run() selbst, DEBIAN_FRONTEND eingeschlossen.
+        'refresh' => 'apt-get update -q',
+
+        // -s rechnet nur durch und fasst nichts an.
+        'simulate' => 'apt-get -s -q upgrade',
+
+        // --force-confold: bei geänderten Konfigurationsdateien die eigene
+        // behalten. Ohne das wartet dpkg auf eine Antwort, die hier niemand
+        // geben kann, und der Lauf hängt bis zum Zeitlimit.
+        'upgrade' => 'apt-get -y -q'
+            . ' -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef upgrade',
+
+        'pattern' => '/^Inst\s+(\S+)\s+\[([^\]]*)\]\s+\(([^\s)]+)/m',
+        'reboot_file' => '/var/run/reboot-required',
+    ],
+    'rhel' => [
+        'refresh' => 'dnf -q makecache',
+        'simulate' => 'dnf -q check-update',
+        'upgrade' => 'dnf -y upgrade',
+        'pattern' => '/^(\S+)\.(?:x86_64|noarch|aarch64|i686)\s+(\S+)\s+\S+$/m',
+        'reboot_file' => '',
+    ],
+];
+
+function fail(string $message): never
+{
+    fwrite(STDERR, "Fehler: $message\n");
+    exit(1);
+}
+
+/** Eine Datei ist nur vertrauenswürdig, wenn sie root gehört und sonst niemand schreiben darf. */
+function requireRootOwned(string $path, string $label): void
+{
+    $stat = @stat($path);
+    if ($stat === false) {
+        fail("$label nicht gefunden: $path");
+    }
+    if ($stat['uid'] !== 0) {
+        fail("$label muss root gehören: $path");
+    }
+    if (($stat['mode'] & 0022) !== 0) {
+        fail("$label darf nicht für Gruppe oder alle beschreibbar sein: $path");
+    }
+}
+
+/** @return array<string, mixed> */
+function readConfig(): array
+{
+    requireRootOwned(CONFIG_FILE, 'Die Konfiguration');
+
+    $values = parse_ini_file(CONFIG_FILE, false, INI_SCANNER_TYPED);
+    if ($values === false) {
+        fail('Konfiguration konnte nicht gelesen werden: ' . CONFIG_FILE);
+    }
+
+    $jobsDir = rtrim(trim((string) ($values['jobs_dir'] ?? '')), '/');
+    if ($jobsDir === '' || !str_starts_with($jobsDir, '/') || !is_dir($jobsDir)) {
+        fail('jobs_dir fehlt oder ist kein Verzeichnis: ' . $jobsDir);
+    }
+
+    $profile = trim((string) ($values['profile'] ?? ''));
+    if (!isset(PROFILES[$profile])) {
+        fail('Unbekanntes Profil: ' . $profile);
+    }
+
+    return [
+        'jobs_dir' => $jobsDir,
+        'profile' => $profile,
+        'timeout' => max(60, (int) ($values['timeout'] ?? 3600)),
+        'allow_upgrade' => (bool) ($values['allow_upgrade'] ?? true),
+    ];
+}
+
+/** @return array{code: int, output: string} */
+function run(string $command, int $timeout): array
+{
+    $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    $process = proc_open('exec ' . $command, $descriptors, $pipes, null, [
+        'DEBIAN_FRONTEND' => 'noninteractive',
+
+        // Ubuntu bringt seit 22.04 needrestart mit. Es hängt sich als
+        // dpkg-Hook in den Lauf und fragt in einem Dialog, welche Dienste
+        // neu starten sollen. Hier sitzt niemand, der antworten könnte: der
+        // Lauf bliebe stehen, bis das Zeitlimit ihn abbricht, und in der
+        // Oberfläche stünde „Fehlgeschlagen" ohne erkennbaren Grund.
+        //
+        // 'l' statt 'a': nur auflisten, nicht von sich aus neu starten. Was
+        // dpkg beim Austausch eines Pakets ohnehin anfasst, bleibt davon
+        // unberührt — aber das Panel startet nichts darüber hinaus. Das ist
+        // dieselbe Zurückhaltung wie beim Neustart des Servers.
+        'NEEDRESTART_MODE' => 'l',
+        'NEEDRESTART_SUSPEND' => '1',
+
+        'PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+        'LC_ALL' => 'C',
+    ]);
+
+    if (!is_resource($process)) {
+        return ['code' => 1, 'output' => 'Befehl ließ sich nicht starten.'];
+    }
+
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[2], false);
+
+    $ende = time() + $timeout;
+    $ausgabe = '';
+
+    while (true) {
+        $status = proc_get_status($process);
+
+        foreach ([1, 2] as $i) {
+            $teil = stream_get_contents($pipes[$i]);
+            if (is_string($teil) && $teil !== '' && strlen($ausgabe) < MAX_LOG) {
+                $ausgabe .= $teil;
+            }
+        }
+
+        if (!$status['running']) {
+            break;
+        }
+
+        // Ein Lauf, der sich festgefressen hat, darf den Helfer nicht ewig
+        // blockieren: dann käme auch kein weiterer Auftrag mehr durch.
+        if (time() > $ende) {
+            // 9 statt SIGKILL: die Konstante kommt aus pcntl, und die
+            // Erweiterung ist auf einem Webserver oft nicht geladen.
+            proc_terminate($process, 9);
+            $ausgabe .= "\nAbgebrochen: Zeitlimit überschritten.\n";
+            break;
+        }
+
+        usleep(200000);
+    }
+
+    foreach ($pipes as $pipe) {
+        if (is_resource($pipe)) {
+            fclose($pipe);
+        }
+    }
+
+    $code = proc_close($process);
+
+    return ['code' => $code, 'output' => substr($ausgabe, 0, MAX_LOG)];
+}
+
+/**
+ * Welche Pakete stünden an?
+ *
+ * @param array<string, mixed> $profile
+ * @return list<array{name: string, from: string, to: string}>
+ */
+function pending(array $profile, int $timeout): array
+{
+    $ergebnis = run((string) $profile['simulate'], $timeout);
+
+    // dnf meldet 100, wenn es etwas gibt, und 0, wenn nicht. apt meldet 0.
+    if (!in_array($ergebnis['code'], [0, 100], true)) {
+        return [];
+    }
+
+    preg_match_all((string) $profile['pattern'], $ergebnis['output'], $treffer, PREG_SET_ORDER);
+
+    $pakete = [];
+    foreach ($treffer as $treffer_) {
+        $name = $treffer_[1] ?? '';
+        if (preg_match('/^[a-z0-9][a-z0-9.+:_-]{0,80}$/i', $name) !== 1) {
+            continue;
+        }
+
+        $pakete[] = [
+            'name' => $name,
+            'from' => trim($treffer_[2] ?? ''),
+            'to' => trim($treffer_[3] ?? ($treffer_[2] ?? '')),
+        ];
+    }
+
+    usort($pakete, static fn (array $a, array $b): int => strcmp($a['name'], $b['name']));
+
+    return $pakete;
+}
+
+// --- Lauf ------------------------------------------------------------------
+
+if (posix_geteuid() !== 0) {
+    fail('Dieser Helfer läuft als root.');
+}
+
+$config = readConfig();
+$profile = PROFILES[$config['profile']];
+$jobsDir = (string) $config['jobs_dir'];
+
+// Nur ein Lauf gleichzeitig: zwei apt-Prozesse streiten sonst um die Sperre
+// der Paketverwaltung, und beide scheitern.
+$lock = @fopen(LOCK_FILE, 'c');
+if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+    exit(0);
+}
+
+$statusDatei = $jobsDir . '/status.json';
+$status = [];
+$roh = @file_get_contents($statusDatei);
+if (is_string($roh)) {
+    $gelesen = json_decode($roh, true);
+    $status = is_array($gelesen) ? $gelesen : [];
+}
+
+$auftraege = glob($jobsDir . '/*.json') ?: [];
+sort($auftraege, SORT_STRING);
+$bearbeitet = 0;
+
+foreach ($auftraege as $datei) {
+    if (basename($datei) === 'status.json') {
+        continue;
+    }
+
+    $id = basename($datei, '.json');
+    $basis = $jobsDir . '/' . $id;
+
+    if (preg_match('/^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/D', $id) !== 1) {
+        continue;
+    }
+    if (is_file($basis . '.done') || is_file($basis . '.failed') || is_file($basis . '.running')) {
+        continue;
+    }
+
+    $inhalt = @file_get_contents($datei);
+    $auftrag = is_string($inhalt) ? json_decode($inhalt, true) : null;
+    if (!is_array($auftrag)) {
+        touch($basis . '.failed');
+        continue;
+    }
+
+    $aktion = (string) ($auftrag['action'] ?? '');
+    if (!in_array($aktion, ['check', 'upgrade'], true)) {
+        @file_put_contents($basis . '.log', 'Unbekannte Aktion: ' . $aktion . "\n");
+        touch($basis . '.failed');
+        continue;
+    }
+
+    if ($aktion === 'upgrade' && !$config['allow_upgrade']) {
+        @file_put_contents($basis . '.log', "Aktualisieren ist in update.conf abgeschaltet.\n");
+        touch($basis . '.failed');
+        continue;
+    }
+
+    touch($basis . '.running');
+    $protokoll = '';
+    $log = static function (string $zeile) use (&$protokoll, $basis): void {
+        $protokoll .= $zeile . "\n";
+        @file_put_contents($basis . '.log', substr($protokoll, 0, MAX_LOG), LOCK_EX);
+    };
+
+    $log('Auftrag ' . $id . ' (' . $aktion . ') gestartet um ' . gmdate('c'));
+
+    // Die Paketliste zuerst: ohne sie weiß apt nicht, was es überhaupt gibt.
+    $log('> ' . $profile['refresh']);
+    $ergebnis = run((string) $profile['refresh'], (int) $config['timeout']);
+    $log($ergebnis['output']);
+
+    $fehlgeschlagen = $ergebnis['code'] !== 0;
+
+    if (!$fehlgeschlagen && $aktion === 'upgrade') {
+        $log('> ' . $profile['upgrade']);
+        $ergebnis = run((string) $profile['upgrade'], (int) $config['timeout']);
+        $log($ergebnis['output']);
+        $fehlgeschlagen = $ergebnis['code'] !== 0;
+
+        $status['last_upgrade_at'] = gmdate('c');
+        $status['last_upgrade_ok'] = !$fehlgeschlagen;
+    }
+
+    // Danach noch einmal nachsehen, was offen bleibt. Nach einem 'upgrade'
+    // ist das die ehrliche Antwort auf "ist jetzt alles aktuell?" — stehen
+    // bleibt, was nur ein dist-upgrade anfassen würde.
+    $offen = $fehlgeschlagen ? [] : pending($profile, (int) $config['timeout']);
+    $log($offen === [] ? 'Nichts steht mehr an.' : 'Es stehen noch an: ' . count($offen));
+
+    $neustart = (string) $profile['reboot_file'] !== '' && is_file((string) $profile['reboot_file']);
+    if ($neustart) {
+        $log('Ein Neustart des Servers ist nötig. Auslösen muss ihn ein Mensch.');
+    }
+
+    $status['checked_at'] = gmdate('c');
+    $status['pending'] = $offen;
+    $status['reboot_required'] = $neustart;
+    $status['profile'] = $config['profile'];
+
+    @file_put_contents(
+        $statusDatei,
+        (string) json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
+        LOCK_EX
+    );
+    @chmod($statusDatei, 0644);
+
+    @unlink($basis . '.running');
+    touch($basis . ($fehlgeschlagen ? '.failed' : '.done'));
+    $log('Beendet um ' . gmdate('c'));
+    $bearbeitet++;
+}
+
+flock($lock, LOCK_UN);
+fclose($lock);
+
+exit(0);

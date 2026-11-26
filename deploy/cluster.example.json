@@ -1,0 +1,19 @@
+{
+  "servers": {
+    "vps-a": "VPS A",
+    "vps-b": "VPS B",
+    "vps-c": "VPS C"
+  },
+  "panel_device": "/dev/drbd100",
+  "website_root": "/srv/sernuvio-websites",
+  "proxy": {
+    "panel_host": "panel.example.net",
+    "listen_address": "0.0.0.0",
+    "certificate_dir": "/etc/haproxy/certs",
+    "origins": {
+      "vps-a": {"address": "10.42.0.11", "web_port": 8080, "panel_port": 8443},
+      "vps-b": {"address": "10.42.0.12", "web_port": 8080, "panel_port": 8443},
+      "vps-c": {"address": "10.42.0.13", "web_port": 8080, "panel_port": 8443}
+    }
+  }
+}

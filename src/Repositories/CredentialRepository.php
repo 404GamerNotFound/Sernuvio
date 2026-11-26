@@ -1,0 +1,130 @@
+<?php
+declare(strict_types=1);
+
+namespace Sernuvio\Repositories;
+
+use Sernuvio\Core\Repository;
+
+final class CredentialRepository extends Repository
+{
+    /**
+     * Spalten für Listen. Das verschlüsselte Secret ist absichtlich nicht dabei,
+     * damit es nicht versehentlich in einer Ansicht landet.
+     */
+    private const LIST_COLUMNS = 'c.id, c.website_id, c.type, c.host, c.port, c.username, c.created_at,
+        w.name AS website_name, w.domain AS website_domain, w.document_root AS website_document_root,
+        (SELECT COUNT(*) FROM user_website_access a WHERE a.access_credential_id = c.id) AS user_count';
+
+    private const FROM = ' FROM access_credentials c JOIN websites w ON w.id = c.website_id';
+
+    /** @return list<array<string, mixed>> */
+    public function all(): array
+    {
+        return $this->fetchAll('SELECT ' . self::LIST_COLUMNS . self::FROM . ' ORDER BY w.name, c.type, c.username');
+    }
+
+    /** Zugänge, die dem Benutzer zugewiesen sind. @return list<array<string, mixed>> */
+    public function allForUser(int $userId): array
+    {
+        return $this->fetchAll(
+            'SELECT ' . self::LIST_COLUMNS . self::FROM . '
+             JOIN user_website_access a ON a.access_credential_id = c.id
+             WHERE a.user_id = ?
+             ORDER BY w.name, c.type, c.username',
+            [$userId]
+        );
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function forWebsite(int $websiteId): array
+    {
+        return $this->fetchAll(
+            'SELECT ' . self::LIST_COLUMNS . self::FROM . ' WHERE c.website_id = ? ORDER BY c.type, c.username',
+            [$websiteId]
+        );
+    }
+
+    /** Zugänge einer Webseite, aber nur die dem Benutzer zugewiesenen. @return list<array<string, mixed>> */
+    public function forWebsiteAndUser(int $websiteId, int $userId): array
+    {
+        return $this->fetchAll(
+            'SELECT ' . self::LIST_COLUMNS . self::FROM . '
+             JOIN user_website_access a ON a.access_credential_id = c.id
+             WHERE c.website_id = ? AND a.user_id = ?
+             ORDER BY c.type, c.username',
+            [$websiteId, $userId]
+        );
+    }
+
+    public function find(int $id): ?array
+    {
+        return $this->fetchOne('SELECT ' . self::LIST_COLUMNS . self::FROM . ' WHERE c.id = ?', [$id]);
+    }
+
+    /** Liefert das verschlüsselte Secret. Nur aufrufen, wenn es wirklich gebraucht wird. */
+    public function findSecret(int $id): ?string
+    {
+        $row = $this->fetchOne('SELECT secret_encrypted FROM access_credentials WHERE id = ?', [$id]);
+
+        return $row === null ? null : (string) $row['secret_encrypted'];
+    }
+
+    public function create(
+        int $websiteId,
+        string $type,
+        string $host,
+        int $port,
+        string $username,
+        string $secretEncrypted
+    ): int {
+        return $this->insert(
+            'INSERT INTO access_credentials (website_id, type, host, port, username, secret_encrypted)
+             VALUES (?, ?, ?, ?, ?, ?)',
+            [$websiteId, $type, $host, $port, $username, $secretEncrypted]
+        );
+    }
+
+    /** Ändert Benutzer und Port. Das Passwort wird nur ersetzt, wenn ein verschlüsseltes Secret kommt. */
+    public function update(int $id, string $username, int $port, ?string $secretEncrypted): bool
+    {
+        if ($secretEncrypted === null) {
+            return $this->execute(
+                'UPDATE access_credentials SET username = ?, port = ? WHERE id = ?',
+                [$username, $port, $id]
+            ) > 0;
+        }
+
+        return $this->execute(
+            'UPDATE access_credentials SET username = ?, port = ?, secret_encrypted = ? WHERE id = ?',
+            [$username, $port, $secretEncrypted, $id]
+        ) > 0;
+    }
+
+    public function delete(int $id): bool
+    {
+        return $this->execute('DELETE FROM access_credentials WHERE id = ?', [$id]) > 0;
+    }
+
+    public function countForWebsite(int $websiteId): int
+    {
+        $zeile = $this->fetchOne(
+            'SELECT COUNT(*) AS anzahl FROM access_credentials WHERE website_id = ?',
+            [$websiteId]
+        );
+
+        return (int) ($zeile['anzahl'] ?? 0);
+    }
+
+    public function count(): int
+    {
+        return (int) $this->fetchOne('SELECT COUNT(*) AS c FROM access_credentials')['c'];
+    }
+
+    public function countForUser(int $userId): int
+    {
+        return (int) $this->fetchOne(
+            'SELECT COUNT(*) AS c FROM user_website_access WHERE user_id = ?',
+            [$userId]
+        )['c'];
+    }
+}

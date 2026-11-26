@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+fail() { printf 'Rollout: %s\n' "$*" >&2; exit 1; }
+if [ "${1:-}" = --help ]; then
+    printf '%s\n' 'bash sernuvio-update.run [--dry-run] [--health-url http(s)://...]'
+    exit 0
+fi
+dry_run=false
+health_url=https://127.0.0.1:8443/login
+for option in "$@"; do
+    case "$option" in
+        --dry-run) dry_run=true ;;
+        --health-url=*) health_url="${option#*=}" ;;
+        *) fail "Unbekannte Option $option" ;;
+    esac
+done
+[[ "$health_url" =~ ^https?://[^[:space:]]+$ ]] || fail 'Ungültige Prüf-URL.'
+[ "$(id -u)" -eq 0 ] || fail 'Auf dem Zielserver als root ausführen.'
+[[ "${release_sha256:-}" =~ ^[a-f0-9]{64}$ ]] || fail 'Das Paket mit rollout.sh build erstellen.'
+type release_path >/dev/null 2>&1 || fail 'Ungültiges Paket.'
+marker=/etc/sernuvio/installed
+[ -f "$marker" ] && [ ! -L "$marker" ] && [ "$(stat -c %u "$marker")" = 0 ]     && (( (8#$(stat -c %a "$marker") & 022) == 0 )) || fail 'Keine vertrauenswürdige Sernuvio-Installation gefunden.'
+app_path="$(sed -n 's/^Projekt: //p' "$marker")"
+[[ "$app_path" = /* && "$app_path" != / ]] || fail 'Ungültiger Installationspfad.'
+app="$(realpath -e "$app_path")"
+panel="$(sed -n 's/^Oberflaeche: \([^:]*\):.*$/\1/p' "$marker")"
+[[ "$panel" =~ ^[a-z_][a-z0-9_-]*$ ]] && id "$panel" >/dev/null || fail 'Panel-Benutzer nicht erkannt.'
+[ "$app" != / ] && [ -f "$app/public/index.php" ] && [ -f "$app/config/app.php" ]     && [ -d "$app/storage" ] || fail 'Installationspfad ist unvollständig.'
+
+systemctl_path="$(command -v systemctl)" || fail 'systemd fehlt.'
+php_bin="$(command -v php)" || fail 'PHP-CLI fehlt.'
+exec 9>/run/sernuvio-program-rollout.lock
+flock -n 9 || fail 'Auf diesem Server läuft bereits ein Rollout.'
+work="$(mktemp -d /var/tmp/sernuvio-rollout.XXXXXX)"
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/release"
+archive_line="$(awk '/^__SERNUVIO_RELEASE_ARCHIVE__$/ {print NR+1; exit}' "$0")"
+[ -n "$archive_line" ] || fail 'Paket enthält kein Archiv.'
+tail -n "+$archive_line" "$0" > "$work/release.tgz"
+printf '%s  %s\n' "$release_sha256" "$work/release.tgz" | sha256sum -c --status - || fail 'Prüfsumme stimmt nicht.'
+tar -tzf "$work/release.tgz" > "$work/manifest"
+while IFS= read -r file; do
+    release_path "$file" || fail "Nicht erlaubter Archivpfad $file"
+done < "$work/manifest"
+tar -xzf "$work/release.tgz" --no-same-owner --no-same-permissions -C "$work/release"
+for required in public/index.php config/routes.php src/Core/App.php vendor/autoload.php deploy/apply-release.sh; do
+    [ -f "$work/release/$required" ] || fail "Im Paket fehlt $required"
+done
+while IFS= read -r file; do
+    target="$work/release/$file"
+    [ -f "$target" ] && [ ! -L "$target" ] && [ "$(realpath -m "$target")" = "$target" ]         || fail "Ungültige Archivdatei $file"
+    case "$file" in
+        *.php|deploy/sernuvio-apply|deploy/sernuvio-cert|deploy/sernuvio-php|deploy/sernuvio-discover|deploy/sernuvio-site-isolation|deploy/sernuvio-composer|deploy/sernuvio-terminal|deploy/sernuvio-update)
+            "$php_bin" -l "$target" >/dev/null ;;
+        *.sh|deploy/sernuvio-sync|deploy/sernuvio-cert-hook)
+            bash -n "$target" ;;
+    esac
+done < "$work/manifest"
+
+probe() {
+    "$php_bin" -r '
+$context = stream_context_create([
+    "http" => ["timeout" => 5, "ignore_errors" => true, "follow_location" => false],
+    "ssl" => ["verify_peer" => false, "verify_peer_name" => false],
+]);
+@file_get_contents($argv[1], false, $context);
+echo substr($http_response_header[0] ?? "", 9, 3);
+' "$health_url"
+}
+
+before="$(probe)"
+case "$before" in 200|301|302|303) ;; *) fail "Panel vor dem Rollout nicht erreichbar (HTTP $before)." ;; esac
+mapfile -t php_units < <("$systemctl_path" list-units --type=service --state=running --no-legend --plain | awk '$1 ~ /^php([0-9.]+)?-fpm\.service$/ {print $1}')
+[ "${#php_units[@]}" -gt 0 ] || fail 'Kein laufender PHP-FPM-Hauptdienst.'
+mapfile -t migrations < <(find "$work/release/database/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | LC_ALL=C sort)
+# Read-only check. A code rollback must never require restoring a live database.
+sudo -u "$panel" -- "$php_bin" -r '
+$config = (require $argv[1])["database"];
+$dsn = $config["dsn"];
+$options = str_starts_with($dsn, "sqlite:")
+    ? [PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY]
+    : [];
+$db = new PDO($dsn, $config["user"] ?? null, $config["password"] ?? null, $options);
+$done = $db->query("SELECT name FROM migrations")->fetchAll(PDO::FETCH_COLUMN);
+$pending = array_diff(array_slice($argv, 2), $done);
+if ($pending !== []) {
+    fwrite(STDERR, "Offene Datenbankmigrationen: " . implode(", ", $pending) . PHP_EOL);
+    exit(1);
+}
+' "$app/config/app.php" "${migrations[@]}" || fail 'Dateien noch nicht geändert. Datenbankschema vor dem Code-Wechsel mit Sicherung migrieren.'
+
+key="$(printf %s "$app" | sha256sum | cut -c1-20)"
+rollouts="/var/lib/sernuvio-rollouts"
+previous="$rollouts/$key/files"
+if [ -e "$rollouts" ] || [ -L "$rollouts" ]; then
+    [ -d "$rollouts" ] && [ "$(realpath -m "$rollouts")" = "$rollouts" ] \
+        && [ "$(stat -c %u:%a "$rollouts")" = 0:700 ] || fail 'Unsicherer Sicherungspfad.'
+fi
+if [ -f "$previous" ]; then
+    [ "$(realpath -m "$previous")" = "$previous" ] \
+        && [ "$(stat -c %u:%a "$previous")" = 0:600 ] || fail 'Unsichere Rollout-Dateiliste.'
+    while IFS= read -r file; do
+        release_path "$file" || fail "Ungültiger bisheriger Programmpfad $file"
+    done < "$previous"
+    LC_ALL=C sort -u "$work/manifest" "$previous" > "$work/touched"
+else
+    cp "$work/manifest" "$work/touched"
+fi
+
+# Dollar-free, root-owned absolute destinations only. Existing project-level
+# symlinks such as /var/www/.../current have already been resolved above.
+check_target() {
+    local target="$1"
+    [ "$(realpath -m "$target")" = "$target" ] && [ ! -L "$target" ]         && { [ ! -e "$target" ] || [ -f "$target" ]; } || fail "Ziel ist keine sichere reguläre Datei: $target"
+}
+while IFS= read -r file; do check_target "$app/$file"; done < "$work/touched"
+
+# Binaries copied out of the repository during installation also need updating.
+declare -A system_sources=()
+for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-terminal sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
+    target="/usr/local/sbin/$helper"
+    if [ -f "$target" ]; then
+        [ -f "$work/release/deploy/$helper" ] || fail "Im Paket fehlt der installierte Helfer $helper"
+        system_sources["$target"]="$work/release/deploy/$helper"
+    fi
+done
+if [ -f /etc/letsencrypt/renewal-hooks/deploy/sernuvio ]; then
+    system_sources[/etc/letsencrypt/renewal-hooks/deploy/sernuvio]="$work/release/deploy/sernuvio-cert-hook"
+fi
+for target in "${!system_sources[@]}"; do check_target "$target"; done
+
+printf '%s\n' "Vorprüfung OK $(hostname) $app"     "Programmdateien im Paket: $(wc -l < "$work/manifest")"     'Geschützt: storage/, config/app.php, lokale Konfiguration und alle Serverdaten außerhalb des Programmcodes.'
+if "$dry_run"; then
+    exit 0
+fi
+
+state="$rollouts/$key"
+[ "$(realpath -m "$state")" = "$state" ] || fail 'Unsicherer Sicherungspfad.'
+install -d -o root -g root -m 0700 "$rollouts" "$state"
+backup="$(mktemp -d "$state/before.XXXXXX")"
+printf 'Rückrollsicherung %s\n' "$backup"
+backup_file() {
+    local target="$1"
+    if [ -e "$target" ]; then
+        mkdir -p "$backup/files$(dirname "$target")"
+        cp -a -- "$target" "$backup/files$target"
+    fi
+}
+while IFS= read -r file; do backup_file "$app/$file"; done < "$work/touched"
+for target in "${!system_sources[@]}"; do backup_file "$target"; done
+backup_file "$previous"
+install_file() {
+    local source="$1" target="$2" mode="$3" scratch
+    if [ ! -d "$(dirname "$target")" ]; then
+        install -d -o root -g root -m 0755 "$(dirname "$target")"
+    fi
+    scratch="$(mktemp "$(dirname "$target")/.sernuvio-rollout.XXXXXX")"
+    install -o root -g root -m "$mode" -- "$source" "$scratch"
+    mv -fT -- "$scratch" "$target"
+}
+
+restore_file() {
+    local target="$1"
+    if [ -f "$backup/files$target" ]; then
+        cp -a -- "$backup/files$target" "$target"
+    elif [ -f "$target" ]; then
+        rm -f -- "$target"
+    fi
+}
+
+rollback() {
+    trap - ERR INT TERM
+    local failed=false file target
+    while IFS= read -r file; do restore_file "$app/$file" || failed=true; done < "$work/touched"
+    for target in "${!system_sources[@]}"; do restore_file "$target" || failed=true; done
+    restore_file "$previous" || failed=true
+    "$systemctl_path" reload "${php_units[@]}" || failed=true
+    if "$failed"; then printf 'Rückrollen unvollständig. Sicherung: %s\n' "$backup" >&2
+    else printf 'Code zurückgerollt. Sicherung: %s\n' "$backup" >&2
+    fi
+    exit 1
+}
+trap rollback ERR INT TERM
+while IFS= read -r file; do
+    if [ -f "$work/release/$file" ]; then
+        mode=0644
+        if [ -x "$work/release/$file" ]; then mode=0755; fi
+        install_file "$work/release/$file" "$app/$file" "$mode"
+    elif [ -f "$app/$file" ]; then
+        rm -f -- "$app/$file"
+    fi
+done < "$work/touched"
+for target in "${!system_sources[@]}"; do
+    mode="$(stat -c %a "$target")"
+    install_file "${system_sources[$target]}" "$target" "$mode"
+done
+"$systemctl_path" reload "${php_units[@]}"
+after="$(probe)"
+[ "$after" = "$before" ]
+sudo -u "$panel" -- "$php_bin" -r 'require $argv[1] . "/vendor/autoload.php"; Sernuvio\Core\App::init($argv[1]);' "$app"
+install_file "$work/manifest" "$previous" 0600
+trap - ERR INT TERM
+printf 'ROLLOUT OK %s · Panel HTTP %s · Sicherung %s\n' "$(hostname)" "$after" "$backup"
+exit 0

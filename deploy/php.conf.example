@@ -1,0 +1,39 @@
+; Sernuvio: Vorgaben für den PHP-Installationshelfer.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 php.conf.example /etc/sernuvio/php.conf
+;
+; Sie ist die eigentliche Positivliste. Was hier nicht steht, lässt sich über
+; die Oberfläche nicht installieren, egal was in der Anwendung konfiguriert ist.
+
+; Auftragsordner, muss mit php.jobs_dir aus config/app.php übereinstimmen
+jobs_dir = /opt/sernuvio/storage/php-jobs
+
+; 'debian' (Debian/Ubuntu, ondrej) oder 'rhel' (AlmaLinux/Rocky, Remi)
+profile = debian
+
+; Paketliste vor dem Installieren auffrischen
+update_first = 1
+
+; Erlaubte PHP-Versionen.
+;
+; 'auto' heißt: alles, was die Paketquelle dieses Servers hergibt, ab
+; min_version aufwärts. Eine neue PHP-Version lässt sich damit installieren,
+; sobald die Quelle sie führt, ohne dass hier jemand nachzieht.
+;
+; Die Schranke verschwindet dabei nicht, sie verschiebt sich: die Paketnamen
+; baut der Helfer aus seinem fest eingebauten Profil zusammen, also
+; php<version>-fpm und php<version>-<erweiterung> und sonst nichts. Was die
+; Quelle nicht führt, geht auch mit 'auto' nicht.
+;
+; Wer die Auswahl ausdrücklich klein halten will, schreibt stattdessen eine
+; Liste: allowed_versions = 8.3, 8.4
+allowed_versions = auto
+
+; Untergrenze für 'auto'. Ohne sie stünde ein alter Zweig zur Wahl, den eine
+; fremde Quelle noch führt.
+min_version = 8.1
+
+allowed_extensions = bcmath, bz2, curl, dba, dom, enchant, gd, gmp, imagick,
+                     imap, intl, ldap, mbstring, memcached, mysql, odbc, opcache,
+                     pgsql, redis, soap, sqlite3, ssh2, tidy, xml, xsl, zip

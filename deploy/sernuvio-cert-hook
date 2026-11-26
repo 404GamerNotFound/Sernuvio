@@ -1,0 +1,12 @@
+#!/bin/sh
+# Sernuvio: wird von certbot nach einer erfolgreichen Erneuerung aufgerufen.
+#
+# Einspielen:
+#     sudo install -o root -g root -m 0755 deploy/sernuvio-cert-hook \
+#       /etc/letsencrypt/renewal-hooks/deploy/sernuvio
+#
+# certbot startet diesen Hook direkt als root, nicht über sudo. Deshalb darf
+# hier die Umgebungsvariable gesetzt werden; über sudo ginge das nicht, weil
+# sudo die Umgebung zurücksetzt.
+SERNUVIO_CERT_MODE=post-renew export SERNUVIO_CERT_MODE
+exec /usr/local/sbin/sernuvio-cert

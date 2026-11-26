@@ -1,0 +1,641 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Fixed privileged operations for the web terminal.
+ *
+ * Two jobs, and nothing else:
+ *
+ *   prepare  Put a minimal userland into a website's existing chroot, so a
+ *            shell has something to run. The SFTP jail is empty by design:
+ *            internal-sftp lives inside sshd and needs no binaries.
+ *   open     Become the website's own account inside that chroot and exec a
+ *            shell, or become the configured administrator account and exec a
+ *            shell without a chroot.
+ *
+ * WHAT THIS HELPER DOES NOT DO: decide who is allowed. It cannot — it only
+ * knows that the panel user called it. Authorisation happens in the panel,
+ * against the session and the website's owner. What this helper guarantees is
+ * narrower and still worth having: whatever the panel asks for, the shell
+ * that comes out runs as an unprivileged, website-bound account inside that
+ * website's chroot, and the account name is derived here from the website's
+ * id and domain — never taken from the request. A panel that is tricked into
+ * asking for the wrong website gets that website's shell; it cannot get root,
+ * another service's account, or a shell outside a jail.
+ *
+ * The administrator shell is the exception, and it is deliberately awkward to
+ * get: it runs as whatever `admin_user` says in the root-owned settings file,
+ * and that field is empty after installation. An empty field means the panel
+ * runs the shell itself, as its own user, without this helper and without any
+ * gain in privilege. Setting it to root is a decision made as root on the
+ * server, not a click in a web interface — which is the whole point, because
+ * a root shell behind a web panel turns every panel flaw into a root flaw.
+ *
+ * The request arrives in an environment variable, not on stdin: stdin is the
+ * terminal. Reading the request from the same channel the user types into
+ * would be a protocol that the user can speak.
+ *
+ * Why not a spare file descriptor, which would be tidier? Because sudo closes
+ * everything above 2, and the option that stops it (closefrom_override) would
+ * let the caller hand *any* open descriptor to a privileged process, and from
+ * there into the customer's shell. One named variable, listed in sudoers, is
+ * the smaller door. Its contents are untrusted either way and validated below
+ * exactly as stdin input would be; it carries an id, a domain and a window
+ * size, and nothing worth hiding.
+ */
+
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const SETTINGS = '/etc/sernuvio/terminal.ini';
+const REQUEST = 'SERNUVIO_TERMINAL';
+const GROUP = 'sernuvio-sftp';
+
+/** Device nodes a shell needs to behave. Without /dev/null alone, half of everything breaks. */
+const DEVICES = [
+    'null' => [0666, 1, 3],
+    'zero' => [0666, 1, 5],
+    'full' => [0666, 1, 7],
+    'random' => [0666, 1, 8],
+    'urandom' => [0666, 1, 9],
+    'tty' => [0666, 5, 0],
+];
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+/**
+ * Gehören alle Verzeichnisse auf dem Weg dorthin root?
+ *
+ * Wer eines davon beschreiben darf, kann den Pfad umhängen — unabhängig
+ * davon, wie die Datei am Ende aussieht.
+ */
+function rootPath(string $path): bool
+{
+    for ($dir = dirname($path); ; $dir = dirname($dir)) {
+        $stat = @lstat($dir);
+
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            return false;
+        }
+
+        if ($dir === '/' || $dir === dirname($dir)) {
+            return true;
+        }
+    }
+}
+
+/**
+ * Ein Programm, das aufgerufen werden darf — Symlinks ausdrücklich erlaubt.
+ *
+ * `trusted()` verlangt, dass der Pfad schon sein eigenes Ziel ist. Für
+ * Verzeichnisse und Dateien unter unserer Kontrolle ist das richtig; für
+ * `/usr/bin/php` ist es falsch. Auf Debian und Ubuntu ist das ein Symlink
+ * über das Alternatives-System, und eine Prüfung, die darauf besteht, lässt
+ * Composer auf praktisch keinem Server anlaufen.
+ *
+ * Die Rechtebits eines Symlinks sind dabei **kein** Maßstab: sie stehen
+ * immer auf rwxrwxrwx und werden vom Kernel ignoriert. Wer einen Symlink
+ * umhängen kann, muss das Verzeichnis beschreiben dürfen, in dem er liegt —
+ * also wird das geprüft, auf dem ganzen Weg, für den angegebenen Pfad wie
+ * für sein Ziel.
+ */
+function program(string $path): ?string
+{
+    $stat = @lstat($path);
+
+    if ($stat === false || $stat['uid'] !== 0 || !rootPath($path)) {
+        return null;
+    }
+
+    $ziel = realpath($path);
+
+    if ($ziel === false || !rootPath($ziel) || !trusted($ziel) || !is_executable($ziel)) {
+        return null;
+    }
+
+    return $ziel;
+}
+
+function directory(string $path, int $mode = 0755): void
+{
+    if (!is_dir($path) && !mkdir($path, $mode)) {
+        throw new RuntimeException('Cannot create the terminal directory.');
+    }
+    if (!chown($path, 0) || !chgrp($path, 0) || !chmod($path, $mode)) {
+        throw new RuntimeException('Cannot secure the terminal directory.');
+    }
+    if (!trusted($path, true)) {
+        throw new RuntimeException('Unexpected owner or permissions on a system directory.');
+    }
+}
+
+function command(array $args): array
+{
+    $process = proc_open($args, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, [
+        'LC_ALL' => 'C', 'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin',
+    ]);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Cannot start a system command.');
+    }
+    stream_set_timeout($pipes[1], 25);
+    $output = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($process), trim((string) $output)];
+}
+
+/**
+ * Tell the terminal how big it is.
+ *
+ * stdin has to be the terminal itself, so this cannot go through command().
+ */
+function windowSize(int $rows, int $columns): void
+{
+    $process = proc_open(['/bin/stty', 'rows', (string) $rows, 'columns', (string) $columns],
+        [0 => STDIN, 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null,
+        ['LC_ALL' => 'C', 'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin']);
+
+    if (is_resource($process)) {
+        proc_close($process);
+    }
+}
+
+/**
+ * Put a working minimum into the jail.
+ *
+ * One static binary, symlinked under every name it answers to. Not bind
+ * mounts: those need maintaining, do not survive a reboot on their own, and
+ * would hand the website every binary on the server. One file is a smaller
+ * promise and a smaller surface.
+ */
+/**
+ * Der ELF-Interpreter eines Programms — oder null, wenn es keinen braucht.
+ *
+ * Gelesen, nicht ausgeführt. `ldd` wäre bequemer, führt das Programm aber
+ * unter Umständen aus, und dieser Helfer ist root: etwas als root zu starten,
+ * nur um herauszufinden, wie es gestartet werden müsste, ist die falsche
+ * Reihenfolge. Die Angabe steht im Programmkopf, also wird sie dort gelesen.
+ *
+ * Rückgabe: null bei einem statisch gebundenen Programm, der Pfad des
+ * Interpreters bei einem dynamischen, und false, wenn sich das aus der Datei
+ * nicht ablesen lässt (kein ELF, 32 Bit, Big Endian). false heißt „weiß ich
+ * nicht" und nicht „braucht nichts" — der Unterschied entscheidet darüber, ob
+ * das Jail funktioniert.
+ */
+function interpreter(string $datei): string|null|false
+{
+    $fh = @fopen($datei, 'rb');
+
+    if ($fh === false) {
+        return false;
+    }
+
+    $kopf = (string) fread($fh, 64);
+
+    // ELF64, Little Endian. Alles andere liest dieser Helfer nicht; auf
+    // x86-64 und aarch64 — den Architekturen, auf denen dieses Panel läuft —
+    // ist es genau das.
+    if (strlen($kopf) < 64 || substr($kopf, 0, 4) !== "\x7fELF"
+        || ord($kopf[4]) !== 2 || ord($kopf[5]) !== 1) {
+        fclose($fh);
+
+        return false;
+    }
+
+    $phoff = unpack('P', substr($kopf, 32, 8))[1];
+    $phentsize = unpack('v', substr($kopf, 54, 2))[1];
+    $phnum = unpack('v', substr($kopf, 56, 2))[1];
+
+    if ($phentsize < 56 || $phnum < 1 || $phnum > 128) {
+        fclose($fh);
+
+        return false;
+    }
+
+    for ($i = 0; $i < $phnum; $i++) {
+        if (fseek($fh, $phoff + $i * $phentsize) !== 0) {
+            break;
+        }
+
+        $ph = (string) fread($fh, $phentsize);
+
+        if (strlen($ph) < 56) {
+            break;
+        }
+
+        // PT_INTERP == 3
+        if (unpack('V', substr($ph, 0, 4))[1] !== 3) {
+            continue;
+        }
+
+        $offset = unpack('P', substr($ph, 8, 8))[1];
+        $laenge = unpack('P', substr($ph, 32, 8))[1];
+
+        if ($laenge < 2 || $laenge > 4096 || fseek($fh, $offset) !== 0) {
+            break;
+        }
+
+        $pfad = rtrim((string) fread($fh, $laenge), "\0");
+        fclose($fh);
+
+        return str_starts_with($pfad, '/') ? $pfad : false;
+    }
+
+    fclose($fh);
+
+    // Kein PT_INTERP: statisch gebunden, das Jail braucht nichts weiter.
+    return null;
+}
+
+/**
+ * Die Bibliotheken eines dynamisch gebundenen Programms ins Jail legen.
+ *
+ * **Warum es diese Funktion gibt.** Debian liefert zwei busybox-Pakete:
+ * `busybox-static` ist statisch gebunden, das gewöhnliche `busybox` nicht.
+ * Liegt das dynamische im Jail und fehlt der Lader, meldet `execve` ENOENT —
+ * „No such file or directory" für eine Datei, die sichtbar dort liegt. Das
+ * ist der verwirrendste Fehler, den diese Strecke kennt, und er hat genau
+ * diese eine Ursache.
+ *
+ * Aufgezählt wird mit `ld.so --list`, nicht mit `ldd`: der Lader liest das
+ * Programm, führt es aber nicht aus.
+ *
+ * Kopiert wird bei jedem Vorbereiten neu. Eine Bibliothek im Jail ist eine
+ * Kopie, und Kopien veralten — nach einem libc-Update wäre ein Jail sonst
+ * irgendwann das einzige auf dem Server, das noch die alte trägt.
+ */
+function libraries(string $jail, string $binary): void
+{
+    $interp = interpreter($binary);
+
+    if ($interp === null) {
+        return;
+    }
+
+    if ($interp === false) {
+        throw new RuntimeException('Cannot read the shell binary\'s format. '
+            . 'Install busybox-static and point terminal.ini at it.');
+    }
+
+    if (!is_file($interp)) {
+        throw new RuntimeException('The dynamic loader is missing: ' . $interp);
+    }
+
+    $dateien = [$interp => true];
+    [$code, $liste] = command([$interp, '--list', $binary]);
+
+    if ($code !== 0) {
+        throw new RuntimeException('Cannot determine the libraries the shell needs. '
+            . 'Install busybox-static and point terminal.ini at it.');
+    }
+
+    foreach (explode("\n", $liste) as $zeile) {
+        // Zeilen der Form "libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x…)"
+        // und "/lib64/ld-linux-x86-64.so.2 (0x…)".
+        if (preg_match('#(/[A-Za-z0-9/._+-]+\.so[A-Za-z0-9._-]*)#', $zeile, $treffer) !== 1) {
+            continue;
+        }
+
+        $dateien[$treffer[1]] = true;
+    }
+
+    foreach (array_keys($dateien) as $quelle) {
+        $echt = realpath($quelle);
+
+        if ($echt === false || !is_file($echt)) {
+            continue;
+        }
+
+        // Abgelegt unter dem Pfad, den das Programm erwartet — nicht unter
+        // dem aufgelösten. /lib/x86_64-linux-gnu/libc.so.6 kann ein Symlink
+        // sein; im Jail soll der Name stehen, nach dem der Lader sucht.
+        $ziel = $jail . $quelle;
+
+        // Jede Ebene einzeln: `directory()` legt genau ein Verzeichnis an
+        // und prüft es danach. /lib/x86_64-linux-gnu ist zwei Ebenen tief,
+        // und ein rekursives mkdir würde die Prüfung der oberen Ebene
+        // überspringen — genau die, auf die es ankommt.
+        $teil = $jail;
+
+        foreach (array_filter(explode('/', trim(dirname($quelle), '/'))) as $stueck) {
+            $teil .= '/' . $stueck;
+            directory($teil);
+        }
+
+        $vorhanden = @stat($ziel);
+        $original = (array) stat($echt);
+
+        if ($vorhanden !== false && $vorhanden['size'] === $original['size']
+            && $vorhanden['mtime'] === $original['mtime']) {
+            continue;
+        }
+
+        if (!copy($echt, $ziel) || !chown($ziel, 0) || !chgrp($ziel, 0) || !chmod($ziel, 0755)) {
+            throw new RuntimeException('Cannot install a library the shell needs: ' . $quelle);
+        }
+
+        @touch($ziel, (int) $original['mtime']);
+    }
+}
+
+function prepare(string $jail, string $busybox, string $user, int $uid, int $gid): void
+{
+    // Nicht trusted(): auf neueren Debian-Systemen ist /bin ein Symlink auf
+    // /usr/bin, und `command -v busybox` liefert mal den einen, mal den
+    // anderen Pfad. Eine Prüfung, die den Pfad mit seinem eigenen Ziel
+    // vergleicht, schlägt dann fehl — und zwar nur auf manchen Servern.
+    $busybox = program($busybox);
+
+    if ($busybox === null) {
+        throw new RuntimeException('The shell binary is missing or not owned by root.');
+    }
+
+    foreach (['bin', 'dev', 'etc', 'tmp'] as $name) {
+        directory($jail . '/' . $name);
+    }
+
+    // Writable scratch inside the jail, like /tmp anywhere else.
+    if (!chmod($jail . '/tmp', 01777)) {
+        throw new RuntimeException('Cannot prepare the temporary directory.');
+    }
+
+    $target = $jail . '/bin/busybox';
+    if (!copy($busybox, $target) || !chown($target, 0) || !chgrp($target, 0) || !chmod($target, 0755)) {
+        throw new RuntimeException('Cannot install the shell binary.');
+    }
+
+    // Ist busybox dynamisch gebunden, braucht es seinen Lader und seine
+    // Bibliotheken im Jail — sonst scheitert execve mit ENOENT an einer
+    // Datei, die sichtbar dort liegt.
+    libraries($jail, $target);
+
+    [$code, $list] = command([$target, '--list']);
+    if ($code !== 0 || $list === '') {
+        throw new RuntimeException('The shell binary does not report its commands.');
+    }
+
+    foreach (explode("\n", $list) as $applet) {
+        $applet = trim($applet);
+
+        // Only plain names, and nothing that would let the website reach for
+        // the parts of busybox that administer a system.
+        if (!preg_match('/^[a-z0-9_.-]{1,32}$/D', $applet) || $applet === 'busybox'
+            || in_array($applet, ['su', 'login', 'passwd', 'adduser', 'addgroup', 'deluser',
+                'delgroup', 'mount', 'umount', 'chroot', 'init', 'halt', 'reboot', 'poweroff',
+                'insmod', 'rmmod', 'modprobe', 'ifconfig', 'route', 'ip', 'crond', 'crontab',
+                'inetd', 'telnetd', 'httpd', 'ftpd', 'nc', 'telnet', 'wget'], true)) {
+            continue;
+        }
+
+        $link = $jail . '/bin/' . $applet;
+        if (is_link($link) || file_exists($link)) {
+            @unlink($link);
+        }
+        if (!symlink('/bin/busybox', $link)) {
+            throw new RuntimeException('Cannot install a shell command.');
+        }
+    }
+
+    foreach (DEVICES as $name => [$mode, $major, $minor]) {
+        $node = $jail . '/dev/' . $name;
+        if (file_exists($node) || is_link($node)) {
+            continue;
+        }
+        [$code] = command(['/bin/mknod', '-m', sprintf('%o', $mode), $node, 'c', (string) $major, (string) $minor]);
+        if ($code !== 0) {
+            throw new RuntimeException('Cannot create a device node in the jail.');
+        }
+    }
+
+    // Just enough for `ls -l` to show names instead of numbers, and for the
+    // shell to find a home. Nothing else from the server's accounts leaks in.
+    file_put_contents($jail . '/etc/passwd', $user . ':x:' . $uid . ':' . $gid . ':Website:/site:/bin/sh' . "\n"
+        . 'root:x:0:0:root:/:/bin/false' . "\n");
+    file_put_contents($jail . '/etc/group', GROUP . ':x:' . $gid . ':' . "\n" . 'root:x:0:' . "\n");
+    file_put_contents($jail . '/etc/hostname', 'sernuvio' . "\n");
+
+    foreach (['passwd', 'group', 'hostname'] as $name) {
+        $file = $jail . '/etc/' . $name;
+        if (!chown($file, 0) || !chgrp($file, 0) || !chmod($file, 0644)) {
+            throw new RuntimeException('Cannot secure the jail account files.');
+        }
+    }
+}
+
+/**
+ * Become the account and hand the terminal over to a shell.
+ *
+ * The order is not cosmetic. Supplementary groups go first, while still root:
+ * after setuid there is no way back, and a process that kept the panel user's
+ * groups would be inside the jail with rights it should not have.
+ */
+function becomeAndExec(?string $jail, string $shell, int $uid, int $gid, array $env, string $home, string $name, string $setsid): never
+{
+    if ($uid === 0 && $jail !== null) {
+        throw new RuntimeException('A website shell may not run as root.');
+    }
+
+    if ($jail !== null) {
+        if (!chdir($jail) || !chroot($jail)) {
+            throw new RuntimeException('Cannot enter the website jail.');
+        }
+    }
+
+    // posix_initgroups replaces the supplementary group list with the groups
+    // this account actually belongs to. It must run while still root, and
+    // after the chroot: inside the jail it reads the jail's own /etc/group,
+    // which lists exactly one group. The panel user's groups do not survive
+    // into the shell either way.
+    if (!posix_initgroups($name, $gid) || !posix_setgid($gid) || !posix_setuid($uid)) {
+        throw new RuntimeException('Cannot drop privileges.');
+    }
+
+    // Belt and braces: if any of the three silently failed, stop here rather
+    // than hand out a shell with privileges left over.
+    if (posix_geteuid() !== $uid || posix_getuid() !== $uid || posix_getgid() !== $gid) {
+        throw new RuntimeException('Privileges were not dropped.');
+    }
+
+    // Root's group list is the one thing a failed drop would leave behind,
+    // and it is invisible in the prompt. Checked explicitly.
+    foreach (posix_getgroups() as $vorhanden) {
+        if ($vorhanden === 0) {
+            throw new RuntimeException('Privileges were not dropped.');
+        }
+    }
+
+    @chdir($home) || chdir('/');
+
+    // Eine eigene Sitzung mit diesem Terminal als Steuerterminal. Ohne das
+    // gibt es keine Vordergrund-Prozessgruppe, und ohne die liefert der Kernel
+    // kein SIGINT: Strg+C bliebe wirkungslos, und ein durchgelaufener Befehl
+    // wäre nicht mehr abzubrechen. setsid -c richtet beides ein.
+    //
+    // Ohne Argumente an die Shell: pcntl_exec setzt argv[0] selbst auf den
+    // Pfad, der zweite Parameter sind die Argumente *danach*. Ein hier
+    // übergebenes "-sh" wäre also kein argv[0] nach Login-Sitte, sondern ein
+    // Schalter, und die Shell beschwert sich über eine unbekannte Option.
+    //
+    // Mit @: scheitert execve, schreibt pcntl_exec eine PHP-Warnung in
+    // dieselbe Leitung, die der Benutzer als Terminal sieht. Zwei Zeilen
+    // Dateipfad und Zeilennummer sagen ihm nichts; die Meldung unten sagt
+    // ihm etwas.
+    if (is_file($setsid) || is_link($setsid)) {
+        @pcntl_exec($setsid, ['-c', $shell], $env);
+    }
+
+    @pcntl_exec($shell, [], $env);
+
+    // ENOENT an dieser Stelle heißt fast nie „die Datei fehlt". Sie liegt
+    // da; was fehlt, ist ihr ELF-Interpreter. Genau dann meldet der Kernel
+    // „No such file or directory" für eine sichtbar vorhandene Datei, und
+    // diese Meldung hat schon manchen Abend gekostet.
+    $grund = pcntl_get_last_error() === 2 && (is_file($shell) || is_link($shell))
+        ? 'The shell exists but cannot be started: its dynamic loader is missing from the jail. '
+            . 'Re-open the terminal to rebuild the jail, or install busybox-static.'
+        : 'Cannot start the shell: ' . pcntl_strerror(pcntl_get_last_error());
+
+    throw new RuntimeException($grund);
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)
+        || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        throw new RuntimeException('The terminal is not installed.');
+    }
+    umask(0022);
+
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    $panel = (string) ($settings['panel_user'] ?? '');
+    if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $panel) || !posix_getpwnam($panel) || $panel === 'root') {
+        throw new RuntimeException('A separate panel user is required.');
+    }
+
+    $raw = (string) getenv(REQUEST);
+    if ($raw === '' || strlen($raw) > 4096) {
+        throw new RuntimeException('Missing terminal request.');
+    }
+
+    $request = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+    if (!is_array($request)) {
+        throw new RuntimeException('Invalid terminal request.');
+    }
+
+    // Die Variable gehört nicht in die Shell des Kunden. Sie verrät nichts,
+    // aber was den Auftrag erledigt hat, muss ihn nicht weiterreichen.
+    putenv(REQUEST);
+    $action = $request['action'] ?? '';
+    $columns = $request['columns'] ?? 0;
+    $rows = $request['rows'] ?? 0;
+
+    if (!in_array($action, ['prepare', 'open', 'admin'], true)
+        || !is_int($columns) || $columns < 20 || $columns > 500
+        || !is_int($rows) || $rows < 5 || $rows > 200) {
+        throw new RuntimeException('Invalid terminal request.');
+    }
+
+    // The window size is set here, on this process's own terminal, before the
+    // shell replaces it. Doing it afterwards would mean writing into the
+    // user's shell, and they would see it.
+    //
+    // Not through command(): that one points stdin at /dev/null, and stty
+    // without a terminal on stdin silently changes nothing. The symptom is a
+    // shell that thinks it has 80x24 forever while the browser shows
+    // something else, and `less` draws over the wrong number of lines.
+    windowSize($rows, $columns);
+
+    if ($action === 'admin') {
+        $adminName = (string) ($settings['admin_user'] ?? '');
+        if ($adminName === '' || $adminName === $panel) {
+            // Nothing to gain here, so nothing to do here. The panel runs its
+            // own shell without this helper.
+            throw new RuntimeException('No separate administrator account is configured.');
+        }
+        if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $adminName)) {
+            throw new RuntimeException('Invalid administrator account.');
+        }
+        $account = posix_getpwnam($adminName);
+        if ($account === false) {
+            throw new RuntimeException('The administrator account does not exist.');
+        }
+
+        becomeAndExec(null, (string) ($account['shell'] ?: '/bin/sh'),
+            (int) $account['uid'], (int) $account['gid'],
+            ['TERM' => 'xterm-256color', 'HOME' => (string) $account['dir'], 'USER' => $adminName,
+                'LOGNAME' => $adminName, 'LANG' => 'C.UTF-8',
+                'PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'],
+            (string) $account['dir'], $adminName, '/usr/bin/setsid');
+    }
+
+    // From here on it is a website shell, and the account is derived, never
+    // taken. A request that names a user gets ignored.
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    if (!is_int($id) || $id < 1 || !is_string($domain) || strlen($domain) > 253
+        || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)) {
+        throw new RuntimeException('Invalid website request.');
+    }
+
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $jail = JAILS . '/' . $user;
+    $identity = AUTH . '/' . $user . '/site.json';
+
+    if (!trusted(BASE, true) || !trusted(JAILS, true) || !trusted($jail, true) || !trusted($identity)) {
+        throw new RuntimeException('The website account is unavailable.');
+    }
+
+    $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+    if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+        throw new RuntimeException('Unexpected website identity.');
+    }
+
+    $account = posix_getpwnam($user);
+    if ($account === false || (int) $account['uid'] === 0) {
+        throw new RuntimeException('The website account does not exist.');
+    }
+
+    // The account must be one of ours. Without this a name collision with a
+    // service account would be a shell as that service.
+    //
+    // Both forms of membership count. A group lists only its *supplementary*
+    // members; an account whose primary group is this one never appears
+    // there. Checking only the member list rejects every account the
+    // installer actually creates — and the failure looks like a permission
+    // problem, not like a wrong test.
+    $group = posix_getgrnam(GROUP);
+    if ($group === false
+        || ((int) $account['gid'] !== (int) $group['gid']
+            && !in_array($user, (array) $group['members'], true))) {
+        throw new RuntimeException('The website account is not a managed account.');
+    }
+
+    if ($action === 'prepare') {
+        $lock = fopen('/run/sernuvio-terminal.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+            throw new RuntimeException('Another terminal operation is running.');
+        }
+        prepare($jail, (string) ($settings['busybox'] ?? '/usr/bin/busybox'), $user,
+            (int) $account['uid'], (int) $account['gid']);
+        echo "OK\n";
+        exit(0);
+    }
+
+    if (!trusted($jail . '/bin/busybox') || !is_link($jail . '/bin/sh')) {
+        throw new RuntimeException('The website jail has no shell. Prepare it first.');
+    }
+
+    becomeAndExec($jail, '/bin/sh', (int) $account['uid'], (int) $account['gid'],
+        ['TERM' => 'xterm-256color', 'HOME' => '/site', 'USER' => $user, 'LOGNAME' => $user,
+            'LANG' => 'C.UTF-8', 'PATH' => '/bin', 'PS1' => '\w $ '],
+        '/site', $user, '/bin/setsid');
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . "\n");
+    exit(1);
+}

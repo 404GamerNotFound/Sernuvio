@@ -1,0 +1,413 @@
+<?php
+declare(strict_types=1);
+
+namespace Sernuvio\Core;
+
+use RuntimeException;
+use Sernuvio\Payments\Http;
+use Sernuvio\Repositories\NotificationRepository;
+use Sernuvio\Repositories\WebsiteRepository;
+use Throwable;
+
+/**
+ * Benachrichtigungen per E-Mail.
+ *
+ * Zwei Auslöser:
+ *  - Server-Schwellwerte (CPU, Arbeitsspeicher, Platte) aus der Leistungsanzeige
+ *  - fehlgeschlagene geplante Aufgaben
+ *
+ * Eine Meldung geht nur beim Wechsel: über den Schwellwert hinaus, und wenn
+ * der Wert wieder darunter liegt, eine Entwarnung. Der Zustand steht in
+ * notification_state. Ist der Versand selbst gescheitert, bleibt der Zustand
+ * unverändert, damit der nächste Takt es erneut versucht.
+ */
+final class NotificationManager
+{
+    private const METRICS = [
+        'cpu' => ['key' => 'cpu_percent', 'label' => 'notifications.metric_cpu'],
+        'memory' => ['key' => 'memory_percent', 'label' => 'notifications.metric_memory'],
+        'disk' => ['key' => 'disk_percent', 'label' => 'notifications.metric_disk'],
+    ];
+
+    public function __construct(private readonly NotificationRepository $repository = new NotificationRepository())
+    {
+    }
+
+    /**
+     * Einstellungen mit Typen. Das Kennwort kommt nie hierher, nur ob es gesetzt ist.
+     *
+     * @return array{enabled: bool, smtp_host: string, smtp_port: int, smtp_encryption: string,
+     *     smtp_user: string, password_set: bool, from_address: string, to_address: string,
+     *     cpu_percent: int, memory_percent: int, disk_percent: int, notify_failed_tasks: bool,
+     *     webhook_url: string}
+     */
+    public function settings(): array
+    {
+        $r = $this->repository->settings();
+
+        return [
+            'enabled' => (bool) ($r['enabled'] ?? 0),
+            'smtp_host' => (string) ($r['smtp_host'] ?? ''),
+            'smtp_port' => (int) ($r['smtp_port'] ?? 587),
+            'smtp_encryption' => (string) ($r['smtp_encryption'] ?? 'starttls'),
+            'smtp_user' => (string) ($r['smtp_user'] ?? ''),
+            'password_set' => (string) ($r['smtp_password'] ?? '') !== '',
+            'from_address' => (string) ($r['from_address'] ?? ''),
+            'to_address' => (string) ($r['to_address'] ?? ''),
+            'cpu_percent' => (int) ($r['cpu_percent'] ?? 90),
+            'memory_percent' => (int) ($r['memory_percent'] ?? 90),
+            'disk_percent' => (int) ($r['disk_percent'] ?? 90),
+            'notify_failed_tasks' => (bool) ($r['notify_failed_tasks'] ?? 1),
+            'webhook_url' => (string) ($r['webhook_url'] ?? ''),
+        ];
+    }
+
+    /**
+     * Speichert die Einstellungen. Ein leeres Kennwortfeld lässt das bisherige
+     * Kennwort unverändert, damit man es beim Ändern der Adresse nicht neu eingeben muss.
+     *
+     * @param array<string, mixed> $input bereits geprüft, siehe NotificationController
+     */
+    public function save(array $input): void
+    {
+        $bisher = $this->repository->settings();
+        $kennwort = (string) ($bisher['smtp_password'] ?? '');
+
+        if ((string) $input['smtp_password'] !== '') {
+            $kennwort = Crypto::encrypt((string) $input['smtp_password']);
+        }
+
+        $this->repository->saveSettings([
+            'enabled' => $input['enabled'] ? 1 : 0,
+            'smtp_host' => $input['smtp_host'],
+            'smtp_port' => $input['smtp_port'],
+            'smtp_encryption' => $input['smtp_encryption'],
+            'smtp_user' => $input['smtp_user'],
+            'smtp_password' => $kennwort,
+            'from_address' => $input['from_address'],
+            'to_address' => $input['to_address'],
+            'cpu_percent' => $input['cpu_percent'],
+            'memory_percent' => $input['memory_percent'],
+            'disk_percent' => $input['disk_percent'],
+            'notify_failed_tasks' => $input['notify_failed_tasks'] ? 1 : 0,
+            'webhook_url' => $input['webhook_url'],
+            'updated_at' => CronManager::stamp(),
+        ]);
+    }
+
+    /**
+     * Prüft die Messung des Servers gegen die Schwellwerte. Aufruf nach jeder Messung.
+     *
+     * @param array<string, mixed> $sample Zeile aus MonitorManager::sample()
+     */
+    public function checkServer(array $sample): void
+    {
+        $einstellungen = $this->settings();
+        if (!$einstellungen['enabled']) {
+            return;
+        }
+
+        $werte = [
+            'cpu' => isset($sample['cpu_percent']) ? (float) $sample['cpu_percent'] : null,
+            'memory' => $this->percent($sample['mem_used'] ?? null, $sample['mem_total'] ?? null),
+            'disk' => $this->percent($sample['disk_used'] ?? null, $sample['disk_total'] ?? null),
+        ];
+
+        $host = gethostname() ?: 'localhost';
+
+        foreach (self::METRICS as $name => $metric) {
+            $wert = $werte[$name];
+            if ($wert === null) {
+                continue; // Auf diesem System nicht messbar: nichts melden, nichts ändern
+            }
+
+            $schwelle = (int) $einstellungen[$metric['key']];
+            $params = [
+                'metric' => t($metric['label']),
+                'value' => (string) round($wert, 1),
+                'threshold' => (string) $schwelle,
+                'host' => $host,
+            ];
+
+            $this->transition(
+                'server.' . $name,
+                $wert >= $schwelle,
+                [t('notifications.subject_alert', $params), t('notifications.body_alert', $params)],
+                [t('notifications.subject_recovery', $params), t('notifications.body_recovery', $params)]
+            );
+        }
+    }
+
+    /**
+     * Ergebnis eines Laufs einer geplanten Aufgabe. Eine Meldung je Fehlerserie,
+     * die Entwarnung kommt still: sie bringt keine Information, die nicht schon
+     * im Verlauf steht.
+     */
+    public function taskFinished(int $taskId, string $name, string $domain, string $status, string $output): void
+    {
+        $einstellungen = $this->settings();
+        if (!$einstellungen['enabled'] || !$einstellungen['notify_failed_tasks']) {
+            return;
+        }
+
+        $fehlgeschlagen = in_array($status, [CronManager::STATUS_FAILED, CronManager::STATUS_TIMEOUT], true);
+        $params = [
+            'task' => $name,
+            'domain' => $domain,
+            'status' => $status,
+            'output' => mb_substr(trim($output), 0, 500),
+            'host' => gethostname() ?: 'localhost',
+        ];
+
+        $this->transition(
+            'task.' . $taskId,
+            $fehlgeschlagen,
+            [t('notifications.subject_task_failed', $params), t('notifications.body_task_failed', $params)],
+            null
+        );
+    }
+
+    /** Testmail mit den gespeicherten Einstellungen. Wirft bei Fehlern. */
+    public function sendTest(): void
+    {
+        $this->deliver(
+            t('notifications.subject_test'),
+            t('notifications.body_test', ['host' => gethostname() ?: 'localhost'])
+        );
+    }
+
+    /** Meldet einmal, wenn die Traffic-Grenze einer Webseite erreicht ist. Still beim Zurücksetzen. */
+    public function trafficState(string $domain, bool $ueber): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+
+        $this->transition(
+            'traffic.' . $domain,
+            $ueber,
+            [t('notifications.subject_traffic', ['domain' => $domain]), t('notifications.body_traffic', ['domain' => $domain])],
+            null
+        );
+    }
+
+    /**
+     * Zertifikate der Webseiten: meldet, wenn eines bald abläuft oder schon
+     * abgelaufen ist, und gibt Entwarnung, sobald es wieder gültig ist. Eine
+     * Meldung je Wechsel; was dazwischen passiert, meldet nicht jeder Takt.
+     */
+    public function checkCertificates(): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+
+        $zertifikate = new CertManager();
+        foreach ((new WebsiteRepository())->all() as $website) {
+            if (!(bool) $website['ssl_enabled']) {
+                continue;
+            }
+
+            $domain = (string) $website['domain'];
+            $status = $zertifikate->status($domain);
+            $zustand = (string) $status['state'];
+
+            // Kein Zertifikat oder ein Zustand, den diese Prüfung nicht kennt: nichts ändern.
+            if (!in_array($zustand, ['valid', 'expiring', 'expired'], true)) {
+                continue;
+            }
+
+            $abgelaufen = $zustand === 'expired';
+            $params = [
+                'domain' => $domain,
+                'days' => (string) max(0, (int) ($status['days_left'] ?? 0)),
+                'expires' => (string) ($status['expires_at'] ?? ''),
+            ];
+
+            // Zwei Zustände, je eigener Zustandsschlüssel: „läuft ab“ und „abgelaufen“.
+            // Der Übergang auf „abgelaufen“ meldet sich über den zweiten Schlüssel, auch
+            // wenn vorher schon „läuft ab“ gemeldet war. Die erste Meldung bleibt stumm,
+            // sobald das Zertifikat abgelaufen ist, damit es nicht doppelt kommt.
+            $this->transition(
+                'cert.' . $domain,
+                $zustand !== 'valid',
+                $abgelaufen ? null : [t('notifications.subject_cert', $params), t('notifications.body_cert', $params)],
+                [t('notifications.subject_cert_ok', $params), t('notifications.body_cert_ok', $params)]
+            );
+
+            $this->transition(
+                'cert.expired.' . $domain,
+                $abgelaufen,
+                [t('notifications.subject_cert_expired', $params), t('notifications.body_cert_expired', $params)],
+                null
+            );
+        }
+    }
+
+    /**
+     * Meldet nur den Wechsel. $overMessage null heißt: beim Überschreiten still übernehmen,
+     * die Meldung kommt dann von einem anderen Schlüssel. $recoveryMessage null heißt still bei der Entwarnung.
+     *
+     * @param ?array{0: string, 1: string} $overMessage [Betreff, Text] beim Überschreiten
+     * @param ?array{0: string, 1: string} $recoveryMessage [Betreff, Text] bei der Entwarnung
+     */
+    private function transition(string $key, bool $over, ?array $overMessage, ?array $recoveryMessage): void
+    {
+        $state = $this->repository->state($key);
+        $aktiv = (bool) ($state['active'] ?? false);
+
+        if ($over === $aktiv) {
+            return;
+        }
+
+        if ($over && $overMessage === null) {
+            $this->repository->setState($key, true, null);
+
+            return;
+        }
+
+        if (!$over && $recoveryMessage === null) {
+            $this->repository->setState($key, false, null);
+
+            return;
+        }
+
+        [$subject, $body] = $over ? $overMessage : $recoveryMessage;
+
+        try {
+            $this->deliver($subject, $body);
+        } catch (Throwable $fehler) {
+            // Zustand bleibt, damit der nächste Takt es erneut versucht
+            error_log('Benachrichtigung ' . $key . ': ' . $fehler->getMessage());
+
+            return;
+        }
+
+        $this->repository->setState($key, $over, CronManager::stamp());
+    }
+
+    /**
+     * Schickt eine Meldung an alle eingerichteten Wege: E-Mail, wenn Server und
+     * Adressen eingetragen sind, und der Webhook, wenn eine Adresse gesetzt ist.
+     * Schlägt einer fehl, wirft es; der Zustand bleibt dann unverändert.
+     */
+    private function deliver(string $subject, string $body): void
+    {
+        $einstellungen = $this->repository->settings();
+        $host = trim((string) $einstellungen['smtp_host']);
+        $absender = trim((string) $einstellungen['from_address']);
+        $empfaenger = trim((string) $einstellungen['to_address']);
+        $webhook = trim((string) ($einstellungen['webhook_url'] ?? ''));
+        $mail = $host !== '' && $absender !== '' && $empfaenger !== '';
+
+        if (!$mail && $webhook === '') {
+            throw new RuntimeException(t('notifications.error_addresses'));
+        }
+
+        if ($mail) {
+            $kennwort = (string) $einstellungen['smtp_password'];
+
+            Mailer::send([
+                'host' => $host,
+                'port' => (int) $einstellungen['smtp_port'],
+                'encryption' => (string) $einstellungen['smtp_encryption'],
+                'user' => (string) $einstellungen['smtp_user'],
+                'password' => $kennwort === '' ? '' : Crypto::decrypt($kennwort),
+                'from' => $absender,
+            ], $empfaenger, $subject, $body);
+        }
+
+        if ($webhook !== '') {
+            $this->postWebhook($webhook, $subject, $body);
+        }
+    }
+
+    /**
+     * Die Meldung als JSON an den Webhook. Die Felder subject und text passen zu
+     * eingehenden Webhooks wie Slack; andere Dienste brauchen ein eigenes Format.
+     */
+    /**
+     * Prüft die Webhook-Adresse. Liefert null, wenn sie passt, sonst den Übersetzungsschlüssel.
+     * Telegram braucht den Bot-Pfad /bot<Token>/sendMessage und die Chat-Nummer als ?chat_id=.
+     */
+    public static function webhookProblem(string $url): ?string
+    {
+        if ($url === '') {
+            return null;
+        }
+
+        if (!str_starts_with($url, 'https://')
+            || filter_var($url, FILTER_VALIDATE_URL) === false
+            || preg_match('/\s/', $url) === 1) {
+            return 'notifications.error_webhook';
+        }
+
+        if (strtolower((string) parse_url($url, PHP_URL_HOST)) === 'api.telegram.org') {
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $abfrage);
+            $pfad = (string) parse_url($url, PHP_URL_PATH);
+            $chat = (string) ($abfrage['chat_id'] ?? '');
+
+            if (preg_match('#^/bot[^/]+/sendMessage$#', $pfad) !== 1 || $chat === '') {
+                return 'notifications.error_telegram';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Die Nutzlast für eine Adresse. Discord erwartet „content“ (höchstens 2000 Zeichen),
+     * alle anderen bekommen subject, text, host und time.
+     *
+     * @return array<string, string>
+     */
+    public static function payload(string $url, string $subject, string $body, string $host, string $zeit): array
+    {
+        $hostname = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $discord = $hostname === 'discord.com' || str_ends_with($hostname, '.discord.com')
+            || $hostname === 'discordapp.com' || str_ends_with($hostname, '.discordapp.com');
+
+        if ($discord) {
+            return ['content' => mb_substr($subject . "\n\n" . $body, 0, 2000)];
+        }
+
+        if ($hostname === 'api.telegram.org') {
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $abfrage);
+
+            return [
+                'chat_id' => (string) ($abfrage['chat_id'] ?? ''),
+                'text' => mb_substr($subject . "\n\n" . $body, 0, 4096),
+            ];
+        }
+
+        return ['subject' => $subject, 'text' => $body, 'host' => $host, 'time' => $zeit];
+    }
+
+    private function postWebhook(string $url, string $subject, string $body): void
+    {
+        $nutzlast = (string) json_encode(
+            self::payload($url, $subject, $body, gethostname() ?: 'localhost', CronManager::stamp()),
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+        );
+
+        try {
+            $antwort = Http::post($url, $nutzlast, ['Content-Type' => 'application/json']);
+        } catch (Throwable) {
+            throw new RuntimeException(t('notifications.webhook_failed', ['status' => '0']));
+        }
+
+        $status = (int) $antwort['status'];
+        if ($status < 200 || $status >= 300) {
+            throw new RuntimeException(t('notifications.webhook_failed', ['status' => (string) $status]));
+        }
+    }
+
+    private function percent(mixed $used, mixed $total): ?float
+    {
+        if (!is_numeric($used) || !is_numeric($total) || (float) $total <= 0) {
+            return null;
+        }
+
+        return (float) $used / (float) $total * 100;
+    }
+}

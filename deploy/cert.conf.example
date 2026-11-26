@@ -1,0 +1,33 @@
+; Sernuvio: Vorgaben für die Zertifikatsverwaltung.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 cert.conf.example /etc/sernuvio/cert.conf
+
+; Aufträge und Statusdateien. Müssen zu ssl.jobs_dir und ssl.status_dir
+; aus config/app.php passen.
+jobs_dir   = /opt/sernuvio/storage/cert-jobs
+status_dir = /opt/sernuvio/storage/cert-status
+
+certbot = /usr/bin/certbot
+
+; Adresse für die Ablaufwarnungen von Let's Encrypt
+email = admin@example.com
+
+; Zertifikate werden nur für Verzeichnisse unterhalb dieser Pfade angefordert.
+; Ohne diese Schranke ließe sich certbot auf ein beliebiges Verzeichnis richten.
+;
+; Mehrere Pfade durch Komma trennen. Das ist der übliche Fall, sobald neben
+; den vom Panel angelegten Webseiten noch gewachsene Verzeichnisse bestehen:
+;     webroot_base = /var/www/vhosts, /var/www
+;
+; Verglichen wird das aufgelöste Verzeichnis. Bei einer Release-Struktur
+; (…/current als Symlink auf …/releases/<zeitstempel>) muss also das Ziel
+; unterhalb eines dieser Pfade liegen, nicht der Symlink.
+webroot_base = /var/www/vhosts
+
+; Nach dem Ausstellen und nach jeder automatischen Erneuerung
+reload_command = /bin/systemctl reload nginx
+
+; Zum Ausprobieren: Testumgebung von Let's Encrypt verwenden. Die Zertifikate
+; sind dann nicht vertrauenswürdig, aber es gibt keine Mengenbegrenzung.
+staging = 0

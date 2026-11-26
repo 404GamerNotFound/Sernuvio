@@ -1,0 +1,20 @@
+{
+  "_hinweis": "Zugangsdaten der Zahlungsanbieter. Gehört root, Rechte 0640, Gruppe der Panel-Benutzer: install -o root -g sernuvio -m 0640 payments.json.example /etc/sernuvio/payments.json",
+
+  "_meldeadresse": "Steht zum Kopieren auf der Paketseite des Panels. Dort beim Anbieter als Ziel eintragen.",
+
+  "stripe": {
+    "_ereignisse": "checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, checkout.session.expired, charge.refunded",
+    "secret_key": "",
+    "webhook_secret": ""
+  },
+
+  "paypal": {
+    "_ereignisse": "CHECKOUT.ORDER.APPROVED, PAYMENT.CAPTURE.COMPLETED, PAYMENT.CAPTURE.DENIED, PAYMENT.CAPTURE.REFUNDED",
+    "_live": "Solange live auf false steht, zeigt alles auf api-m.sandbox.paypal.com.",
+    "client_id": "",
+    "client_secret": "",
+    "webhook_id": "",
+    "live": false
+  }
+}

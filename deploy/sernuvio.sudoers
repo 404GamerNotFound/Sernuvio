@@ -1,0 +1,43 @@
+# Sernuvio: Erlaubt dem Panel-Benutzer genau neun Befehle als root.
+#
+# install.sh ersetzt @PANEL_USER@ und prüft die fertige Datei mit visudo.
+#
+# Das "" hinter jedem Befehl bedeutet: nur der Aufruf OHNE Argumente ist
+# erlaubt. Ohne diese Angabe würde sudo beliebige Argumente durchlassen.
+# Alle Helfer holen sich ihre Vorgaben aus Dateien unter /etc/sernuvio/,
+# die root gehören, und nehmen deshalb keine Argumente entgegen.
+#
+Defaults!/usr/local/sbin/sernuvio-apply    !requiretty
+Defaults!/usr/local/sbin/sernuvio-php      !requiretty
+Defaults!/usr/local/sbin/sernuvio-cert     !requiretty
+Defaults!/usr/local/sbin/sernuvio-discover !requiretty
+Defaults!/usr/local/sbin/sernuvio-update   !requiretty
+Defaults!/usr/local/sbin/sernuvio-site-isolation !requiretty
+Defaults!/usr/local/sbin/sernuvio-terminal !requiretty
+Defaults!/usr/local/sbin/sernuvio-composer !requiretty
+Defaults!/usr/local/sbin/sernuvio-python   !requiretty
+
+# Der Terminal-Helfer bekommt seinen Auftrag über diese eine Variable. Sie
+# enthält Kennung, Domain und Fenstergröße der Sitzung — nichts Geheimes, und
+# der Helfer prüft jeden Wert darin, als käme er von einem Fremden. Ein
+# zusätzlicher Dateideskriptor wäre ordentlicher, verlangte aber
+# closefrom_override, und das ließe den Aufrufer beliebige offene Deskriptoren
+# in einen Prozess mit root-Rechten reichen.
+Defaults!/usr/local/sbin/sernuvio-terminal env_keep += "SERNUVIO_TERMINAL"
+
+# Derselbe Gedanke für Composer: Vorgang, Webseite und Paketnamen reisen in
+# dieser einen Variablen, und der Helfer prüft jeden Wert darin.
+Defaults!/usr/local/sbin/sernuvio-composer env_keep += "SERNUVIO_COMPOSER"
+
+# Und für Python. Derselbe Gedanke, dieselbe Prüfung im Helfer.
+Defaults!/usr/local/sbin/sernuvio-python env_keep += "SERNUVIO_PYTHON"
+
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-apply ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-php ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-cert ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-discover ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-update ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-site-isolation ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-terminal ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-composer ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-python ""

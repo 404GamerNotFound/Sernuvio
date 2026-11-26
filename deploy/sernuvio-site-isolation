@@ -1,0 +1,485 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/** Fixed privileged operations against root-owned, per-website resources. */
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const ACME = BASE . '/site-acme';
+const RUNTIME = BASE . '/site-runtime';
+const CMS = BASE . '/site-cms';
+const MANAGED_SQLITE = BASE . '/managed-sqlite';
+const SQLITE_ARCHIVES = BASE . '/site-sqlite-archives';
+const SETTINGS = '/etc/sernuvio/site-isolation.ini';
+const GROUP = 'sernuvio-sftp';
+
+function command(array $args): array
+{
+    $process = proc_open($args, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, [
+        'LC_ALL' => 'C', 'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin',
+    ]);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Cannot start service command.');
+    }
+    stream_set_timeout($pipes[1], 25);
+    $output = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($process), trim((string) $output)];
+}
+
+function checked(array $args): string
+{
+    [$code, $output] = command($args);
+    if ($code !== 0) {
+        throw new RuntimeException(basename($args[0]) . ' failed. ' . substr($output, 0, 1500));
+    }
+
+    return $output;
+}
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+function directory(string $path, int $mode = 0755): void
+{
+    if (!is_dir($path) && !mkdir($path, $mode)) {
+        throw new RuntimeException('Cannot create the website directory.');
+    }
+    if (!trusted($path, true)) {
+        throw new RuntimeException('Unexpected owner or permissions on a system directory.');
+    }
+}
+
+function replaceFile(string $path, string $content): void
+{
+    if ((file_exists($path) || is_link($path)) && !trusted($path)) {
+        throw new RuntimeException('Unexpected owner or permissions on a system file.');
+    }
+    $temp = tempnam(dirname($path), '.sernuvio-');
+    if ($temp === false || dirname($temp) !== dirname($path)) {
+        throw new RuntimeException('Cannot stage the system file.');
+    }
+    try {
+        if (file_put_contents($temp, $content) !== strlen($content) || !chmod($temp, 0644) || !rename($temp, $path)) {
+            throw new RuntimeException('Cannot install the system file.');
+        }
+    } finally {
+        if (is_file($temp)) {
+            unlink($temp);
+        }
+    }
+}
+
+function expectedSshPolicy(string $user): void
+{
+    $effective = checked(['/usr/sbin/sshd', '-T', '-C', "user=$user,host=localhost,addr=127.0.0.1"]);
+    $directives = explode("\n", $effective);
+    foreach ([
+        'chrootdirectory ' . JAILS . '/%u',
+        'forcecommand internal-sftp -d /site -u 0007',
+        'authorizedkeysfile ' . AUTH . '/%u/authorized_keys',
+        'authorizedkeyscommand none', 'trustedusercakeys none',
+        'disableforwarding yes', 'permittty no', 'permituserrc no',
+        'pubkeyauthentication yes', 'authenticationmethods publickey',
+        'passwordauthentication no', 'kbdinteractiveauthentication no',
+    ] as $line) {
+        if (!in_array($line, $directives, true)) {
+            throw new RuntimeException('The effective sshd configuration does not enforce the website policy.');
+        }
+    }
+}
+
+function ensureSiteGroup(string $name): void
+{
+    if (posix_getgrnam($name) === false) {
+        checked(['/usr/sbin/groupadd', '--system', '--', $name]);
+    }
+}
+
+function sqliteDirectory(string $site, string $panel, string $runtime): void
+{
+    directory(MANAGED_SQLITE);
+    ensureSiteGroup($site);
+    $path = MANAGED_SQLITE . '/' . $site;
+    if (!is_dir($path) && !mkdir($path, 0700)) {
+        throw new RuntimeException('Cannot create the SQLite directory.');
+    }
+    if (realpath($path) !== $path || fileowner($path) !== 0 || !chgrp($path, $site) || !chmod($path, 02770)) {
+        throw new RuntimeException('Invalid SQLite directory.');
+    }
+    $acl = "u::rwx,u:$panel:rwx,u:$runtime:rwx,g::rwx,o::---";
+    checked(['/usr/bin/setfacl', '--set', $acl . ',d:' . str_replace(',', ',d:', $acl), '--', $path]);
+}
+
+function archiveSqlite(string $user, string $name): void
+{
+    if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,62}$/D', $name)) {
+        throw new RuntimeException('Invalid SQLite database name.');
+    }
+    $source = MANAGED_SQLITE . '/' . $user;
+    $path = $source . '/' . $name . '.sqlite';
+    if (realpath($source) !== $source || fileowner($source) !== 0 || !is_file($path) || is_link($path)) {
+        throw new RuntimeException('The SQLite file is unavailable.');
+    }
+    directory(SQLITE_ARCHIVES, 0700);
+    $archive = SQLITE_ARCHIVES . '/' . $user . '-' . bin2hex(random_bytes(12));
+    directory($archive, 0700);
+
+    $unit = 'sernuvio-site-' . $user . '.service';
+    $running = trusted('/etc/systemd/system/' . $unit)
+        && command(['/usr/bin/systemctl', 'is-active', '--quiet', $unit])[0] === 0;
+    if ($running) {
+        checked(['/usr/bin/systemctl', 'stop', $unit]);
+    }
+    $moved = [];
+    try {
+        foreach (['', '-wal', '-shm', '-journal'] as $suffix) {
+            $file = $path . $suffix;
+            clearstatcache(true, $file);
+            $stat = @lstat($file);
+            if ($suffix !== '' && $stat === false) {
+                continue;
+            }
+            $destination = $archive . '/' . basename($file);
+            if ($stat === false || ($stat['mode'] & 0170000) !== 0100000 || !rename($file, $destination)) {
+                throw new RuntimeException('Cannot archive the SQLite files.');
+            }
+            $moved[$file] = $destination;
+        }
+    } catch (Throwable $error) {
+        foreach ($moved as $file => $destination) {
+            @rename($destination, $file);
+        }
+        throw $error;
+    } finally {
+        if ($running) {
+            checked(['/usr/bin/systemctl', 'start', $unit]);
+        }
+    }
+}
+
+function installPool(string $user, string $version, string $web, string $panel, string $jail, string $private): void
+{
+    $fpm = '/usr/sbin/php-fpm' . $version;
+    $ini = '/etc/php/' . $version . '/fpm/php.ini';
+    if (!is_executable($fpm) || !is_readable($ini)) {
+        throw new RuntimeException('The selected PHP-FPM version is unavailable.');
+    }
+    $runtime = 'sernuvio-' . $user;
+    $socket = '/run/' . $runtime . '/php.sock';
+    $config = '/etc/sernuvio/php-fpm-' . $user . '.conf';
+    $unit = 'sernuvio-site-' . $user . '.service';
+    $unitFile = '/etc/systemd/system/' . $unit;
+    $sqlite = MANAGED_SQLITE . '/' . $user;
+    $pool = <<<CONF
+[global]
+daemonize = no
+error_log = syslog
+syslog.ident = sernuvio-site-$user
+
+[$user]
+user = $user
+group = $user
+listen = $socket
+listen.acl_users = $web,$panel
+listen.mode = 0600
+pm = ondemand
+pm.max_children = 6
+pm.process_idle_timeout = 30s
+pm.max_requests = 500
+clear_env = yes
+security.limit_extensions = .php
+chdir = $jail/site
+php_admin_value[session.save_path] = $private
+php_admin_value[upload_tmp_dir] = $private
+php_admin_flag[opcache.validate_permission] = on
+CONF;
+    $service = <<<UNIT
+[Unit]
+Description=Sernuvio website PHP-FPM $user
+After=network.target
+
+[Service]
+Type=simple
+Environment=PHP_INI_SCAN_DIR=/etc/php/$version/fpm/conf.d
+ExecStart=$fpm -F -c $ini -y $config
+RuntimeDirectory=$runtime
+RuntimeDirectoryMode=0755
+UMask=0007
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/var/www/vhosts -/var/lib/sernuvio/site-auth -/var/lib/sernuvio/site-acme
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ReadWritePaths=$jail/site $private $sqlite
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT;
+    $changed = !is_file($config) || file_get_contents($config) !== $pool . "\n"
+        || !is_file($unitFile) || file_get_contents($unitFile) !== $service . "\n";
+    $restart = $changed && command(['/usr/bin/systemctl', 'is-active', '--quiet', $unit])[0] === 0;
+    replaceFile($config, $pool . "\n");
+    checked([$fpm, '-t', '-c', $ini, '-y', $config]);
+    replaceFile($unitFile, $service . "\n");
+    checked(['/usr/bin/systemctl', 'daemon-reload']);
+    if (command(['/usr/bin/systemctl', 'is-failed', '--quiet', $unit])[0] === 0) {
+        checked(['/usr/bin/systemctl', 'reset-failed', $unit]);
+    }
+    checked(['/usr/bin/systemctl', 'enable', '--now', $unit]);
+    if ($restart) {
+        checked(['/usr/bin/systemctl', 'restart', $unit]);
+    }
+
+    for ($attempt = 0; $attempt < 30; $attempt++) {
+        clearstatcache(true, $socket);
+        if (@filetype($socket) === 'socket') {
+            return;
+        }
+        usleep(100000);
+    }
+    throw new RuntimeException('The website PHP socket did not start.');
+}
+
+function prepare(array $request, array $settings, string $user, string $jail, string $state): void
+{
+    $version = (string) ($request['version'] ?? '');
+    if (!preg_match('/^8\.[2-9][0-9]?$/D', $version)) {
+        throw new RuntimeException('Invalid PHP version.');
+    }
+    $web = (string) $settings['web_user'];
+    $panel = (string) $settings['panel_user'];
+    $identity = $state . '/site.json';
+
+    if (file_exists($identity)) {
+        if (!trusted($identity)) {
+            throw new RuntimeException('Invalid website identity.');
+        }
+        $old = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+        if (($old['domain'] ?? '') !== $request['domain'] || ($old['id'] ?? 0) !== $request['id']
+            || ($old['version'] ?? '') !== $version || ($old['retired'] ?? false)) {
+            throw new RuntimeException('The website identity already exists with different settings.');
+        }
+    } else {
+        if (command(['/usr/bin/getent', 'passwd', $user])[0] === 0) {
+            throw new RuntimeException('The system account already exists.');
+        }
+        ensureSiteGroup($user);
+        checked(['/usr/sbin/useradd', '--system', '--gid', $user, '--groups', GROUP,
+            '--home-dir', '/site', '--no-create-home', '--shell', '/usr/sbin/nologin', '--', $user]);
+        replaceFile($identity, json_encode(['id' => $request['id'], 'domain' => $request['domain'], 'version' => $version], JSON_THROW_ON_ERROR));
+    }
+
+    $site = $jail . '/site';
+    if (!is_dir($site) && !mkdir($site, 0700)) {
+        throw new RuntimeException('Cannot create the document root.');
+    }
+    if (realpath($site) !== $site || fileowner($site) !== 0) {
+        throw new RuntimeException('The document root must be owned by root.');
+    }
+    if (!chgrp($site, $user) || !chmod($site, 02770)) {
+        throw new RuntimeException('Cannot set document root permissions.');
+    }
+    $acl = "u:$panel:rwx,u:$web:r-x,g::rwx,o::---";
+    checked(['/usr/bin/setfacl', '-m', $acl . ',d:u::rwx,d:' . str_replace(',', ',d:', $acl), '--', $site]);
+
+    if ($request['action'] === 'prepare-files') {
+        return;
+    }
+
+    directory(RUNTIME);
+    $private = RUNTIME . '/' . $user;
+    if (!is_dir($private)) {
+        if (!mkdir($private, 0700) || !chown($private, $user) || !chgrp($private, $user)) {
+            throw new RuntimeException('Cannot set up PHP runtime files.');
+        }
+    }
+    if (realpath($private) !== $private || fileowner($private) !== (int) posix_getpwnam($user)['uid']) {
+        throw new RuntimeException('Invalid PHP runtime directory.');
+    }
+
+    directory(ACME);
+    $acme = ACME . '/' . $user;
+    if (!is_dir($acme) && !mkdir($acme, 0700)) {
+        throw new RuntimeException('Cannot create the certificate challenge directory.');
+    }
+    if (realpath($acme) !== $acme || fileowner($acme) !== 0) {
+        throw new RuntimeException('Invalid certificate challenge directory.');
+    }
+    checked(['/usr/bin/setfacl', '-m', "u:$panel:rwx,u:$web:r-x,g::---,o::---", '--', $acme]);
+
+    expectedSshPolicy($user);
+    directory(CMS);
+    $cms = CMS . '/' . $user;
+    if (!is_dir($cms) && !mkdir($cms, 0700)) {
+        throw new RuntimeException('Cannot create the CMS directory.');
+    }
+    if (realpath($cms) !== $cms || fileowner($cms) !== 0 || !chgrp($cms, $user) || !chmod($cms, 02770)) {
+        throw new RuntimeException('Cannot set the CMS directory permissions.');
+    }
+    checked(['/usr/bin/setfacl', '--set',
+        "u::rwx,u:$panel:rwx,u:$user:r-x,g::---,o::---,d:u::rwx,d:u:$web:r-x,d:g::rwx,d:o::---", '--', $cms]);
+    sqliteDirectory($user, $panel, $user);
+    installPool($user, $version, $web, $panel, $jail, $private);
+}
+
+function keyBlob(mixed $value): string
+{
+    $raw = is_string($value) ? base64_decode($value, true) : false;
+    $prefix = pack('N', 11) . 'ssh-ed25519' . pack('N', 32);
+    if ($raw === false || strlen($raw) !== 51 || !str_starts_with($raw, $prefix)) {
+        throw new RuntimeException('Invalid Ed25519 key.');
+    }
+
+    return base64_encode($raw);
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__) || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        throw new RuntimeException('Site isolation is not installed.');
+    }
+    umask(0022);
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    foreach (['web_user', 'panel_user'] as $field) {
+        if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', (string) ($settings[$field] ?? ''))
+            || !posix_getpwnam((string) $settings[$field])) {
+            throw new RuntimeException('Invalid installation accounts.');
+        }
+    }
+    if ($settings['panel_user'] === 'root' || $settings['web_user'] === 'root'
+        || $settings['panel_user'] === $settings['web_user']) {
+        throw new RuntimeException('A separate panel user is required.');
+    }
+
+    $lock = fopen('/run/sernuvio-site-isolation.lock', 'c');
+    if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+        throw new RuntimeException('Another isolation operation is running.');
+    }
+    $request = json_decode((string) stream_get_contents(STDIN, 4096), true, flags: JSON_THROW_ON_ERROR);
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    $action = $request['action'] ?? '';
+    if (!is_int($id) || $id < 1 || !is_string($domain) || strlen($domain) > 253
+        || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)
+        || !in_array($action, ['prepare', 'prepare-files', 'grant', 'revoke', 'retire', 'sqlite-prepare', 'sqlite-archive'], true)) {
+        throw new RuntimeException('Invalid website request.');
+    }
+    if (!trusted(BASE, true)) {
+        throw new RuntimeException('The system directory has not been installed.');
+    }
+
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $jail = JAILS . '/' . $user;
+    $state = AUTH . '/' . $user;
+    if ($action === 'sqlite-prepare') {
+        if (!is_bool($request['isolated'] ?? null)) {
+            throw new RuntimeException('Invalid SQLite access mode.');
+        }
+        $web = (string) $settings['web_user'];
+        $panel = (string) $settings['panel_user'];
+        if ($request['isolated']) {
+            $identity = $state . '/site.json';
+            if (!trusted($identity) || !posix_getpwnam($user)) {
+                throw new RuntimeException('The isolated website account is unavailable.');
+            }
+            $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+            if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id
+                || ($current['retired'] ?? false) || !preg_match('/^8\.[2-9][0-9]?$/D', (string) ($current['version'] ?? ''))) {
+                throw new RuntimeException('Unexpected website identity.');
+            }
+            sqliteDirectory($user, $panel, $user);
+            if (($request['prepare_only'] ?? false) === true) {
+                echo "OK\n";
+                exit(0);
+            }
+            $unitPath = '/etc/systemd/system/sernuvio-site-' . $user . '.service';
+            $writePaths = "ReadWritePaths=$jail/site " . RUNTIME . "/$user " . MANAGED_SQLITE . "/$user";
+            $configPath = '/etc/sernuvio/php-fpm-' . $user . '.conf';
+            if (!trusted($unitPath) || !trusted($configPath)) {
+                throw new RuntimeException('The isolated PHP-FPM configuration is unavailable.');
+            }
+            $oldUnit = (string) file_get_contents($unitPath);
+            if (!in_array($writePaths, explode("\n", $oldUnit), true)) {
+                $oldConfig = (string) file_get_contents($configPath);
+                try {
+                    installPool($user, $current['version'], $web, $panel, $jail, RUNTIME . '/' . $user);
+                } catch (Throwable $error) {
+                    replaceFile($configPath, $oldConfig);
+                    replaceFile($unitPath, $oldUnit);
+                    checked(['/usr/bin/systemctl', 'daemon-reload']);
+                    checked(['/usr/bin/systemctl', 'restart', basename($unitPath)]);
+                    throw $error;
+                }
+            }
+        } else {
+            sqliteDirectory($user, $panel, $web);
+        }
+        echo "OK\n";
+        exit(0);
+    }
+    foreach ([JAILS, AUTH, $jail, $state] as $path) {
+        directory($path);
+    }
+
+    if ($action === 'prepare' || $action === 'prepare-files') {
+        prepare($request, $settings, $user, $jail, $state);
+    } else {
+        $identity = $state . '/site.json';
+        if (!trusted($identity)) {
+            throw new RuntimeException('The website account is unavailable.');
+        }
+        $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+        if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id) {
+            throw new RuntimeException('Unexpected website identity.');
+        }
+        if ($action === 'sqlite-archive') {
+            if (($current['retired'] ?? false) || !is_string($request['name'] ?? null)) {
+                throw new RuntimeException('Invalid SQLite archive request.');
+            }
+            archiveSqlite($user, $request['name']);
+            echo "OK\n";
+            exit(0);
+        }
+        $file = $state . '/authorized_keys';
+        if (is_file($file) && !trusted($file)) {
+            throw new RuntimeException('Invalid authorized keys file.');
+        }
+        $keys = is_file($file) ? file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [];
+        if ($action === 'retire') {
+            replaceFile($file, '');
+            $unit = 'sernuvio-site-' . $user . '.service';
+            if (trusted('/etc/systemd/system/' . $unit)) {
+                checked(['/usr/bin/systemctl', 'disable', '--now', $unit]);
+            }
+            $current['retired'] = true;
+            replaceFile($identity, json_encode($current, JSON_THROW_ON_ERROR));
+        } else {
+            if ($current['retired'] ?? false) {
+                throw new RuntimeException('The website account is retired.');
+            }
+            expectedSshPolicy($user);
+            $line = 'restrict ssh-ed25519 ' . keyBlob($request['key'] ?? null);
+            $keys = array_values(array_diff($keys ?: [], [$line]));
+            if ($action === 'grant') {
+                if (count($keys) >= 100) {
+                    throw new RuntimeException('The website already has 100 keys.');
+                }
+                $keys[] = $line;
+            }
+            replaceFile($file, $keys === [] ? '' : implode("\n", $keys) . "\n");
+        }
+    }
+    echo "OK\n";
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . "\n");
+    exit(1);
+}

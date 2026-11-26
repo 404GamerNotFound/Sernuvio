@@ -1,0 +1,17 @@
+[Unit]
+Description=Index Sernuvio website mirrors
+
+[Service]
+Type=oneshot
+User=sernuvio-sync
+ExecStart=/usr/bin/php /usr/local/sbin/sernuvio-sync-catalog.php
+RuntimeDirectory=sernuvio-sync-catalog
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=45s
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadOnlyPaths=/var/lib/sernuvio-sync

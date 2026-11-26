@@ -1,0 +1,19 @@
+{
+    "name": "sernuvio/sernuvio",
+    "description": "Webhosting-Verwaltung: Webseiten sowie FTP- und SSH-Zugänge verwalten",
+    "type": "project",
+    "require": {
+        "php": ">=8.2",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*",
+        "ext-sodium": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Sernuvio\\": "src/"
+        },
+        "files": [
+            "src/Core/helpers.php"
+        ]
+    }
+}

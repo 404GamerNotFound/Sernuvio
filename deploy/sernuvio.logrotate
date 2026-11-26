@@ -1,0 +1,33 @@
+# Sernuvio: Protokolle der Webseiten drehen.
+#
+# Einspielen:
+#     install -o root -g root -m 0644 deploy/sernuvio.logrotate /etc/logrotate.d/sernuvio
+#
+# Den Pfad an hosting.vhost_root anpassen, falls er abweicht. Das
+# Installationsskript macht das von selbst.
+#
+# Ohne diesen Eintrag wachsen die Dateien unbegrenzt: der Webserver dreht sie
+# nicht von sich aus, und Sernuvio tut es bewusst auch nicht — ein Panel, das
+# ungefragt Protokolle löscht, ist eine schlechte Überraschung.
+
+/var/www/vhosts/*/logs/*.log {
+    weekly
+    rotate 8
+    missingok
+    notifempty
+    compress
+    delaycompress
+    sharedscripts
+    # Die gedrehten Dateien bleiben für den Webserver-Benutzer lesbar, damit
+    # sie in der Oberfläche weiterhin auftauchen können.
+    create 0644 root root
+    postrotate
+        if [ -x /usr/sbin/nginx ]; then
+            /bin/systemctl reload nginx > /dev/null 2>&1 || true
+        fi
+        if [ -x /usr/sbin/apache2 ] || [ -x /usr/sbin/httpd ]; then
+            /bin/systemctl reload apache2 > /dev/null 2>&1 || \
+            /bin/systemctl reload httpd > /dev/null 2>&1 || true
+        fi
+    endscript
+}

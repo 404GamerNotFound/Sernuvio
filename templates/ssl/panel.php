@@ -1,0 +1,200 @@
+<?php
+/**
+ * @var array<string, mixed> $website
+ * @var array<string, mixed> $cert      Rückgabe von CertManager::status()
+ * @var list<string> $needed            Alle Hostnamen, die abgedeckt sein müssen
+ * @var bool $covers
+ * @var list<array<string, mixed>> $jobs
+ * @var bool $busy
+ * @var bool $vhostReady                Konfiguration verwaltet und abgelegt
+ * @var bool $documentRootExists
+ */
+use Sernuvio\Core\CertManager;
+use Sernuvio\Core\Auth;
+
+$id = (int) $website['id'];
+$badge = [
+    'none' => ['secondary', 'cert.state_none'],
+    'valid' => ['success', 'cert.state_valid'],
+    'expiring' => ['warning', 'cert.state_expiring'],
+    'expired' => ['danger', 'cert.state_expired'],
+];
+[$tone, $label] = $badge[$cert['state']] ?? $badge['none'];
+
+$jobBadge = [
+    CertManager::JOB_PENDING => ['secondary', 'settings.job_pending'],
+    CertManager::JOB_RUNNING => ['info', 'settings.job_running'],
+    CertManager::JOB_DONE => ['success', 'settings.job_done'],
+    CertManager::JOB_FAILED => ['danger', 'settings.job_failed'],
+];
+
+$ready = $documentRootExists && $rootAllowed;
+$managed = (bool) $website['vhost_managed'];
+?>
+<div class="card mb-3"<?= $busy ? ' data-sv-poll="5"' : '' ?>>
+    <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <span class="d-flex align-items-center gap-2">
+            <?= icon('ssl', 'text-secondary') ?>
+            <span class="fw-medium"><?= e(t('cert.title')) ?></span>
+            <span class="badge text-bg-<?= e($tone) ?>"><?= e(t($label)) ?></span>
+        </span>
+        <?php if ($busy): ?>
+            <span class="small text-secondary"><?= e(t('settings.auto_refresh')) ?></span>
+        <?php endif; ?>
+    </div>
+
+    <div class="card-body">
+        <?php if ($cert['state'] === 'none'): ?>
+            <p class="text-secondary"><?= e(t('cert.none_hint')) ?></p>
+        <?php else: ?>
+            <dl class="sv-kv mb-3">
+                <dt><?= e(t('cert.valid_until')) ?></dt>
+                <dd>
+                    <?= e(date('d.m.Y H:i', (int) strtotime((string) $cert['expires_at']))) ?>
+                    <?php if ($cert['days_left'] !== null): ?>
+                        <span class="text-secondary">
+                            (<?= $cert['days_left'] >= 0
+                                ? e(t('cert.days_left', ['days' => (int) $cert['days_left']]))
+                                : e(t('cert.days_ago', ['days' => abs((int) $cert['days_left'])])) ?>)
+                        </span>
+                    <?php endif; ?>
+                </dd>
+                <dt><?= e(t('cert.covers')) ?></dt>
+                <dd class="sv-mono"><?= e(implode(', ', $cert['domains'])) ?></dd>
+                <?php if ($cert['issuer'] !== null && $cert['issuer'] !== ''): ?>
+                    <dt><?= e(t('cert.issuer')) ?></dt>
+                    <dd><?= e($cert['issuer']) ?></dd>
+                <?php endif; ?>
+            </dl>
+
+            <?php if (!$covers): ?>
+                <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+                    <?= icon('warn', 'mt-1 flex-shrink-0') ?>
+                    <div>
+                        <?= e(t('cert.incomplete')) ?>
+                        <code class="sv-mono d-block mt-1"><?= e(implode(' ', $needed)) ?></code>
+                    </div>
+                </div>
+            <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if (!$ready || !$managed || !$vhostReady): ?>
+            <div class="alert alert-info d-flex align-items-start gap-2" role="alert">
+                <?= icon('info', 'mt-1 flex-shrink-0') ?>
+                <div>
+                    <div class="fw-medium mb-1"><?= e(t('cert.prereq_title')) ?></div>
+                    <?php if (!$documentRootExists): ?><p class="small mb-1"><?= e(t('cert.prereq_docroot')) ?></p><?php endif; ?>
+                    <?php if ($documentRootExists && !$rootAllowed): ?><p class="small mb-1"><?= e(t('cert.check_root')) ?></p><?php endif; ?>
+                    <?php if (!$managed): ?>
+                        <p class="small mb-0"><?= e(t('cert.external_vhost')) ?></p>
+                    <?php elseif (!$vhostReady): ?>
+                        <p class="small mb-0"><?= e(t('cert.prereq_vhost')) ?></p>
+                    <?php endif; ?>
+                </div>
+            </div>
+        <?php endif; ?>
+
+        <div class="d-flex flex-wrap gap-2 mb-3">
+            <form method="post" action="/websites/<?= $id ?>/ssl/check">
+                <?= csrf_field() ?>
+                <button class="btn sv-chip" <?= $ready && !$busy ? '' : 'disabled' ?>><?= e(t('cert.check')) ?></button>
+            </form>
+            <?php if ($managed && !(bool) $website['ssl_enabled'] && $website['status'] === 'active'): ?>
+                <form method="post" action="/websites/<?= $id ?>/ssl/prepare">
+                    <?= csrf_field() ?>
+                    <button class="btn sv-chip" <?= $busy ? 'disabled' : '' ?>><?= e(t('cert.prepare')) ?></button>
+                </form>
+            <?php endif; ?>
+        </div>
+
+        <?php if ($httpChecks !== []): ?>
+            <ul class="list-group mb-3" aria-label="<?= e(t('cert.check')) ?>">
+                <?php foreach ($httpChecks as $check): ?>
+                    <?php $message = match ($check['status']) {
+                        'ok' => t('cert.check_ok'), 'dns' => t('cert.check_dns'), 'private' => t('cert.check_private'),
+                        'redirect' => t('cert.check_redirect'), 'http' => t('cert.check_http', ['code' => $check['code']]),
+                        'content' => t('cert.check_content'), 'timeout' => t('cert.check_timeout'),
+                        default => t('cert.check_connection'),
+                    }; ?>
+                    <li class="list-group-item d-flex flex-wrap justify-content-between gap-2">
+                        <code><?= e($check['host'] . ($check['address'] === '' ? '' : ' · ' . $check['address'])) ?></code>
+                        <span class="<?= $check['status'] === 'ok' ? 'text-success-emphasis' : 'text-warning-emphasis' ?>"><?= e($message) ?></span>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
+
+        <form method="post" action="/websites/<?= $id ?>/ssl/request" class="d-flex flex-wrap gap-2 align-items-end mb-3">
+                <?= csrf_field() ?>
+                <div>
+                    <label class="form-label" for="cert-email"><?= e(t('cert.email')) ?></label>
+                    <input class="form-control" id="cert-email" type="email" name="email" maxlength="254"
+                           value="<?= e((string) (Auth::user()['email'] ?? '')) ?>" <?= $busy || !$ready ? 'disabled' : '' ?>>
+                </div>
+                <button type="submit" class="btn btn-primary d-inline-flex align-items-center gap-2"
+                        <?= $busy || !$ready ? 'disabled' : '' ?>>
+                    <?= icon('ssl') ?>
+                    <span><?= e($cert['state'] === 'none' ? t('cert.request') : t('cert.reissue')) ?></span>
+                </button>
+        </form>
+
+        <div class="d-flex flex-wrap gap-2">
+            <?php if ($cert['state'] !== 'none'): ?>
+                <form method="post" action="/websites/<?= $id ?>/ssl/renew">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn sv-chip d-inline-flex align-items-center gap-2"
+                            <?= $busy ? 'disabled' : '' ?>>
+                        <?= icon('clock') ?><span><?= e(t('cert.renew_now')) ?></span>
+                    </button>
+                </form>
+            <?php endif; ?>
+
+            <?php if ($managed && $covers && in_array($cert['state'], ['valid', 'expiring'], true) && !(bool) $website['ssl_enabled']): ?>
+                <form method="post" action="/websites/<?= $id ?>/ssl/activate">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-success d-inline-flex align-items-center gap-2">
+                        <?= icon('check') ?><span><?= e(t('cert.activate')) ?></span>
+                    </button>
+                </form>
+            <?php endif; ?>
+        </div>
+
+        <?php if ((bool) $website['ssl_enabled'] && $covers && in_array($cert['state'], ['valid', 'expiring'], true)): ?>
+            <p class="small text-success mt-3 mb-0 d-inline-flex align-items-center gap-1">
+                <?= icon('ok') ?><?= e(t('cert.https_live')) ?>
+            </p>
+        <?php endif; ?>
+
+        <p class="small text-secondary mt-3 mb-0 d-inline-flex align-items-start gap-1">
+            <?= icon('info', 'mt-1 flex-shrink-0') ?>
+            <span><?= e(t('cert.autorenew_hint')) ?></span>
+        </p>
+    </div>
+</div>
+
+<?php if ($jobs !== []): ?>
+<div class="card">
+    <div class="card-header bg-transparent fw-medium"><?= e(t('settings.jobs')) ?></div>
+    <div class="list-group list-group-flush">
+        <?php foreach ($jobs as $job): ?>
+            <?php [$jTone, $jLabel] = $jobBadge[$job['status']] ?? $jobBadge[CertManager::JOB_PENDING]; ?>
+            <div class="list-group-item">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="badge text-bg-<?= e($jTone) ?>"><?= e(t($jLabel)) ?></span>
+                    <span class="fw-medium"><?= e(t('cert.action_' . (string) $job['action'])) ?></span>
+                    <span class="small text-secondary ms-auto"><?= e((string) ($job['created_at'] ?? '')) ?></span>
+                    <?php if (($job['log'] ?? '') !== ''): ?>
+                        <a class="small text-decoration-none" data-bs-toggle="collapse"
+                           href="#sv-cert-<?= e((string) $job['id']) ?>" role="button"><?= e(t('settings.show_log')) ?></a>
+                    <?php endif; ?>
+                </div>
+                <?php if (($job['log'] ?? '') !== ''): ?>
+                    <div class="collapse mt-2" id="sv-cert-<?= e((string) $job['id']) ?>">
+                        <pre class="sv-output mb-0"><?= e((string) $job['log']) ?></pre>
+                    </div>
+                <?php endif; ?>
+            </div>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>

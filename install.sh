@@ -1,0 +1,2139 @@
+#!/usr/bin/env bash
+#
+# Sernuvio — Einrichtung eines Servers.
+#
+# Bereitet alles vor, was Sernuvio braucht: Pakete, Ordner und Rechte, den
+# Schlüssel, die privilegierten Helfer samt sudo-Regel, den Eintrag für den
+# Planer, die Datenbank, einen vHost für die Oberfläche und das erste
+# Administratorkonto.
+#
+# Das Skript ist wiederholbar: Was schon da ist, bleibt, wie es ist. Keine
+# vorhandene Konfiguration wird überschrieben, kein Schlüssel neu erzeugt.
+#
+#   sudo ./install.sh                     mit einer Rückfrage vor der Paketinstallation
+#   sudo ./install.sh --yes               ohne Rückfragen
+#   sudo ./install.sh --no-packages       Pakete nur benennen, nicht installieren
+#   sudo ./install.sh --help              alle Schalter
+#
+set -euo pipefail
+
+# --- Ausgabe ---------------------------------------------------------------
+
+if [ -t 1 ] && [ "$(tput colors 2>/dev/null || echo 0)" -ge 8 ]; then
+    F_ROT=$'\033[31m'; F_GRUEN=$'\033[32m'; F_GELB=$'\033[33m'
+    F_BLAU=$'\033[34m'; F_FETT=$'\033[1m'; F_AUS=$'\033[0m'
+else
+    F_ROT=''; F_GRUEN=''; F_GELB=''; F_BLAU=''; F_FETT=''; F_AUS=''
+fi
+
+schritt() { printf '\n%s==>%s %s%s%s\n' "$F_BLAU" "$F_AUS" "$F_FETT" "$1" "$F_AUS"; }
+ok()      { printf '    %s✓%s %s\n' "$F_GRUEN" "$F_AUS" "$1"; }
+hinweis() { printf '    %s•%s %s\n' "$F_GELB" "$F_AUS" "$1"; }
+PROBLEME=0
+fehler()  { PROBLEME=$((PROBLEME + 1)); printf '    %s✗%s %s\n' "$F_ROT" "$F_AUS" "$1" >&2; }
+abbruch() { fehler "$1"; exit 1; }
+
+# --- Schalter --------------------------------------------------------------
+
+JA=0
+OHNE_PAKETE=0
+OHNE_MYSQL=0
+OHNE_IMPORT=0
+WEBSERVER=""
+PANEL_PORT="8443"
+PANEL_HOST=""
+OHNE_PANEL=0
+PANEL_HTTP=0
+OHNE_ADMIN=0
+ADMIN_MAIL=""
+ADMIN_NAME="Administrator"
+ADMIN_PASSWORT=""
+VHOST_ROOT="/var/www/vhosts"
+WEBUSER=""
+PANELUSER=""
+OHNE_TRENNUNG=0
+ZIELORDNER=""
+MIT_GAMEPANEL=0
+NUR_SPIELE=0
+GP_HOST=""
+GP_ADMIN_MAIL=""
+MIT_GAMENODE=0
+GN_PANEL_URL=""
+GN_TOKEN=""
+GN_TOKEN_FILE=""
+GN_NODE=""
+MIT_HARDENING=0
+HD_IGNORE=""
+GN_HOST=""
+GN_EMAIL=""
+
+hilfe() {
+    cat <<'HILFE'
+Sernuvio — Einrichtung
+
+  --yes                    keine Rückfragen stellen
+  --no-packages            fehlende Pakete nur benennen, nicht installieren
+  --no-mysql-setup         MySQL-Einrichtung überspringen
+  --no-import-websites     keine bestehenden Webseiten importieren
+  --webserver=nginx|apache Webserver, für den eingerichtet wird (sonst: erkannt)
+  --panel-port=8443        Port, auf dem die Oberfläche erreichbar wird
+  --panel-host=panel.de    Hostname statt Port (dann Port 443)
+  --panel-http             Oberfläche ohne HTTPS ausliefern (nur hinter einem
+                           Proxy sinnvoll, der die Verschlüsselung übernimmt)
+  --no-panel               keinen vHost für die Oberfläche anlegen
+  --no-admin               kein Administratorkonto anlegen
+  --admin-email=…          E-Mail des ersten Kontos
+  --admin-name=…           Name des ersten Kontos
+  --admin-password=…       Passwort des ersten Kontos (sonst: Abfrage)
+  --vhost-root=/var/www/vhosts   Basisverzeichnis der Kundenwebseiten
+  --web-user=www-data      Benutzer, unter dem PHP läuft (sonst: erkannt)
+  --panel-user=sernuvio    eigener Benutzer für die Oberfläche. Er bekommt
+                           einen eigenen PHP-FPM-Pool; die Webseiten laufen
+                           weiter unter dem Webserver-Benutzer. Dadurch kommt
+                           eine übernommene Webseite nicht an den Schlüssel,
+                           die Datenbank und den Ablageordner der Anwendung.
+  --move-to=/opt/sernuvio  Projekt zuerst dorthin verschieben und von dort
+                           weiterlaufen. Nötig, wenn es in einem Ordner liegt,
+                           der schon eine andere Aufgabe hat (/root, /var/www).
+                           Ohne Angabe wird in diesem Fall gefragt.
+  --keep-web-user          Oberfläche weiter unter dem Webserver-Benutzer
+                           laufen lassen (wie vor Version 0.13) — nur, wenn
+                           der eigene Pool nicht in Frage kommt
+  --games-only             Nur gewählte Spieleserver-Komponenten einrichten
+  --with-game-panel        Pterodactyl-Panel für Spieleserver auf diesem Server
+                           einrichten (PHP 8.2+, MariaDB, Redis, Apache oder nginx). Braucht
+                           --game-panel-host und --game-panel-email.
+  --game-panel-host=…      Hostname des Panels (eigene Domain, DNS vorher setzen)
+  --game-panel-email=…     E-Mail für das Panel-Konto und das Zertifikat
+  --with-game-node         Spielhost einrichten: Docker und Wings
+  --game-node-host=…       Eigener Wings-Hostname für das TLS-Zertifikat
+  --game-node-email=…      E-Mail für das Wings-Zertifikat
+  --game-node-panel=…      Adresse des Panels, mit dem Wings sich verbindet
+  --game-node-token-file=… Root-lesbare Datei mit dem Token aus dem Panel
+  --game-node-token=…      Token aus dem Panel (Knoten, Konfiguration)
+  --game-node-id=…         Knoten-ID aus dem Panel
+  --with-hardening         Serverschutz: Firewall (ufw oder firewalld) und Fail2ban
+                           für SSH. Öffnet, was schon lauscht, plus SSH, 80, 443.
+                           Datenbanken bleiben zu.
+  --hardening-ignore=…     IP-Adressen (durch Leerzeichen getrennt), die Fail2ban
+                           nie sperrt, z. B. die eigene Adresse
+  --help                   diese Übersicht
+HILFE
+}
+
+# Für den Fall, dass sich der Installer nach dem Verschieben selbst neu
+# startet: dieselben Schalter noch einmal mitgeben.
+URSPRUNGS_ARGUMENTE=("$@")
+
+for arg in "$@"; do
+    case "$arg" in
+        --yes|-y)            JA=1 ;;
+        --no-packages)       OHNE_PAKETE=1 ;;
+        --no-mysql-setup)    OHNE_MYSQL=1 ;;
+        --no-import-websites) OHNE_IMPORT=1 ;;
+        --no-panel)          OHNE_PANEL=1 ;;
+        --panel-http)        PANEL_HTTP=1 ;;
+        --no-admin)          OHNE_ADMIN=1 ;;
+        --webserver=*)       WEBSERVER="${arg#*=}" ;;
+        --panel-port=*)      PANEL_PORT="${arg#*=}" ;;
+        --panel-host=*)      PANEL_HOST="${arg#*=}" ;;
+        --admin-email=*)     ADMIN_MAIL="${arg#*=}" ;;
+        --admin-name=*)      ADMIN_NAME="${arg#*=}" ;;
+        --admin-password=*)  ADMIN_PASSWORT="${arg#*=}" ;;
+        --vhost-root=*)      VHOST_ROOT="${arg#*=}" ;;
+        --web-user=*)        WEBUSER="${arg#*=}" ;;
+        --panel-user=*)      PANELUSER="${arg#*=}" ;;
+        --move-to=*)         ZIELORDNER="${arg#*=}" ;;
+        --keep-web-user)     OHNE_TRENNUNG=1 ;;
+        --games-only)        NUR_SPIELE=1 ;;
+        --with-game-panel)   MIT_GAMEPANEL=1 ;;
+        --game-panel-host=*) GP_HOST="${arg#*=}" ;;
+        --game-panel-email=*) GP_ADMIN_MAIL="${arg#*=}" ;;
+        --with-game-node)    MIT_GAMENODE=1 ;;
+        --game-node-host=*)  GN_HOST="${arg#*=}" ;;
+        --game-node-email=*) GN_EMAIL="${arg#*=}" ;;
+        --game-node-panel=*) GN_PANEL_URL="${arg#*=}" ;;
+        --game-node-token=*) GN_TOKEN="${arg#*=}" ;;
+        --game-node-token-file=*) GN_TOKEN_FILE="${arg#*=}" ;;
+        --game-node-id=*)    GN_NODE="${arg#*=}" ;;
+        --with-hardening)    MIT_HARDENING=1 ;;
+        --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
+        --help|-h)           hilfe; exit 0 ;;
+        *)                   abbruch "Unbekannter Schalter: $arg (--help zeigt alle)" ;;
+    esac
+done
+
+frage_ja() {
+    # $1 Frage. Mit --yes immer ja.
+    [ "$JA" -eq 1 ] && return 0
+    local antwort
+    printf '    %s [J/n] ' "$1"
+    read -r antwort </dev/tty || return 1
+    case "${antwort:-j}" in [jJyY]*|'') return 0 ;; *) return 1 ;; esac
+}
+
+# Serverschutz-Schalter früh prüfen
+if [ "$MIT_HARDENING" -eq 1 ] && [ -n "$HD_IGNORE" ]; then
+    for ip in $HD_IGNORE; do
+        [[ "$ip" =~ ^[0-9a-fA-F.:]+(/[0-9]{1,3})?$ ]] || abbruch "--hardening-ignore: ungültige Adresse: $ip"
+    done
+fi
+
+# Spieleserver-Schalter früh prüfen, bevor irgendetwas installiert wird
+spiel_hostname() {
+    [ "${#1}" -le 253 ] && [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]
+}
+spiel_email() { [[ "$1" =~ ^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; }
+
+if [ "$MIT_GAMEPANEL" -eq 1 ]; then
+    if ! spiel_hostname "$GP_HOST"; then
+        abbruch "--with-game-panel braucht --game-panel-host=<Hostname>, z. B. spiele.example.de"
+    fi
+    if ! spiel_email "$GP_ADMIN_MAIL"; then
+        abbruch "--with-game-panel braucht --game-panel-email=<E-Mail>"
+    fi
+    [ "$GP_HOST" != "$PANEL_HOST" ] || abbruch "Pterodactyl braucht einen anderen Hostnamen als das Sernuvio-Panel."
+fi
+
+if [ "$MIT_GAMENODE" -eq 1 ] && [ -n "$GN_HOST$GN_EMAIL" ]; then
+    spiel_hostname "$GN_HOST" && spiel_email "$GN_EMAIL" \
+        || abbruch "Für ein Wings-Zertifikat sind --game-node-host und --game-node-email erforderlich."
+    [ "$GN_HOST" != "$GP_HOST" ] && [ "$GN_HOST" != "$PANEL_HOST" ] \
+        || abbruch "Wings braucht einen eigenen Hostnamen."
+fi
+
+if [ "$MIT_GAMENODE" -eq 1 ] && [ -n "${GN_PANEL_URL}${GN_TOKEN}${GN_TOKEN_FILE}${GN_NODE}" ]; then
+    if ! [[ "$GN_PANEL_URL" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$ && "$GN_NODE" =~ ^[1-9][0-9]*$ ]]; then
+        abbruch "Die Wings-Verbindung braucht eine HTTPS-Panel-Adresse und eine numerische Knoten-ID."
+    fi
+    if [ -n "$GN_TOKEN_FILE" ]; then
+        [ -z "$GN_TOKEN" ] || abbruch "Wähle eine Token-Quelle für Wings."
+        [ -f "$GN_TOKEN_FILE" ] && [ ! -L "$GN_TOKEN_FILE" ] \
+            && [[ "$(stat -c '%u:%a' -- "$GN_TOKEN_FILE" 2>/dev/null)" =~ ^0:(400|600)$ ]] \
+            || abbruch "Die Wings-Token-Datei muss root gehören und Modus 0400 oder 0600 haben."
+        GN_TOKEN="$(cat -- "$GN_TOKEN_FILE")"
+    fi
+    [[ "$GN_TOKEN" =~ ^[a-zA-Z0-9_]+$ ]] || abbruch "Für die Wings-Verbindung fehlt ein gültiger Token."
+fi
+
+if [ "$NUR_SPIELE" -eq 1 ]; then
+    [ "$MIT_GAMEPANEL" -eq 1 ] || [ "$MIT_GAMENODE" -eq 1 ] \
+        || abbruch "--games-only braucht --with-game-panel oder --with-game-node."
+    [ -z "$ZIELORDNER" ] || abbruch "--games-only verschiebt die Sernuvio-Installation nicht."
+fi
+
+# --- Vorbedingungen --------------------------------------------------------
+
+schritt "Umgebung prüfen"
+
+[ "$(id -u)" -eq 0 ] || abbruch "Bitte mit sudo starten: sudo ./install.sh"
+
+PROJEKT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+[ -f "$PROJEKT/public/index.php" ] || abbruch "Das sieht nicht nach dem Sernuvio-Ordner aus: $PROJEKT"
+
+# Die Teile, aus denen das Projekt besteht. Verschoben wird genau das —
+# alles andere in einem gemeinsam genutzten Ordner (etwa /var/www/html) bleibt
+# liegen und wird benannt.
+PROJEKT_TEILE=(
+    install.sh rollout.sh composer.json composer.lock AGENTS.md README.md LICENSE
+    bin config database deploy lang public resources src templates vendor storage
+    .git .gitignore .gitattributes .editorconfig
+)
+
+# Das Projekt an einen eigenen Ort bringen und von dort weiterlaufen.
+projekt_verschieben() {
+    local ziel="$1" teil uebrig=()
+
+    case "$ziel" in
+        /*) ;;
+        *) abbruch "--move-to braucht einen absoluten Pfad, nicht: $ziel" ;;
+    esac
+
+    ziel="${ziel%/}"
+
+    if [ "$ziel" = "$PROJEKT" ]; then
+        return 0
+    fi
+
+    # Kein fremder oder bereits belegter Ordner
+    if [ -e "$ziel" ] && [ ! -d "$ziel" ]; then
+        abbruch "$ziel ist kein Verzeichnis."
+    fi
+
+    if [ -f "$ziel/public/index.php" ]; then
+        fehler "In $ziel liegt bereits eine Installation."
+        hinweis "Dann von dort starten: cd $ziel && sudo ./install.sh"
+        exit 1
+    fi
+
+    if [ -d "$ziel" ] && [ -n "$(ls -A "$ziel" 2>/dev/null)" ]; then
+        abbruch "$ziel ist nicht leer. Bitte einen leeren Ordner angeben."
+    fi
+
+    mkdir -p "$ziel" || abbruch "$ziel ließ sich nicht anlegen."
+
+    for teil in "${PROJEKT_TEILE[@]}"; do
+        [ -e "$PROJEKT/$teil" ] || continue
+        mv "$PROJEKT/$teil" "$ziel/" || abbruch "Verschieben fehlgeschlagen: $teil"
+    done
+
+    [ -f "$ziel/public/index.php" ] || abbruch "Nach dem Verschieben fehlt $ziel/public/index.php."
+
+    ok "Projekt verschoben: $PROJEKT -> $ziel"
+
+    # Was im alten Ordner geblieben ist, gehört jemand anderem — nennen,
+    # nicht anfassen.
+    while IFS= read -r teil; do
+        [ -n "$teil" ] && uebrig+=("$teil")
+    done < <(ls -A "$PROJEKT" 2>/dev/null)
+
+    if [ "${#uebrig[@]}" -gt 0 ]; then
+        hinweis "In $PROJEKT geblieben (nicht von Sernuvio): ${uebrig[*]}"
+    fi
+
+    # Von der neuen Stelle weiterlaufen. Die Schleifensperre verhindert, dass
+    # ein zweiter Durchgang noch einmal verschiebt.
+    ok "Weiter aus $ziel …"
+    cd "$ziel" || abbruch "Wechsel nach $ziel fehlgeschlagen."
+    export SERNUVIO_VERSCHOBEN=1
+    exec "$ziel/install.sh" "${URSPRUNGS_ARGUMENTE[@]}"
+}
+
+# Der Code darf nicht in einem Systemordner liegen, der schon eine andere
+# Aufgabe hat. /var/www ist der verlockendste Fehler: dort landet sonst das
+# Basisverzeichnis der Webseiten *innerhalb* des Projekts, die Oberfläche
+# steht neben /var/www/html, und ein falsch gesetzter vHost liefert plötzlich
+# den Quellcode aus. /root ist ebenso falsch, weil der Webserver nicht hinein
+# darf (das prüft weiter unten noch einmal die Lesbarkeit).
+PROJEKT_UNGEEIGNET=0
+case "$PROJEKT" in
+    / | /root | /root/* | /home | /usr | /usr/* | /etc | /etc/* | /var | /var/www | /var/lib | /var/log | /tmp | /opt)
+        PROJEKT_UNGEEIGNET=1
+        ;;
+esac
+
+if [ -n "$ZIELORDNER" ]; then
+    projekt_verschieben "$ZIELORDNER"
+elif [ "$PROJEKT_UNGEEIGNET" -eq 1 ] && [ "$NUR_SPIELE" -eq 0 ]; then
+    if [ -n "${SERNUVIO_VERSCHOBEN:-}" ]; then
+        abbruch "Auch nach dem Verschieben liegt das Projekt in $PROJEKT."
+    fi
+
+    fehler "Der Projektordner darf nicht $PROJEKT sein."
+    hinweis "Dort liegt sonst das Basisverzeichnis der Webseiten im Projekt, und"
+    hinweis "ein verrutschter vHost liefert den Quellcode aus."
+
+    if frage_ja "Projekt nach /opt/sernuvio verschieben und von dort weitermachen?"; then
+        projekt_verschieben "/opt/sernuvio"
+    else
+        hinweis "Dann von Hand, und nur die Teile von Sernuvio:"
+        printf '      sudo mkdir -p /opt/sernuvio\n'
+        printf '      cd %s && sudo mv install.sh composer.json AGENTS.md README.md \\\n' "$PROJEKT"
+        printf '        bin config database deploy lang public resources src templates /opt/sernuvio/\n'
+        printf '      cd /opt/sernuvio && sudo ./install.sh\n'
+        exit 1
+    fi
+fi
+
+ok "Projekt: $PROJEKT"
+
+if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    ok "System: ${PRETTY_NAME:-unbekannt}"
+fi
+
+if command -v apt-get >/dev/null 2>&1; then
+    PM="apt"
+elif command -v dnf >/dev/null 2>&1; then
+    PM="dnf"
+elif command -v yum >/dev/null 2>&1; then
+    PM="yum"
+else
+    PM=""
+    hinweis "Keine bekannte Paketverwaltung gefunden — Pakete musst du selbst installieren."
+    OHNE_PAKETE=1
+fi
+[ -n "$PM" ] && ok "Paketverwaltung: $PM"
+
+# Pakete installieren, ohne dass ein unbekannter Name alles verhindert.
+pakete_installieren() {
+    local misslungen=() p
+
+    FEHLGESCHLAGENE_PAKETE=()
+
+    if [ "$PM" = "apt" ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"; then
+            return 0
+        fi
+
+        hinweis "Zusammen ging es nicht — jetzt einzeln, damit der Rest trotzdem kommt."
+
+        for p in "$@"; do
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$p" >/dev/null 2>&1 \
+                || misslungen+=("$p")
+        done
+    else
+        if "$PM" install -y -q "$@"; then
+            return 0
+        fi
+
+        hinweis "Zusammen ging es nicht — jetzt einzeln, damit der Rest trotzdem kommt."
+
+        for p in "$@"; do
+            "$PM" install -y -q "$p" >/dev/null 2>&1 || misslungen+=("$p")
+        done
+    fi
+
+    if [ "${#misslungen[@]}" -gt 0 ]; then
+        FEHLGESCHLAGENE_PAKETE=("${misslungen[@]}")
+        return 1
+    fi
+
+    return 0
+}
+
+spiele_installieren() {
+    if [ "$MIT_GAMEPANEL" -eq 1 ] || { [ "$MIT_GAMENODE" -eq 1 ] && [ -n "$GN_HOST" ]; }; then
+        # shellcheck source=deploy/game-panel.sh
+        . "$PROJEKT/deploy/game-panel.sh"
+    fi
+    if [ "$MIT_GAMEPANEL" -eq 1 ]; then
+        gp_installieren
+    fi
+    if [ "$MIT_GAMENODE" -eq 1 ]; then
+        # shellcheck source=deploy/game-node.sh
+        . "$PROJEKT/deploy/game-node.sh"
+        gn_installieren
+    fi
+}
+
+if [ "$NUR_SPIELE" -eq 1 ]; then
+    [ "$PM" = apt ] || abbruch "Spieleserver brauchen hier Debian oder Ubuntu."
+    if [ "$MIT_GAMEPANEL" -eq 1 ] || [ -n "$GN_HOST" ]; then
+        marke=/etc/sernuvio/installed
+        [ -f "$marke" ] && [ "$(stat -c '%u' "$marke")" = 0 ] \
+            || abbruch "Für HTTPS braucht die Spieleserver-Installation einen eingerichteten Sernuvio-Webserver."
+        WEBSERVER="$(sed -nE 's/^Webserver: (apache|nginx), Benutzer: .*$/\1/p' "$marke")"
+        WEBUSER="$(sed -nE 's/^Webserver: (apache|nginx), Benutzer: ([a-z_][a-z0-9_-]*)$/\2/p' "$marke")"
+        [ -n "$WEBSERVER" ] && [ -n "$WEBUSER" ] || abbruch "Die Installationsmarke enthält keinen Webserver."
+        WEBGRUPPE="$(id -gn "$WEBUSER")"
+    fi
+    spiele_installieren
+    exit 0
+fi
+
+# PHP-Profil für die Helfer: Debian-Layout oder Remi
+if [ "$PM" = "apt" ]; then PHP_PROFIL="debian"; else PHP_PROFIL="rhel"; fi
+
+# Webserver-Benutzer erkennen
+if [ -z "$WEBUSER" ]; then
+    for kandidat in www-data apache nginx http; do
+        if id -u "$kandidat" >/dev/null 2>&1; then WEBUSER="$kandidat"; break; fi
+    done
+fi
+[ -n "$WEBUSER" ] || abbruch "Kein Webserver-Benutzer gefunden. Bitte mit --web-user=… angeben."
+WEBGRUPPE="$(id -gn "$WEBUSER")"
+ok "Webserver-Benutzer: $WEBUSER:$WEBGRUPPE"
+
+# Eigener Benutzer für die Oberfläche
+#
+# Bis Version 0.12 lief die Oberfläche unter demselben Benutzer wie die
+# Webseiten. Damit kam der Code jeder gehosteten Webseite an den Schlüssel,
+# an die Datenbank mit allen Hashes und verschlüsselten Zugängen und an den
+# Ablageordner, aus dem der privilegierte Helfer die Webserver-Konfiguration
+# übernimmt. Eine einzige verwundbare Webseite genügte.
+#
+# Jetzt bekommt die Oberfläche einen eigenen Benutzer und einen eigenen
+# PHP-FPM-Pool. Die Webseiten bleiben, wo sie sind. Damit beide Seiten
+# dieselben Dateien bearbeiten können, ist der Panel-Benutzer Mitglied in der
+# Gruppe des Webservers — diese Richtung und nur diese.
+if [ "$OHNE_TRENNUNG" -eq 1 ]; then
+    PANELUSER="$WEBUSER"
+    PANELGRUPPE="$WEBGRUPPE"
+    hinweis "Oberfläche läuft unter dem Webserver-Benutzer (--keep-web-user)."
+    hinweis "Der Code einer gehosteten Webseite kann damit den Schlüssel und die Datenbank lesen."
+else
+    PANELUSER="${PANELUSER:-sernuvio}"
+
+    if ! printf '%s' "$PANELUSER" | grep -qE '^[a-z_][a-z0-9_-]{0,30}$'; then
+        abbruch "--panel-user: ungültiger Benutzername: $PANELUSER"
+    fi
+
+    if [ "$PANELUSER" = "$WEBUSER" ]; then
+        abbruch "--panel-user darf nicht der Webserver-Benutzer sein. Für den alten Aufbau: --keep-web-user."
+    fi
+
+    if ! id -u "$PANELUSER" >/dev/null 2>&1; then
+        NOLOGIN="/usr/sbin/nologin"
+        [ -x "$NOLOGIN" ] || NOLOGIN="/sbin/nologin"
+        [ -x "$NOLOGIN" ] || NOLOGIN="/bin/false"
+
+        if useradd -r -M -d "$PROJEKT" -s "$NOLOGIN" "$PANELUSER" 2>/dev/null; then
+            ok "Benutzer angelegt: $PANELUSER (ohne Anmeldung)"
+        else
+            abbruch "Benutzer $PANELUSER ließ sich nicht anlegen. Mit --panel-user=… einen anderen wählen."
+        fi
+    fi
+
+    PANELGRUPPE="$(id -gn "$PANELUSER")"
+
+    if id -nG "$PANELUSER" | tr ' ' '\n' | grep -qx "$WEBGRUPPE"; then
+        ok "Oberfläche: $PANELUSER:$PANELGRUPPE (in der Gruppe $WEBGRUPPE)"
+    elif usermod -aG "$WEBGRUPPE" "$PANELUSER"; then
+        ok "Oberfläche: $PANELUSER:$PANELGRUPPE (zur Gruppe $WEBGRUPPE hinzugefügt)"
+    else
+        abbruch "$PANELUSER ließ sich nicht in die Gruppe $WEBGRUPPE aufnehmen."
+    fi
+fi
+
+# Beide Betriebsarten brauchen einen eindeutigen Namen für die sudo-Regel.
+[[ "$PANELUSER" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || abbruch "Ungültiger Panel-Benutzer: $PANELUSER"
+
+# Webserver bestimmen
+if [ -z "$WEBSERVER" ] && [ -r /etc/sernuvio/installed ]; then
+    WEBSERVER="$(sed -nE 's/^Webserver: (apache|nginx),.*$/\1/p' /etc/sernuvio/installed | head -n 1)"
+fi
+if [ -z "$WEBSERVER" ]; then
+    if systemctl is-active --quiet apache2.service 2>/dev/null \
+        || systemctl is-active --quiet httpd.service 2>/dev/null; then
+        WEBSERVER="apache"
+    elif command -v nginx >/dev/null 2>&1; then WEBSERVER="nginx"
+    elif command -v apache2 >/dev/null 2>&1 || command -v httpd >/dev/null 2>&1; then WEBSERVER="apache"
+    else WEBSERVER="nginx"; fi
+fi
+case "$WEBSERVER" in nginx|apache) ok "Webserver: $WEBSERVER" ;;
+    *) abbruch "--webserver muss nginx oder apache sein." ;; esac
+
+# Beides installiert? Dann hängt die Erkennung davon ab, was gerade läuft —
+# und beim nächsten Lauf kann sie anders ausfallen. Zwei Webserver streiten
+# sich außerdem um Port 80. Also sagen, was gilt, statt es zu raten.
+if command -v nginx >/dev/null 2>&1 \
+    && { command -v apache2 >/dev/null 2>&1 || command -v httpd >/dev/null 2>&1; }; then
+    hinweis "Es sind nginx und Apache installiert. Eingerichtet wird für: $WEBSERVER"
+    hinweis "Der andere sollte abgeschaltet sein, sonst streiten sie um Port 80:"
+
+    if [ "$WEBSERVER" = "nginx" ]; then
+        hinweis "  sudo systemctl disable --now apache2"
+    else
+        hinweis "  sudo systemctl disable --now nginx"
+    fi
+
+    hinweis "Ausdrücklich wählen mit: --webserver=nginx oder --webserver=apache"
+fi
+
+# Kommt der Webserver-Benutzer überhaupt an den Ordner? Liegt das Projekt etwa
+# unter /root oder in einem Heimverzeichnis mit 0700, kann er es nicht lesen —
+# und zwar unabhängig davon, wem die Dateien darin gehören.
+if [ "$PANELUSER" != "$WEBUSER" ] && ! sudo -u "$PANELUSER" test -r "$PROJEKT/public/index.php" 2>/dev/null; then
+    fehler "$PANELUSER kann $PROJEKT nicht lesen. Der Ordner muss für ihn lesbar sein."
+fi
+
+if ! sudo -u "$WEBUSER" test -r "$PROJEKT/public/index.php" 2>/dev/null; then
+    fehler "Der Benutzer $WEBUSER kann $PROJEKT nicht lesen."
+    fehler "Meist liegt das an einem Elternordner mit zu engen Rechten (etwa /root)."
+    fehler "Üblich ist /opt/sernuvio oder /var/www/sernuvio:"
+    printf '      sudo mv %s /opt/sernuvio && cd /opt/sernuvio && sudo ./install.sh
+' "$PROJEKT" >&2
+    exit 1
+fi
+ok "$WEBUSER kann den Projektordner lesen."
+
+PHPBIN="$(command -v php || true)"
+if [ -n "$PHPBIN" ]; then
+    PHPVER="$("$PHPBIN" -r 'echo PHP_VERSION;' 2>/dev/null || echo 0)"
+    if "$PHPBIN" -r 'exit(version_compare(PHP_VERSION, "8.2.0", ">=") ? 0 : 1);'; then
+        ok "PHP: $PHPVER ($PHPBIN)"
+    else
+        hinweis "PHP $PHPVER ist zu alt, gebraucht wird 8.2 oder neuer."
+    fi
+else
+    hinweis "PHP ist noch nicht installiert."
+fi
+
+# --- Pakete ----------------------------------------------------------------
+
+schritt "Pakete prüfen"
+
+FEHLENDE_PAKETE=()
+
+# Frisch installierte Dienste laufen nicht von selbst. In Containern ohne
+# systemd geht das ins Leere — dann bleibt es bei einem Hinweis.
+dienste_starten() {
+    command -v systemctl >/dev/null 2>&1 || return 0
+
+    local einheit
+    for muster in 'php*-fpm.service' 'cron.service' 'crond.service'; do
+        einheit="$(systemctl list-unit-files --no-legend "$muster" 2>/dev/null | awk '{print $1}' | head -1)"
+        [ -n "$einheit" ] || continue
+
+        if systemctl is-active --quiet "$einheit" 2>/dev/null; then
+            ok "$einheit läuft."
+        elif systemctl enable --now "$einheit" >/dev/null 2>&1; then
+            ok "$einheit gestartet."
+        else
+            hinweis "$einheit ließ sich nicht starten — bitte von Hand nachsehen."
+        fi
+    done
+}
+
+# PHP-FPM gilt als vorhanden, wenn es das Programm gibt oder ein Socket läuft.
+# Ein ls über mehrere Pfade scheitert schon, wenn nur einer davon fehlt.
+fpm_vorhanden() {
+    command -v php-fpm >/dev/null 2>&1 && return 0
+
+    local treffer
+    treffer="$(ls /usr/sbin/php-fpm* /usr/sbin/php*-fpm /run/php/php*-fpm.sock /run/php-fpm/*.sock 2>/dev/null | head -1)"
+    [ -n "$treffer" ]
+}
+
+paket_fehlt() {
+    # $1 Prüfbefehl, $2 Paketname apt, $3 Paketname dnf, $4 Beschreibung
+    if eval "$1" >/dev/null 2>&1; then
+        return
+    fi
+
+    local paket
+    if [ "$PM" = "apt" ]; then paket="$2"; else paket="$3"; fi
+    [ -n "$paket" ] || return
+
+    FEHLENDE_PAKETE+=("$paket")
+    hinweis "$4 fehlt (Paket: $paket)"
+}
+
+# --- Paketnamen, die es wirklich gibt ---------------------------------------
+#
+# Die Namen der PHP-Erweiterungen unterscheiden sich je Distribution und je
+# Version: Debian 13 kennt php8.4-mbstring, aber kein php-sodium — dort steckt
+# sodium in php8.4-common. Ein geratener Name ist nicht nur unnötig, er ist
+# gefährlich: apt installiert bei einem einzigen unbekannten Namen die ganze
+# Liste nicht. Genau daran scheiterte vorher die komplette Einrichtung, weil
+# ein Name nicht passte — und PHP, FPM und MariaDB fehlten gleich mit.
+#
+# Deshalb wird jeder Name vorher gegen die Paketverwaltung geprüft.
+
+OFFENE_ERWEITERUNGEN=()
+FEHLGESCHLAGENE_PAKETE=()
+
+# Die PHP-Version, auf die diese Distribution zeigt. Vorhandenes PHP zählt,
+# sonst die Abhängigkeit von php-cli (bei Debian 13 ist das 8.4).
+php_zielversion() {
+    local v=""
+
+    if command -v php >/dev/null 2>&1; then
+        v="$(php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;' 2>/dev/null || true)"
+    fi
+
+    if [ -z "$v" ] && [ "$PM" = "apt" ]; then
+        v="$(apt-cache depends php-cli 2>/dev/null \
+            | sed -nE 's/.*php([0-9]+\.[0-9]+)-cli.*/\1/p' | head -1)"
+    fi
+
+    printf '%s' "$v"
+}
+
+# Kennt die Paketverwaltung diesen Namen als installierbares Paket?
+paket_bekannt() {
+    [ -n "$1" ] || return 1
+
+    case "$PM" in
+        apt)
+            # Ein virtuelles Paket hat "Candidate: (none)" und lässt sich
+            # nicht installieren — das gilt hier als unbekannt.
+            apt-cache policy -- "$1" 2>/dev/null | grep -q '^  Candidate: [^(]'
+            ;;
+        dnf|yum)
+            "$PM" info -q -- "$1" >/dev/null 2>&1
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# Den ersten Namen zurückgeben, den es wirklich gibt.
+paket_waehlen() {
+    local name
+    for name in "$@"; do
+        if paket_bekannt "$name"; then
+            printf '%s' "$name"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+# Eine PHP-Erweiterung einsortieren.
+# $1 Namensteil des Pakets, $2 Beschreibung, $3 Prüfbefehl
+erweiterung_fehlt() {
+    local teil="$1" beschreibung="$2" pruefung="$3" paket=""
+
+    if eval "$pruefung" >/dev/null 2>&1; then
+        return
+    fi
+
+    if [ "$PM" = "apt" ]; then
+        paket="$(paket_waehlen "php${PHPVER}-${teil}" "php-${teil}" || true)"
+    else
+        paket="$(paket_waehlen "php-${teil}" "php${PHPVER}-${teil}" || true)"
+    fi
+
+    if [ -z "$paket" ]; then
+        # Kein eigenes Paket. Oft ist die Erweiterung schon in php-common
+        # enthalten — das zeigt sich erst, wenn PHP installiert ist. Also
+        # vormerken und danach noch einmal nachsehen.
+        OFFENE_ERWEITERUNGEN+=("$teil")
+        return
+    fi
+
+    FEHLENDE_PAKETE+=("$paket")
+    hinweis "$beschreibung fehlt (Paket: $paket)"
+}
+
+PHPVER="$(php_zielversion)"
+[ -n "$PHPVER" ] && ok "PHP-Version der Distribution: $PHPVER"
+
+PHPPAKET="$(paket_waehlen "php${PHPVER}-cli" "php-cli" || true)"
+[ -n "$PHPPAKET" ] || PHPPAKET="php-cli"
+
+paket_fehlt "command -v php" "$PHPPAKET" "$PHPPAKET" "PHP auf der Kommandozeile"
+
+FPMPAKET="$(paket_waehlen "php${PHPVER}-fpm" "php-fpm" || true)"
+[ -n "$FPMPAKET" ] || FPMPAKET="php-fpm"
+
+erweiterung_fehlt "sqlite3"  "PHP-Erweiterung pdo_sqlite" "php -m | grep -qi '^sqlite3$\|^pdo_sqlite$'"
+erweiterung_fehlt "sodium"   "PHP-Erweiterung sodium"     "php -m | grep -qi '^sodium$'"
+erweiterung_fehlt "mbstring" "PHP-Erweiterung mbstring"   "php -m | grep -qi '^mbstring$'"
+erweiterung_fehlt "curl"     "PHP-Erweiterung curl"       "php -m | grep -qi '^curl$'"
+erweiterung_fehlt "gd"       "PHP-Erweiterung gd"         "php -m | grep -qi '^gd$'"
+erweiterung_fehlt "zip"      "PHP-Erweiterung zip (CMS-Archive)" "php -r 'exit(class_exists(\"ZipArchive\") ? 0 : 1);'"
+erweiterung_fehlt "xml"      "PHP-Erweiterungen xml, DOM und SimpleXML (Drupal)" \
+    "php -r 'exit(extension_loaded(\"dom\") && extension_loaded(\"simplexml\") ? 0 : 1);'"
+
+if [ "$WEBSERVER" = "nginx" ]; then
+    paket_fehlt "command -v nginx" "nginx" "nginx" "nginx"
+    paket_fehlt "fpm_vorhanden" "$FPMPAKET" "$FPMPAKET" "PHP-FPM"
+else
+    paket_fehlt "command -v apache2 || command -v httpd" "apache2" "httpd" "Apache"
+    paket_fehlt "fpm_vorhanden" "$FPMPAKET" "$FPMPAKET" "PHP-FPM"
+fi
+
+if [ "$OHNE_MYSQL" -eq 0 ]; then
+    erweiterung_fehlt "mysql" "PHP-Erweiterung pdo_mysql" \
+        "php -r 'exit(extension_loaded(\"pdo_mysql\") ? 0 : 1);'"
+    paket_fehlt "command -v mysqldump || command -v mariadb-dump" \
+                "mariadb-client" "mariadb" "mysqldump (Sicherungen der Datenbanken)"
+    if [ "$OHNE_PAKETE" -eq 0 ] && ! command -v mariadbd >/dev/null && ! command -v mysqld >/dev/null; then
+        if [ "$JA" -eq 1 ] || { [ -t 0 ] && frage_ja "Lokalen MariaDB-Server installieren?"; }; then
+            paket_fehlt "command -v mariadbd || command -v mysqld" "mariadb-server" "mariadb-server" "MariaDB"
+        fi
+    fi
+fi
+paket_fehlt "command -v certbot"  "certbot"         "certbot"         "certbot"
+paket_fehlt "command -v git"      "git"             "git"             "git"
+paket_fehlt "command -v ssh-keygen" "openssh-client" "openssh-clients" "ssh-keygen (Deploy-Keys)"
+paket_fehlt "command -v chromium || command -v chromium-browser || command -v google-chrome" \
+            "chromium" "chromium" "Browser für Vorschaubilder"
+paket_fehlt "command -v tar"      "tar"             "tar"             "tar (Sicherungen)"
+paket_fehlt "command -v crontab"  "cron"            "cronie"          "cron"
+paket_fehlt "command -v sudo"     "sudo"            "sudo"            "sudo"
+paket_fehlt "command -v openssl"  "openssl"         "openssl"         "openssl"
+
+if [ "$PM" = "apt" ] && [ "$PANELUSER" != "$WEBUSER" ] && [ "$PANELUSER" != "root" ]; then
+    paket_fehlt "command -v setfacl" "acl" "acl" "Dateirechte für Webseiten-Isolation"
+    paket_fehlt "test -x /usr/sbin/sshd" "openssh-server" "openssh-server" "SFTP für Webseiten"
+fi
+
+if [ "${#FEHLENDE_PAKETE[@]}" -eq 0 ]; then
+    ok "Alles da."
+elif [ "$OHNE_PAKETE" -eq 1 ]; then
+    hinweis "Nicht installiert (--no-packages). Von Hand: ${FEHLENDE_PAKETE[*]}"
+else
+    printf '\n    Es fehlen %d Paket(e):\n      %s\n\n' "${#FEHLENDE_PAKETE[@]}" "${FEHLENDE_PAKETE[*]}"
+
+    if frage_ja "Jetzt mit $PM installieren?"; then
+        if pakete_installieren "${FEHLENDE_PAKETE[@]}"; then
+            ok "Pakete installiert."
+        else
+            fehler "Nicht installiert: ${FEHLGESCHLAGENE_PAKETE[*]}"
+            hinweis "Alles andere ist durchgelaufen. Fehlt etwas Wichtiges, stimmt vermutlich"
+            hinweis "der Paketname auf dieser Distribution nicht: apt-cache search <stichwort>"
+        fi
+
+        PHPBIN="$(command -v php || true)"
+        dienste_starten
+    else
+        hinweis "Übersprungen. Ohne sie bleiben Teile von Sernuvio abgeschaltet."
+    fi
+fi
+
+# Erweiterungen, für die es kein eigenes Paket gab: jetzt mit installiertem
+# PHP nachsehen. Bei Debian steckt sodium zum Beispiel in php<version>-common
+# und war damit nie ein eigenes Paket.
+if [ "${#OFFENE_ERWEITERUNGEN[@]}" -gt 0 ]; then
+    [ -n "$PHPBIN" ] || PHPBIN="$(command -v php || true)"
+
+    for teil in "${OFFENE_ERWEITERUNGEN[@]}"; do
+        name="$teil"
+        [ "$teil" = "sqlite3" ] && name="pdo_sqlite"
+        [ "$teil" = "mysql" ] && name="pdo_mysql"
+
+        if [ -n "$PHPBIN" ] && "$PHPBIN" -r "exit(extension_loaded('$name') ? 0 : 1);" 2>/dev/null; then
+            ok "PHP-Erweiterung $name ist dabei (kein eigenes Paket nötig)."
+        else
+            fehler "PHP-Erweiterung $name fehlt, und $PM kennt kein passendes Paket."
+            hinweis "Suchen mit: $PM search php | grep -i $teil"
+        fi
+    done
+fi
+
+[ -n "$PHPBIN" ] || abbruch "Ohne PHP geht es nicht weiter."
+
+# --- Schlüssel und Konfiguration unter /etc/sernuvio ------------------------
+
+schritt "Schlüssel und Konfiguration"
+
+install -d -o root -g root -m 0755 /etc/sernuvio
+
+if [ -s /etc/sernuvio/secret ]; then
+    ok "Schlüssel liegt schon vor — bleibt unverändert."
+else
+    umask 077
+    "$PHPBIN" -r 'echo base64_encode(random_bytes(36)), "\n";' > /etc/sernuvio/secret
+    chown "root:$PANELGRUPPE" /etc/sernuvio/secret
+    chmod 0640 /etc/sernuvio/secret
+    umask 022
+    ok "Schlüssel erzeugt: /etc/sernuvio/secret (nur root und $WEBGRUPPE dürfen lesen)"
+fi
+
+# Die drei Helfer-Konfigurationen aus den Beispielen, mit echten Pfaden
+update_conf_nachziehen() {
+    # /etc/sernuvio/update.conf zeigt auf den Auftragsordner der Oberfläche.
+    # konf_anlegen lässt eine bestehende Datei absichtlich unangetastet —
+    # sonst gingen eigene Einstellungen bei jedem Lauf verloren. Nach einem
+    # Umzug des Projekts steht damit aber der alte Pfad drin, der Helfer sucht
+    # im Nichts und meldet "jobs_dir fehlt" mit einem Pfad, den im Panel
+    # niemand kennt. Diese eine Zeile wird deshalb nachgezogen, und nur sie.
+    local datei=/etc/sernuvio/update.conf
+    local soll="$PROJEKT/storage/update-jobs"
+    [ -f "$datei" ] || return 0
+
+    local ist
+    ist=$(sed -n 's#^[[:space:]]*jobs_dir[[:space:]]*=[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$#\1#p' "$datei" | head -1)
+    ist=${ist%/}
+
+    [ -z "$ist" ] && return 0
+    [ "$ist" = "$soll" ] && return 0
+
+    cp -p "$datei" "$datei.vor-umzug" 2>/dev/null || true
+    sed -i "s#^[[:space:]]*jobs_dir[[:space:]]*=.*#jobs_dir = $soll#" "$datei"
+
+    if grep -q "^jobs_dir = $soll\$" "$datei"; then
+        ok "update.conf: Auftragsordner auf $soll gesetzt (war $ist, Sicherung: update.conf.vor-umzug)"
+    else
+        hinweis "update.conf: jobs_dir bitte von Hand auf $soll setzen (steht auf $ist)."
+    fi
+}
+
+konf_anlegen() {
+    # $1 Beispieldatei, $2 Ziel
+    if [ -f "$2" ]; then
+        ok "$(basename "$2") besteht bereits — bleibt unverändert."
+        return
+    fi
+
+    sed -e "s#/opt/sernuvio#$PROJEKT#g" \
+        -e "s#^document_root_base = .*#document_root_base = $VHOST_ROOT#" \
+        -e "s#^log_bases = .*#log_bases = /var/log $VHOST_ROOT#" \
+        -e "s#^webroot_base = .*#webroot_base = $VHOST_ROOT#" \
+        -e "s#^document_root_owner = .*#document_root_owner = $WEBUSER#" \
+        -e "s#^document_root_group = .*#document_root_group = $WEBGRUPPE#" \
+        -e "s#^profile = .*#profile = $PHP_PROFIL#" \
+        "$1" > "$2"
+
+    if [ "$WEBSERVER" = "apache" ]; then
+        sed -i -e 's#^webserver    = nginx#; &#' \
+               -e 's#^dump_command = /usr/sbin/nginx -T#; &#' \
+               -e 's#^; webserver    = apache#webserver    = apache#' \
+               -e 's#^; dump_command = /usr/sbin/apachectl -S#dump_command = /usr/sbin/apachectl -S#' \
+               -e 's#^target_dir     = /etc/nginx/sites-enabled#; &#' \
+               -e 's#^test_command   = /usr/sbin/nginx -t#; &#' \
+               -e 's#^reload_command = /bin/systemctl reload nginx#; &#' \
+               -e 's#^; target_dir     = /etc/apache2/sites-enabled#target_dir     = /etc/apache2/sites-enabled#' \
+               -e 's#^; test_command   = /usr/sbin/apachectl configtest#test_command   = /usr/sbin/apachectl configtest#' \
+               -e 's#^; reload_command = /bin/systemctl reload apache2#reload_command = /bin/systemctl reload apache2#' \
+               -e 's#^reload_command = /bin/systemctl reload nginx#reload_command = /bin/systemctl reload apache2#' \
+               "$2"
+    fi
+
+    chown root:root "$2"
+    chmod 0644 "$2"
+    ok "$(basename "$2") angelegt."
+}
+
+php_conf_auto_nachziehen() {
+    # $1 Pfad der php.conf
+    #
+    # konf_anlegen lässt eine bestehende Konfiguration in Ruhe, und das ist
+    # richtig: sie gehört root und ist die maßgebliche Positivliste. Nur
+    # bleibt dann nach einer Aktualisierung die alte feste Versionsliste
+    # stehen, während die Oberfläche längst anbietet, was die Paketquelle
+    # hergibt — und der Helfer lehnt jeden Auftrag für eine neuere Version ab.
+    #
+    # Umgestellt wird deshalb nur, was erkennbar die unveränderte Vorgabe
+    # früherer Fassungen ist. Wer die Liste selbst angefasst hat, bekommt
+    # einen Hinweis und entscheidet selbst.
+    [ -f "$1" ] || return 0
+
+    IST="$(sed -nE 's/^[[:space:]]*allowed_versions[[:space:]]*=[[:space:]]*(.*)$/\1/p' "$1" | head -1)"
+    NORMIERT="$(printf '%s' "$IST" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+
+    if [ "$NORMIERT" = "auto" ]; then
+        if ! grep -qE '^[[:space:]]*min_version' "$1"; then
+            printf '\nmin_version = 8.1\n' >> "$1"
+            ok "min_version in $(basename "$1") ergänzt."
+        fi
+        return 0
+    fi
+
+    if [ "$NORMIERT" = "8.1,8.2,8.3,8.4" ]; then
+        cp -p "$1" "$1.vor-auto" 2>/dev/null || true
+        sed -i -E 's/^[[:space:]]*allowed_versions[[:space:]]*=.*/allowed_versions = auto/' "$1"
+        if ! grep -qE '^[[:space:]]*min_version' "$1"; then
+            printf '\nmin_version = 8.1\n' >> "$1"
+        fi
+        ok "$(basename "$1"): allowed_versions auf \"auto\" gestellt (Sicherung: $(basename "$1").vor-auto)."
+        hinweis "Damit installiert die Oberfläche jede Version, die die Paketquelle führt, ab min_version."
+    else
+        hinweis "$(basename "$1") führt eine eigene Versionsliste ($IST)."
+        hinweis "Für neue PHP-Versionen von selbst: allowed_versions = auto eintragen."
+    fi
+}
+
+konf_anlegen "$PROJEKT/deploy/apply.conf.example" /etc/sernuvio/apply.conf
+konf_anlegen "$PROJEKT/deploy/php.conf.example"   /etc/sernuvio/php.conf
+konf_anlegen "$PROJEKT/deploy/cert.conf.example"  /etc/sernuvio/cert.conf
+konf_anlegen "$PROJEKT/deploy/discover.conf.example" /etc/sernuvio/discover.conf
+konf_anlegen "$PROJEKT/deploy/update.conf.example"   /etc/sernuvio/update.conf
+update_conf_nachziehen
+
+php_conf_auto_nachziehen /etc/sernuvio/php.conf
+
+# --- Helfer und sudo-Regel -------------------------------------------------
+
+schritt "Privilegierte Helfer"
+
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python)
+for helfer in "${HELFER[@]}"; do
+    install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
+    ok "/usr/local/sbin/$helfer"
+done
+
+if [ -d /etc/letsencrypt/renewal-hooks/deploy ]; then
+    install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-cert-hook" \
+        /etc/letsencrypt/renewal-hooks/deploy/sernuvio
+    ok "Erneuerungs-Hook für certbot eingehängt."
+else
+    hinweis "certbot-Hook übersprungen: /etc/letsencrypt/renewal-hooks/deploy gibt es noch nicht."
+fi
+
+SUDO_TMP="$(mktemp)"
+sed "s/^@PANEL_USER@ /$PANELUSER /" "$PROJEKT/deploy/sernuvio.sudoers" > "$SUDO_TMP"
+
+if [ "$(grep -Fc "$PANELUSER ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-" "$SUDO_TMP")" -eq "${#HELFER[@]}" ] \
+    && visudo -cf "$SUDO_TMP" >/dev/null 2>&1; then
+    install -o root -g root -m 0440 "$SUDO_TMP" /etc/sudoers.d/sernuvio
+    sudo_erlaubt=1
+    for helfer in "${HELFER[@]}"; do
+        if ! sudo -u "$PANELUSER" -- sudo -n -l -- "/usr/local/sbin/$helfer" >/dev/null 2>&1; then
+            sudo_erlaubt=0
+            fehler "sudo-Regel für $PANELUSER ist für $helfer nicht wirksam."
+        fi
+    done
+    if [ "$sudo_erlaubt" -eq 1 ]; then
+        ok "sudo-Regel für $PANELUSER eingespielt und geprüft."
+    fi
+else
+    fehler "Die sudo-Regel ist unvollständig oder wurde von visudo abgelehnt und nicht eingespielt."
+    visudo -cf "$SUDO_TMP" || true
+fi
+rm -f "$SUDO_TMP"
+
+# --- Webseiten-Isolation -------------------------------------------------
+
+site_isolation_einrichten() {
+    [ "$PM" = "apt" ] && [ "$PANELUSER" != "$WEBUSER" ] && [ "$PANELUSER" != "root" ] \
+        && [ -d /run/systemd/system ] && [ -x /usr/sbin/sshd ] && [ -x /usr/bin/setfacl ] || return 1
+
+    local base=/var/lib/sernuvio fragment=/etc/ssh/sernuvio-site-isolation.conf
+    local config=/etc/ssh/sshd_config candidate previous
+    if [ ! -e "$base" ]; then
+        install -d -o root -g root -m 0755 "$base" || return 1
+    fi
+    [ -d "$base" ] && [ ! -L "$base" ] && [ "$(stat -c '%u:%a' "$base")" = "0:755" ] || return 1
+    getent group sernuvio-sftp >/dev/null || groupadd --system sernuvio-sftp || return 1
+
+    if [ -e "$fragment" ]; then
+        cmp -s "$PROJEKT/deploy/sshd-site-isolation.conf" "$fragment" || return 1
+    else
+        install -o root -g root -m 0644 "$PROJEKT/deploy/sshd-site-isolation.conf" "$fragment" || return 1
+    fi
+
+    if ! grep -Fxq "Include $fragment" "$config"; then
+        candidate="$(mktemp /etc/ssh/.sernuvio-sshd.XXXXXX)" || return 1
+        previous="$(mktemp /etc/ssh/.sernuvio-sshd-old.XXXXXX)" || { rm -f "$candidate"; return 1; }
+        if ! cp -p "$config" "$previous" || ! cp -p "$config" "$candidate" \
+            || ! { printf 'Include %s\n\n' "$fragment"; cat "$previous"; } > "$candidate" \
+            || ! /usr/sbin/sshd -t -f "$candidate" || ! mv "$candidate" "$config"; then
+            rm -f "$candidate" "$previous"
+            return 1
+        fi
+        if systemctl is-active --quiet ssh.service && ! systemctl reload ssh.service; then
+            mv "$previous" "$config"
+            return 1
+        fi
+        rm -f "$previous"
+    fi
+    /usr/sbin/sshd -t || return 1
+
+    if [ ! -e /etc/sernuvio/site-isolation.ini ]; then
+        local settings
+        settings="$(mktemp)" || return 1
+        printf 'panel_user = %s\nweb_user = %s\n' "$PANELUSER" "$WEBUSER" > "$settings"
+        if ! install -o root -g root -m 0644 "$settings" /etc/sernuvio/site-isolation.ini; then
+            rm -f "$settings"
+            return 1
+        fi
+        rm -f "$settings"
+    fi
+    ok "Webseiten-Isolation und eingeschränkte SFTP-Konten vorbereitet."
+}
+
+if ! site_isolation_einrichten; then
+    hinweis "Webseiten-Isolation nicht eingerichtet. Sie benötigt Debian/Ubuntu, systemd, OpenSSH, ACLs und einen eigenen Panel-Benutzer."
+fi
+
+# --- Terminal --------------------------------------------------------------
+#
+# Die Datei entsteht mit leerem admin_user. Das ist die sichere Vorgabe: die
+# Adminshell läuft dann als Panel-Benutzer und gewinnt keine Rechte dazu. Wer
+# eine root-Shell im Panel will, trägt sie hier als root auf dem Server ein —
+# nicht über einen Klick in der Oberfläche.
+if [ ! -e /etc/sernuvio/terminal.ini ]; then
+    terminal_ini="$(mktemp)"
+    {
+        printf 'panel_user = %s\n' "$PANELUSER"
+        printf 'admin_user =\n'
+        printf 'busybox = %s\n' "$(command -v busybox || echo /usr/bin/busybox)"
+    } > "$terminal_ini"
+    install -o root -g root -m 0644 "$terminal_ini" /etc/sernuvio/terminal.ini
+    rm -f "$terminal_ini"
+fi
+
+# Die Wurzeln, unterhalb derer Composer bei einer nicht isolierten Webseite
+# arbeiten darf. Das Verzeichnis des Panels und, wenn es ein anderes ist,
+# /var/www: dort liegen die gewachsenen Bestandswebseiten, und ihre Dateien
+# werden vom Webserver ohnehin ausgeliefert.
+COMPOSER_ROOTS="${VHOST_ROOT:-/var/www/vhosts}"
+[ "${VHOST_ROOT:-/var/www/vhosts}" = "/var/www" ] || COMPOSER_ROOTS="$COMPOSER_ROOTS, /var/www"
+
+if [ ! -e /etc/sernuvio/composer.ini ]; then
+    composer_ini="$(mktemp)"
+    {
+        printf 'panel_user = %s\n' "$PANELUSER"
+        printf 'composer = %s\n' "$(command -v composer || echo /usr/local/bin/composer)"
+        printf 'php = %s\n' "$(command -v php || echo /usr/bin/php)"
+        printf 'memory_limit = 1536M\n'
+        printf 'web_user = %s\n' "${WEBUSER:-www-data}"
+        printf 'roots = %s\n' "$COMPOSER_ROOTS"
+    } > "$composer_ini"
+    install -o root -g root -m 0644 "$composer_ini" /etc/sernuvio/composer.ini
+    rm -f "$composer_ini"
+else
+    # Bestehende Datei: nur fehlende Schlüssel ergänzen, nichts überschreiben.
+    # Ohne sie griffen die Vorgaben des Helfers (www-data und /var/www), und
+    # bei einem abweichenden Basisverzeichnis wiese er jede nicht isolierte
+    # Webseite ab — mit einer Meldung über Pfade, die niemand gesetzt hat.
+    composer_ergaenzt=""
+    if ! grep -qE '^[[:space:]]*web_user[[:space:]]*=' /etc/sernuvio/composer.ini; then
+        printf 'web_user = %s\n' "${WEBUSER:-www-data}" >> /etc/sernuvio/composer.ini
+        composer_ergaenzt="web_user"
+    fi
+    if ! grep -qE '^[[:space:]]*roots[[:space:]]*=' /etc/sernuvio/composer.ini; then
+        printf 'roots = %s\n' "$COMPOSER_ROOTS" >> /etc/sernuvio/composer.ini
+        composer_ergaenzt="${composer_ergaenzt:+$composer_ergaenzt, }roots"
+    fi
+    if [ -n "$composer_ergaenzt" ]; then
+        ok "composer.ini: $composer_ergaenzt ergänzt (roots = $COMPOSER_ROOTS)."
+    else
+        ok "composer.ini besteht bereits — bleibt unverändert."
+    fi
+fi
+
+if [ ! -e /etc/sernuvio/python.ini ]; then
+    python_ini="$(mktemp)"
+    {
+        printf 'panel_user = %s\n' "$PANELUSER"
+        printf 'python = %s\n' "$(command -v python3 || echo /usr/bin/python3)"
+        printf 'web_user = %s\n' "${WEBUSER:-www-data}"
+        printf 'roots = %s\n' "$COMPOSER_ROOTS"
+    } > "$python_ini"
+    install -o root -g root -m 0644 "$python_ini" /etc/sernuvio/python.ini
+    rm -f "$python_ini"
+    ok "python.ini angelegt (roots = $COMPOSER_ROOTS)."
+else
+    python_ergaenzt=""
+    for schluessel in python web_user roots; do
+        grep -qE "^[[:space:]]*$schluessel[[:space:]]*=" /etc/sernuvio/python.ini && continue
+
+        case "$schluessel" in
+            python)   printf 'python = %s\n' "$(command -v python3 || echo /usr/bin/python3)" ;;
+            web_user) printf 'web_user = %s\n' "${WEBUSER:-www-data}" ;;
+            roots)    printf 'roots = %s\n' "$COMPOSER_ROOTS" ;;
+        esac >> /etc/sernuvio/python.ini
+
+        python_ergaenzt="${python_ergaenzt:+$python_ergaenzt, }$schluessel"
+    done
+
+    if [ -n "$python_ergaenzt" ]; then
+        ok "python.ini: $python_ergaenzt ergänzt."
+    else
+        ok "python.ini besteht bereits — bleibt unverändert."
+    fi
+fi
+
+# Für `python3 -m venv` braucht Debian/Ubuntu ein eigenes Paket. Ohne das
+# scheitert jeder Lauf mit einer Meldung, die nach einem Fehler des Projekts
+# aussieht, statt nach einem fehlenden Paket.
+if python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+    ok "Python mit venv gefunden: $(python3 --version 2>&1)"
+elif [ "$PM" = "apt" ]; then
+    schritt "Python-Umgebung"
+
+    if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-venv >/dev/null 2>&1 \
+        && python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+        ok "python3-venv nachinstalliert."
+    else
+        hinweis "python3-venv fehlt. Ohne das Paket bleibt der Python-Reiter leer: apt-get install python3-venv"
+    fi
+else
+    hinweis "Für Python je Webseite fehlt das venv-Modul. Bitte das passende Paket der Distribution nachinstallieren."
+fi
+
+# Composer selbst herbeischaffen, statt nur darauf hinzuweisen. Die Arbeit
+# macht der Helfer — erst die Paketverwaltung, sonst der geprüfte Download —,
+# damit es diese Strecke genau einmal im Projekt gibt und nicht zweimal:
+# einmal hier und einmal hinter dem Knopf in der Oberfläche.
+composer_pfad="$(sed -n 's/^[[:space:]]*composer[[:space:]]*=[[:space:]]*//p' /etc/sernuvio/composer.ini | head -n1)"
+
+if [ -n "$composer_pfad" ] && [ -x "$composer_pfad" ]; then
+    ok "Composer gefunden: $composer_pfad"
+elif [ -x /usr/local/sbin/sernuvio-composer ]; then
+    schritt "Composer einrichten"
+    composer_log="$(mktemp)"
+
+    if SERNUVIO_COMPOSER='{"action":"provision"}' /usr/local/sbin/sernuvio-composer > "$composer_log" 2>&1; then
+        ok "$(tail -n 1 "$composer_log")"
+    else
+        hinweis "Composer ließ sich nicht einrichten: $(tail -n 1 "$composer_log")"
+        hinweis "Ohne Composer bleibt der Composer-Reiter leer. Später nachholbar unter Einstellungen → System."
+    fi
+
+    rm -f "$composer_log"
+else
+    hinweis "Composer ist nicht installiert und der Helfer fehlt — bitte install.sh vollständig durchlaufen lassen."
+fi
+
+# busybox für das Terminal einer isolierten Webseite. Zwei Pakete kommen in
+# Frage, und der Unterschied entscheidet: `busybox-static` ist statisch
+# gebunden, das gewöhnliche `busybox` nicht. Ein dynamisch gebundenes Programm
+# im Jail scheitert mit „No such file or directory" an einer Datei, die
+# sichtbar dort liegt — weil der Lader fehlt, nicht das Programm. Der Helfer
+# kommt inzwischen mit beidem zurecht und legt die Bibliotheken mit ins Jail;
+# das statische Paket bleibt trotzdem der ruhigere Weg, weil dann nichts
+# mitwandert, was nach einem libc-Update veralten kann.
+busybox_pfad="$(command -v busybox || true)"
+busybox_statisch=""
+
+if [ -n "$busybox_pfad" ] && ! head -c 4096 "$busybox_pfad" | grep -qa "ld-linux"; then
+    busybox_statisch="ja"
+fi
+
+if [ -z "$busybox_statisch" ] && [ "$PM" = "apt" ]; then
+    schritt "Terminal: busybox-static"
+
+    if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends busybox-static >/dev/null 2>&1; then
+        busybox_pfad="$(command -v busybox || echo "$busybox_pfad")"
+        busybox_statisch="ja"
+        ok "busybox-static nachinstalliert."
+    fi
+fi
+
+if [ -n "$busybox_pfad" ] && [ -n "$busybox_statisch" ]; then
+    ok "Terminal vorbereitet (busybox statisch: $busybox_pfad)."
+elif [ -n "$busybox_pfad" ]; then
+    ok "Terminal vorbereitet (busybox dynamisch: $busybox_pfad — Bibliotheken wandern ins Jail)."
+else
+    hinweis "Für das Terminal einer isolierten Webseite fehlt busybox. Ohne das Paket bleibt das Jail ohne Shell: apt-get install busybox-static"
+fi
+
+# Zeigt terminal.ini auf ein busybox, das es nicht mehr gibt, bleibt das
+# Terminal stumm stehen. Den Pfad nachziehen, wenn er ins Leere zeigt.
+if [ -e /etc/sernuvio/terminal.ini ] && [ -n "$busybox_pfad" ]; then
+    eingetragen="$(sed -n 's/^[[:space:]]*busybox[[:space:]]*=[[:space:]]*//p' /etc/sernuvio/terminal.ini | head -n1)"
+
+    if [ -z "$eingetragen" ] || [ ! -x "$eingetragen" ]; then
+        if grep -qE '^[[:space:]]*busybox[[:space:]]*=' /etc/sernuvio/terminal.ini; then
+            sed -i "s#^[[:space:]]*busybox[[:space:]]*=.*#busybox = $busybox_pfad#" /etc/sernuvio/terminal.ini
+        else
+            printf 'busybox = %s\n' "$busybox_pfad" >> /etc/sernuvio/terminal.ini
+        fi
+
+        ok "terminal.ini auf $busybox_pfad gesetzt."
+    fi
+fi
+
+# --- Protokolle drehen -----------------------------------------------------
+
+schritt "Protokolle"
+
+if [ -d /etc/logrotate.d ]; then
+    if [ -f /etc/logrotate.d/sernuvio ]; then
+        ok "logrotate-Eintrag besteht bereits — bleibt unverändert."
+    else
+        sed "s#^/var/www/vhosts/#${VHOST_ROOT%/}/#" "$PROJEKT/deploy/sernuvio.logrotate" \
+            > /etc/logrotate.d/sernuvio
+        chown root:root /etc/logrotate.d/sernuvio
+        chmod 0644 /etc/logrotate.d/sernuvio
+        ok "logrotate-Eintrag angelegt: ${VHOST_ROOT%/}/*/logs/*.log, wöchentlich, 8 Stück."
+    fi
+else
+    hinweis "Kein /etc/logrotate.d — die Protokolle der Webseiten wachsen ungebremst."
+fi
+
+# --- Ordner, Rechte, Datenbank ---------------------------------------------
+
+schritt "Ordner und Rechte"
+
+install -d -o "$PANELUSER" -g "$PANELGRUPPE" -m 0750 \
+    "$PROJEKT/storage" \
+    "$PROJEKT/storage/vhosts" \
+    "$PROJEKT/storage/php-jobs" \
+    "$PROJEKT/storage/update-jobs" \
+    "$PROJEKT/storage/cert-jobs" \
+    "$PROJEKT/storage/cert-status" \
+    "$PROJEKT/storage/git-jobs" \
+    "$PROJEKT/storage/cron" \
+    "$PROJEKT/storage/screenshots" \
+    "$PROJEKT/storage/backups" \
+    "$PROJEKT/storage/monitor"
+
+# Eigener Sitzungsordner für die Oberfläche.
+#
+# Sonst landen ihre Sitzungen im gemeinsamen Ordner von PHP
+# (/var/lib/php/sessions), in dem auch die Webseiten schreiben — jede Datei
+# dort gehört dem Benutzer, der sie angelegt hat, mit 0600. Nach dem Umstieg
+# auf den eigenen Benutzer kann die Oberfläche eine Sitzungsdatei von vorher
+# damit weder lesen noch überschreiben: sie beginnt bei jeder Anfrage eine
+# neue Sitzung, das CSRF-Merkmal im Formular passt nie zum nächsten Aufruf,
+# und die Anmeldung endet mit „Die Sitzung ist abgelaufen" (419).
+install -d -o "$PANELUSER" -g "$PANELGRUPPE" -m 0700 "$PROJEKT/storage/sessions"
+
+# Hier liegen flüchtige Schlüssel und Zugangsdateien: niemand sonst hat etwas
+# darin zu suchen
+install -d -o "$PANELUSER" -g "$PANELGRUPPE" -m 0700 "$PROJEKT/storage/git-run"
+install -d -o "$PANELUSER" -g "$PANELGRUPPE" -m 0700 "$PROJEKT/storage/backup-run"
+
+# Bei einem Umstieg liegen hier noch Dateien des alten Benutzers
+chown -R "$PANELUSER:$PANELGRUPPE" "$PROJEKT/storage" 2>/dev/null || true
+ok "storage/ gehört $PANELUSER:$PANELGRUPPE"
+
+# Statusdateien der Zertifikate schreibt der Helfer als root, lesen muss sie
+# die Anwendung — deshalb 0755 statt 0750.
+chmod 0755 "$PROJEKT/storage/cert-status"
+
+# setgid und Schreibrecht für die Gruppe: der Webserver liefert aus, die
+# Oberfläche verwaltet, und beide sind verschiedene Benutzer. Über die
+# gemeinsame Gruppe kommen beide an dieselben Dateien.
+install -d -o "$WEBUSER" -g "$WEBGRUPPE" -m 2775 "$VHOST_ROOT"
+chmod 2775 "$VHOST_ROOT"
+ok "Basisverzeichnis der Webseiten: $VHOST_ROOT (2775, Gruppe $WEBGRUPPE)"
+
+# Der Anwendungscode darf dem Webserver-Benutzer bewusst NICHT gehören:
+# sonst könnte ein übernommenes Adminkonto den Code ändern und über die
+# Helfer root erreichen.
+if [ "$(stat -c '%U' "$PROJEKT/public/index.php")" = "$WEBUSER" ]; then
+    hinweis "Der Code gehört $WEBUSER. Besser root gehören lassen: chown -R root:root $PROJEKT (storage/ ausgenommen)."
+fi
+
+if [ ! -f "$PROJEKT/vendor/autoload.php" ]; then
+    if command -v composer >/dev/null 2>&1; then
+        (cd "$PROJEKT" && composer dump-autoload -q) && ok "Autoloader erzeugt."
+    else
+        abbruch "vendor/autoload.php fehlt und composer ist nicht installiert."
+    fi
+else
+    ok "Autoloader vorhanden."
+fi
+
+schritt "Datenbank"
+
+if sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/migrate.php"; then
+    ok "Migrationen angewendet."
+else
+    abbruch "Die Migrationen sind gescheitert."
+fi
+
+# --- MySQL / MariaDB für Kundenwebseiten -----------------------------------
+
+mysql_pruefen() {
+    local config_datei="$1"
+    sudo -u "$PANELUSER" env SERNUVIO_MYSQL_CONFIG_FILE="$config_datei" "$PHPBIN" -r '
+        require $argv[1] . "/vendor/autoload.php";
+        Sernuvio\Core\App::init($argv[1]);
+        exit((new Sernuvio\Core\MysqlManager())->check() === null ? 0 : 1);
+    ' "$PROJEKT" >/dev/null 2>&1
+}
+
+mysql_einrichten() (
+    mysql_datei=/etc/sernuvio/mysql.json
+    if [ "$OHNE_MYSQL" -eq 1 ]; then
+        hinweis "Übersprungen (--no-mysql-setup)."
+        return
+    fi
+    if mysql_pruefen "$mysql_datei"; then
+        ok "MySQL/MariaDB ist bereits eingerichtet und erreichbar."
+        return
+    fi
+    if [ -e "$mysql_datei" ]; then
+        hinweis "$mysql_datei ist vorhanden. Bitte Zugang prüfen."
+        return
+    fi
+    if [ "$JA" -eq 1 ] || [ ! -t 0 ]; then
+        hinweis "Kein MySQL-Zugang eingerichtet. Für die Eingabe sudo ./install.sh ohne --yes starten."
+        return
+    fi
+    if ! frage_ja "Vorhandenen MySQL-/MariaDB-Server für die Webseiten verbinden?"; then
+        hinweis "MySQL-Einrichtung übersprungen."
+        return
+    fi
+
+    printf '    Host [127.0.0.1]: '
+    read -r mysql_host </dev/tty || return 1
+    printf '    Port [3306]: '
+    read -r mysql_port </dev/tty || return 1
+    printf '    MySQL-Konto mit Verwaltungsrechten [sernuvio]: '
+    read -r mysql_user </dev/tty || return 1
+    mysql_host="${mysql_host:-127.0.0.1}"
+    mysql_port="${mysql_port:-3306}"
+    mysql_user="${mysql_user:-sernuvio}"
+
+    if [[ ! "$mysql_host" =~ ^[a-zA-Z0-9.:-]+$ || ! "$mysql_port" =~ ^[0-9]{1,5}$ ||
+        ! "$mysql_user" =~ ^[a-zA-Z0-9_.-]{1,32}$ || "$mysql_user" = root ]] ||
+        (( 10#$mysql_port < 1 || 10#$mysql_port > 65535 )); then
+        fehler "Host, Port oder Benutzer ungültig. Bitte ein eigenes MySQL-Konto für Sernuvio verwenden."
+        return 1
+    fi
+
+    printf '    MySQL-Passwort (bleibt unsichtbar): '
+    IFS= read -rs mysql_passwort </dev/tty || return 1
+    printf '\n'
+    if [ -z "$mysql_passwort" ]; then
+        fehler "Für das MySQL-Konto fehlt ein Passwort."
+        return 1
+    fi
+
+    mysql_temp="$(mktemp /etc/sernuvio/.mysql.XXXXXX)" || return 1
+    trap 'rm -f -- "$mysql_temp"' EXIT
+    if ! printf '%s\0' "$mysql_host" "$mysql_port" "$mysql_user" "$mysql_passwort" | "$PHPBIN" -r '
+        [$host, $port, $user, $password] = explode("\0", stream_get_contents(STDIN));
+        echo json_encode(["host" => $host, "port" => (int) $port, "user" => $user, "password" => $password],
+            JSON_THROW_ON_ERROR), "\n";
+    ' > "$mysql_temp"; then
+        return 1
+    fi
+    unset mysql_passwort
+    chown "root:$PANELGRUPPE" "$mysql_temp" && chmod 0640 "$mysql_temp" || return 1
+
+    if ! mysql_pruefen "$mysql_temp"; then
+        fehler "MySQL-Anmeldung fehlgeschlagen. Bitte Server, pdo_mysql und Zugangsdaten prüfen."
+        return 1
+    fi
+    if ! ln -T -- "$mysql_temp" "$mysql_datei"; then
+        fehler "Der geprüfte MySQL-Zugang konnte nicht gespeichert werden."
+        return 1
+    fi
+    ok "MySQL-Zugang geprüft und in $mysql_datei hinterlegt."
+)
+
+schritt "MySQL / MariaDB für Kundenwebseiten"
+if ! mysql_einrichten; then
+    PROBLEME=$((PROBLEME + 1))
+fi
+
+# --- Vorhandene Webseiten --------------------------------------------------
+
+webserver_konfiguration() {
+    if [ "$WEBSERVER" = nginx ]; then
+        nginx -T
+    elif command -v apache2ctl >/dev/null 2>&1; then
+        apache2ctl -S 2>&1
+    elif command -v apachectl >/dev/null 2>&1; then
+        apachectl -S 2>&1
+    else
+        httpd -S 2>&1
+    fi
+}
+
+webseiten_importieren() {
+    local dump
+    if ! dump="$(webserver_konfiguration)"; then
+        fehler "Die aktive Webserver-Konfiguration konnte nicht gelesen werden."
+        return
+    fi
+
+    if [ "$JA" -eq 0 ]; then
+        if ! printf '%s\n' "$dump" | sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/import-websites.php" \
+            "$WEBSERVER" --dry-run "$PANEL_HOST"; then
+            fehler "Die Vorschau für den Website-Import ist fehlgeschlagen."
+            return
+        fi
+        if ! frage_ja "Gefundene Bestandswebseiten in Sernuvio aufnehmen?"; then
+            hinweis "Website-Import übersprungen."
+            return
+        fi
+    fi
+
+    if ! printf '%s\n' "$dump" | sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/import-websites.php" \
+        "$WEBSERVER" --apply "$PANEL_HOST"; then
+        fehler "Der Website-Import ist fehlgeschlagen."
+    fi
+}
+
+schritt "Vorhandene Webseiten"
+if [ "$OHNE_IMPORT" -eq 1 ]; then
+    hinweis "Übersprungen (--no-import-websites)."
+else
+    webseiten_importieren
+fi
+
+# --- Dateien zwischen Webserver und Oberfläche teilen ----------------------
+#
+# Beim Umstieg einer bestehenden Installation gehören die vorhandenen Dateien
+# noch dem Webserver-Benutzer allein. Die Oberfläche läuft jetzt unter einem
+# eigenen Benutzer und erreicht sie über die gemeinsame Gruppe — die muss aber
+# erst gesetzt und das Schreibrecht erteilt werden. Neue Dateien bekommen das
+# von selbst (hosting.umask und hosting.dir_mode).
+
+schritt "Dateien der Webseiten freigeben"
+
+if [ "$OHNE_TRENNUNG" -eq 1 ]; then
+    hinweis "Übersprungen (--keep-web-user): Oberfläche und Webseiten sind derselbe Benutzer."
+else
+    # Die Zugangsdateien der Oberfläche gehören ab jetzt ihrer Gruppe, nicht
+    # mehr der des Webservers. Das ist der Kern der Trennung: der Code einer
+    # gehosteten Webseite kann den Schlüssel danach nicht mehr lesen.
+    for datei in /etc/sernuvio/secret /etc/sernuvio/mysql.json /etc/sernuvio/cluster-login.json /etc/sernuvio/sync.key; do
+        [ -e "$datei" ] || [ -L "$datei" ] || continue
+        if [ ! -f "$datei" ] || [ -L "$datei" ] || [ "$(stat -c %u "$datei")" != 0 ]; then
+            fehler "$datei muss eine reguläre Datei im Besitz von root sein."
+            continue
+        fi
+
+        if chown "root:$PANELGRUPPE" "$datei" && chmod 0640 "$datei"; then
+            ok "$(basename "$datei") gehört root:$PANELGRUPPE (0640)"
+        else
+            hinweis "$datei ließ sich nicht übereignen — bitte selbst: chown root:$PANELGRUPPE $datei"
+        fi
+    done
+
+    # Die Datenbank mit allen Hashes und verschlüsselten Zugängen
+    for datei in "$PROJEKT"/storage/sernuvio.sqlite*; do
+        [ -e "$datei" ] || continue
+        chown "$PANELUSER:$PANELGRUPPE" "$datei" 2>/dev/null || true
+        chmod 0640 "$datei" 2>/dev/null || true
+    done
+
+    if [ -s "$PROJEKT/storage/sernuvio.sqlite" ]; then
+        if "$PHPBIN" "$PROJEKT/bin/share-files.php" 2>&1 | sed 's/^/    /'; then
+            ok "Rechte der Webseiten angeglichen."
+        else
+            hinweis "bin/share-files.php lief nicht durch — bitte selbst aufrufen."
+        fi
+    fi
+fi
+
+# --- Planer in die Crontab -------------------------------------------------
+
+schritt "Planer"
+
+CRONZEILE="* * * * * $PHPBIN $PROJEKT/bin/scheduler.php"
+
+if ! command -v crontab >/dev/null 2>&1; then
+    hinweis "crontab nicht gefunden. Diese Zeile gehört in die Crontab von $PANELUSER:"
+    printf '      %s\n' "$CRONZEILE"
+else
+    if crontab -u "$PANELUSER" -l 2>/dev/null | grep -Fq "$PROJEKT/bin/scheduler.php"; then
+        ok "Eintrag besteht bereits."
+    elif crontab -u "$PANELUSER" -l 2>/dev/null | grep -Fq "bin/scheduler.php"; then
+        # Es gibt einen Eintrag, aber auf einen anderen Pfad. Das passiert
+        # nach einem Verschieben des Projekts: der Planer zeigte dann auf
+        # einen Ordner, den es nicht mehr gibt, und lief still ins Leere.
+        # grep -Fv liefert 1, wenn nichts übrig bleibt — mit pipefail wäre das
+        # ein Fehlschlag, obwohl die Crontab danach stimmt. Deshalb erst
+        # sammeln, dann schreiben.
+        REST_CRON="$(crontab -u "$PANELUSER" -l 2>/dev/null | grep -Fv "bin/scheduler.php" || true)"
+
+        if printf '%s\n%s\n' "$REST_CRON" "$CRONZEILE" | sed '/^[[:space:]]*$/d' \
+            | crontab -u "$PANELUSER" -; then
+            ok "Eintrag auf den neuen Pfad umgestellt: $PROJEKT"
+        else
+            hinweis "Eintrag ließ sich nicht umstellen — bitte selbst: crontab -u $PANELUSER -e"
+        fi
+    else
+        { crontab -u "$PANELUSER" -l 2>/dev/null || true; echo "$CRONZEILE"; } \
+            | crontab -u "$PANELUSER" -
+        ok "Eintrag angelegt: jede Minute, als $PANELUSER."
+    fi
+
+    # Beim Umstieg: der alte Eintrag beim Webserver-Benutzer muss weg. Er
+    # käme sonst nicht mehr an die Datenbank — und Dateien, die er doch noch
+    # anlegt, gehörten dem falschen Benutzer.
+    if [ "$PANELUSER" != "$WEBUSER" ] \
+        && crontab -u "$WEBUSER" -l 2>/dev/null | grep -Fq "bin/scheduler.php"; then
+        REST_CRON="$(crontab -u "$WEBUSER" -l 2>/dev/null | grep -Fv "bin/scheduler.php" || true)"
+
+        if printf '%s\n' "$REST_CRON" | sed '/^[[:space:]]*$/d' | crontab -u "$WEBUSER" -; then
+            ok "Alter Eintrag bei $WEBUSER entfernt."
+        else
+            hinweis "Alter Eintrag bei $WEBUSER ließ sich nicht entfernen — bitte selbst: crontab -u $WEBUSER -e"
+        fi
+    fi
+fi
+
+# --- vHost für die Oberfläche ----------------------------------------------
+
+# Beim Umstieg zeigt ein bestehender vHost der Oberfläche noch auf den Pool
+# der Webseiten. Dort läuft sie nicht mehr: die Datenbank und der Schlüssel
+# gehören jetzt dem eigenen Benutzer. Bliebe die Zeile stehen, wäre die
+# Oberfläche nach dem Update nicht mehr benutzbar — jede Seite, die die
+# Datenbank braucht, endete mit einem Fehler. Deshalb wird sie nachgezogen.
+panel_socket_nachziehen() {
+    # $1 Pfad des vHosts
+    [ -n "$PANEL_SOCKET" ] || return 0
+    [ -f "$1" ] || return 0
+
+    if grep -Fq "$PANEL_SOCKET" "$1"; then
+        ok "$(basename "$1") zeigt schon auf $PANEL_SOCKET."
+        return 0
+    fi
+
+    if ! grep -Eq 'fastcgi_pass unix:|proxy:unix:' "$1"; then
+        hinweis "$(basename "$1") nennt keinen FPM-Socket — bitte selbst auf $PANEL_SOCKET umstellen."
+        return 0
+    fi
+
+    cp -p "$1" "$1.vor-sernuvio-pool" 2>/dev/null || true
+
+    sed -i -e "s#fastcgi_pass unix:[^;]*;#fastcgi_pass unix:$PANEL_SOCKET;#g" \
+           -e "s#proxy:unix:[^|]*|#proxy:unix:$PANEL_SOCKET|#g" "$1"
+
+    ok "$(basename "$1") auf $PANEL_SOCKET umgestellt (Sicherung: $(basename "$1").vor-sernuvio-pool)"
+}
+
+panel_wellknown_nachziehen() {
+    # $1 Pfad des vHosts
+    #
+    # Ältere Installationen tragen "location ~ /\. { deny all; }" ohne
+    # Ausnahme. Damit antwortet das Panel auf
+    # /.well-known/openid-configuration mit 403, und eine Webseite, die sich
+    # mit dem Anmeldedienst verbinden soll, findet ihn nicht.
+    [ -f "$1" ] || return 0
+    grep -q 'location ~ /\\\.' "$1" || return 0
+
+    if grep -q 'well-known' "$1"; then
+        return 0
+    fi
+
+    cp -p "$1" "$1.vor-wellknown" 2>/dev/null || true
+    sed -i -E 's#location ~ /\\\. \{#location ~ /\\.(?!well-known) {#' "$1"
+
+    if grep -q 'well-known' "$1"; then
+        ok "$(basename "$1") lässt jetzt /.well-known/ durch (Sicherung: $(basename "$1").vor-wellknown)"
+    else
+        hinweis "$(basename "$1"): bitte \"location ~ /\\.\" selbst auf \"location ~ /\\.(?!well-known)\" ändern."
+    fi
+}
+
+panel_auslieferung_nachziehen() {
+    # $1 Pfad des vHosts
+    #
+    # Die Oberfläche liefert rund 230 KB CSS und JavaScript aus. nginx
+    # komprimiert von Haus aus nur text/html, also ging das bisher
+    # unkomprimiert über die Leitung. Und ohne Ablaufdatum holt der Browser
+    # die Dateien bei jedem Seitenaufruf neu. Beides lässt sich nachtragen,
+    # ohne den übrigen vHost anzufassen.
+    [ -f "$1" ] || return 0
+    grep -q 'location / {' "$1" || return 0
+    grep -q 'sernuvio-auslieferung' "$1" && return 0
+
+    cp -p "$1" "$1.vor-auslieferung" 2>/dev/null || true
+
+    awk '
+        /^[[:space:]]*location \/ \{/ && !getan {
+            print "    # Die Oberflaeche liefert rund 230 KB CSS und JavaScript aus. nginx"
+            print "    # komprimiert von Haus aus nur text/html; ohne diese Zeilen ginge"
+            print "    # alles unkomprimiert ueber die Leitung."
+            print "    # sernuvio-auslieferung"
+            print "    gzip on;"
+            print "    gzip_vary on;"
+            print "    gzip_min_length 1024;"
+            print "    gzip_types text/css application/javascript application/json image/svg+xml;"
+            print ""
+            print "    # Die Adressen tragen den Aenderungszeitpunkt als Marke, darum darf"
+            print "    # der Browser die Dateien lange behalten: nach einem Update aendert"
+            print "    # sich die Adresse und er holt sie von selbst neu."
+            print "    location /assets/ {"
+            print "        add_header Cache-Control \"public, max-age=2592000, immutable\";"
+            print "        try_files $uri =404;"
+            print "    }"
+            print ""
+            getan = 1
+        }
+        { print }
+    ' "$1" > "$1.neu" && mv "$1.neu" "$1"
+
+    if grep -q 'sernuvio-auslieferung' "$1"; then
+        ok "$(basename "$1") komprimiert jetzt CSS und JS (Sicherung: $(basename "$1").vor-auslieferung)"
+    else
+        rm -f "$1.neu"
+        hinweis "$(basename "$1"): gzip und expires bitte von Hand nachtragen."
+    fi
+}
+
+# --- Eigener PHP-FPM-Pool für die Oberfläche --------------------------------
+
+PANEL_SOCKET=""
+
+schritt "PHP-FPM-Pool der Oberfläche"
+
+if [ "$OHNE_TRENNUNG" -eq 1 ]; then
+    hinweis "Übersprungen (--keep-web-user): die Oberfläche nutzt den Pool der Webseiten."
+else
+    POOL_DIR=""
+    FPM_DIENST=""
+
+    # Debian-Layout: /etc/php/<version>/fpm/pool.d, neueste Version gewinnt
+    for kandidat in /etc/php/*/fpm/pool.d; do
+        [ -d "$kandidat" ] || continue
+        POOL_DIR="$kandidat"
+    done
+
+    if [ -n "$POOL_DIR" ]; then
+        PHP_VER="$(printf '%s' "$POOL_DIR" | sed -nE 's#^/etc/php/([0-9.]+)/fpm/pool\.d$#\1#p')"
+        FPM_DIENST="php${PHP_VER}-fpm"
+        PANEL_SOCKET="/run/php/sernuvio-panel.sock"
+    elif [ -d /etc/php-fpm.d ]; then
+        POOL_DIR="/etc/php-fpm.d"
+        FPM_DIENST="php-fpm"
+        PANEL_SOCKET="/run/php-fpm/sernuvio-panel.sock"
+    fi
+
+    if [ -z "$POOL_DIR" ]; then
+        PANEL_SOCKET=""
+        hinweis "Kein Pool-Ordner von PHP-FPM gefunden — die Oberfläche nutzt vorerst den Pool der Webseiten."
+        hinweis "Nach der Installation von php-fpm: sudo ./install.sh erneut starten."
+    else
+        POOL_DATEI="$POOL_DIR/sernuvio-panel.conf"
+
+        if [ -f "$POOL_DATEI" ]; then
+            ok "$(basename "$POOL_DATEI") besteht bereits."
+
+            # Der eigene Sitzungsordner kam erst später dazu. Ohne ihn teilt
+            # sich die Oberfläche den Sitzungsordner mit den Webseiten, und
+            # eine Sitzungsdatei von vor dem Umstieg macht die Anmeldung
+            # unmöglich (419, „Die Sitzung ist abgelaufen").
+            if grep -q "session.save_path" "$POOL_DATEI"; then
+                ok "Eigener Sitzungsordner ist eingetragen."
+            else
+                cp -p "$POOL_DATEI" "$POOL_DATEI.vor-sitzungsordner" 2>/dev/null || true
+                {
+                    printf '\n; Eigener Sitzungsordner, getrennt von dem der Webseiten.\n'
+                    printf 'php_admin_value[session.save_path] = %s/storage/sessions\n' "$PROJEKT"
+                    printf 'php_admin_value[session.gc_probability] = 1\n'
+                    printf 'php_admin_value[session.gc_divisor] = 100\n'
+                    printf 'php_admin_value[session.gc_maxlifetime] = 28800\n'
+                } >> "$POOL_DATEI"
+                ok "Eigener Sitzungsordner nachgetragen (Sicherung: $(basename "$POOL_DATEI").vor-sitzungsordner)"
+            fi
+        else
+            cat > "$POOL_DATEI" <<POOL
+; Sernuvio: eigener Pool für die Oberfläche.
+;
+; Die Webseiten laufen weiter im Pool des Webservers ($WEBUSER). Die
+; Oberfläche läuft hier unter $PANELUSER und kommt dadurch an Dateien, die
+; den Webseiten verschlossen bleiben: den Schlüssel unter /etc/sernuvio, die
+; Datenbank und den Ablageordner, aus dem der privilegierte Helfer die
+; Webserver-Konfiguration übernimmt.
+;
+; Umgekehrt gilt das nicht: Code einer gehosteten Webseite läuft nie hier.
+[sernuvio-panel]
+user = $PANELUSER
+group = $PANELGRUPPE
+
+listen = $PANEL_SOCKET
+; Verbinden darf nur der Webserver.
+listen.owner = $WEBUSER
+listen.group = $WEBGRUPPE
+listen.mode = 0660
+
+pm = ondemand
+pm.max_children = 10
+pm.process_idle_timeout = 60s
+pm.max_requests = 500
+
+; Sicherungen und Git laufen abgekoppelt im Hintergrund; die Oberfläche
+; selbst soll trotzdem nicht mitten in einer langen Antwort abgeschnitten
+; werden.
+request_terminate_timeout = 300
+
+catch_workers_output = yes
+php_admin_flag[log_errors] = on
+php_admin_value[error_log] = $PROJEKT/storage/php-error.log
+
+; Platz für Uploads im Dateimanager. Die eigentliche Grenze setzt
+; files.max_upload_bytes in config/app.php.
+php_admin_value[upload_max_filesize] = 128M
+php_admin_value[post_max_size] = 128M
+php_admin_value[memory_limit] = 256M
+
+; Eigener Sitzungsordner, getrennt von dem der Webseiten. Im gemeinsamen
+; Ordner von PHP gehört jede Sitzungsdatei dem Benutzer, der sie angelegt
+; hat (0600) — die Oberfläche käme an ihre eigenen Sitzungen von vor dem
+; Umstieg nicht mehr heran und könnte sich nicht mehr anmelden.
+php_admin_value[session.save_path] = $PROJEKT/storage/sessions
+; Sitzungen räumen sich selbst auf. Debian schaltet die Aufräumung von PHP ab
+; und erledigt das per cron für den gemeinsamen Ordner; bei einem eigenen
+; Ordner ist es verlässlicher, PHP selbst aufräumen zu lassen. Gleichzeitig
+; bekommt damit eine unbenutzte Sitzung überhaupt erst ein Ende.
+php_admin_value[session.gc_probability] = 1
+php_admin_value[session.gc_divisor] = 100
+php_admin_value[session.gc_maxlifetime] = 28800
+POOL
+            chown root:root "$POOL_DATEI"
+            chmod 0644 "$POOL_DATEI"
+            ok "$(basename "$POOL_DATEI") angelegt ($PANELUSER, Socket $PANEL_SOCKET)"
+        fi
+
+        if systemctl restart "$FPM_DIENST" 2>/dev/null; then
+            ok "$FPM_DIENST neu gestartet."
+        elif service "$FPM_DIENST" restart >/dev/null 2>&1; then
+            ok "$FPM_DIENST neu gestartet."
+        else
+            hinweis "$FPM_DIENST ließ sich nicht neu starten — bitte selbst: systemctl restart $FPM_DIENST"
+        fi
+
+        # Kurz warten: der Socket entsteht erst beim Start des Pools
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ -S "$PANEL_SOCKET" ] && break
+            sleep 1
+        done
+
+        if [ -S "$PANEL_SOCKET" ]; then
+            ok "Socket der Oberfläche: $PANEL_SOCKET"
+        else
+            hinweis "Socket $PANEL_SOCKET ist noch nicht da. Der vHost zeigt trotzdem darauf;"
+            hinweis "nach einem erfolgreichen Start von $FPM_DIENST greift er."
+        fi
+    fi
+fi
+
+PANEL_URL=""
+
+if [ "$OHNE_PANEL" -eq 1 ]; then
+    schritt "vHost für die Oberfläche"
+    hinweis "Übersprungen (--no-panel)."
+else
+    schritt "vHost für die Oberfläche"
+
+    # Den Socket von PHP-FPM suchen. Der eigene Pool der Oberfläche hat
+    # Vorrang; er ist der Grund, warum sie unter eigenem Benutzer läuft.
+    FPM_SOCKET=""
+    if [ -r "$PROJEKT/vendor/autoload.php" ]; then
+        FPM_SOCKET="$("$PHPBIN" -r '
+            $root = $argv[1];
+            require $root . "/vendor/autoload.php";
+            \Sernuvio\Core\App::init($root);
+            echo \Sernuvio\Core\Hosting::fpmSocket("");
+        ' -- "$PROJEKT" 2>/dev/null || true)"
+        [ -S "$FPM_SOCKET" ] || FPM_SOCKET=""
+    fi
+    if [ -z "$FPM_SOCKET" ]; then
+        for kandidat in /run/php/php*-fpm.sock /run/php-fpm/www.sock /var/run/php/php*-fpm.sock; do
+            [ -S "$kandidat" ] && FPM_SOCKET="$kandidat"
+        done
+    fi
+
+    if [ -n "$PANEL_SOCKET" ]; then
+        FPM_SOCKET="$PANEL_SOCKET"
+    fi
+
+    if [ -z "$FPM_SOCKET" ]; then
+        hinweis "Kein PHP-FPM-Socket gefunden — der vHost wird übersprungen."
+        hinweis "Nach der Installation von php-fpm: sudo ./install.sh erneut starten."
+    else
+        ok "PHP-FPM: $FPM_SOCKET"
+
+        # Verschlüsselung für die Oberfläche. Ohne sie gingen die Passwörter
+        # der Kunden im Klartext über die Leitung — auch im eigenen Netz.
+        PANEL_TLS=0
+        PANEL_CERT="/etc/sernuvio/panel/cert.pem"
+        PANEL_KEY="/etc/sernuvio/panel/key.pem"
+
+        if [ "$PANEL_HTTP" -eq 1 ]; then
+            hinweis "Oberfläche ohne HTTPS (--panel-http)."
+        elif ! command -v openssl >/dev/null 2>&1; then
+            hinweis "openssl fehlt — die Oberfläche läuft vorerst ohne HTTPS."
+        else
+            PANEL_TLS=1
+            install -d -o root -g root -m 0755 /etc/sernuvio/panel
+
+            if [ -s "$PANEL_CERT" ] && [ -s "$PANEL_KEY" ]; then
+                ok "Zertifikat für die Oberfläche liegt vor — bleibt unverändert."
+            else
+                PANEL_CN="${PANEL_HOST:-$(hostname -f 2>/dev/null || hostname)}"
+                [ -n "$PANEL_CN" ] || PANEL_CN="sernuvio.local"
+
+                # Selbst ausgestellt: der Browser wird einmal warnen. Das ist
+                # immer noch besser als Klartext, und mit einem eigenen
+                # Hostnamen lässt sich später über Sernuvio ein echtes
+                # Zertifikat von Let's Encrypt holen.
+                if openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+                        -keyout "$PANEL_KEY" -out "$PANEL_CERT" \
+                        -subj "/CN=$PANEL_CN" \
+                        -addext "subjectAltName=DNS:$PANEL_CN,DNS:localhost,IP:127.0.0.1" \
+                        >/dev/null 2>&1; then
+                    chown root:root "$PANEL_CERT" "$PANEL_KEY"
+                    chmod 0644 "$PANEL_CERT"
+                    chmod 0600 "$PANEL_KEY"
+                    ok "Selbst ausgestelltes Zertifikat erzeugt für $PANEL_CN (10 Jahre)."
+                    FINGERABDRUCK="$(openssl x509 -in "$PANEL_CERT" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
+                else
+                    fehler "Das Zertifikat ließ sich nicht erzeugen — die Oberfläche bleibt bei HTTP."
+                    PANEL_TLS=0
+                fi
+            fi
+        fi
+
+        if [ -n "$PANEL_HOST" ]; then
+            if [ "$PANEL_TLS" -eq 1 ]; then
+                LAUSCHT="443"; SERVERNAME="$PANEL_HOST"; PANEL_URL="https://$PANEL_HOST/"
+            else
+                LAUSCHT="80"; SERVERNAME="$PANEL_HOST"; PANEL_URL="http://$PANEL_HOST/"
+            fi
+        else
+            LAUSCHT="$PANEL_PORT"; SERVERNAME="_"
+            PANEL_URL="$([ "$PANEL_TLS" -eq 1 ] && echo https || echo http)://<server>:$PANEL_PORT/"
+        fi
+
+        # Ohne IPv6 auf dem Server lehnt nginx ein "listen [::]" rundweg ab —
+        # und zwar die gesamte Konfiguration, nicht nur diesen einen vHost.
+        if [ -f /proc/net/if_inet6 ]; then
+            LAUSCHT6="    listen [::]:$LAUSCHT${TLS_SCHALTER:-};"
+        else
+            LAUSCHT6=""
+            hinweis "Kein IPv6 auf diesem Server — der vHost lauscht nur auf IPv4."
+        fi
+
+        if [ "$WEBSERVER" = "nginx" ]; then
+            if [ -d /etc/nginx/sites-available ]; then
+                ZIEL="/etc/nginx/sites-available/sernuvio.conf"; VERKNUEPFUNG="/etc/nginx/sites-enabled/sernuvio.conf"
+            else
+                ZIEL="/etc/nginx/conf.d/sernuvio.conf"; VERKNUEPFUNG=""
+            fi
+
+            if [ -f "$ZIEL" ]; then
+                ok "$(basename "$ZIEL") besteht bereits — bleibt unverändert."
+                panel_socket_nachziehen "$ZIEL"
+                panel_wellknown_nachziehen "$ZIEL"
+                panel_auslieferung_nachziehen "$ZIEL"
+            else
+                if [ "$PANEL_TLS" -eq 1 ]; then
+                    TLS_ZEILEN="    ssl_certificate $PANEL_CERT;
+    ssl_certificate_key $PANEL_KEY;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    # Wer versehentlich http:// auf diesem Port aufruft, bekommt von nginx
+    # sonst eine unverständliche Fehlermeldung. 497 ist genau dieser Fall.
+    error_page 497 =301 https://\$host:$LAUSCHT\$request_uri;"
+                    TLS_SCHALTER=" ssl"
+                else
+                    TLS_ZEILEN=""
+                    TLS_SCHALTER=""
+                fi
+
+                cat > "$ZIEL" <<VHOST
+# Sernuvio — Oberfläche. Von install.sh angelegt.
+server {
+    listen $LAUSCHT$TLS_SCHALTER;
+$LAUSCHT6
+    server_name $SERVERNAME;
+
+$TLS_ZEILEN
+
+    root $PROJEKT/public;
+    index index.php;
+
+    access_log /var/log/nginx/sernuvio-access.log;
+    error_log  /var/log/nginx/sernuvio-error.log;
+
+    client_max_body_size 64m;
+
+    # Die Oberfläche liefert rund 230 KB CSS und JavaScript aus. nginx
+    # komprimiert von Haus aus nur text/html; ohne diese Zeilen ginge alles
+    # unkomprimiert über die Leitung.
+    # sernuvio-auslieferung
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Die Adressen tragen den Änderungszeitpunkt als Marke, darum darf der
+    # Browser die Dateien lange behalten: nach einem Update ändert sich die
+    # Adresse und er holt sie von selbst neu.
+    location /assets/ {
+        add_header Cache-Control "public, max-age=2592000, immutable";
+        try_files \$uri =404;
+    }
+
+    location / {
+        try_files \$uri /index.php\$is_args\$args;
+    }
+
+    location ~ ^/index\.php(/|\$) {
+        fastcgi_pass unix:$FPM_SOCKET;
+        fastcgi_split_path_info ^(.+\.php)(/.*)\$;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT \$document_root;
+        fastcgi_read_timeout 120;
+    }
+
+    # Nichts anderes darf als PHP laufen
+    location ~ \.php\$ { return 404; }
+
+    # Versteckte Dateien bleiben versteckt. Ausgenommen .well-known: dort
+    # liegen die Beschreibung des Anmeldedienstes
+    # (/.well-known/openid-configuration) und die Nachweise für Let's Encrypt.
+    location ~ /\.(?!well-known) { deny all; }
+}
+VHOST
+                [ -n "$VERKNUEPFUNG" ] && ln -sf "$ZIEL" "$VERKNUEPFUNG"
+                ok "$ZIEL angelegt."
+            fi
+
+            if nginx -t >/dev/null 2>&1; then
+                systemctl reload nginx >/dev/null 2>&1 || service nginx reload >/dev/null 2>&1 || true
+                ok "nginx geprüft und neu geladen."
+            else
+                fehler "nginx lehnt die Konfiguration ab:"
+                nginx -t || true
+            fi
+        else
+            if [ -d /etc/apache2/sites-available ]; then
+                ZIEL="/etc/apache2/sites-available/sernuvio.conf"
+            else
+                ZIEL="/etc/httpd/conf.d/sernuvio.conf"
+            fi
+
+            if [ -f "$ZIEL" ]; then
+                ok "$(basename "$ZIEL") besteht bereits — bleibt unverändert."
+                panel_socket_nachziehen "$ZIEL"
+                panel_wellknown_nachziehen "$ZIEL"
+                panel_auslieferung_nachziehen "$ZIEL"
+            else
+                if [ "$PANEL_TLS" -eq 1 ]; then
+                    TLS_ZEILEN="    SSLEngine on
+    SSLCertificateFile $PANEL_CERT
+    SSLCertificateKeyFile $PANEL_KEY
+    SSLProtocol -all +TLSv1.2 +TLSv1.3"
+                else
+                    TLS_ZEILEN=""
+                fi
+
+                cat > "$ZIEL" <<VHOST
+# Sernuvio — Oberfläche. Von install.sh angelegt.
+Listen $LAUSCHT
+
+<VirtualHost *:$LAUSCHT>
+    ServerName $SERVERNAME
+    DocumentRoot $PROJEKT/public
+
+$TLS_ZEILEN
+
+    <Directory $PROJEKT/public>
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    <FilesMatch \.php\$>
+        SetHandler "proxy:unix:$FPM_SOCKET|fcgi://localhost"
+    </FilesMatch>
+
+    # Die Oberfläche liefert rund 230 KB CSS und JavaScript aus. Ohne diese
+    # Zeilen geht alles unkomprimiert über die Leitung, und der Browser holt
+    # die Dateien bei jedem Seitenaufruf neu. Die Adressen tragen den
+    # Änderungszeitpunkt als Marke, darum darf er sie lange behalten.
+    <IfModule mod_deflate.c>
+        AddOutputFilterByType DEFLATE text/css application/javascript application/json image/svg+xml
+    </IfModule>
+    <IfModule mod_expires.c>
+        ExpiresActive On
+        <LocationMatch "^/assets/">
+            ExpiresDefault "access plus 30 days"
+            Header set Cache-Control "public, max-age=2592000, immutable"
+        </LocationMatch>
+    </IfModule>
+
+    ErrorLog \${APACHE_LOG_DIR}/sernuvio-error.log
+    CustomLog \${APACHE_LOG_DIR}/sernuvio-access.log combined
+</VirtualHost>
+VHOST
+                ok "$ZIEL angelegt."
+            fi
+
+            command -v a2enmod >/dev/null 2>&1 && { a2enmod proxy_fcgi setenvif rewrite deflate expires headers >/dev/null 2>&1 || true; }
+            [ "$PANEL_TLS" -eq 1 ] && command -v a2enmod >/dev/null 2>&1 && { a2enmod ssl >/dev/null 2>&1 || true; }
+            command -v a2ensite >/dev/null 2>&1 && { a2ensite sernuvio >/dev/null 2>&1 || true; }
+
+            if apachectl configtest >/dev/null 2>&1; then
+                systemctl reload apache2 >/dev/null 2>&1 || systemctl reload httpd >/dev/null 2>&1 || true
+                ok "Apache geprüft und neu geladen."
+            else
+                fehler "Apache lehnt die Konfiguration ab:"
+                apachectl configtest || true
+            fi
+        fi
+    fi
+fi
+
+# --- Erstes Administratorkonto ---------------------------------------------
+
+schritt "Administratorkonto"
+
+BENUTZER_VORHANDEN="$(sudo -u "$PANELUSER" "$PHPBIN" -r '
+require "'"$PROJEKT"'/vendor/autoload.php";
+Sernuvio\Core\App::init("'"$PROJEKT"'");
+try {
+    echo (int) Sernuvio\Core\Database::connection()->query("SELECT COUNT(*) FROM users")->fetchColumn();
+} catch (Throwable) { echo "0"; }
+' 2>/dev/null || echo 0)"
+
+if [ "$OHNE_ADMIN" -eq 1 ]; then
+    hinweis "Übersprungen (--no-admin)."
+elif [ "${BENUTZER_VORHANDEN:-0}" -gt 0 ]; then
+    ok "Es gibt bereits $BENUTZER_VORHANDEN Konto/Konten — es wird keines angelegt."
+else
+    if [ -z "$ADMIN_MAIL" ] && [ "$JA" -eq 0 ] && [ -t 0 ]; then
+        printf '    E-Mail für das erste Konto: '
+        read -r ADMIN_MAIL </dev/tty || true
+    fi
+
+    if [ -z "$ADMIN_MAIL" ]; then
+        hinweis "Keine E-Mail angegeben. Konto später anlegen mit:"
+        printf '      sudo -u %s php %s/bin/create-user.php <email> "<name>" "<passwort>" admin\n' \
+            "$PANELUSER" "$PROJEKT"
+    else
+        if [ -z "$ADMIN_PASSWORT" ] && [ -t 0 ]; then
+            printf '    Passwort (bleibt unsichtbar): '
+            read -rs ADMIN_PASSWORT </dev/tty || true
+            printf '\n'
+        fi
+
+        if [ -z "$ADMIN_PASSWORT" ]; then
+            ADMIN_PASSWORT="$("$PHPBIN" -r 'echo substr(str_replace(["+","/","="], "", base64_encode(random_bytes(18))), 0, 16);')"
+            ERZEUGT=1
+        else
+            ERZEUGT=0
+        fi
+
+        if sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/create-user.php" \
+                "$ADMIN_MAIL" "$ADMIN_NAME" "$ADMIN_PASSWORT" admin >/dev/null; then
+            ok "Konto angelegt: $ADMIN_MAIL"
+            [ "$ERZEUGT" -eq 1 ] && printf '    %sPasswort: %s%s  (bitte notieren, es wird nicht wieder angezeigt)\n' \
+                "$F_FETT" "$ADMIN_PASSWORT" "$F_AUS"
+        else
+            fehler "Das Konto ließ sich nicht anlegen."
+        fi
+    fi
+fi
+
+# --- Spieleserver (optional) -----------------------------------------------
+
+spiele_installieren
+
+if [ "$MIT_HARDENING" -eq 1 ]; then
+    # shellcheck source=deploy/hardening.sh
+    . "$PROJEKT/deploy/hardening.sh"
+    hd_installieren
+fi
+
+# --- Abschluss -------------------------------------------------------------
+
+schritt "Einrichtung festhalten"
+
+{
+    echo "Sernuvio eingerichtet am $(date '+%Y-%m-%d %H:%M:%S %Z')"
+    echo "Version: $("$PHPBIN" -r '$c = require "'"$PROJEKT"'/config/app.php"; echo $c["version"];' 2>/dev/null || echo '?')"
+    echo "Projekt: $PROJEKT"
+    echo "Webserver: $WEBSERVER, Benutzer: $WEBUSER"
+    echo "Oberflaeche: $PANELUSER:$PANELGRUPPE"
+} > /etc/sernuvio/installed
+chmod 0644 /etc/sernuvio/installed
+ok "/etc/sernuvio/installed geschrieben."
+
+# Bestehende Sync-Zielserver können ihren Socket noch für den alten Benutzer führen.
+BRIDGE_UNIT=/etc/systemd/system/sernuvio-sync-bridge.socket
+if [ "$PANELUSER" != "$WEBUSER" ] && [ -f "$BRIDGE_UNIT" ] && [ ! -L "$BRIDGE_UNIT" ] \
+    && [ "$(stat -c %u "$BRIDGE_UNIT")" = 0 ] && grep -Fxq "SocketUser=$WEBUSER" "$BRIDGE_UNIT"; then
+    cp -p "$BRIDGE_UNIT" "$BRIDGE_UNIT.vor-panel-benutzer"
+    sed -i "s/^SocketUser=$WEBUSER\$/SocketUser=$PANELUSER/" "$BRIDGE_UNIT"
+    if systemctl daemon-reload && systemctl restart sernuvio-sync-bridge.socket \
+        && sudo -u "$PANELUSER" -- test -w /run/sernuvio-sync-bridge.sock; then
+        ok "Sync-Socket für $PANELUSER eingerichtet."
+    else
+        cp -p "$BRIDGE_UNIT.vor-panel-benutzer" "$BRIDGE_UNIT"
+        systemctl daemon-reload && systemctl restart sernuvio-sync-bridge.socket || true
+        fehler "Der Sync-Socket konnte nicht auf $PANELUSER umgestellt werden."
+    fi
+fi
+
+schritt "Systemprüfung"
+if ! sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/doctor.php"; then
+    fehler "Die Systemprüfung hat einen zwingenden Fehler gemeldet."
+fi
+
+if [ "$PROBLEME" -eq 0 ]; then
+    printf '\n%s%s%s\n' "$F_FETT" "Fertig." "$F_AUS"
+else
+    printf '\n%s%s%s\n' "$F_FETT" "Fertig, aber mit $PROBLEME Problem(en) — siehe oben." "$F_AUS"
+fi
+
+if [ -n "$PANEL_URL" ]; then
+    printf '  Die Oberfläche läuft auf: %s\n' "$PANEL_URL"
+
+    if [ "${PANEL_TLS:-0}" -eq 1 ]; then
+        printf '  Das Zertifikat ist selbst ausgestellt, der Browser warnt deshalb einmal.\n'
+        [ -n "${FINGERABDRUCK:-}" ] && printf '  Fingerabdruck zum Abgleich: %s\n' "$FINGERABDRUCK"
+        printf '  Für ein Zertifikat ohne Warnung: in Sernuvio eine Webseite mit einem echten\n'
+        printf '  Hostnamen anlegen, dort ein Zertifikat holen und es in %s eintragen.\n' "/etc/sernuvio/panel/"
+    else
+        printf '  %sOhne HTTPS gehen Passwörter im Klartext über die Leitung.%s\n' "$F_GELB" "$F_AUS"
+    fi
+fi
+
+printf '  Prüfen lässt sich das jederzeit mit: sudo -u %s php %s/bin/doctor.php\n' "$PANELUSER" "$PROJEKT"

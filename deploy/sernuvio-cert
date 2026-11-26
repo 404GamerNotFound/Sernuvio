@@ -1,0 +1,389 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Sernuvio: Zertifikate von Let's Encrypt über certbot.
+ *
+ * Läuft als root über eine eng gefasste sudo-Regel und nimmt deshalb
+ * ABSICHTLICH KEINE ARGUMENTE entgegen. Aufträge liegen im Auftragsordner,
+ * die eigenen Vorgaben in /etc/sernuvio/cert.conf, einer Datei, die root gehört.
+ *
+ * Ein Auftrag enthält nur Auswahlwerte (Domain, weitere Hostnamen,
+ * Dokumentenverzeichnis). Den certbot-Aufruf baut dieser Helfer selbst; jeder
+ * Wert wird vorher gegen eigene Regeln geprüft.
+ *
+ * Zusätzlich dient er als Hook nach einer automatischen Erneuerung. Dann wird
+ * er von certbot direkt als root gestartet, nicht über sudo, und erkennt das an
+ * der Umgebungsvariablen SERNUVIO_CERT_MODE=post-renew. Über sudo lässt sich
+ * diese Variable nicht setzen, weil sudo die Umgebung zurücksetzt.
+ */
+
+const CONFIG_FILE = '/etc/sernuvio/cert.conf';
+const LOCK_FILE = '/run/sernuvio-cert.lock';
+const LIVE_DIR = '/etc/letsencrypt/live';
+const HOSTNAME_PATTERN = '/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/';
+
+function fail(string $message): never
+{
+    fwrite(STDERR, "Fehler: $message\n");
+    exit(1);
+}
+
+function info(string $message): void
+{
+    echo $message . "\n";
+}
+
+/** Eine Datei ist nur vertrauenswürdig, wenn sie root gehört und sonst niemand schreiben darf. */
+function requireRootOwned(string $path, string $label): void
+{
+    $stat = @stat($path);
+    if ($stat === false) {
+        fail("$label nicht gefunden: $path");
+    }
+    if ($stat['uid'] !== 0) {
+        fail("$label muss root gehören: $path");
+    }
+    if (($stat['mode'] & 0022) !== 0) {
+        fail("$label darf nicht für Gruppe oder alle beschreibbar sein: $path");
+    }
+}
+
+/** @return array<string, mixed> */
+function readConfig(): array
+{
+    requireRootOwned(CONFIG_FILE, 'Die Konfiguration');
+
+    $values = parse_ini_file(CONFIG_FILE, false, INI_SCANNER_TYPED);
+    if ($values === false) {
+        fail('Konfiguration konnte nicht gelesen werden: ' . CONFIG_FILE);
+    }
+
+    $config = [];
+    foreach (['jobs_dir', 'status_dir', 'certbot', 'email', 'webroot_base', 'reload_command'] as $key) {
+        $value = trim((string) ($values[$key] ?? ''));
+        if ($value === '') {
+            fail("Eintrag fehlt in " . CONFIG_FILE . ": $key");
+        }
+        $config[$key] = $value;
+    }
+
+    foreach (['jobs_dir', 'status_dir'] as $key) {
+        $config[$key] = rtrim($config[$key], '/');
+        if (!str_starts_with($config[$key], '/') || str_contains($config[$key], '..')) {
+            fail("$key muss ein absoluter Pfad ohne \"..\" sein: " . $config[$key]);
+        }
+    }
+
+    // webroot_base darf mehrere Pfade aufzählen, durch Komma getrennt. Ein
+    // Server muss seine Webseiten nicht alle unter einem Dach haben: neben
+    // dem Verzeichnis des Panels gibt es gewachsene Pfade wie /var/www, und
+    // ein einzelner Eintrag zwingt entweder zum Umzug aller Webseiten oder
+    // dazu, die Schranke ganz weit aufzumachen. Geprüft wird jeder Eintrag
+    // einzeln und genauso streng wie vorher der eine.
+    $basen = [];
+    foreach (explode(',', (string) $config['webroot_base']) as $eintrag) {
+        $eintrag = rtrim(trim($eintrag), '/');
+
+        if ($eintrag === '') {
+            continue;
+        }
+
+        if (!str_starts_with($eintrag, '/') || str_contains($eintrag, '..')) {
+            fail('webroot_base muss absolute Pfade ohne ".." enthalten: ' . $eintrag);
+        }
+
+        $basen[] = $eintrag;
+    }
+
+    if ($basen === []) {
+        fail('webroot_base ist leer in ' . CONFIG_FILE);
+    }
+
+    $config['webroot_base'] = $basen;
+
+    if (!is_dir($config['jobs_dir'])) {
+        fail('Auftragsordner nicht gefunden: ' . $config['jobs_dir']);
+    }
+
+    if (!is_file($config['certbot']) || !is_executable($config['certbot'])) {
+        fail('certbot nicht gefunden oder nicht ausführbar: ' . $config['certbot']);
+    }
+
+    if (filter_var($config['email'], FILTER_VALIDATE_EMAIL) === false) {
+        fail('Keine gültige E-Mail-Adresse in der Konfiguration: ' . $config['email']);
+    }
+
+    $config['staging'] = (bool) ($values['staging'] ?? false);
+
+    return $config;
+}
+
+/** @return array{code: int, output: string} */
+function run(string $command): array
+{
+    $output = [];
+    $code = 0;
+    exec($command . ' 2>&1', $output, $code);
+
+    return ['code' => $code, 'output' => implode("\n", $output)];
+}
+
+/**
+ * Liest die ausgestellten Zertifikate und legt daneben Statusdateien ab, die
+ * Sernuvio lesen darf. /etc/letsencrypt selbst bleibt root vorbehalten.
+ *
+ * @param array<string, mixed> $config
+ */
+function refreshStatus(array $config): int
+{
+    $directory = (string) $config['status_dir'];
+    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+        info('Statusordner konnte nicht angelegt werden: ' . $directory);
+
+        return 0;
+    }
+    @chmod($directory, 0755);
+
+    $written = 0;
+    foreach (glob(LIVE_DIR . '/*/cert.pem') ?: [] as $file) {
+        $name = basename(dirname($file));
+        if (preg_match(HOSTNAME_PATTERN, $name) !== 1) {
+            continue;
+        }
+
+        $pem = @file_get_contents($file);
+        if ($pem === false) {
+            continue;
+        }
+
+        $parsed = @openssl_x509_parse($pem);
+        if ($parsed === false || !isset($parsed['validTo_time_t'])) {
+            continue;
+        }
+
+        // Alle Namen aus der SAN-Erweiterung
+        $domains = [];
+        $san = (string) ($parsed['extensions']['subjectAltName'] ?? '');
+        foreach (explode(',', $san) as $entry) {
+            $entry = trim($entry);
+            if (str_starts_with($entry, 'DNS:')) {
+                $value = strtolower(substr($entry, 4));
+                if (preg_match(HOSTNAME_PATTERN, $value) === 1) {
+                    $domains[$value] = true;
+                }
+            }
+        }
+
+        $status = [
+            'domains' => array_keys($domains),
+            'expires_at' => gmdate('c', (int) $parsed['validTo_time_t']),
+            'issuer' => (string) ($parsed['issuer']['CN'] ?? ''),
+            'checked_at' => gmdate('c'),
+        ];
+
+        $target = $directory . '/' . $name . '.json';
+        file_put_contents($target, json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
+        chmod($target, 0644);
+        $written++;
+    }
+
+    return $written;
+}
+
+// ---------------------------------------------------------------------------
+
+if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+    fail('Dieser Helfer muss als root laufen.');
+}
+
+requireRootOwned(__FILE__, 'Der Helfer');
+$config = readConfig();
+
+// Aufruf als Hook nach einer automatischen Erneuerung durch certbot
+if (getenv('SERNUVIO_CERT_MODE') === 'post-renew') {
+    $written = refreshStatus($config);
+    info("Status aktualisiert ($written Zertifikate).");
+    $reload = run((string) $config['reload_command']);
+    info($reload['code'] === 0 ? 'Webserver neu geladen.' : 'Neuladen fehlgeschlagen: ' . $reload['output']);
+    exit($reload['code'] === 0 ? 0 : 1);
+}
+
+$lock = fopen(LOCK_FILE, 'c');
+if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+    info('Es läuft bereits ein Zertifikatsauftrag.');
+    exit(0);
+}
+
+$files = glob($config['jobs_dir'] . '/*.json') ?: [];
+sort($files, SORT_STRING);
+
+$handled = 0;
+$changed = false;
+
+foreach ($files as $file) {
+    $id = basename($file, '.json');
+    if (preg_match('/^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/', $id) !== 1) {
+        continue;
+    }
+
+    $base = $config['jobs_dir'] . '/' . $id;
+    if (is_file($base . '.done') || is_file($base . '.failed') || is_file($base . '.running')) {
+        continue;
+    }
+
+    $job = json_decode((string) file_get_contents($file), true);
+    if (!is_array($job)) {
+        touch($base . '.failed');
+        continue;
+    }
+
+    touch($base . '.running');
+    $log = static function (string $line) use ($base): void {
+        file_put_contents($base . '.log', $line . "\n", FILE_APPEND | LOCK_EX);
+        @chmod($base . '.log', 0644);
+    };
+
+    $abort = static function (string $reason) use ($base, $log): void {
+        $log($reason);
+        @unlink($base . '.running');
+        touch($base . '.failed');
+    };
+
+    $log('Auftrag ' . $id . ' gestartet um ' . gmdate('c'));
+
+    $action = (string) ($job['action'] ?? '');
+    $domain = strtolower((string) ($job['domain'] ?? ''));
+    $aliases = is_array($job['aliases'] ?? null) ? $job['aliases'] : [];
+    $webroot = (string) ($job['webroot'] ?? '');
+
+    // Jede Angabe gegen die eigenen Regeln prüfen
+    if (!in_array($action, ['issue', 'renew'], true)) {
+        $abort('Unbekannte Aktion: ' . $action);
+        $handled++;
+        continue;
+    }
+
+    if (preg_match(HOSTNAME_PATTERN, $domain) !== 1) {
+        $abort('Ungültige Domain: ' . $domain);
+        $handled++;
+        continue;
+    }
+
+    $names = [$domain];
+    $ungueltig = null;
+    foreach ($aliases as $alias) {
+        $alias = is_string($alias) ? strtolower($alias) : '';
+        if (preg_match(HOSTNAME_PATTERN, $alias) !== 1) {
+            $ungueltig = $alias;
+            break;
+        }
+        $names[] = $alias;
+    }
+
+    if ($ungueltig !== null) {
+        $abort('Ungültiger Hostname: ' . $ungueltig);
+        $handled++;
+        continue;
+    }
+
+    if ($action === 'issue') {
+        // Das Dokumentenverzeichnis muss unterhalb des Basisverzeichnisses liegen.
+        // Sonst ließe sich certbot über eine veränderte Auftragsdatei auf ein
+        // beliebiges Verzeichnis richten.
+        $realWebroot = realpath($webroot);
+        $unterBasis = false;
+        foreach ((array) $config['webroot_base'] as $basis) {
+            $basisZiel = realpath((string) $basis);
+
+            if ($realWebroot !== false && $basisZiel !== false
+                && str_starts_with($realWebroot, rtrim($basisZiel, '/') . '/')) {
+                $unterBasis = true;
+                break;
+            }
+        }
+
+        $isolatedRoot = false;
+        if ($realWebroot === $webroot && preg_match('#^/var/lib/sernuvio/site-acme/(svs_[a-f0-9]{20})$#D', $webroot, $match)) {
+            $identityFile = '/var/lib/sernuvio/site-auth/' . $match[1] . '/site.json';
+            $identity = is_file($identityFile) && is_readable($identityFile) && fileowner($identityFile) === 0
+                ? json_decode((string) file_get_contents($identityFile), true) : null;
+            $isolatedRoot = ($identity['domain'] ?? '') === $domain && !($identity['retired'] ?? false)
+                && fileowner($webroot) === 0;
+        }
+        if (
+            $realWebroot === false
+            || (!$isolatedRoot && !$unterBasis)
+            || preg_match('#(^|/)\.\.(/|$)#', $webroot) === 1
+            || preg_match('#^[A-Za-z0-9/._-]+$#', $webroot) !== 1
+            || !is_dir($webroot) || is_link($realWebroot . '/.well-known')
+            || is_link($realWebroot . '/.well-known/acme-challenge')
+        ) {
+            $abort('Dokumentenverzeichnis nicht erlaubt: ' . $webroot);
+            $handled++;
+            continue;
+        }
+
+        $email = (string) ($job['email'] ?? '');
+        if ($email === '') {
+            $email = (string) $config['email'];
+        }
+        if (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $abort('Ungültige E-Mail-Adresse für ACME.');
+            $handled++;
+            continue;
+        }
+
+        $command = escapeshellarg((string) $config['certbot'])
+            . ' certonly --webroot'
+            . ' -w ' . escapeshellarg($realWebroot)
+            . ' --cert-name ' . escapeshellarg($domain);
+
+        foreach (array_unique($names) as $name) {
+            $command .= ' -d ' . escapeshellarg($name);
+        }
+
+        $command .= ' --non-interactive --agree-tos --expand'
+            . ($isolatedRoot ? ' --force-renewal' : ' --keep-until-expiring')
+            . ' -m ' . escapeshellarg($email);
+
+        if ($config['staging']) {
+            $command .= ' --staging';
+        }
+    } else {
+        $command = escapeshellarg((string) $config['certbot'])
+            . ' renew --cert-name ' . escapeshellarg($domain)
+            . ' --non-interactive --force-renewal';
+    }
+
+    $log('certbot: ' . $action . ' (' . implode(', ', array_unique($names)) . ')');
+    $result = run($command);
+    $log($result['output']);
+
+    if ($result['code'] !== 0) {
+        $abort('certbot ist fehlgeschlagen (Rückgabewert ' . $result['code'] . ').');
+        $handled++;
+        continue;
+    }
+
+    $changed = true;
+    $log('Fertig um ' . gmdate('c'));
+    @unlink($base . '.running');
+    touch($base . '.done');
+    $handled++;
+}
+
+$written = refreshStatus($config);
+info("Status aktualisiert ($written Zertifikate).");
+
+if ($changed) {
+    $reload = run((string) $config['reload_command']);
+    info($reload['code'] === 0 ? 'Webserver neu geladen.' : 'Neuladen fehlgeschlagen: ' . $reload['output']);
+}
+
+flock($lock, LOCK_UN);
+fclose($lock);
+
+echo $handled === 0 ? "Keine offenen Aufträge.\n" : "$handled Auftrag/Aufträge abgearbeitet.\n";
+exit(0);

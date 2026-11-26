@@ -1,0 +1,15 @@
+; Sernuvio: Konfiguration des Helfers für die Erkennung bestehender Webseiten.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 discover.conf.example /etc/sernuvio/discover.conf
+;
+; Der Helfer liest ausschließlich diese Datei und führt genau den Befehl aus,
+; der hier steht. Er ändert nichts — er gibt die aktiven vHosts aus.
+
+; --- nginx ---
+webserver    = nginx
+dump_command = /usr/sbin/nginx -T
+
+; --- Apache (dann die nginx-Zeilen auskommentieren) ---
+; webserver    = apache
+; dump_command = /usr/sbin/apachectl -S

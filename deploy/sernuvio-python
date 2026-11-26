@@ -1,0 +1,502 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Fixed privileged operations for Python.
+ *
+ * WHY THIS EXISTS. `pip install` runs code the customer chose: a source
+ * distribution brings its own `setup.py`, and pip executes it. That is the
+ * same situation as Composer's `post-install-cmd`, and it gets the same
+ * answer — this helper is called as root and **gives rights away** before
+ * anything from the network runs. It never gains any.
+ *
+ * TWO SHAPES, as with Composer. An isolated website has an account of its
+ * own, derived here from its id and domain. A website without isolation runs
+ * as the web server's user. If panel and web server share one account, this
+ * helper refuses: there would be nothing to drop.
+ *
+ * WHERE THE ENVIRONMENT LIVES: **not** in the website directory. A `venv`
+ * holds a Python interpreter, every installed package and sometimes
+ * credentials in `pip.conf`; inside the document root all of that sits
+ * behind the website's public address, and a leading dot is a convention,
+ * not an access rule. So it lives under /var/lib/sernuvio/python-envs/,
+ * one directory per website, owned by the account that runs it. Unlike
+ * `vendor/`, a venv has no reason to be served, so there is nothing to
+ * weigh here.
+ *
+ * `requirements.txt` stays where it belongs: in the website directory. It is
+ * the customer's file, it belongs in their version control, and this helper
+ * only reads it — except for the explicit `freeze` action, which is the one
+ * place where it is written.
+ *
+ * WHAT IS CHECKED, because every one of these is a way in:
+ *
+ *   - The action comes from a fixed list. Not a pattern, a list.
+ *   - Package names match a strict shape and may never begin with a dash.
+ *     `pip install --target /etc something` would otherwise be a request
+ *     this helper happily carried out. A `--` separator follows anyway.
+ *   - For an isolated website the directory is derived from id and domain;
+ *     a path in the request is ignored. Without isolation it comes from the
+ *     request and is then checked: absolute, no `..`, resolved, and below
+ *     one of the roots listed in python.ini.
+ *   - `requirements.txt` is read by pip as the dropped account, never by
+ *     this helper as root.
+ *
+ * The request arrives in an environment variable for the same reason as the
+ * terminal's and Composer's: sudo closes spare descriptors, and the option
+ * that stops it would let the caller hand any open descriptor to a
+ * privileged process.
+ */
+
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const ENVS = BASE . '/python-envs';
+const SETTINGS = '/etc/sernuvio/python.ini';
+const GROUP = 'sernuvio-sftp';
+const REQUEST = 'SERNUVIO_PYTHON';
+
+/** Die Datei, die ein Projekt beschreibt. Ein fester Name, kein Wunsch aus dem Auftrag. */
+const REQUIREMENTS = 'requirements.txt';
+
+/**
+ * Was eine Webseite anstoßen darf.
+ *
+ * Bewusst kurz. Alles hier löst Abhängigkeiten auf oder berichtet darüber.
+ * Mit Absicht nicht dabei: alles, was pip auf ein beliebiges Ziel richten
+ * könnte (`--target`, `--prefix`), das Ausführen beliebiger Module
+ * (`python -m irgendwas`) und `pip config`, das Einstellungen schreibt, die
+ * spätere Läufe verändern — Paketquellen eingeschlossen.
+ */
+const ACTIONS = [
+    'install' => true,
+    'update' => true,
+    'add' => true,
+    'remove' => true,
+    'freeze' => true,
+    'check' => true,
+    'recreate' => true,
+];
+
+/** Vorgänge, die ohne requirements.txt sinnlos sind. */
+const NEEDS_FILE = ['install', 'update'];
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+
+/**
+ * Gehören alle Verzeichnisse auf dem Weg dorthin root?
+ *
+ * Wer eines davon beschreiben darf, kann den Pfad umhängen — unabhängig
+ * davon, wie die Datei am Ende aussieht.
+ */
+function rootPath(string $path): bool
+{
+    for ($dir = dirname($path); ; $dir = dirname($dir)) {
+        $stat = @lstat($dir);
+
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            return false;
+        }
+
+        if ($dir === '/' || $dir === dirname($dir)) {
+            return true;
+        }
+    }
+}
+
+
+/**
+ * Ein Programm, das aufgerufen werden darf — Symlinks ausdrücklich erlaubt.
+ *
+ * `trusted()` verlangt, dass der Pfad schon sein eigenes Ziel ist. Für
+ * Verzeichnisse und Dateien unter unserer Kontrolle ist das richtig; für
+ * `/usr/bin/php` ist es falsch. Auf Debian und Ubuntu ist das ein Symlink
+ * über das Alternatives-System, und eine Prüfung, die darauf besteht, lässt
+ * Composer auf praktisch keinem Server anlaufen.
+ *
+ * Die Rechtebits eines Symlinks sind dabei **kein** Maßstab: sie stehen
+ * immer auf rwxrwxrwx und werden vom Kernel ignoriert. Wer einen Symlink
+ * umhängen kann, muss das Verzeichnis beschreiben dürfen, in dem er liegt —
+ * also wird das geprüft, auf dem ganzen Weg, für den angegebenen Pfad wie
+ * für sein Ziel.
+ */
+function program(string $path): ?string
+{
+    $stat = @lstat($path);
+
+    if ($stat === false || $stat['uid'] !== 0 || !rootPath($path)) {
+        return null;
+    }
+
+    $ziel = realpath($path);
+
+    if ($ziel === false || !rootPath($ziel) || !trusted($ziel) || !is_executable($ziel)) {
+        return null;
+    }
+
+    return $ziel;
+}
+
+
+
+/**
+ * Das Verzeichnis der Umgebung anlegen, bevor die Rechte fallen.
+ *
+ * 0700 und dem Konto gehörend: eine venv enthält einen Interpreter, jedes
+ * installierte Paket und unter Umständen Zugangsdaten in `pip.conf`. Andere
+ * Konten auf demselben Server haben dort nichts zu suchen, auch keine andere
+ * Webseite.
+ */
+function bereitstellen(string $venv, int $uid, int $gid): void
+{
+    foreach ([$venv, $venv . '/.cache', $venv . '/.tmp'] as $verzeichnis) {
+        if (!is_dir($verzeichnis) && !mkdir($verzeichnis, 0700, true)) {
+            throw new RuntimeException('Cannot create the Python environment: ' . $verzeichnis);
+        }
+
+        if (!chown($verzeichnis, $uid) || !chgrp($verzeichnis, $gid) || !chmod($verzeichnis, 0700)) {
+            throw new RuntimeException('Cannot secure the Python environment: ' . $verzeichnis);
+        }
+    }
+}
+
+/**
+ * Ein Paketname, wie Python sie schreibt — mit Extras und Version.
+ *
+ * Die Prüfung auf den führenden Strich ist nicht doppelt gemoppelt, sie ist
+ * der Punkt: alles, was sich als Option lesen ließe, muss abgewiesen werden,
+ * bevor es die Befehlszeile erreicht. Zweimal zu prüfen ist billiger, als
+ * einmal falsch zu liegen.
+ */
+function paket(string $wert): bool
+{
+    if ($wert === '' || strlen($wert) > 160 || str_starts_with($wert, '-')) {
+        return false;
+    }
+
+    return (bool) preg_match(
+        '#^[A-Za-z0-9][A-Za-z0-9._-]{0,98}(\[[A-Za-z0-9,._-]{1,60}\])?'
+        . '((==|>=|<=|~=|!=|<|>)[A-Za-z0-9._*+!-]{1,40})?$#D',
+        $wert
+    );
+}
+
+/**
+ * Die Umgebung einer Webseite.
+ *
+ * Abgeleitet aus dem, was die Webseite eindeutig macht — bei einer isolierten
+ * aus ihrem Konto, sonst aus dem aufgelösten Verzeichnis. Nie aus einer
+ * Angabe im Auftrag: ein Pfad im Auftrag ist ein Wunsch, keine Tatsache.
+ */
+function umgebung(string $kennung): string
+{
+    return ENVS . '/' . substr(hash('sha256', $kennung), 0, 20);
+}
+
+/**
+ * Python-Lauf — für beide Spielarten dieselbe Strecke.
+ *
+ * Anders als bei Composer sind es mehrere Schritte: die Umgebung anlegen,
+ * falls sie fehlt, und danach pip. Deshalb kein `pcntl_exec`, sondern
+ * `passthru()` nacheinander — ab hier ohne Rechte, also mit denselben
+ * Möglichkeiten wie der Code, den pip gleich ausführen wird.
+ *
+ * @param list<string> $pakete
+ */
+function lauf(string $python, string $aktion, array $pakete, string $arbeit, string $venv,
+    string $user, int $uid, int $gid): never
+{
+    // Ab hier ohne Rechte. Die Reihenfolge ist dieselbe wie beim Terminal:
+    // zusätzliche Gruppen zuerst, solange es noch geht.
+    if (!posix_initgroups($user, $gid) || !posix_setgid($gid) || !posix_setuid($uid)) {
+        throw new RuntimeException('Cannot drop privileges.');
+    }
+
+    if (posix_geteuid() !== $uid || posix_getuid() !== $uid) {
+        throw new RuntimeException('Privileges were not dropped.');
+    }
+
+    foreach (posix_getgroups() as $vorhanden) {
+        if ($vorhanden === 0) {
+            throw new RuntimeException('Privileges were not dropped.');
+        }
+    }
+
+    if (!chdir($arbeit)) {
+        throw new RuntimeException('Cannot enter the website directory.');
+    }
+
+    $umgebungsvariablen = [
+        'HOME=' . $venv,
+        'PATH=/usr/local/bin:/usr/bin:/bin',
+        'LANG=C.UTF-8',
+        'LC_ALL=C.UTF-8',
+        'USER=' . $user,
+        'LOGNAME=' . $user,
+        'VIRTUAL_ENV=' . $venv,
+        'PIP_DISABLE_PIP_VERSION_CHECK=1',
+        'PIP_NO_INPUT=1',
+        // Der Zwischenspeicher gehört in die Umgebung der Webseite. In einem
+        // gemeinsamen /tmp lägen die Räder aller Webseiten im selben Topf.
+        'PIP_CACHE_DIR=' . $venv . '/.cache',
+        'TMPDIR=' . $venv . '/.tmp',
+        'XDG_CACHE_HOME=' . $venv . '/.cache',
+    ];
+
+    $env = static fn (string $befehl): string => '/usr/bin/env -i '
+        . implode(' ', array_map('escapeshellarg', $umgebungsvariablen)) . ' ' . $befehl;
+
+    $pip = $venv . '/bin/pip';
+    $befehle = [];
+
+    if ($aktion === 'recreate') {
+        $befehle[] = ['Umgebung entfernen', 'rm -rf ' . escapeshellarg($venv . '/bin') . ' '
+            . escapeshellarg($venv . '/lib') . ' ' . escapeshellarg($venv . '/pyvenv.cfg')];
+    }
+
+    if (!is_file($pip) || $aktion === 'recreate') {
+        $befehle[] = ['Umgebung anlegen (python -m venv)',
+            $env(escapeshellarg($python) . ' -m venv ' . escapeshellarg($venv))];
+        $befehle[] = ['pip aktualisieren',
+            $env(escapeshellarg($venv . '/bin/python') . ' -m pip install --upgrade pip')];
+    }
+
+    $namen = $pakete === [] ? '' : ' -- ' . implode(' ', array_map('escapeshellarg', $pakete));
+
+    // `recreate` ohne requirements.txt ist kein Fehler, sondern eine leere
+    // Umgebung — genau das, was jemand will, der von vorn anfängt.
+    if ($aktion === 'recreate' && !is_file(REQUIREMENTS)) {
+        $aktion = 'check';
+    }
+
+    $befehle[] = match ($aktion) {
+        'install', 'recreate' => ['pip install -r ' . REQUIREMENTS,
+            $env(escapeshellarg($pip) . ' install -r ' . escapeshellarg(REQUIREMENTS))],
+        'update' => ['pip install --upgrade -r ' . REQUIREMENTS,
+            $env(escapeshellarg($pip) . ' install --upgrade -r ' . escapeshellarg(REQUIREMENTS))],
+        'add' => ['pip install ' . implode(' ', $pakete), $env(escapeshellarg($pip) . ' install' . $namen)],
+        'remove' => ['pip uninstall ' . implode(' ', $pakete), $env(escapeshellarg($pip) . ' uninstall -y' . $namen)],
+        'check' => ['pip check', $env(escapeshellarg($pip) . ' check')],
+        'freeze' => ['pip freeze > ' . REQUIREMENTS,
+            $env(escapeshellarg($pip) . ' freeze') . ' > ' . escapeshellarg(REQUIREMENTS)],
+    };
+
+    $code = 0;
+
+    foreach ($befehle as [$titel, $befehl]) {
+        // Im Protokoll steht, was geschieht — nicht die ganze Befehlszeile
+        // samt Umgebung. Die ist vierhundert Zeichen lang und sagt niemandem
+        // etwas, der wissen will, ob seine Pakete durchgelaufen sind.
+        fwrite(STDOUT, '--- ' . $titel . "\n");
+        @flush();
+        passthru($befehl, $code);
+
+        if ($code !== 0) {
+            break;
+        }
+    }
+
+    // Was jetzt installiert ist, in einem festen Block am Ende. Das Panel
+    // liest ihn aus dem Protokoll und braucht dafür keinen zweiten Lauf und
+    // keinen Lesezugriff auf die Umgebung.
+    if (is_file($pip)) {
+        fwrite(STDOUT, "\n--- sernuvio:freeze\n");
+        @flush();
+        passthru($env(escapeshellarg($pip) . ' freeze'));
+        fwrite(STDOUT, "--- sernuvio:end\n");
+    }
+
+    exit($code);
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)
+        || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        throw new RuntimeException('Python support is not installed.');
+    }
+    umask(0007);
+
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    $panel = (string) ($settings['panel_user'] ?? '');
+
+    if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $panel) || !posix_getpwnam($panel) || $panel === 'root') {
+        throw new RuntimeException('A separate panel user is required.');
+    }
+
+    $python = program((string) ($settings['python'] ?? '/usr/bin/python3'));
+    $webUser = trim((string) ($settings['web_user'] ?? 'www-data'));
+
+    if ($python === null) {
+        throw new RuntimeException('Python is missing, or not owned by root.');
+    }
+
+    // Verzeichnisse, unterhalb derer eine nicht isolierte Webseite liegen
+    // darf. Mehrere durch Komma getrennt.
+    $roots = array_values(array_filter(array_map(
+        static fn (string $pfad): string => rtrim(trim($pfad), '/'),
+        explode(',', (string) ($settings['roots'] ?? '/var/www'))
+    ), static fn (string $pfad): bool => $pfad !== ''));
+
+    $raw = (string) getenv(REQUEST);
+
+    if ($raw === '' || strlen($raw) > 8192) {
+        throw new RuntimeException('Missing Python request.');
+    }
+
+    $request = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+
+    if (!is_array($request)) {
+        throw new RuntimeException('Invalid Python request.');
+    }
+    putenv(REQUEST);
+
+    $action = $request['action'] ?? '';
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    $pakete = $request['packages'] ?? [];
+    $scope = $request['scope'] ?? 'site';
+
+    if (!in_array($scope, ['site', 'web'], true)) {
+        throw new RuntimeException('Invalid Python request.');
+    }
+
+    if (!is_string($action) || !isset(ACTIONS[$action])
+        || !is_int($id) || $id < 1
+        || !is_string($domain) || strlen($domain) > 253
+        || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)
+        || !is_array($pakete) || count($pakete) > 40) {
+        throw new RuntimeException('Invalid Python request.');
+    }
+
+    foreach ($pakete as $name) {
+        if (!is_string($name) || !paket($name)) {
+            throw new RuntimeException('Invalid package name.');
+        }
+    }
+
+    if ($pakete === [] && in_array($action, ['add', 'remove'], true)) {
+        throw new RuntimeException('No package given.');
+    }
+
+    if (!is_dir(ENVS) && !mkdir(ENVS, 0711, true)) {
+        throw new RuntimeException('Cannot create the environment directory.');
+    }
+
+    chown(ENVS, 0);
+    chgrp(ENVS, 0);
+    chmod(ENVS, 0711);
+
+    if ($scope === 'web') {
+        // Ohne Isolation gibt es kein abzuleitendes Konto und keinen
+        // abzuleitenden Pfad — beides steht in der Datenbank des Panels und
+        // kommt deshalb aus dem Auftrag. Die Grenze, auf die es ankommt,
+        // bleibt unberührt: abgegeben wird an den Webserver-Benutzer, und der
+        // darf keinen der Helfer aufrufen.
+        if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $webUser) || $webUser === 'root') {
+            throw new RuntimeException('Invalid web server account.');
+        }
+
+        if ($webUser === $panel) {
+            throw new RuntimeException('Python needs an account other than the panel user. '
+                . 'Either isolate the website, or run the web server under its own account.');
+        }
+
+        $konto = posix_getpwnam($webUser);
+
+        if ($konto === false || (int) $konto['uid'] === 0) {
+            throw new RuntimeException('The web server account does not exist.');
+        }
+
+        $pfad = $request['root'] ?? '';
+
+        if (!is_string($pfad) || $pfad === '' || strlen($pfad) > 4096
+            || !str_starts_with($pfad, '/') || str_contains($pfad, '..')
+            || preg_match('#^[A-Za-z0-9/._-]+$#D', $pfad) !== 1) {
+            throw new RuntimeException('Invalid website directory.');
+        }
+
+        // Verglichen wird das aufgelöste Verzeichnis: bei einer
+        // Release-Struktur zeigt der Pfad auf einen Symlink, gearbeitet wird
+        // im Ziel.
+        $wurzel = realpath($pfad);
+
+        if ($wurzel === false || !is_dir($wurzel)) {
+            throw new RuntimeException('The website directory is missing.');
+        }
+
+        $erlaubt = false;
+
+        foreach ($roots as $basis) {
+            $aufgeloest = realpath($basis);
+
+            if ($aufgeloest !== false && str_starts_with($wurzel, rtrim($aufgeloest, '/') . '/')) {
+                $erlaubt = true;
+                break;
+            }
+        }
+
+        if (!$erlaubt) {
+            throw new RuntimeException('The website directory is outside the allowed roots: ' . $wurzel);
+        }
+
+        if (in_array($action, NEEDS_FILE, true) && !is_file($wurzel . '/' . REQUIREMENTS)) {
+            throw new RuntimeException('No ' . REQUIREMENTS . ' in ' . $wurzel);
+        }
+
+        $venv = umgebung($wurzel);
+        bereitstellen($venv, (int) $konto['uid'], (int) $konto['gid']);
+
+        lauf($python, $action, array_values($pakete), $wurzel, $venv,
+            $webUser, (int) $konto['uid'], (int) $konto['gid']);
+    }
+
+    // Abgeleitet, nicht übernommen — wie beim Terminal und bei Composer.
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $jail = JAILS . '/' . $user;
+    $site = $jail . '/site';
+    $identity = AUTH . '/' . $user . '/site.json';
+
+    if (!trusted(BASE, true) || !trusted(JAILS, true) || !trusted($jail, true) || !trusted($identity)) {
+        throw new RuntimeException('The website account is unavailable.');
+    }
+
+    $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+
+    if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+        throw new RuntimeException('Unexpected website identity.');
+    }
+
+    $account = posix_getpwnam($user);
+    $group = posix_getgrnam(GROUP);
+
+    if ($account === false || (int) $account['uid'] === 0 || $group === false
+        || ((int) $account['gid'] !== (int) $group['gid']
+            && !in_array($user, (array) $group['members'], true))) {
+        throw new RuntimeException('The website account is not a managed account.');
+    }
+
+    if (!is_dir($site) || is_link($site)) {
+        throw new RuntimeException('The website directory is missing.');
+    }
+
+    if (in_array($action, NEEDS_FILE, true) && !is_file($site . '/' . REQUIREMENTS)) {
+        throw new RuntimeException('No ' . REQUIREMENTS . ' in the website directory.');
+    }
+
+    $venv = umgebung($user);
+    bereitstellen($venv, (int) $account['uid'], (int) $account['gid']);
+
+    lauf($python, $action, array_values($pakete), $site, $venv,
+        $user, (int) $account['uid'], (int) $account['gid']);
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . "\n");
+    exit(1);
+}

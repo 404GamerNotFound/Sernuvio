@@ -1,0 +1,22 @@
+; Sernuvio: Vorgaben für den Aktualisierungshelfer.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 update.conf.example /etc/sernuvio/update.conf
+
+; Auftragsordner, muss mit update.jobs_dir aus config/app.php übereinstimmen
+jobs_dir = /opt/sernuvio/storage/update-jobs
+
+; 'debian' (apt) oder 'rhel' (dnf)
+profile = debian
+
+; Zeitlimit eines einzelnen Laufs in Sekunden. Ein großes Upgrade über eine
+; langsame Leitung dauert; ein hängender dpkg-Dialog dauert ewig.
+timeout = 3600
+
+; Darf über die Oberfläche wirklich aktualisiert werden?
+;
+; Auf 0 gesetzt bleibt nur das Nachsehen übrig: die Oberfläche zeigt dann,
+; was anstünde, löst aber nichts aus. Richtig auf Servern, auf denen die
+; Paketpflege woanders hingehört — etwa unter unattended-upgrades oder einer
+; zentralen Verwaltung.
+allow_upgrade = 1

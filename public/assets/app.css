@@ -1,0 +1,783 @@
+/* Sernuvio: Ergänzungen zu Bootstrap 5.3. Farben und Grundgerüst der Oberfläche. */
+
+:root {
+    --sv-brand: #3b5bdb;
+    --sv-brand-dark: #2f49af;
+
+    /* Zwei Ebenen: --sv-bg ist die Seite, --sv-surface sind Karten und Kacheln.
+       Sie müssen sich unterscheiden, sonst wirkt die Oberfläche flach. */
+    --sv-bg: #f4f5f9;
+    --sv-surface: #ffffff;
+
+    --sv-sidebar-bg: #161d2d;
+    --sv-sidebar-fg: #aeb7c7;
+    --sv-sidebar-active: #22304a;
+    --sv-sidebar-width: 256px;
+
+    --bs-primary: var(--sv-brand);
+    --bs-primary-rgb: 59, 91, 219;
+    --bs-link-color-rgb: 59, 91, 219;
+    --bs-border-radius: .625rem;
+    --bs-border-radius-sm: .375rem;
+    --bs-body-bg: var(--sv-bg);
+    --bs-body-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+[data-bs-theme="dark"] {
+    --sv-bg: #0d1118;
+    --sv-surface: #161d29;
+    --sv-sidebar-bg: #090d14;
+    --sv-sidebar-active: #1c2740;
+}
+
+/* Karten, Tabellen und Listen liegen auf der helleren Ebene */
+.card {
+    --bs-card-bg: var(--sv-surface);
+}
+
+.card .list-group-item {
+    --bs-list-group-bg: var(--sv-surface);
+}
+
+/* Neutraler Knopf, der dem Farbmodus folgt. Bootstraps btn-light bliebe
+   auch im Dunkelmodus hell und wäre dort kaum lesbar. */
+.sv-chip {
+    --bs-btn-color: var(--bs-body-color);
+    --bs-btn-bg: var(--sv-surface);
+    --bs-btn-border-color: var(--bs-border-color);
+    --bs-btn-hover-color: var(--bs-body-color);
+    --bs-btn-hover-bg: var(--bs-tertiary-bg);
+    --bs-btn-hover-border-color: var(--bs-border-color);
+    --bs-btn-active-color: var(--bs-body-color);
+    --bs-btn-active-bg: var(--bs-secondary-bg);
+    --bs-btn-active-border-color: var(--bs-border-color);
+}
+
+/* Bootstrap-Buttons und -Links auf die Markenfarbe bringen */
+.btn-primary {
+    --bs-btn-bg: var(--sv-brand);
+    --bs-btn-border-color: var(--sv-brand);
+    --bs-btn-hover-bg: var(--sv-brand-dark);
+    --bs-btn-hover-border-color: var(--sv-brand-dark);
+    --bs-btn-active-bg: var(--sv-brand-dark);
+    --bs-btn-active-border-color: var(--sv-brand-dark);
+    --bs-btn-disabled-bg: var(--sv-brand);
+    --bs-btn-disabled-border-color: var(--sv-brand);
+}
+
+.btn-outline-primary {
+    --bs-btn-color: var(--sv-brand);
+    --bs-btn-border-color: var(--sv-brand);
+    --bs-btn-hover-bg: var(--sv-brand);
+    --bs-btn-hover-border-color: var(--sv-brand);
+    --bs-btn-active-bg: var(--sv-brand);
+    --bs-btn-active-border-color: var(--sv-brand);
+}
+
+body {
+    min-height: 100vh;
+}
+
+/* ---------- Grundgerüst ---------- */
+
+.sv-shell {
+    display: flex;
+    min-height: 100vh;
+}
+
+/* Optik der Seitenleiste. Gilt für die feste Leiste und für das Offcanvas
+   auf schmalen Bildschirmen. Enthält bewusst keine Positionierung, sonst
+   würde sie Bootstraps "position: fixed" des Offcanvas überschreiben und
+   die Leiste bliebe im Textfluss stehen. */
+.sv-sidebar-panel {
+    background: var(--sv-sidebar-bg);
+    color: var(--sv-sidebar-fg);
+    display: flex;
+    flex-direction: column;
+}
+
+/* Nur die feste Leiste ab Desktop-Breite */
+.sv-sidebar {
+    width: var(--sv-sidebar-width);
+    flex: 0 0 var(--sv-sidebar-width);
+    position: sticky;
+    top: 0;
+    height: 100vh;
+}
+
+.sv-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.sv-content {
+    padding: 1.5rem;
+    flex: 1 1 auto;
+}
+
+@media (max-width: 991.98px) {
+    .sv-content { padding: 1rem; }
+}
+
+/* ---------- Seitenleiste ---------- */
+
+.sv-brand {
+    display: flex;
+    align-items: center;
+    gap: .625rem;
+    padding: 1.125rem 1.25rem;
+    color: #fff;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 1.0625rem;
+    letter-spacing: -.01em;
+}
+
+.sv-brand:hover { color: #fff; }
+
+.sv-brand-mark {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, var(--sv-brand), #6b8afd);
+    color: #fff;
+    flex: 0 0 32px;
+}
+
+.sv-nav {
+    padding: .5rem .75rem;
+    margin: 0;
+    list-style: none;
+    overflow-y: auto;
+    flex: 1 1 auto;
+}
+
+.sv-nav-label {
+    padding: 1rem .5rem .375rem;
+    font-size: .6875rem;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: #6b7689;
+    font-weight: 600;
+}
+
+.sv-nav-link {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    padding: .5625rem .75rem;
+    border-radius: .5rem;
+    color: var(--sv-sidebar-fg);
+    text-decoration: none;
+    font-size: .9375rem;
+    transition: background-color .12s ease, color .12s ease;
+}
+
+.sv-nav-link:hover {
+    background: rgba(255, 255, 255, .06);
+    color: #fff;
+}
+
+.sv-nav-link.active {
+    background: var(--sv-sidebar-active);
+    color: #fff;
+    font-weight: 500;
+}
+
+.sv-nav-link .bi { flex: 0 0 16px; opacity: .9; }
+.sv-nav-link.active .bi { color: #8aa2ff; opacity: 1; }
+
+.sv-sidebar-footer {
+    padding: .875rem 1.25rem;
+    border-top: 1px solid rgba(255, 255, 255, .07);
+    font-size: .75rem;
+    color: #6b7689;
+}
+
+/* ---------- Kopfzeile ---------- */
+
+.sv-topbar {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: .625rem 1.5rem;
+    background: var(--sv-bg);
+    border-bottom: 1px solid var(--bs-border-color);
+    position: sticky;
+    top: 0;
+    z-index: 1020;
+}
+
+@media (max-width: 991.98px) {
+    .sv-topbar { padding: .625rem 1rem; }
+}
+
+.sv-topbar .breadcrumb { margin: 0; font-size: .875rem; }
+
+/* ---------- Karten und Kacheln ---------- */
+
+.sv-card {
+    background: var(--sv-surface);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+}
+
+.card { box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
+
+.sv-stat-value {
+    font-size: 1.875rem;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -.02em;
+}
+
+.sv-icon-box {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: .625rem;
+    flex: 0 0 40px;
+}
+
+/* Kachel in den Gruppen der Website-Detailseite */
+.sv-tile {
+    display: flex;
+    align-items: flex-start;
+    gap: .75rem;
+    padding: .875rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-sm);
+    text-decoration: none;
+    color: inherit;
+    height: 100%;
+    background: var(--sv-surface);
+    transition: border-color .12s ease, box-shadow .12s ease;
+}
+
+a.sv-tile:hover {
+    border-color: var(--sv-brand);
+    box-shadow: 0 1px 6px rgba(59, 91, 219, .15);
+}
+
+.sv-tile-disabled {
+    opacity: .62;
+    cursor: not-allowed;
+}
+
+.sv-tile-title {
+    font-weight: 500;
+    font-size: .9375rem;
+    display: block;
+}
+
+.sv-tile-note {
+    font-size: .8125rem;
+    color: var(--bs-secondary-color);
+}
+
+/* Website-Karte in der Übersicht */
+.sv-site-card { height: 100%; }
+
+.sv-site-domain {
+    font-weight: 600;
+    font-size: 1rem;
+    text-decoration: none;
+    word-break: break-all;
+}
+
+.sv-kv {
+    display: grid;
+    grid-template-columns: minmax(7.5rem, auto) 1fr;
+    gap: .375rem 1rem;
+    font-size: .875rem;
+    margin: 0;
+}
+
+.sv-kv dt { color: var(--bs-secondary-color); font-weight: 400; }
+.sv-kv dd { margin: 0; word-break: break-word; }
+
+.sv-mono {
+    font-family: var(--bs-font-monospace);
+    font-size: .8125rem;
+}
+
+.sv-empty {
+    text-align: center;
+    padding: 2.5rem 1rem;
+    color: var(--bs-secondary-color);
+}
+
+/* Login */
+.sv-auth {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+}
+
+.sv-auth-card { width: 100%; max-width: 25rem; }
+
+.table > :not(caption) > * > * { padding: .75rem .75rem; }
+
+/* Ausgabe von Befehlen und erzeugte Konfiguration */
+.sv-output {
+    background: var(--bs-tertiary-bg);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-sm);
+    padding: .75rem;
+    max-height: 32rem;
+    overflow: auto;
+    font-size: .8125rem;
+    white-space: pre;
+    tab-size: 4;
+}
+
+.alert .sv-output {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    white-space: pre-wrap;
+    max-height: 14rem;
+}
+
+/* --- Vorschaubilder der Webseiten ------------------------------------- */
+
+.sv-shot {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    background: var(--sv-bg);
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.sv-shot img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top center;
+    display: block;
+}
+
+/* Platzhalter, solange noch nichts aufgenommen wurde */
+.sv-shot-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    height: 100%;
+    color: var(--bs-secondary-color);
+    background-image: linear-gradient(135deg,
+        color-mix(in srgb, var(--bs-primary) 7%, transparent),
+        transparent 60%);
+}
+
+.sv-shot-placeholder svg {
+    width: 2rem;
+    height: 2rem;
+    opacity: .5;
+}
+
+.sv-shot-badge {
+    position: absolute;
+    inset-block-start: .5rem;
+    inset-inline-end: .5rem;
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    padding: .25rem .5rem;
+    border-radius: var(--bs-border-radius-pill);
+    background: color-mix(in srgb, var(--sv-surface) 85%, transparent);
+    backdrop-filter: blur(4px);
+    font-size: .75rem;
+    color: var(--bs-secondary-color);
+}
+
+/* Auf der Detailseite steht das Bild neben den Angaben */
+.sv-shot-detail {
+    width: min(22rem, 100%);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    overflow: hidden;
+}
+
+.sv-shot-detail .sv-shot {
+    border-bottom: 0;
+}
+
+/* --- Protokollansicht -------------------------------------------------- */
+
+.sv-log {
+    height: min(60vh, 40rem);
+    overflow: auto;
+    margin: 0;
+    padding: .75rem 1rem;
+    font-size: .8125rem;
+    line-height: 1.5;
+    background: var(--sv-bg);
+    color: var(--bs-body-color);
+    white-space: pre;
+    tab-size: 4;
+}
+
+.sv-log.sv-log-wrap {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.sv-log div {
+    padding-inline: .25rem;
+    border-radius: .2rem;
+}
+
+/* Zeilen, die nach einem Fehler aussehen, fallen auf */
+.sv-log .sv-log-error { color: var(--bs-danger-text-emphasis); background: var(--bs-danger-bg-subtle); }
+.sv-log .sv-log-warn  { color: var(--bs-warning-text-emphasis); }
+.sv-log .sv-log-new   { animation: sv-log-fade 1.2s ease-out; }
+
+@keyframes sv-log-fade {
+    from { background: var(--bs-primary-bg-subtle); }
+    to   { background: transparent; }
+}
+
+.sv-log-empty { color: var(--bs-secondary-color); font-style: italic; }
+
+/* --- Diagramme (serverseitig erzeugtes SVG) ------------------------------ */
+
+.sv-chart {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+}
+
+.sv-chart-grid {
+    stroke: var(--bs-border-color);
+    stroke-width: 1;
+    opacity: .6;
+}
+
+.sv-chart-axis {
+    fill: var(--bs-secondary-color);
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.sv-chart-line {
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.sv-spark {
+    display: block;
+    width: 100%;
+    height: 40px;
+}
+
+.sv-spark polyline {
+    stroke-width: 2.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+/* Kennzahl oben auf der Leistungsseite */
+.sv-metric-value {
+    font-size: 1.6rem;
+    font-weight: 600;
+    line-height: 1.1;
+}
+
+.sv-metric-note {
+    font-size: .8125rem;
+    color: var(--bs-secondary-color);
+}
+
+/* Balken für Belegung und Quoten */
+.sv-quota {
+    height: .5rem;
+    border-radius: 999px;
+    background: var(--bs-secondary-bg);
+    overflow: hidden;
+}
+
+.sv-quota-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--bs-primary);
+}
+
+.sv-quota-fill.is-warn { background: var(--bs-warning); }
+.sv-quota-fill.is-over { background: var(--bs-danger); }
+
+/* Vergleich der aktuellen Messwerte auf der Leistungsseite */
+.sv-server-overview .card-header {
+    padding-inline: 1.25rem;
+}
+
+.sv-server-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .85rem 1.25rem;
+    align-items: center;
+    padding: 1rem 1.25rem;
+}
+
+.sv-server-columns {
+    display: none;
+    background: var(--bs-tertiary-bg);
+    padding-block: .55rem;
+    font-weight: 600;
+}
+
+.sv-server-row + .sv-server-row {
+    border-top: 1px solid var(--bs-border-color);
+}
+
+.sv-server-row summary {
+    position: relative;
+    list-style: none;
+    cursor: pointer;
+}
+
+.sv-server-row summary::-webkit-details-marker {
+    display: none;
+}
+
+.sv-server-row summary:hover,
+.sv-server-row[open] summary {
+    background: var(--bs-tertiary-bg);
+}
+
+.sv-server-row summary:focus-visible {
+    outline: 2px solid var(--bs-primary);
+    outline-offset: -2px;
+}
+
+.sv-server-local summary {
+    box-shadow: inset .2rem 0 var(--bs-primary);
+}
+
+.sv-server-identity {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: .125rem;
+    justify-items: start;
+    min-width: 0;
+    padding-inline-end: 1.75rem;
+}
+
+.sv-server-name {
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+
+.sv-server-meta,
+.sv-server-note,
+.sv-server-stat-label {
+    font-size: .8rem;
+    color: var(--bs-secondary-color);
+}
+
+.sv-server-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 .35rem;
+}
+
+.sv-server-state {
+    font-size: .75rem;
+    font-weight: 600;
+}
+
+.sv-server-state::before {
+    content: "";
+    display: inline-block;
+    width: .375rem;
+    height: .375rem;
+    margin-inline-end: .3rem;
+    border-radius: 50%;
+    background: currentColor;
+    vertical-align: .08em;
+}
+
+.sv-server-stat {
+    display: grid;
+    gap: .15rem;
+    min-width: 0;
+}
+
+.sv-server-value {
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+
+.sv-server-meter {
+    display: block;
+    height: .25rem;
+    margin-top: .2rem;
+}
+
+.sv-server-meter .sv-quota-fill {
+    display: block;
+}
+
+.sv-server-rate {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0 .5rem;
+}
+
+.sv-server-network .sv-server-value {
+    font-size: .85rem;
+    white-space: nowrap;
+}
+
+.sv-server-chevron {
+    position: absolute;
+    top: 1.25rem;
+    inset-inline-end: 1.25rem;
+}
+
+.sv-server-row[open] .sv-server-chevron {
+    transform: rotate(90deg);
+}
+
+.sv-server-details {
+    border-top: 1px solid var(--bs-border-color);
+    padding: .85rem 1.25rem 1rem;
+}
+
+.sv-server-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: .6rem 1rem;
+}
+
+@media (min-width: 1200px) {
+    .sv-server-grid {
+        grid-template-columns: minmax(11rem, 1.45fr) minmax(3rem, .6fr)
+            repeat(2, minmax(6.5rem, 1fr)) minmax(7.5rem, 1.1fr) 1rem;
+    }
+
+    .sv-server-columns {
+        display: grid;
+    }
+
+    .sv-server-identity {
+        grid-column: auto;
+        padding-inline-end: 0;
+    }
+
+    .sv-server-stat-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .sv-server-chevron {
+        position: static;
+    }
+}
+
+/* Datenbankzeilen, die sich aufklappen.
+   Der Dreieckmarker der Browser passt nicht zum übrigen Panel; der Pfeil
+   kommt deshalb als Symbol aus der Vorlage und dreht sich beim Öffnen. */
+.sv-row {
+    cursor: pointer;
+    list-style: none;
+}
+
+.sv-row::-webkit-details-marker {
+    display: none;
+}
+
+.sv-row-arrow {
+    transition: transform .15s ease;
+}
+
+details[open] > .sv-row .sv-row-arrow {
+    transform: rotate(90deg);
+}
+
+.sv-row:hover {
+    background: var(--bs-tertiary-bg);
+}
+
+/* Schreibgeschützte Ansicht eines Admin-Reiters.
+   Das <fieldset disabled> sperrt die Felder schon im Browser; hier geht es
+   nur noch darum, Knöpfe wegzunehmen, die ohnehin nichts mehr auslösen —
+   ein ausgegrauter "Löschen"-Knopf verunsichert mehr, als er nützt.
+   Die Sicherheit hängt nicht daran: jede schreibende Route bleibt
+   Administratoren vorbehalten und antwortet sonst mit 403. */
+/* !important, weil Bootstraps Anzeige-Hilfsklassen (.d-inline-flex und
+   Verwandte) selbst mit !important arbeiten und sonst gewinnen. */
+.sv-readonly button,
+.sv-readonly input[type="submit"],
+.sv-readonly .btn,
+.sv-readonly a.btn {
+    display: none !important;
+}
+
+.sv-readonly {
+    opacity: 0.92;
+}
+
+.sv-readonly legend,
+.sv-readonly .form-label {
+    color: var(--bs-secondary-color);
+}
+
+/* --- Web-Terminal ------------------------------------------------------- */
+
+/*
+ * Die Fläche bekommt eine feste Höhe statt einer prozentualen: xterm rechnet
+ * seine Zeilenzahl aus der Pixelhöhe, und eine Höhe, die sich aus dem Inhalt
+ * ergibt, wäre beim ersten Messen null.
+ */
+.sv-terminal-screen {
+    height: 28rem;
+    border-radius: var(--bs-border-radius);
+    background: #1b2026;
+    padding: 0.5rem;
+    overflow: hidden;
+}
+
+[data-bs-theme="dark"] .sv-terminal-screen {
+    background: #11151c;
+}
+
+.sv-terminal-screen .xterm {
+    height: 100%;
+}
+
+@media (max-width: 575.98px) {
+    .sv-terminal-screen {
+        height: 20rem;
+    }
+}
+
+/* --- Composer ----------------------------------------------------------- */
+
+.sv-job-log {
+    max-height: 22rem;
+    overflow: auto;
+    margin: 0;
+    padding: 0.75rem;
+    border-radius: var(--bs-border-radius);
+    background: var(--bs-tertiary-bg);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}

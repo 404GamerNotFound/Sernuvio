@@ -1,0 +1,16 @@
+[Unit]
+Description=Sernuvio mirror snapshot transfer
+
+[Service]
+User=sernuvio-sync
+ExecStart=/usr/bin/php /usr/local/sbin/sernuvio-sync-bridge.php
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=15min
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sernuvio-sync/backsync

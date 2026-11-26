@@ -1,0 +1,990 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Sernuvio: Übernimmt die erzeugten Webserver-Konfigurationen.
+ *
+ * Läuft als root über eine eng gefasste sudo-Regel und nimmt deshalb
+ * ABSICHTLICH KEINE ARGUMENTE entgegen. Alles, was er wissen muss, steht in
+ * /etc/sernuvio/apply.conf — einer Datei, die root gehört und die der
+ * Webserver-Benutzer nicht verändern kann.
+ *
+ * Ablauf:
+ *   1. eigene Datei und Konfiguration auf sichere Rechte prüfen
+ *   2. bestehende verwaltete Dateien sichern
+ *   3. abgelegte Dateien übernehmen, verwaiste entfernen
+ *   4. Konfiguration testen; schlägt der Test fehl, alles zurückrollen
+ *   5. Dienst neu laden
+ *
+ * Rückgabewert 0 bei Erfolg, sonst 1.
+ */
+
+const CONFIG_FILE = '/etc/sernuvio/apply.conf';
+const MARKER = '# sernuvio:managed';
+const FILENAME_PATTERN = '/^[a-z0-9]([a-z0-9.-]{0,251})\.conf$/';
+
+function fail(string $message): never
+{
+    fwrite(STDERR, "Fehler: $message\n");
+    exit(1);
+}
+
+function info(string $message): void
+{
+    echo $message . "\n";
+}
+
+/**
+ * Eine Datei ist nur dann vertrauenswürdig, wenn sie root gehört und weder
+ * für die Gruppe noch für alle anderen beschreibbar ist. Sonst könnte der
+ * Webserver-Benutzer sie austauschen und damit beliebigen Code als root starten.
+ */
+function requireRootOwned(string $path, string $label): void
+{
+    $stat = @stat($path);
+    if ($stat === false) {
+        fail("$label nicht gefunden: $path");
+    }
+
+    if ($stat['uid'] !== 0) {
+        fail("$label muss root gehören: $path");
+    }
+
+    if (($stat['mode'] & 0022) !== 0) {
+        fail("$label darf nicht für Gruppe oder alle beschreibbar sein: $path");
+    }
+}
+
+/** @return array<string, string> */
+function readConfig(string $path): array
+{
+    requireRootOwned($path, 'Die Konfiguration');
+
+    $values = parse_ini_file($path, false, INI_SCANNER_TYPED);
+    if ($values === false) {
+        fail("Konfiguration konnte nicht gelesen werden: $path");
+    }
+
+    $config = [];
+    foreach (['staging_dir', 'target_dir', 'test_command', 'reload_command'] as $key) {
+        $value = trim((string) ($values[$key] ?? ''));
+        if ($value === '') {
+            fail("Eintrag fehlt in $path: $key");
+        }
+        $config[$key] = $value;
+    }
+
+    foreach (['staging_dir', 'target_dir'] as $key) {
+        if (!str_starts_with($config[$key], '/')) {
+            fail("$key muss ein absoluter Pfad sein: " . $config[$key]);
+        }
+        $config[$key] = rtrim($config[$key], '/');
+        if (!is_dir($config[$key])) {
+            fail("Verzeichnis nicht gefunden ($key): " . $config[$key]);
+        }
+    }
+
+    // Optional: Dokumentenverzeichnisse anlegen. Ohne Basisverzeichnis bleibt das aus.
+    $base = rtrim(trim((string) ($values['document_root_base'] ?? '')), '/');
+    if ($base !== '' && (!str_starts_with($base, '/') || str_contains($base, '..'))) {
+        fail('document_root_base muss ein absoluter Pfad ohne ".." sein: ' . $base);
+    }
+
+    $config['document_root_base'] = $base;
+    $config['document_root_owner'] = trim((string) ($values['document_root_owner'] ?? ''));
+    $config['document_root_group'] = trim((string) ($values['document_root_group'] ?? ''));
+    $config['document_root_mode'] = (string) ($values['document_root_mode'] ?? '0755');
+    $config['create_index'] = (bool) ($values['create_index'] ?? false);
+
+    // Orte, in die der Webserver Protokolle schreiben darf. In eine
+    // Protokolldatei gelangt, was Besucher schicken — sie darf deshalb nicht
+    // irgendwo liegen. Vorgabe: unterhalb der Webseiten und unter /var/log.
+    // Wer die Protokolle woanders hinlegt, ergänzt den Ort hier.
+    $basen = [];
+
+    foreach (preg_split('/[\s,]+/', trim((string) ($values['log_bases'] ?? ''))) ?: [] as $basis) {
+        if ($basis !== '' && str_starts_with($basis, '/') && !str_contains($basis, '..')) {
+            $basen[] = rtrim($basis, '/');
+        }
+    }
+
+    if ($basen === []) {
+        $basen = ['/var/log'];
+
+        if ($base !== '') {
+            $basen[] = $base;
+        }
+    }
+
+    $config['log_bases'] = $basen;
+
+    // Orte, an denen ein FPM-Socket liegen darf.
+    $sockel = [];
+
+    foreach (preg_split('/[\s,]+/', trim((string) ($values['socket_bases'] ?? ''))) ?: [] as $basis) {
+        if ($basis !== '' && str_starts_with($basis, '/') && !str_contains($basis, '..')) {
+            $sockel[] = rtrim($basis, '/');
+        }
+    }
+
+    $config['socket_bases'] = $sockel === [] ? ['/run', '/var/run'] : $sockel;
+
+    return $config;
+}
+
+// ---------------------------------------------------------------------------
+// Inhaltsprüfung der abgelegten Dateien
+//
+// Der Helfer schreibt als root in die Webserver-Konfiguration. Bis hierher
+// prüfte er den Dateinamen und die erste Zeile — den Inhalt nahm er, wie er
+// kam. Wer in den Ablageordner schreiben darf, bestimmte damit, was root
+// installiert, und eine Webserver-Konfiguration kann mehr als Webseiten
+// ausliefern: sie nennt Dateien, in die der Dienst als root schreibt, und
+// bei Apache Programme, die er als root startet.
+//
+// Deshalb wird jede Zeile gegen das geprüft, was die Vorlagen von Sernuvio
+// wirklich erzeugen. Die Listen unten sind genau diese Zeilen, mit Platz-
+// haltern für das, was je Webseite wechselt. Abgeleitet sind sie aus allen
+// Spielarten beider Vorlagen: SSL, gestoppt, Protokolle an und aus,
+// Passwortschutz der ganzen Seite und einzelner Ordner, HTTP/2 in beiden
+// Schreibweisen, mit und ohne IPv6.
+//
+// Wird eine Vorlage erweitert, gehört die neue Zeile hier dazu. Ohne das
+// bleibt die Datei liegen und die Oberfläche nennt die Zeile. Das ist die
+// gewollte Richtung: lieber eine Webseite, die nicht aktiv wird, als eine
+// Anweisung, die niemand geprüft hat.
+
+/** Die Platzhalter der Listen und wofür sie stehen. */
+function placeholders(): array
+{
+    return [
+        // Pfad wie Hosting::isValidPath(): absolut, ohne "..", enge Zeichenwahl
+        '%path%' => '([A-Za-z0-9/._-]+)',
+        // Ziel einer Protokolldatei; zusätzlich durch isLogPath() eingegrenzt
+        '%logpath%' => '(\S+)',
+        // Socket von PHP-FPM
+        '%acmeroot%' => '/var/lib/sernuvio/site-acme/svs_[a-f0-9]{20}',
+        '%socket%' => '([A-Za-z0-9/._-]+)',
+        // ein Hostname
+        '%host%' => '[a-z0-9.-]+',
+        // Hostname und Aliasnamen in einer Zeile
+        '%hosts%' => '[a-z0-9.-]+(?: [a-z0-9.-]+)*',
+        // Text im Anmeldefenster, geprüft durch ProtectionManager::isValidRealm()
+        '%realm%' => '[^"\\\\\x00-\x1f]{1,60}',
+        // Pfad eines geschützten Verzeichnisses
+        '%prot%' => '(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+',
+        // derselbe Pfad, maskiert durch preg_quote()
+        '%quoted%' => '(?:\\\\?[A-Za-z0-9._/-])+',
+        // laufende Nummer eines Rückfall-Blocks
+        '%num%' => '[0-9]{1,4}',
+        // Ziel einer Weiterleitung: nur http(s), ohne Anführungszeichen, Leerzeichen, $ und ;
+        '%url%' => 'https?://[A-Za-z0-9._~:/?\x23&=%+,@-]+',
+        // Statuscode einer Weiterleitung
+        '%status%' => '30[12378]',
+        // Dateiendungen des Hotlink-Schutzes, vom Anwendungscode vorgegeben
+        '%ext%' => '[a-z0-9|?]+',
+        // Hosts im Referer-Schutz, nginx-Schreibweise mit Stern
+        '%refs%' => '[a-z0-9.*-]+(?: [a-z0-9.*-]+)*',
+        // Hosts im Referer-Schutz, Apache-Schreibweise als Teil eines Musters
+        '%hostgroup%' => '[^\s"<>]+',
+    ];
+}
+
+/**
+ * Baut aus einer Vorlagenzeile ein Muster: alles Feste wird maskiert, nur die
+ * Platzhalter bleiben offen. So muss niemand regulöre Ausdrücke von Hand
+ * pflegen — die Liste liest sich wie die Konfiguration, die sie beschreibt.
+ *
+ * @return array{0: string, 1: ?string} Muster und die Art des geprüften Pfades
+ */
+function compileRule(string $vorlage): array
+{
+    $platzhalter = placeholders();
+    $namen = array_keys($platzhalter);
+    $art = null;
+
+    foreach (['%path%' => 'path', '%logpath%' => 'log', '%socket%' => 'socket'] as $name => $bezeichnung) {
+        if (str_contains($vorlage, $name)) {
+            $art = $bezeichnung;
+        }
+    }
+
+    // Fehlerseiten-Ordner: nur ein Ordner namens "errors" unterhalb einer
+    // erlaubten Basis (siehe isErrorDir)
+    if (str_starts_with($vorlage, 'alias %path%/') || str_starts_with($vorlage, 'Alias "/.sernuvio-errors/"')) {
+        $art = 'errdir';
+    }
+
+    // An den Platzhaltern zerlegen, die festen Teile maskieren
+    $teile = preg_split(
+        '/(' . implode('|', array_map(static fn (string $n): string => preg_quote($n, '/'), $namen)) . ')/',
+        $vorlage,
+        -1,
+        PREG_SPLIT_DELIM_CAPTURE
+    ) ?: [];
+
+    $muster = '';
+
+    foreach ($teile as $teil) {
+        $muster .= isset($platzhalter[$teil]) ? $platzhalter[$teil] : preg_quote($teil, '#');
+    }
+
+    return ['#^' . $muster . '$#', $art];
+}
+
+/** Zeilen, die eine nginx-Konfiguration von Sernuvio enthalten darf. */
+function nginxTemplates(): array
+{
+    return [
+        'server {',
+        '}',
+        'listen 80;',
+        'listen [::]:80;',
+        'listen 443 ssl;',
+        'listen 443 ssl http2;',
+        'listen [::]:443 ssl;',
+        'listen [::]:443 ssl http2;',
+        'http2 on;',
+        'server_name %hosts%;',
+        'access_log %logpath%;',
+        'error_log %logpath%;',
+        'root %path%;',
+        'index index.php index.html;',
+        'if ($uri ~* ^/vendor(/|$)) { return 404; }',
+        'if ($uri ~* ^/sites/[^/]+/files/config_[^/]+(/|$)) { return 404; }',
+        'if ($uri ~* ^/sites/[^/]+/files/.*\.php(/|$)) { return 404; }',
+        'if ($uri ~* (\.(engine|inc|install|make|module|phar|profile|po|sh|sql|theme|twig|yml|yaml)(/|$)|~$)) { return 404; }',
+        'location / {',
+        'location ~ \.php$ {',
+        'location ~ /\.(?!well-known) {',
+        'location ^~ /.well-known/acme-challenge/ {',
+        'if ($uri !~ "^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$") { return 404; }',
+        'disable_symlinks on from=$document_root;',
+        'location = %prot% {',
+        'location ^~ %prot%/ {',
+        'location @sv_protected_%num% {',
+        'try_files $uri =404;',
+        'try_files $uri $uri/ =404;',
+        'try_files $uri $uri/ /index.php?$query_string;',
+        'try_files $uri $uri/ @sv_protected_%num%;',
+        'fastcgi_split_path_info ^(.+\.php)(/.+)$;',
+        'fastcgi_pass unix:%socket%;',
+        'fastcgi_index index.php;',
+        'include fastcgi_params;',
+        'fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;',
+        'fastcgi_param SCRIPT_FILENAME %path%/index.php;',
+        'fastcgi_param PATH_INFO $fastcgi_path_info;',
+        'fastcgi_param SCRIPT_NAME /index.php;',
+        'deny all;',
+        'return 503;',
+        'return 301 https://$host$request_uri;',
+        'ssl_certificate %path%;',
+        'ssl_certificate_key %path%;',
+        'ssl_protocols TLSv1.2 TLSv1.3;',
+        'ssl_prefer_server_ciphers off;',
+        'auth_basic "%realm%";',
+        'auth_basic_user_file %path%.htpasswd;',
+
+        // Weiterleitungen: ein Block je Pfad, Query-String wahlweise angehängt
+        'location ~ ^%quoted%(/|$) {',
+        ...array_map(static fn (int $code): string => 'return ' . $code . ' %url%;', [301, 302, 307, 308]),
+        ...array_map(static fn (int $code): string => 'return ' . $code . ' %url%$is_args$args;', [301, 302, 307, 308]),
+
+        // Hotlink-Schutz für Medien und PDFs
+        'location ~* \.(%ext%)$ {',
+        'valid_referers none blocked %refs%;',
+        'if ($invalid_referer) { return 403; }',
+
+        // Eigene Fehlerseiten. Der Ort ist intern: direkt aufrufbar ist er nicht.
+        'error_page 404 /.sernuvio-errors/404.html;',
+        'error_page 503 /.sernuvio-errors/503.html;',
+        'location = /.sernuvio-errors/404.html {',
+        'location = /.sernuvio-errors/503.html {',
+        'internal;',
+        'alias %path%/404.html;',
+        'alias %path%/503.html;',
+    ];
+}
+
+/** Zeilen, die eine Apache-Konfiguration von Sernuvio enthalten darf. */
+function apacheTemplates(): array
+{
+    return [
+        '<VirtualHost *:80>',
+        '<VirtualHost *:443>',
+        '</VirtualHost>',
+        'ServerName %host%',
+        'ServerAlias %host%',
+        'DocumentRoot %path%',
+        '<Directory %path%>',
+        '<Directory "%path%">',
+        '</Directory>',
+        'Options -Indexes +FollowSymLinks',
+        'AllowOverride All',
+        'Options -Indexes -FollowSymLinks -SymLinksIfOwnerMatch -ExecCGI -Includes',
+        'AllowOverride None',
+        'FallbackResource /index.php',
+        '<DirectoryMatch "/\.[^/]+">',
+        '</DirectoryMatch>',
+        'Alias "/.well-known/acme-challenge/" "%acmeroot%/.well-known/acme-challenge/"',
+        'Require all granted',
+        'Require all denied',
+        'Require valid-user',
+        '<FilesMatch \.php$>',
+        '<FilesMatch "^\.">',
+        '</FilesMatch>',
+        'SetHandler "proxy:unix:%socket%|fcgi://localhost"',
+        'AuthType Basic',
+        'AuthName "%realm%"',
+        'AuthUserFile %path%.htpasswd',
+        '<LocationMatch "^%quoted%(/|$)">',
+        '</LocationMatch>',
+        '<Location "/.well-known/acme-challenge">',
+        '<LocationMatch "^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$">',
+        'RewriteRule ^/?\.well-known/acme-challenge/[A-Za-z0-9_-]+$ - [END]',
+        '</Location>',
+        'RewriteEngine On',
+        'RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/',
+        'RewriteRule ^(.*)$ https://%{SERVER_NAME}$1 [R=301,L]',
+        'RedirectMatch 503 ^/(?!\.well-known/|\.sernuvio-errors/).*',
+        'ErrorLog %logpath%',
+        'CustomLog %logpath% combined',
+        'SSLEngine on',
+        'SSLCertificateFile %path%',
+        'SSLCertificateKeyFile %path%',
+        'SSLProtocol -all +TLSv1.2 +TLSv1.3',
+
+        // Weiterleitungen und Hotlink-Schutz
+        'RedirectMatch %status% "^%quoted%(/|$)" "%url%"',
+        'RewriteCond %{HTTP_REFERER} !^$',
+        'RewriteCond %{HTTP_REFERER} !^https?://(?:%hostgroup%)(?::[0-9]+)?(?:/|$) [NC]',
+        'RewriteRule \.(%ext%)$ - [F,NC]',
+
+        // Eigene Fehlerseiten
+        'ErrorDocument 404 /.sernuvio-errors/404.html',
+        'ErrorDocument 503 /.sernuvio-errors/503.html',
+        'Alias "/.sernuvio-errors/" "%path%/"',
+    ];
+}
+
+function isSafePath(string $pfad): bool
+{
+    if ($pfad === '' || $pfad[0] !== '/' || strlen($pfad) > 4096) {
+        return false;
+    }
+
+    if (preg_match('#(^|/)\.\.(/|$)#', $pfad) === 1) {
+        return false;
+    }
+
+    return preg_match('#^[A-Za-z0-9/._-]+$#', $pfad) === 1;
+}
+
+/**
+ * Protokolldateien sind der empfindlichste Teil einer Webserver-
+ * Konfiguration: der Dienst öffnet sie als root, und hinein gelangt, was
+ * Besucher schicken. Deshalb müssen sie auf .log enden und unterhalb eines
+ * erlaubten Ortes liegen — nicht irgendwo im System.
+ *
+ * @param array<string, mixed> $config
+ */
+function isLogPath(string $pfad, array $config): bool
+{
+    // Apache bringt seine eigene Variable mit
+    if (str_starts_with($pfad, '${APACHE_LOG_DIR}/')) {
+        $name = substr($pfad, strlen('${APACHE_LOG_DIR}/'));
+
+        return preg_match('#^[A-Za-z0-9][A-Za-z0-9._-]*\.log$#', $name) === 1;
+    }
+
+    if (!isSafePath($pfad) || !str_ends_with($pfad, '.log')) {
+        return false;
+    }
+
+    foreach ((array) ($config['log_bases'] ?? []) as $basis) {
+        $basis = rtrim((string) $basis, '/');
+
+        if ($basis !== '' && str_starts_with($pfad, $basis . '/')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Der Socket von PHP-FPM liegt dort, wo die Paketverwaltung ihn anlegt:
+ * /run/php bei Debian, /run/php-fpm bei RHEL. Eingegrenzt wird er, damit die
+ * Auslieferung einer Webseite nicht auf einen beliebigen Socket im System
+ * umgebogen werden kann.
+ *
+ * @param array<string, mixed> $config
+ */
+function isSocketPath(string $pfad, array $config): bool
+{
+    if (!isSafePath($pfad) || !str_ends_with($pfad, '.sock')) {
+        return false;
+    }
+
+    if (preg_match('#^/run/sernuvio-svs_[a-f0-9]{20}/php\.sock$#D', $pfad)) {
+        return true;
+    }
+
+    foreach ((array) ($config['socket_bases'] ?? []) as $basis) {
+        $basis = rtrim((string) $basis, '/');
+
+        if ($basis !== '' && str_starts_with($pfad, $basis . '/')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Eigene Fehlerseiten liegen im Ordner "errors" der Webseite, also unterhalb
+ * einer erlaubten Basis. Ein anderer Ort würde dem Webserver erlauben, beliebige
+ * Dateien als Fehlerseite auszuliefern.
+ *
+ * @param array<string, mixed> $config
+ */
+function isErrorDir(string $pfad, array $config): bool
+{
+    if (!isSafePath($pfad) || !str_ends_with($pfad, '/errors')) {
+        return false;
+    }
+
+    foreach ((array) ($config['log_bases'] ?? []) as $basis) {
+        $basis = rtrim((string) $basis, '/');
+
+        if ($basis !== '' && str_starts_with($pfad, $basis . '/')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Prüft den Inhalt einer abgelegten Datei Zeile für Zeile.
+ *
+ * @param array<string, mixed> $config
+ * @return ?string Grund der Ablehnung, oder null wenn in Ordnung
+ */
+function checkContent(string $content, array $config): ?string
+{
+    if (!str_starts_with($content, MARKER)) {
+        return 'keine Sernuvio-Datei';
+    }
+
+    if (preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/', $content) === 1) {
+        return 'Steuerzeichen im Inhalt';
+    }
+
+    $zeilen = explode("\n", str_replace("\r\n", "\n", $content));
+
+    if (count($zeilen) > 2000) {
+        return 'zu viele Zeilen (' . count($zeilen) . ')';
+    }
+
+    $apache = preg_match('/^\s*<VirtualHost/m', $content) === 1;
+
+    // Protokolle einer Webseite liegen neben ihrem Dokumentenverzeichnis
+    // (<basis>/<domain>/logs). Wo diese Basis liegt, entscheidet die
+    // Anwendung über hosting.vhost_root — der Helfer kennt sie nur, wenn sie
+    // in seiner eigenen Konfiguration steht. Damit eine abweichende Basis
+    // nicht dazu führt, dass gar keine Webseite mehr aktiv wird, gilt
+    // zusätzlich der Ordner über dem Dokumentenverzeichnis, das in dieser
+    // Datei selbst genannt ist. Die harten Schranken bleiben: absolut, ohne
+    // "..", enge Zeichenwahl, Endung .log, keine Pipe.
+    foreach (documentRoots($content) as $wurzel) {
+        if (isSafePath($wurzel)) {
+            $config['log_bases'][] = rtrim(dirname($wurzel), '/');
+        }
+    }
+
+    $config['log_bases'] = array_values(array_unique((array) $config['log_bases']));
+
+    static $gebaut = [];
+    $schluessel = $apache ? 'apache' : 'nginx';
+
+    if (!isset($gebaut[$schluessel])) {
+        $gebaut[$schluessel] = array_map(
+            'compileRule',
+            $apache ? apacheTemplates() : nginxTemplates()
+        );
+    }
+
+    $regeln = $gebaut[$schluessel];
+    $tiefe = 0;
+    $nummer = 0;
+
+    foreach ($zeilen as $zeile) {
+        $nummer++;
+
+        // Einrückung und doppelte Leerzeichen spielen keine Rolle
+        $zeile = trim((string) preg_replace('/[ \t]+/', ' ', $zeile));
+
+        if ($zeile === '' || str_starts_with($zeile, '#')) {
+            continue;
+        }
+
+        $erlaubt = false;
+
+        foreach ($regeln as [$muster, $art]) {
+            if (preg_match($muster, $zeile, $gruppen) !== 1) {
+                continue;
+            }
+
+            if ($art !== null) {
+                $pfad = $gruppen[1] ?? '';
+
+                // Die Meldung soll sagen, was zu tun ist: ein abgelehnter
+                // Protokollpfad ist meistens kein Angriff, sondern eine
+                // hosting.vhost_root, die nicht in log_bases steht.
+                $grund = match ($art) {
+                    'log' => isLogPath($pfad, $config)
+                        ? null
+                        : 'Protokollpfad außerhalb der erlaubten Orte (log_bases in '
+                            . CONFIG_FILE . ', derzeit: ' . implode(' ', (array) $config['log_bases']) . ')',
+                    'socket' => isSocketPath($pfad, $config)
+                        ? null
+                        : 'FPM-Socket außerhalb der erlaubten Orte (socket_bases in ' . CONFIG_FILE . ')',
+                    'errdir' => isErrorDir($pfad, $config)
+                        ? null
+                        : 'Fehlerseiten-Ordner außerhalb der erlaubten Orte (log_bases in ' . CONFIG_FILE . ')',
+                    default => isSafePath($pfad) ? null : 'Pfad nicht erlaubt',
+                };
+
+                if ($grund !== null) {
+                    return $grund . ' in Zeile ' . $nummer . ': ' . $zeile;
+                }
+            }
+
+            $erlaubt = true;
+            break;
+        }
+
+        if (!$erlaubt) {
+            return 'Anweisung nicht erlaubt in Zeile ' . $nummer . ': ' . $zeile;
+        }
+
+        // Blöcke mitzählen: auf oberster Ebene steht nur der Server-Block
+        // selbst, jede Anweisung gehört hinein.
+        if (!$apache) {
+            if (str_ends_with($zeile, '{')) {
+                if ($tiefe === 0 && $zeile !== 'server {') {
+                    return 'nur server-Blöcke auf oberster Ebene, Zeile ' . $nummer . ': ' . $zeile;
+                }
+
+                $tiefe++;
+            } elseif ($zeile === '}') {
+                $tiefe--;
+
+                if ($tiefe < 0) {
+                    return 'eine Klammer zu viel in Zeile ' . $nummer;
+                }
+            } elseif ($tiefe === 0) {
+                return 'Anweisung außerhalb eines server-Blocks in Zeile ' . $nummer . ': ' . $zeile;
+            }
+        } else {
+            if (str_starts_with($zeile, '<VirtualHost')) {
+                $tiefe++;
+            } elseif ($zeile === '</VirtualHost>') {
+                $tiefe--;
+
+                if ($tiefe < 0) {
+                    return 'ein </VirtualHost> zu viel in Zeile ' . $nummer;
+                }
+            } elseif ($tiefe === 0) {
+                return 'Anweisung außerhalb eines VirtualHost in Zeile ' . $nummer . ': ' . $zeile;
+            }
+        }
+    }
+
+    if ($tiefe !== 0) {
+        return 'Blöcke sind nicht geschlossen';
+    }
+
+    return null;
+}
+
+/**
+ * Dateien aus dem Ablageordner, die wirklich übernommen werden dürfen.
+ * @return array<string, string> Dateiname => Inhalt
+ */
+/**
+ * @param array<string, mixed> $config
+ * @param array<string, string> $abgelehnt Dateiname => Grund, wird gefüllt
+ * @return array<string, string> Dateiname => Inhalt
+ */
+function collectStaged(string $directory, array $config, array &$abgelehnt = []): array
+{
+    $files = [];
+
+    foreach (scandir($directory) ?: [] as $entry) {
+        if ($entry === '.' || $entry === '..') {
+            continue;
+        }
+
+        $path = $directory . '/' . $entry;
+
+        if (preg_match(FILENAME_PATTERN, $entry) !== 1) {
+            info("  übersprungen (Name): $entry");
+            continue;
+        }
+
+        // Symlinks würden erlauben, auf beliebige Dateien zu zeigen
+        if (is_link($path) || !is_file($path)) {
+            info("  übersprungen (keine einfache Datei): $entry");
+            continue;
+        }
+
+        $content = file_get_contents($path);
+        if ($content === false) {
+            fail("Datei konnte nicht gelesen werden: $path");
+        }
+
+        $grund = checkContent($content, $config);
+
+        if ($grund !== null) {
+            // Gemerkt, nicht vergessen: eine abgelehnte Datei darf nicht dazu
+            // führen, dass die bereits aktive Konfiguration derselben Webseite
+            // als verwaist gilt und entfernt wird. Sonst nähme eine zu strenge
+            // Prüfung die Webseite vom Netz.
+            $abgelehnt[$entry] = $grund;
+            info("  übersprungen ($grund): $entry");
+            continue;
+        }
+
+        $files[$entry] = $content;
+    }
+
+    return $files;
+}
+
+/**
+ * Bereits vorhandene Dateien im Zielverzeichnis, die von Sernuvio stammen.
+ * Fremde Dateien bleiben unangetastet.
+ * @return array<string, string>
+ */
+function collectManaged(string $directory): array
+{
+    $files = [];
+
+    foreach (scandir($directory) ?: [] as $entry) {
+        $path = $directory . '/' . $entry;
+        if ($entry === '.' || $entry === '..' || is_link($path) || !is_file($path)) {
+            continue;
+        }
+
+        $handle = fopen($path, 'rb');
+        if ($handle === false) {
+            continue;
+        }
+        $firstLine = (string) fgets($handle, strlen(MARKER) + 2);
+        fclose($handle);
+
+        if (str_starts_with($firstLine, MARKER)) {
+            $files[$entry] = (string) file_get_contents($path);
+        }
+    }
+
+    return $files;
+}
+
+/** @return array{code: int, output: string} */
+function run(string $command): array
+{
+    $output = [];
+    $code = 0;
+    exec($command . ' 2>&1', $output, $code);
+
+    return ['code' => $code, 'output' => implode("\n", $output)];
+}
+
+/**
+ * Sucht die Zertifikatspfade in einer erzeugten Konfiguration.
+ * @return list<string>
+ */
+function certificatePaths(string $content): array
+{
+    $paths = [];
+
+    // nginx: ssl_certificate /pfad;   Apache: SSLCertificateFile /pfad
+    if (preg_match_all('/^\s*(?:ssl_certificate|ssl_certificate_key)\s+(\S+);/mi', $content, $m) > 0) {
+        $paths = array_merge($paths, $m[1]);
+    }
+    if (preg_match_all('/^\s*SSLCertificate(?:File|KeyFile)\s+(\S+)\s*$/mi', $content, $m) > 0) {
+        $paths = array_merge($paths, $m[1]);
+    }
+
+    return array_values(array_unique($paths));
+}
+
+/**
+ * Sucht die Dokumentenverzeichnisse in einer erzeugten Konfiguration.
+ * @return list<string>
+ */
+function documentRoots(string $content): array
+{
+    $paths = [];
+
+    // nginx: root /pfad;        Apache: DocumentRoot /pfad
+    if (preg_match_all('/^\s*root\s+(\S+);/mi', $content, $m) > 0) {
+        $paths = array_merge($paths, $m[1]);
+    }
+    if (preg_match_all('/^\s*DocumentRoot\s+(\S+)\s*$/mi', $content, $m) > 0) {
+        $paths = array_merge($paths, $m[1]);
+    }
+
+    return array_values(array_unique($paths));
+}
+
+/**
+ * Legt ein Dokumentenverzeichnis an, aber ausschließlich unterhalb des
+ * konfigurierten Basisverzeichnisses. Ohne diese Schranke könnte über eine
+ * veränderte Konfigurationsdatei jedes beliebige Verzeichnis auf dem Server
+ * entstehen und dem Webserver-Benutzer übereignet werden.
+ *
+ * @param array<string, mixed> $config
+ */
+function createDocumentRoot(string $path, array $config): ?string
+{
+    if (preg_match('#^/var/lib/sernuvio/site-(?:jails/svs_[a-f0-9]{20}/site|acme/svs_[a-f0-9]{20})$#D', $path)) {
+        return is_dir($path) && realpath($path) === $path && fileowner($path) === 0
+            ? null : 'Isoliertes Verzeichnis fehlt: ' . $path;
+    }
+
+    $base = (string) $config['document_root_base'];
+    if ($base === '') {
+        return null;
+    }
+
+    if (!str_starts_with($path, '/') || str_contains($path, '..') || preg_match('#^[A-Za-z0-9/._-]+$#', $path) !== 1) {
+        return 'übersprungen (ungültiger Pfad): ' . $path;
+    }
+
+    if (!str_starts_with($path, $base . '/')) {
+        return 'übersprungen (außerhalb von ' . $base . '): ' . $path;
+    }
+
+    if (is_dir($path)) {
+        return null;
+    }
+
+    if (!is_dir($base)) {
+        return 'übersprungen (Basisverzeichnis fehlt): ' . $base;
+    }
+
+    // Nur die fehlenden Ebenen anlegen und auch nur diese übereignen.
+    // Bereits vorhandene Verzeichnisse bleiben unangetastet.
+    $mode = (int) octdec(ltrim((string) $config['document_root_mode'], '0') ?: '755');
+    $relative = trim(substr($path, strlen($base)), '/');
+    $current = $base;
+    $created = [];
+
+    foreach (explode('/', $relative) as $segment) {
+        $current .= '/' . $segment;
+
+        if (is_link($current)) {
+            return 'übersprungen (Verknüpfung im Pfad): ' . $current;
+        }
+
+        if (is_dir($current)) {
+            continue;
+        }
+
+        if (!mkdir($current, $mode)) {
+            return 'Anlegen fehlgeschlagen: ' . $current;
+        }
+
+        $created[] = $current;
+    }
+
+    foreach ($created as $directory) {
+        chmod($directory, $mode);
+        if ($config['document_root_owner'] !== '') {
+            @chown($directory, (string) $config['document_root_owner']);
+        }
+        if ($config['document_root_group'] !== '') {
+            @chgrp($directory, (string) $config['document_root_group']);
+        }
+    }
+
+    if ($created !== [] && $config['create_index']) {
+        $index = $path . '/index.html';
+        $file = @fopen($index, 'xb');
+        if ($file !== false) {
+            $domain = htmlspecialchars(explode('/', $relative, 2)[0], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            fwrite($file, <<<HTML
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>$domain</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:5vw;
+background:radial-gradient(ellipse at 95% 0%,#213d62,transparent 55%),#0b1424;color:#f1f5ff;font:1rem system-ui,sans-serif}
+main{width:min(100%,53rem);padding:clamp(2rem,7vw,5rem);border:1px solid #58708e;border-radius:1.75rem;background:#101e34}
+h1{font-size:clamp(1.9rem,6.5vw,4.5rem);line-height:1.08;overflow-wrap:anywhere}p{color:#c3cfe2}.status{color:#b1f4d5}
+</style></head><body><main><p class="status">Webseite eingerichtet</p><h1>$domain</h1>
+<p>Hier entsteht eine neue Webseite. Schau später wieder vorbei.</p></main></body></html>
+HTML);
+            fclose($file);
+            if ($config['document_root_owner'] !== '') {
+                @chown($index, (string) $config['document_root_owner']);
+            }
+        }
+    }
+
+    return $created === [] ? null : 'angelegt: ' . $path;
+}
+
+// ---------------------------------------------------------------------------
+
+// Wird der Helfer eingebunden statt aufgerufen, endet er hier. So kann ein
+// Test die Prüfungen oben gegen echte erzeugte Konfigurationen laufen lassen,
+// ohne dass etwas übernommen wird.
+if (defined('SERNUVIO_APPLY_TEST')) {
+    return;
+}
+
+if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+    fail('Dieser Helfer muss als root laufen (über die sudo-Regel).');
+}
+
+requireRootOwned(__FILE__, 'Der Helfer');
+
+$config = readConfig(CONFIG_FILE);
+
+info('Lese ' . $config['staging_dir']);
+$abgelehnt = [];
+$staged = collectStaged($config['staging_dir'], $config, $abgelehnt);
+$existing = collectManaged($config['target_dir']);
+
+// Vorabprüfung: Ein fehlendes Zertifikat lässt den Webserver-Test scheitern und
+// würde damit auch alle anderen anstehenden Änderungen blockieren. Deshalb hier
+// abbrechen, bevor irgendetwas angefasst wird.
+$missing = [];
+foreach ($staged as $name => $content) {
+    foreach (certificatePaths($content) as $certificate) {
+        if (!is_file($certificate)) {
+            $missing[] = "$name: $certificate";
+        }
+    }
+}
+
+if ($missing !== []) {
+    fwrite(STDERR, "Fehlende Zertifikatsdateien:\n  " . implode("\n  ", $missing) . "\n");
+    fail('Nichts geändert. Zertifikat besorgen oder SSL für die Webseite ausschalten.');
+}
+
+$changed = 0;
+
+foreach ($staged as $name => $content) {
+    if (($existing[$name] ?? null) === $content) {
+        continue;
+    }
+    $target = $config['target_dir'] . '/' . $name;
+    if (file_put_contents($target, $content, LOCK_EX) === false) {
+        fail("Schreiben fehlgeschlagen: $target");
+    }
+    chmod($target, 0644);
+    chown($target, 'root');
+    info('  geschrieben: ' . $name);
+    $changed++;
+}
+
+foreach ($existing as $name => $content) {
+    if (isset($staged[$name]) || isset($abgelehnt[$name])) {
+        continue;
+    }
+
+    if (!unlink($config['target_dir'] . '/' . $name)) {
+        fail('Entfernen fehlgeschlagen: ' . $name);
+    }
+
+    info('  entfernt: ' . $name);
+    $changed++;
+}
+
+/** Abgelehnte Dateien nennen und mit Fehler enden — stillschweigend geht das nicht. */
+function reportRejected(array $abgelehnt): void
+{
+    if ($abgelehnt === []) {
+        return;
+    }
+
+    fwrite(STDERR, "Nicht übernommen, die bisherige Konfiguration dieser Webseiten bleibt aktiv:\n");
+
+    foreach ($abgelehnt as $name => $grund) {
+        fwrite(STDERR, "  $name: $grund\n");
+    }
+
+    fwrite(STDERR, "Erzeugt Sernuvio diese Zeile wirklich selbst, gehört sie in die Liste im Helfer.\n");
+}
+
+if ($changed === 0) {
+    if ($abgelehnt !== []) {
+        reportRejected($abgelehnt);
+        fail(count($abgelehnt) . ' Datei(en) nicht übernommen.');
+    }
+
+    info('Keine Änderungen. Die Webserver-Konfiguration ist aktuell.');
+    exit(0);
+}
+
+// Fehlende Dokumentenverzeichnisse anlegen, bevor der Webserver sie prüft
+if ($config['document_root_base'] !== '') {
+    foreach ($staged as $name => $content) {
+        foreach (documentRoots($content) as $root) {
+            $result = createDocumentRoot($root, $config);
+            if ($result !== null) {
+                info('  ' . $result);
+            }
+        }
+    }
+}
+
+info('Teste die Konfiguration: ' . $config['test_command']);
+$test = run($config['test_command']);
+
+if ($test['code'] !== 0) {
+    info('Test fehlgeschlagen, nehme die Änderungen zurück.');
+
+    // Alles Verwaltete auf den Stand von vorher zurücksetzen
+    foreach ($staged as $name => $content) {
+        $target = $config['target_dir'] . '/' . $name;
+        if (isset($existing[$name])) {
+            file_put_contents($target, $existing[$name], LOCK_EX);
+        } elseif (is_file($target)) {
+            unlink($target);
+        }
+    }
+    foreach ($existing as $name => $content) {
+        if (!isset($staged[$name]) && !isset($abgelehnt[$name])) {
+            file_put_contents($config['target_dir'] . '/' . $name, $content, LOCK_EX);
+        }
+    }
+
+    fwrite(STDERR, $test['output'] . "\n");
+    fail('Die Webserver-Konfiguration wurde nicht geändert.');
+}
+
+info('Lade den Dienst neu: ' . $config['reload_command']);
+$reload = run($config['reload_command']);
+
+if ($reload['code'] !== 0) {
+    fwrite(STDERR, $reload['output'] . "\n");
+    fail('Neuladen fehlgeschlagen. Die Dateien sind geschrieben, der Dienst läuft mit dem alten Stand.');
+}
+
+info("Fertig. $changed Datei(en) geändert.");
+
+if ($abgelehnt !== []) {
+    reportRejected($abgelehnt);
+    fail(count($abgelehnt) . ' Datei(en) nicht übernommen.');
+}
+
+exit(0);

@@ -1,0 +1,25 @@
+; Sernuvio: Vorgaben für Python je Webseite.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 python.ini.example /etc/sernuvio/python.ini
+;
+; Der Helfer liest ausschließlich diese Datei. Nichts davon kommt aus einem
+; Auftrag: ein Auftrag sagt, was geschehen soll, nicht womit.
+
+; Das Konto der Oberfläche. Es ruft den Helfer über sudo auf — und ist
+; zugleich das Konto, zu dem der Helfer niemals Rechte abgeben darf.
+panel_user = sernuvio
+
+; Der Interpreter. Muss root gehören; Symlinks sind erlaubt, solange jedes
+; Verzeichnis auf dem Weg dorthin root gehört.
+python = /usr/bin/python3
+
+; Das Konto des Webservers. Unter ihm läuft pip bei einer Webseite ohne
+; Isolation — es ist das Konto, dem die Dateien ohnehin gehören. Ist es
+; dasselbe wie panel_user, weist der Helfer jeden solchen Lauf ab.
+web_user = www-data
+
+; Verzeichnisse, unterhalb derer eine nicht isolierte Webseite liegen darf.
+; Mehrere durch Komma getrennt. Ein Auftrag kann diese Liste nicht
+; erweitern; das kann nur root, hier in dieser Datei.
+roots = /var/www/vhosts, /var/www

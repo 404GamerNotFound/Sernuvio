@@ -1,0 +1,12 @@
+# Shared by the release builder and by the self-extracting package.
+release_path() {
+    [[ "$1" =~ ^[a-zA-Z0-9._/-]+$ ]] || return 1
+    case "/$1/" in */../*|*/./*|*//*|*/.git/*|*/.env*/*|*/*.local.php/*) return 1 ;; esac
+    case "$1" in
+        AGENTS.md|README.md|LICENSE|composer.json|composer.lock|install.sh|rollout.sh|config/routes.php|public/index.php|public/.htaccess|public/assets/app.css|public/assets/app.js|public/assets/composer.js|public/assets/terminal.js|public/assets/game-console.js|public/assets/vendor/*.css|public/assets/vendor/*.js|public/assets/vendor/*.txt|bin/*.php|database/migrations/*.sql|lang/*.php|resources/*.php|src/*.php|templates/*.php|vendor/autoload.php|vendor/composer/*.php|vendor/composer/LICENSE)
+            return 0 ;;
+        deploy/*.sh|deploy/*.php|deploy/*.conf.example|deploy/*.example.json|deploy/*.md|deploy/*.service|deploy/*.timer|deploy/*.socket|deploy/sernuvio.logrotate|deploy/sernuvio.sudoers|deploy/sshd-site-isolation.conf|deploy/sernuvio-apply|deploy/sernuvio-cert|deploy/sernuvio-cert-hook|deploy/sernuvio-discover|deploy/sernuvio-php|deploy/sernuvio-site-isolation|deploy/sernuvio-composer|deploy/sernuvio-terminal|deploy/sernuvio-sync|deploy/sernuvio-update)
+            return 0 ;;
+    esac
+    return 1
+}

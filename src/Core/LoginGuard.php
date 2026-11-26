@@ -1,0 +1,187 @@
+<?php
+declare(strict_types=1);
+
+namespace Sernuvio\Core;
+
+use PDOException;
+
+/**
+ * Schutz der Anmeldung gegen Durchprobieren.
+ *
+ * Gezählt werden nur Fehlversuche, getrennt nach Absenderadresse und nach
+ * eingegebenem Konto. Beides ist nötig:
+ *
+ *   - Ohne Zählung je Konto könnte jemand aus einem Botnetz heraus ein
+ *     einzelnes Konto bearbeiten, ohne je ein IP-Limit zu reißen.
+ *   - Ohne Zählung je Adresse könnte jemand von einer Stelle aus viele Konten
+ *     mit je wenigen Versuchen durchgehen.
+ *
+ * Die Sperre läuft von selbst ab; es gibt nichts zu entsperren. Eine
+ * erfolgreiche Anmeldung löscht die Zähler des Kontos.
+ */
+final class LoginGuard
+{
+    /** Absender der Anfrage, soweit er sich sagen lässt. */
+    public static function clientIp(): string
+    {
+        if ((bool) App::config('auth.trust_forwarded_for', false)) {
+            $kopf = (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
+
+            if ($kopf !== '') {
+                // Der Proxy hängt hinten an; der letzte Eintrag ist der, den er
+                // selbst gesehen hat, und damit der einzige vertrauenswürdige.
+                $teile = array_map('trim', explode(',', $kopf));
+                $letzter = (string) end($teile);
+
+                if (filter_var($letzter, FILTER_VALIDATE_IP) !== false) {
+                    return $letzter;
+                }
+            }
+        }
+
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+
+        return filter_var($ip, FILTER_VALIDATE_IP) !== false ? $ip : '';
+    }
+
+    /**
+     * Ist die Anmeldung gerade gesperrt? Liefert die Sekunden bis zum Ablauf,
+     * oder null, wenn nichts im Weg steht.
+     */
+    public static function lockedFor(string $email): ?int
+    {
+        $fenster = max(1, (int) App::config('auth.window_minutes', 15));
+        $seit = self::stamp(time() - $fenster * 60);
+
+        $proKonto = max(1, (int) App::config('auth.max_per_account', 5));
+        $proIp = max(1, (int) App::config('auth.max_per_ip', 20));
+
+        $email = self::normalize($email);
+        $ip = self::clientIp();
+
+        try {
+            $db = Database::connection();
+
+            if ($email !== '') {
+                $statement = $db->prepare(
+                    'SELECT COUNT(*) AS c, MIN(created_at) AS erster
+                     FROM login_attempts WHERE email = ? AND created_at >= ?'
+                );
+                $statement->execute([$email, $seit]);
+                $zeile = $statement->fetch();
+
+                if ((int) $zeile['c'] >= $proKonto) {
+                    return self::remaining((string) $zeile['erster'], $fenster);
+                }
+            }
+
+            if ($ip !== '') {
+                $statement = $db->prepare(
+                    'SELECT COUNT(*) AS c, MIN(created_at) AS erster
+                     FROM login_attempts WHERE ip = ? AND created_at >= ?'
+                );
+                $statement->execute([$ip, $seit]);
+                $zeile = $statement->fetch();
+
+                if ((int) $zeile['c'] >= $proIp) {
+                    return self::remaining((string) $zeile['erster'], $fenster);
+                }
+            }
+        } catch (PDOException) {
+            // Fehlt die Tabelle (Migration noch nicht gelaufen), wird nicht
+            // gesperrt. Lieber ungeschützt als ausgesperrt.
+            return null;
+        }
+
+        return null;
+    }
+
+    /** Hält einen Fehlversuch fest. */
+    public static function recordFailure(string $email): void
+    {
+        try {
+            Database::connection()
+                ->prepare('INSERT INTO login_attempts (ip, email, created_at) VALUES (?, ?, ?)')
+                ->execute([self::clientIp(), self::normalize($email), self::stamp(time())]);
+        } catch (PDOException) {
+            // Siehe oben
+        }
+
+        self::prune();
+    }
+
+    /** Nach einer erfolgreichen Anmeldung sind die Zähler dieses Kontos hinfällig. */
+    public static function clear(string $email): void
+    {
+        $email = self::normalize($email);
+        if ($email === '') {
+            return;
+        }
+
+        try {
+            Database::connection()
+                ->prepare('DELETE FROM login_attempts WHERE email = ? OR ip = ?')
+                ->execute([$email, self::clientIp()]);
+        } catch (PDOException) {
+            // Siehe oben
+        }
+    }
+
+    /** Räumt weg, was älter ist als ein paar Fenster. */
+    public static function prune(): void
+    {
+        $fenster = max(1, (int) App::config('auth.window_minutes', 15));
+
+        try {
+            Database::connection()
+                ->prepare('DELETE FROM login_attempts WHERE created_at < ?')
+                ->execute([self::stamp(time() - $fenster * 60 * 4)]);
+        } catch (PDOException) {
+            // Siehe oben
+        }
+    }
+
+    /** Wie viele Fehlversuche stehen für dieses Konto noch offen? */
+    public static function remainingTries(string $email): ?int
+    {
+        $email = self::normalize($email);
+        if ($email === '') {
+            return null;
+        }
+
+        $fenster = max(1, (int) App::config('auth.window_minutes', 15));
+        $proKonto = max(1, (int) App::config('auth.max_per_account', 5));
+
+        try {
+            $statement = Database::connection()->prepare(
+                'SELECT COUNT(*) AS c FROM login_attempts WHERE email = ? AND created_at >= ?'
+            );
+            $statement->execute([$email, self::stamp(time() - $fenster * 60)]);
+
+            return max(0, $proKonto - (int) $statement->fetch()['c']);
+        } catch (PDOException) {
+            return null;
+        }
+    }
+
+    private static function remaining(string $erster, int $fensterMinuten): int
+    {
+        $zeit = strtotime($erster . ' UTC');
+
+        if ($zeit === false) {
+            return $fensterMinuten * 60;
+        }
+
+        return max(1, $zeit + $fensterMinuten * 60 - time());
+    }
+
+    private static function normalize(string $email): string
+    {
+        return mb_strtolower(trim($email));
+    }
+
+    private static function stamp(int $zeit): string
+    {
+        return gmdate('Y-m-d H:i:s', $zeit);
+    }
+}

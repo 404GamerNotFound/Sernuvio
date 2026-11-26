@@ -1,0 +1,138 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Sernuvio: Gibt die aktiven vHosts des Webservers aus.
+ *
+ * Läuft als root über eine eng gefasste sudo-Regel und nimmt deshalb
+ * ABSICHTLICH KEINE ARGUMENTE entgegen. Was auszuführen ist, steht in
+ * /etc/sernuvio/discover.conf — einer Datei, die root gehört und die der
+ * Webserver-Benutzer nicht verändern kann.
+ *
+ * Warum überhaupt root: `apachectl -S` und `nginx -T` lesen die gesamte
+ * Konfiguration samt eingebundener Dateien; als Webserver-Benutzer sind
+ * Teile davon nicht lesbar, und die Ausgabe wäre unvollständig — schlimmer
+ * noch: sie sähe vollständig aus.
+ *
+ * Der Helfer ändert nichts. Er liest und gibt aus. Mehr soll er nicht können.
+ *
+ * Rückgabewert 0 bei Erfolg, sonst 1.
+ */
+
+const CONFIG_FILE = '/etc/sernuvio/discover.conf';
+
+/** Ausgabe begrenzen: ein Abzug ist einige Kilobyte groß, nie Megabyte. */
+const MAX_OUTPUT = 2097152;
+
+function fail(string $message): never
+{
+    fwrite(STDERR, "Fehler: $message\n");
+    exit(1);
+}
+
+/**
+ * Eine Datei ist nur dann vertrauenswürdig, wenn sie root gehört und weder
+ * für die Gruppe noch für alle anderen beschreibbar ist. Sonst könnte der
+ * Webserver-Benutzer sie austauschen und beliebigen Code als root starten.
+ */
+function requireRootOwned(string $path, string $label): void
+{
+    $stat = @stat($path);
+    if ($stat === false) {
+        fail("$label nicht gefunden: $path");
+    }
+
+    if ($stat['uid'] !== 0) {
+        fail("$label muss root gehören: $path");
+    }
+
+    if (($stat['mode'] & 0022) !== 0) {
+        fail("$label darf nicht für Gruppe oder alle beschreibbar sein: $path");
+    }
+}
+
+if ($argc > 1) {
+    fail('Dieser Helfer nimmt keine Argumente entgegen.');
+}
+
+requireRootOwned(__FILE__, 'Der Helfer');
+
+$config = (static function (string $path): array {
+    requireRootOwned($path, 'Die Konfiguration');
+
+    $values = parse_ini_file($path, false, INI_SCANNER_TYPED);
+    if ($values === false) {
+        fail("Konfiguration konnte nicht gelesen werden: $path");
+    }
+
+    foreach (['webserver', 'dump_command'] as $key) {
+        if (!isset($values[$key]) || trim((string) $values[$key]) === '') {
+            fail("In der Konfiguration fehlt: $key");
+        }
+    }
+
+    return $values;
+})(CONFIG_FILE);
+
+$webserver = strtolower(trim((string) $config['webserver']));
+if (!in_array($webserver, ['apache', 'nginx'], true)) {
+    fail('webserver muss apache oder nginx sein.');
+}
+
+// Der Befehl steht vollständig in der Konfiguration und wird in seine Teile
+// zerlegt: kein Shell-Aufruf, keine Erweiterung von Platzhaltern, keine
+// Verkettung mit ; oder &&.
+$parts = preg_split('/\s+/', trim((string) $config['dump_command'])) ?: [];
+if ($parts === [] || !str_starts_with($parts[0], '/')) {
+    fail('dump_command muss mit einem absoluten Pfad beginnen.');
+}
+
+if (!is_executable($parts[0])) {
+    fail('Programm nicht ausführbar: ' . $parts[0]);
+}
+
+// Dieser Helfer hat genau eine Aufgabe, also darf er auch nur die Programme
+// starten, die dafür nötig sind. Die Konfiguration gehört zwar root — aber
+// ein Vertipper oder ein unbedacht kopierter Befehl soll hier nicht dazu
+// führen, dass als root beliebige Dateien ausgegeben werden.
+const ALLOWED_BINARIES = ['apachectl', 'apache2ctl', 'httpd', 'apache2', 'nginx'];
+const ALLOWED_FLAGS = ['-S', '-T', '-t', '-q', '-D', 'DUMP_VHOSTS'];
+
+if (!in_array(basename($parts[0]), ALLOWED_BINARIES, true)) {
+    fail('Nur erlaubt: ' . implode(', ', ALLOWED_BINARIES) . ' — nicht ' . basename($parts[0]));
+}
+
+foreach (array_slice($parts, 1) as $argument) {
+    if (!in_array($argument, ALLOWED_FLAGS, true)) {
+        fail('Unerlaubtes Argument: ' . $argument);
+    }
+}
+
+$descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+$process = @proc_open($parts, $descriptors, $pipes, null, [
+    'PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    'LC_ALL' => 'C',
+]);
+
+if (!is_resource($process)) {
+    fail('Der Abzug ließ sich nicht starten: ' . $parts[0]);
+}
+
+$out = (string) stream_get_contents($pipes[1]);
+$err = (string) stream_get_contents($pipes[2]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+$code = proc_close($process);
+
+// apachectl -S schreibt die VirtualHost-Liste nach stdout, Warnungen nach
+// stderr; nginx -T schreibt die Konfiguration nach stdout. Beides zusammen
+// ergibt den Abzug, den die Anwendung auswertet.
+$dump = $out . ($err !== '' ? "\n" . $err : '');
+
+if ($code !== 0 && trim($dump) === '') {
+    fail('Der Webserver hat nichts ausgegeben (Rückgabewert ' . $code . ').');
+}
+
+echo substr($dump, 0, MAX_OUTPUT);
+exit(0);

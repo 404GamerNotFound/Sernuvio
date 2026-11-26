@@ -1,0 +1,36 @@
+; Einstellungen für Composer. Gehört root, Rechte 0644:
+;     install -o root -g root -m 0644 composer.ini.example /etc/sernuvio/composer.ini
+
+; Der Benutzer, unter dem die Oberfläche läuft.
+panel_user = www-data
+
+; Das Konto, unter dem Composer läuft, wenn die Webseite **nicht** isoliert
+; ist. Dann gibt es kein eigenes Konto je Webseite, und Composer läuft als der
+; Benutzer des Webservers — also als der, dem die Dateien ohnehin gehören.
+;
+; Ist dieser Benutzer derselbe wie panel_user, lehnt der Helfer ab: dann gäbe
+; es nichts abzugeben, und ein post-install-cmd aus der composer.json des
+; Kunden liefe als das Konto, das die root-Helfer aufrufen darf.
+web_user = www-data
+
+; Verzeichnisse, unterhalb derer eine nicht isolierte Webseite liegen darf.
+; Mehrere durch Komma trennen. Geprüft wird das aufgelöste Verzeichnis, also
+; bei einer Release-Struktur das Ziel von …/current.
+;
+; Für isolierte Webseiten gilt das nicht — deren Pfad leitet der Helfer selbst
+; ab und nimmt ihn nicht aus dem Auftrag entgegen.
+roots = /var/www, /var/www/vhosts
+
+; Der Composer selbst. Muss root gehören — sonst könnte, wer die Datei
+; ändern darf, beliebigen Code im Namen jeder Webseite ausführen lassen.
+;     curl -sS https://getcomposer.org/installer | php
+;     install -o root -g root -m 0755 composer.phar /usr/local/bin/composer
+composer = /usr/local/bin/composer
+
+; Das PHP für die Kommandozeile.
+php = /usr/bin/php
+
+; Arbeitsspeicher für einen Composer-Lauf. Unter 512M scheitert `update` bei
+; größeren Projekten mit einer Meldung, die wie ein Fehler des Projekts
+; aussieht und keiner ist.
+memory_limit = 1536M
