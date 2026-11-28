@@ -116,18 +116,39 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
         <?php if ($httpChecks !== []): ?>
             <ul class="list-group mb-3" aria-label="<?= e(t('cert.check')) ?>">
                 <?php foreach ($httpChecks as $check): ?>
-                    <?php $message = match ($check['status']) {
+                    <?php
+                    $ziel = (string) ($check['location'] ?? '');
+                    $grund = (string) ($check['reason'] ?? '');
+                    $message = match ($check['status']) {
                         'ok' => t('cert.check_ok'), 'dns' => t('cert.check_dns'), 'private' => t('cert.check_private'),
-                        'redirect' => t('cert.check_redirect'), 'http' => t('cert.check_http', ['code' => $check['code']]),
+                        'ok_redirect' => t('cert.check_ok_redirect', ['url' => $ziel]),
+                        // Ältere Ergebnisse in der Sitzung haben noch kein Ziel
+                        'redirect' => $ziel === '' ? t('cert.check_redirect') : t('cert.check_redirect_to', [
+                            'url' => $ziel,
+                            'reason' => t('cert.check_reason_' . (in_array($grund, ['target', 'dns', 'loop', 'connection', 'http', 'content'], true) ? $grund : 'content'),
+                                ['code' => (int) $check['code']]),
+                        ]),
+                        'http' => t('cert.check_http', ['code' => $check['code']]),
                         'content' => t('cert.check_content'), 'timeout' => t('cert.check_timeout'),
                         default => t('cert.check_connection'),
-                    }; ?>
+                    };
+                    $gut = in_array($check['status'], ['ok', 'ok_redirect'], true);
+                    ?>
                     <li class="list-group-item d-flex flex-wrap justify-content-between gap-2">
                         <code><?= e($check['host'] . ($check['address'] === '' ? '' : ' · ' . $check['address'])) ?></code>
-                        <span class="<?= $check['status'] === 'ok' ? 'text-success-emphasis' : 'text-warning-emphasis' ?>"><?= e($message) ?></span>
+                        <span class="<?= $gut ? 'text-success-emphasis' : 'text-warning-emphasis' ?> text-break"><?= e($message) ?></span>
                     </li>
                 <?php endforeach; ?>
             </ul>
+            <?php if (in_array('redirect', array_column($httpChecks, 'status'), true)): ?>
+                <div class="alert alert-secondary small">
+                    <?= e(t('cert.check_redirect_hint')) ?>
+                    <pre class="sv-mono small mb-0 mt-2">location ^~ /.well-known/acme-challenge/ {
+    root <?= e((string) ($website['document_root'] ?? '')) ?>;
+    try_files $uri =404;
+}</pre>
+                </div>
+            <?php endif; ?>
         <?php endif; ?>
 
         <form method="post" action="/websites/<?= $id ?>/ssl/request" class="d-flex flex-wrap gap-2 align-items-end mb-3">

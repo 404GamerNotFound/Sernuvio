@@ -238,6 +238,59 @@ final class CertManager
         ]);
     }
 
+    /**
+     * Lässt den Helfer die Prüfdatei der HTTP-Prüfung als root anlegen oder entfernen, und
+     * wartet darauf. Nötig, wenn die Oberfläche im Dokumentenverzeichnis nicht schreiben darf:
+     * certbot darf es, die Prüfung soll dasselbe Ergebnis haben.
+     */
+    public function probeFile(string $action, string $domain, string $webroot, string $token, string $value = ''): void
+    {
+        if (!in_array($action, ['probe', 'unprobe'], true) || !Hosting::isValidHostname($domain)
+            || !Hosting::isValidPath($webroot) || preg_match('/^sernuvio-[a-f0-9]{36}$/D', $token) !== 1) {
+            throw new RuntimeException('Ungültige Prüfdatei.');
+        }
+        $command = trim((string) App::config('ssl.command', ''));
+        if ($command === '') {
+            throw new RuntimeException('Kein Befehl konfiguriert (ssl.command).');
+        }
+
+        $id = $this->writeJob(['action' => $action, 'domain' => $domain, 'aliases' => [],
+            'webroot' => $webroot, 'token' => $token, 'value' => $value]);
+        $base = $this->jobsDir() . '/' . $id;
+
+        // Wie jeder Auftrag im Hintergrund gestartet, dann auf die Marke gewartet. Nicht
+        // abbrechen: arbeitet der Helfer dabei einen echten Zertifikatsauftrag ab, darf
+        // certbot nicht mittendrin enden.
+        $this->startWorker($id);
+        $ende = microtime(true) + 20;
+        while (microtime(true) < $ende) {
+            clearstatcache();
+            if (is_file($base . '.done')) {
+                return;
+            }
+            if (is_file($base . '.failed')) {
+                break;
+            }
+            $start = is_readable($base . '.launch.log') ? (string) file_get_contents($base . '.launch.log') : '';
+            // Ein anderer Lauf hält die Sperre und sieht diesen Auftrag nicht mehr
+            if (str_contains($start, 'läuft bereits')) {
+                @unlink($base . '.json');
+                throw new RuntimeException(t('cert.check_busy'));
+            }
+            usleep(150000);
+        }
+
+        if (!is_file($base . '.failed') && !is_file($base . '.done')) {
+            @unlink($base . '.json');
+            throw new RuntimeException(t('cert.check_busy'));
+        }
+        $protokoll = is_readable($base . '.log') ? trim((string) file_get_contents($base . '.log')) : '';
+        $start = is_readable($base . '.launch.log') ? trim((string) file_get_contents($base . '.launch.log')) : '';
+        // Der Grund steht in der letzten Zeile des Auftragsprotokolls, sonst in der Startausgabe
+        $zeilen = array_values(array_filter(explode("\n", $protokoll !== '' ? $protokoll : $start)));
+        throw new RuntimeException($zeilen === [] ? t('cert.worker_failed') : (string) end($zeilen));
+    }
+
     /** Stößt den Helfer an. Er läuft im Hintergrund weiter. */
     public function startWorker(string $jobId): void
     {
@@ -266,7 +319,9 @@ final class CertManager
     public function jobs(string $domain, int $limit = 5): array
     {
         return $this->jobList(
-            static fn (array $job): bool => (string) ($job['domain'] ?? '') === $domain,
+            // Prüfdateien der HTTP-Prüfung sind keine Zertifikatsaufträge
+            static fn (array $job): bool => (string) ($job['domain'] ?? '') === $domain
+                && !in_array($job['action'] ?? '', ['probe', 'unprobe'], true),
             $limit
         );
     }

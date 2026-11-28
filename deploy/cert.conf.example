@@ -27,6 +27,7 @@ webroot_base = /var/www/vhosts
 
 ; Nach dem Ausstellen und nach jeder automatischen Erneuerung
 reload_command = /bin/systemctl reload nginx
+; reload_command = /bin/systemctl reload apache2
 
 ; Zum Ausprobieren: Testumgebung von Let's Encrypt verwenden. Die Zertifikate
 ; sind dann nicht vertrauenswürdig, aber es gibt keine Mengenbegrenzung.

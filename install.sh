@@ -831,6 +831,27 @@ else
 fi
 
 # Die drei Helfer-Konfigurationen aus den Beispielen, mit echten Pfaden
+cert_conf_nachziehen() {
+    # Bis 28.11.2026 kommentierte konf_anlegen bei Apache die Zeile reload_command
+    # in cert.conf aus, ohne einen Ersatz zu setzen (anders als apply.conf hatte
+    # die Vorlage keine Apache-Zeile). Der Zertifikatshelfer brach dann bei jedem
+    # Aufruf ab: "Eintrag fehlt in /etc/sernuvio/cert.conf: reload_command".
+    # Nur diese eine Zeile wird ergänzt, und nur, wenn sie fehlt.
+    local datei=/etc/sernuvio/cert.conf befehl
+    [ -f "$datei" ] || return 0
+    grep -qE '^[[:space:]]*reload_command[[:space:]]*=[[:space:]]*[^[:space:]]' "$datei" && return 0
+
+    if [ "$WEBSERVER" = "apache" ]; then
+        befehl="/bin/systemctl reload apache2"
+        [ -x /usr/sbin/httpd ] && [ ! -x /usr/sbin/apache2 ] && befehl="/bin/systemctl reload httpd"
+    else
+        befehl="/bin/systemctl reload nginx"
+    fi
+    cp -p "$datei" "$datei.vor-reload" 2>/dev/null || true
+    printf '\n; Ergänzt von install.sh: fehlte\nreload_command = %s\n' "$befehl" >> "$datei"
+    ok "cert.conf: reload_command ergänzt ($befehl, Sicherung: cert.conf.vor-reload)"
+}
+
 update_conf_nachziehen() {
     # /etc/sernuvio/update.conf zeigt auf den Auftragsordner der Oberfläche.
     # konf_anlegen lässt eine bestehende Datei absichtlich unangetastet —
@@ -937,6 +958,7 @@ php_conf_auto_nachziehen() {
 konf_anlegen "$PROJEKT/deploy/apply.conf.example" /etc/sernuvio/apply.conf
 konf_anlegen "$PROJEKT/deploy/php.conf.example"   /etc/sernuvio/php.conf
 konf_anlegen "$PROJEKT/deploy/cert.conf.example"  /etc/sernuvio/cert.conf
+cert_conf_nachziehen
 konf_anlegen "$PROJEKT/deploy/discover.conf.example" /etc/sernuvio/discover.conf
 konf_anlegen "$PROJEKT/deploy/update.conf.example"   /etc/sernuvio/update.conf
 update_conf_nachziehen

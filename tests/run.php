@@ -686,6 +686,55 @@ pruefe('Auffang-Server: im Installer, ohne Verwaltungsmarke, beide Webserver', s
     wahr(str_contains($datei, 'dv_fremder_standard_nginx'), 'fremder default_server wird respektiert');
 });
 
+pruefe('ACME-Prüfung: Prüfdatei notfalls über den Helfer, mit denselben Pfadregeln wie certbot', static function (): void {
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-cert');
+    wahr(str_contains($helfer, "['issue', 'renew', 'wildcard', 'probe', 'unprobe']"), 'Helfer kennt probe und unprobe');
+    wahr(str_contains($helfer, 'function webrootErlaubt('), 'gemeinsame Pfadprüfung');
+    wahr(str_contains($helfer, "preg_match('/^sernuvio-[a-f0-9]{36}$/D', \$token)"), 'Name der Prüfdatei streng');
+    $check = (string) file_get_contents(__DIR__ . '/../src/Core/AcmeCheck.php');
+    wahr(str_contains($check, "probeFile('probe'") && str_contains($check, "probeFile('unprobe'"), 'AcmeCheck nutzt den Helfer');
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (['cert.check_symlink', 'cert.check_owner', 'cert.check_helper_failed', 'cert.check_busy'] as $k) {
+        wahr(isset($de[$k]), $k);
+    }
+});
+
+pruefe('Zertifikatshelfer: reload_command fehlt nie mehr, Erneuerung folgt current', static function (): void {
+    $vorlage = (string) file_get_contents(__DIR__ . '/../deploy/cert.conf.example');
+    $installer = (string) file_get_contents(__DIR__ . '/../install.sh');
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-cert');
+    // konf_anlegen kommentiert bei Apache die nginx-Zeile aus und braucht eine Apache-Zeile zum Einschalten
+    wahr(str_contains($vorlage, "\n; reload_command = /bin/systemctl reload apache2\n"), 'Apache-Zeile in der Vorlage');
+    wahr(str_contains($installer, "\ncert_conf_nachziehen\n") && str_contains($installer, 'cert_conf_nachziehen() {'), 'Installer repariert alte cert.conf');
+    wahr(str_contains($helfer, 'function defaultReload()'), 'Helfer erkennt den Webserver selbst');
+    wahr(str_contains($helfer, "escapeshellarg(\$isolatedRoot ? \$realWebroot : rtrim(\$webroot, '/'))"), 'certbot bekommt den gespeicherten Pfad');
+    // Was konf_anlegen bei Apache aus der Vorlage macht
+    $apache = preg_replace(['/^reload_command = \/bin\/systemctl reload nginx$/m', '/^; reload_command = \/bin\/systemctl reload apache2$/m'],
+        ['; reload_command = /bin/systemctl reload nginx', 'reload_command = /bin/systemctl reload apache2'], $vorlage);
+    wahr(preg_match('/^reload_command = \/bin\/systemctl reload apache2$/m', (string) $apache) === 1, 'nach dem Tausch aktiv');
+});
+
+pruefe('ACME-Prüfung: Umleitungen wie Let\'s Encrypt', static function (): void {
+    $a = \Sernuvio\Core\AcmeCheck::class;
+    gleich('https://a.de/.well-known/acme-challenge/t', $a::redirectTarget('http://a.de/.well-known/acme-challenge/t', 'https://a.de/.well-known/acme-challenge/t'), 'http auf https');
+    gleich('http://a.de/y?z=1', $a::redirectTarget('http://a.de/x', '/y?z=1'), 'relativ zum Host');
+    gleich('https://b.de/q', $a::redirectTarget('https://a.de/x', '//b.de/q'), 'ohne Schema');
+    gleich('https://www.a.de:443/x', $a::redirectTarget('http://a.de/x', 'https://www.a.de:443/x'), 'Port 443 erlaubt');
+    gleich(null, $a::redirectTarget('http://a.de/x', 'http://a.de:8080/x'), 'anderer Port nicht');
+    gleich(null, $a::redirectTarget('http://a.de/x', 'ftp://a.de/x'), 'anderes Schema nicht');
+    gleich(null, $a::redirectTarget('http://a.de/x', 'https://1.2.3.4/x'), 'IP-Adresse nicht');
+    gleich(null, $a::redirectTarget('http://a.de/x', 'https://u:p@a.de/x'), 'Zugangsdaten nicht');
+    gleich(null, $a::redirectTarget('http://a.de/x', "https://a.de/x\nSet-Cookie: y"), 'Steuerzeichen nicht');
+    gleich(null, $a::redirectTarget('http://a.de/x', 'relativ/ohne/strich'), 'relativer Pfad ohne Schrägstrich nicht');
+    wahr($a::passed([['status' => 'ok'], ['status' => 'ok_redirect']]), 'Umleitung mit Prüfdatei besteht');
+    wahr(!$a::passed([['status' => 'ok'], ['status' => 'redirect']]), 'gescheiterte Umleitung nicht');
+    wahr(!$a::passed([]), 'leer nicht');
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (['target', 'dns', 'loop', 'connection', 'http', 'content'] as $grund) {
+        wahr(isset($de['cert.check_reason_' . $grund]), 'Text für ' . $grund);
+    }
+});
+
 // --- Sicherheitsempfehlungen je Webseite ---
 pruefe('Webseiten-Sicherheit: Regeln, Reihenfolge, unbekannt heißt still', static function (): void {
     $w = \Sernuvio\Core\WebsiteSecurity::class;

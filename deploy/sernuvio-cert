@@ -70,6 +70,12 @@ function readConfig(): array
     $config = [];
     foreach (['jobs_dir', 'status_dir', 'certbot', 'email', 'webroot_base', 'reload_command'] as $key) {
         $value = trim((string) ($values[$key] ?? ''));
+        // Ältere Installationen mit Apache haben die Zeile auskommentiert bekommen (install.sh bis
+        // 28.11.2026). Statt jeden Auftrag scheitern zu lassen, den laufenden Webserver nehmen:
+        // ein fester Befehl, nichts aus einer Eingabe.
+        if ($value === '' && $key === 'reload_command') {
+            $value = defaultReload();
+        }
         if ($value === '') {
             fail("Eintrag fehlt in " . CONFIG_FILE . ": $key");
         }
@@ -125,6 +131,66 @@ function readConfig(): array
     $config['staging'] = (bool) ($values['staging'] ?? false);
 
     return $config;
+}
+
+/**
+ * Darf certbot in dieses Dokumentenverzeichnis schreiben? Liefert den aufgelösten Pfad
+ * oder null. Dieselbe Regel für das Ausstellen und für die Prüfdatei der Oberfläche.
+ *
+ * @param array<string, mixed> $config
+ */
+function webrootErlaubt(string $webroot, string $domain, array $config): ?string
+{
+    $realWebroot = realpath($webroot);
+    $unterBasis = false;
+    foreach ((array) $config['webroot_base'] as $basis) {
+        $basisZiel = realpath((string) $basis);
+        if ($realWebroot !== false && $basisZiel !== false
+            && str_starts_with($realWebroot, rtrim($basisZiel, '/') . '/')) {
+            $unterBasis = true;
+            break;
+        }
+    }
+
+    $isolatedRoot = false;
+    if ($realWebroot === $webroot && preg_match('#^/var/lib/sernuvio/site-acme/(svs_[a-f0-9]{20})$#D', $webroot, $match)) {
+        $identityFile = '/var/lib/sernuvio/site-auth/' . $match[1] . '/site.json';
+        $identity = is_file($identityFile) && is_readable($identityFile) && fileowner($identityFile) === 0
+            ? json_decode((string) file_get_contents($identityFile), true) : null;
+        $isolatedRoot = ($identity['domain'] ?? '') === $domain && !($identity['retired'] ?? false)
+            && fileowner($webroot) === 0;
+    }
+
+    if (
+        $realWebroot === false
+        || (!$isolatedRoot && !$unterBasis)
+        || preg_match('#(^|/)\.\.(/|$)#', $webroot) === 1
+        || preg_match('#^[A-Za-z0-9/._-]+$#', $webroot) !== 1
+        || !is_dir($webroot) || is_link($realWebroot . '/.well-known')
+        || is_link($realWebroot . '/.well-known/acme-challenge')
+    ) {
+        return null;
+    }
+
+    return $realWebroot;
+}
+
+/** Neuladebefehl des vorhandenen Webservers, wenn cert.conf keinen nennt. Leer, wenn keiner da ist. */
+function defaultReload(): string
+{
+    $vorhanden = '';
+    foreach (['nginx' => '/usr/sbin/nginx', 'apache2' => '/usr/sbin/apache2', 'httpd' => '/usr/sbin/httpd'] as $dienst => $programm) {
+        if (!is_executable($programm)) {
+            continue;
+        }
+        // Der laufende gewinnt; sonst der erste installierte
+        if (run('/bin/systemctl is-active --quiet ' . $dienst)['code'] === 0) {
+            return '/bin/systemctl reload ' . $dienst;
+        }
+        $vorhanden = $vorhanden !== '' ? $vorhanden : '/bin/systemctl reload ' . $dienst;
+    }
+
+    return $vorhanden;
 }
 
 /** @return array{code: int, output: string} */
@@ -377,7 +443,7 @@ foreach ($files as $file) {
     $webroot = (string) ($job['webroot'] ?? '');
 
     // Jede Angabe gegen die eigenen Regeln prüfen
-    if (!in_array($action, ['issue', 'renew', 'wildcard'], true)) {
+    if (!in_array($action, ['issue', 'renew', 'wildcard', 'probe', 'unprobe'], true)) {
         $abort('Unbekannte Aktion: ' . $action);
         $handled++;
         continue;
@@ -402,6 +468,63 @@ foreach ($files as $file) {
 
     if ($ungueltig !== null) {
         $abort('Ungültiger Hostname: ' . $ungueltig);
+        $handled++;
+        continue;
+    }
+
+    // Prüfdatei für die HTTP-Prüfung der Oberfläche, als root geschrieben: so wie certbot
+    // später auch. Die Oberfläche selbst darf in fremden Dokumentenverzeichnissen
+    // (Bestandswebseiten, anderer Besitzer) nicht schreiben; certbot schon. Ohne das
+    // scheiterte die Prüfung, obwohl die Ausstellung klappen würde.
+    if ($action === 'probe' || $action === 'unprobe') {
+        $token = (string) ($job['token'] ?? '');
+        $wert = (string) ($job['value'] ?? '');
+        $realWebroot = webrootErlaubt($webroot, $domain, $config);
+        if ($realWebroot === null) {
+            $abort('Dokumentenverzeichnis nicht erlaubt: ' . $webroot);
+            $handled++;
+            continue;
+        }
+        if (preg_match('/^sernuvio-[a-f0-9]{36}$/D', $token) !== 1
+            || ($action === 'probe' && preg_match('/^[a-f0-9]{48}$/D', $wert) !== 1)) {
+            $abort('Ungültige Prüfdatei.');
+            $handled++;
+            continue;
+        }
+        $ordner = $realWebroot;
+        $fehler = null;
+        foreach (['.well-known', 'acme-challenge'] as $teil) {
+            $ordner .= '/' . $teil;
+            if (is_link($ordner)) {
+                $fehler = 'Symbolische Verknüpfung: ' . $ordner;
+                break;
+            }
+            // Wie certbot: fehlende Ordner anlegen, root-eigen, für alle lesbar
+            if ($action === 'probe' && !is_dir($ordner) && !@mkdir($ordner, 0755)) {
+                $fehler = 'Ordner ließ sich nicht anlegen: ' . $ordner;
+                break;
+            }
+        }
+        $datei = $ordner . '/' . $token;
+        if ($fehler === null && $action === 'probe') {
+            $griff = @fopen($datei, 'xb');
+            if ($griff === false || fwrite($griff, $wert) !== strlen($wert)) {
+                $fehler = 'Prüfdatei ließ sich nicht schreiben: ' . $datei;
+            }
+            if ($griff !== false) {
+                fclose($griff);
+                @chmod($datei, 0644);
+            }
+        } elseif ($fehler === null && is_file($datei) && !is_link($datei)) {
+            @unlink($datei);
+        }
+        if ($fehler !== null) {
+            $abort($fehler);
+        } else {
+            $log(($action === 'probe' ? 'Prüfdatei angelegt: ' : 'Prüfdatei entfernt: ') . $datei);
+            @unlink($base . '.running');
+            touch($base . '.done');
+        }
         $handled++;
         continue;
     }
@@ -453,9 +576,12 @@ foreach ($files as $file) {
             continue;
         }
 
+        // Den Pfad wie gespeichert übergeben, nicht den aufgelösten: certbot merkt ihn sich für
+        // die Erneuerung. Bei …/current → …/releases/<zeitstempel> zeigte er sonst auf ein Release,
+        // das der nächste Deploy entfernt, und die Erneuerung scheiterte. Geprüft wurde oben das Ziel.
         $command = escapeshellarg((string) $config['certbot'])
             . ' certonly --webroot'
-            . ' -w ' . escapeshellarg($realWebroot)
+            . ' -w ' . escapeshellarg($isolatedRoot ? $realWebroot : rtrim($webroot, '/'))
             . ' --cert-name ' . escapeshellarg($domain);
 
         foreach (array_unique($names) as $name) {

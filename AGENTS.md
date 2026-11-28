@@ -1095,6 +1095,55 @@ geprüft. Die Abfrage verwendet die aufgelöste Adresse ohne Weiterleitungen und
 der Antwort. Die temporäre Datei wird anschließend entfernt. Das Ergebnis erscheint je Name und
 Adresse im SSL-Reiter. Bei der Anforderung prüft Sernuvio den Pfad erneut vor dem Start von Certbot.
 
+**Prüfdatei in fremden Dokumentenverzeichnissen (28.11.2026).** Die Oberfläche läuft unter eigenem
+Benutzer. Gehört das Dokumentenverzeichnis einem anderen Konto (Bestandswebseite, z. B. aus ISPConfig,
+`webN:clientN 0755`) oder hat certbot `.well-known` früher als root angelegt, durfte sie die Prüfdatei
+nicht schreiben, und die Prüfung meldete pauschal „Testdatei … kann nicht geschrieben werden". Da das
+Ausstellen eine bestandene Prüfung voraussetzt, ging gar nichts — obwohl certbot als root hätte
+schreiben können. Jetzt (`AcmeCheck::place`):
+- zuerst wie bisher als Benutzer der Oberfläche;
+- scheitert das, legt `sernuvio-cert` die Datei als root an: Aufträge `probe`/`unprobe` im selben
+  Auftragsordner, gestartet wie jeder Auftrag (`CertManager::probeFile`, wartet bis 20 s auf die Marke,
+  bricht den Helfer nie ab, weil er dabei auch einen echten certbot-Lauf abarbeiten könnte). Der Helfer
+  prüft den Pfad mit derselben Regel wie beim Ausstellen (`webrootErlaubt`: unter `webroot_base`, keine
+  Verknüpfung in `.well-known`), den Dateinamen streng (`sernuvio-` + 36 Hex), legt fehlende Ordner
+  root-eigen 0755 an wie certbot. Hält ein anderer Lauf die Sperre, kommt „bitte in einer Minute
+  wiederholen", und der Auftrag wird verworfen. `jobs()` blendet diese Aufträge aus;
+- die Meldung nennt jetzt den Grund: Verknüpfung mit Ziel, oder Ordner mit Besitzer, Rechten und dem
+  Benutzer der Oberfläche, dazu die Antwort des Helfers.
+Geprüft in Ubuntu 24.04 mit echter sudo-Regel: fremdes Verzeichnis (web9, 0755) — Datei als root angelegt
+und entfernt, zweiter Lauf ebenso; eigenes Verzeichnis ohne Helfer; Verknüpfung und Pfad außerhalb der
+Basis mit klarer Meldung. Bei extern verwalteten vHosts muss die fremde Konfiguration
+`/.well-known/acme-challenge/` weiterhin aus dem Dokumentenverzeichnis ausliefern; das prüft der
+HTTP-Abruf danach.
+
+**Umleitungen im Prüfpfad (28.11.2026).** Bisher galt jede 3xx-Antwort als Fehler („Der Prüfpfad wird
+umgeleitet"), auch die übliche Umleitung von http auf https, der Let's Encrypt ohne Weiteres folgt.
+`AcmeCheck::probe` folgt jetzt wie Let's Encrypt: höchstens 10 Umleitungen, nur http/https, nur Port 80
+oder 443, nur zu Hostnamen (keine IP-Adressen, keine Zugangsdaten in der Adresse), Ziel muss öffentlich
+auflösen (`publicAddress`, sonst würde der Server sich selbst intern abfragen), bei https ohne
+Zertifikatsprüfung. Ergebnis `ok_redirect` zählt als bestanden; scheitert eine Umleitung, steht `redirect`
+mit Ziel (`location`) und Grund (`reason`: target, dns, loop, connection, http, content) da, und der
+SSL-Reiter zeigt ein nginx-Beispiel, wie man den Prüfpfad von der Umleitung ausnimmt. Häufigster Fall bei
+einer neuen Domain: http leitet auf https um, für den Namen gibt es aber noch keinen HTTPS-Server —
+seit dem Auffang-Server bricht der Handschlag ab (`connection`). Geprüft in Ubuntu 24.04 mit nginx: direkt,
+http→https mit Datei, https ohne Server, Umleitung auf www mit leerem Verzeichnis (404), Port 8080.
+
+**`reload_command` fehlte in cert.conf (gefunden am 28.11.2026 auf dem Live-Server).** `konf_anlegen`
+kommentiert bei Apache die nginx-Zeilen aus und schaltet die auskommentierten Apache-Zeilen ein. In
+`cert.conf.example` gab es keine Apache-Zeile, also stand danach gar kein `reload_command` drin, und
+`sernuvio-cert` brach bei **jedem** Aufruf ab („Eintrag fehlt in /etc/sernuvio/cert.conf: reload_command") —
+nicht nur bei der Prüfdatei, auch beim Ausstellen. Behoben dreifach: Apache-Zeile in der Vorlage,
+`cert_conf_nachziehen` im Installer ergänzt die fehlende Zeile in bestehenden Dateien (Sicherung
+`cert.conf.vor-reload`), und der Helfer nimmt ohne Eintrag den laufenden Webserver (`defaultReload`,
+feste Befehle). Wer eine Vorlage mit nginx/Apache-Varianten erweitert: **beide** Zeilen eintragen.
+
+**Release-Struktur und Erneuerung.** certbot bekam bisher `-w` mit dem aufgelösten Pfad
+(`…/releases/<zeitstempel>`) und merkt ihn sich für die Erneuerung. Nach dem nächsten Deploy zeigte er auf
+ein altes oder gelöschtes Release. Jetzt geht der gespeicherte Pfad (`…/current`) an certbot, geprüft wird
+weiterhin das Ziel. Bereits ausgestellte Zertifikate behalten ihren alten Pfad in
+`/etc/letsencrypt/renewal/<domain>.conf` (`webroot_path`, `[[webroot_map]]`), bis sie neu ausgestellt werden.
+
 Die Vorlagen für Apache und nginx lassen den HTTP-Prüfpfad auch bei geschützten Webseiten durch.
 Die zugehörigen festen Anweisungen stehen in der Positivliste von `sernuvio-apply`. Beim Aktivieren
 von HTTPS müssen alle Hostnamen abgedeckt sein. Sernuvio speichert den SSL-Schalter nach dem
