@@ -9,8 +9,15 @@
 #    Dienste, die später dazukommen, muss man selbst freigeben.
 #  - Datenbanken (MySQL/MariaDB, PostgreSQL, Redis, Memcached) bleiben immer
 #    zu, auch wenn sie öffentlich lauschen. Sie gehören nicht ins Netz.
-#  - Fail2ban sperrt nur SSH. Die Anmeldung von Sernuvio hat ihre eigene
-#    Drosselung; ein eigener Filter dafür wäre Pflegeaufwand ohne Gewinn.
+#  - Fail2ban sperrt SSH, FTP, Mail, Webmail und die Anmeldung der Oberfläche,
+#    aber nur für Dienste, die auf dem Server tatsächlich installiert sind. Die
+#    Oberfläche drosselt selbst (LoginGuard); Fail2ban sperrt die Adresse dazu
+#    an der Firewall, für alle Dienste zugleich. Wer wiederholt gesperrt wird,
+#    landet in der Jail recidive (eine Woche).
+#  - Sicherheitsupdates des Systems laufen automatisch (unattended-upgrades bzw.
+#    dnf-automatic), abschaltbar mit --without-auto-updates.
+#  - SSH wird nur mit --ssh-keys-only angefasst, und nur, wenn schon ein
+#    Schlüssel hinterlegt ist. Ein Fehlgriff sperrt sonst den Betreiber aus.
 #  - Die SSH-Ports werden vor dem Aktivieren der Firewall freigegeben. Ohne
 #    das würde man sich beim ersten Aktivieren selbst aussperren.
 
@@ -36,7 +43,8 @@ hd_ssh_ports() {
 # Spielserver: Wings braucht 8080 (API) und 2022 (SFTP), die Spieleserver
 # den Portbereich aus dem Panel. Standard dort: 25565-25665.
 hd_spiel_ports() {
-    if [ "$MIT_GAMENODE" -eq 1 ]; then
+    # Auch bei einem späteren Lauf ohne --with-game-node: läuft Wings, bleiben seine Ports offen
+    if [ "$MIT_GAMENODE" -eq 1 ] || systemctl is-active --quiet wings 2>/dev/null; then
         printf '8080/tcp 2022/tcp 25565:25665/tcp 25565:25665/udp '
     fi
 }
@@ -95,6 +103,10 @@ hd_firewall() {
         ports="$ports $p/tcp"
     done
     ports="$ports $(hd_spiel_ports)"
+    # DNS antwortet vor allem über UDP; ss -tln sieht nur TCP
+    if systemctl is-active --quiet pdns 2>/dev/null; then
+        ports="$ports 53/tcp 53/udp"
+    fi
 
     ports="$(printf '%s' "$ports" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
 
@@ -131,6 +143,8 @@ backend = systemd
 JAIL
     chmod 0644 /etc/fail2ban/jail.d/sernuvio.conf
 
+    hd_fail2ban_dienste
+
     systemctl enable --now fail2ban >/dev/null 2>&1
     systemctl restart fail2ban >/dev/null 2>&1
 
@@ -139,6 +153,277 @@ JAIL
     else
         hinweis "Fail2ban läuft, die sshd-Jail ist noch nicht aktiv. Prüfen: fail2ban-client status"
     fi
+}
+
+# Jails für FTP und Mail. Jeder Dienst bekommt nur dann eine Jail, wenn er
+# installiert ist. Die Filter liefert Fail2ban selbst mit.
+hd_fail2ban_dienste() {
+    local jail=/etc/fail2ban/jail.d/sernuvio.conf
+
+    if [ -f /etc/vsftpd.conf ]; then
+        if [ -f /var/log/vsftpd.log ]; then
+            cat >> "$jail" <<JAIL
+
+[vsftpd]
+enabled = true
+port = ftp,ftp-data,ftps,ftps-data
+logpath = /var/log/vsftpd.log
+JAIL
+            ok "Fail2ban schützt vsftpd"
+        else
+            hinweis "vsftpd ist eingerichtet, aber /var/log/vsftpd.log fehlt. Die vsftpd-Jail wird übersprungen."
+        fi
+    fi
+
+    if command -v pure-ftpd >/dev/null 2>&1; then
+        cat >> "$jail" <<JAIL
+
+[pure-ftpd]
+enabled = true
+port = ftp,ftp-data,ftps,ftps-data
+backend = systemd
+JAIL
+        ok "Fail2ban schützt Pure-FTPd"
+    fi
+
+    if command -v postfix >/dev/null 2>&1; then
+        cat >> "$jail" <<JAIL
+
+[postfix]
+enabled = true
+port = smtp,submission,smtps
+backend = systemd
+
+[postfix-sasl]
+enabled = true
+port = smtp,submission,smtps,imap,imaps,pop3,pop3s
+backend = systemd
+JAIL
+        ok "Fail2ban schützt Postfix"
+    fi
+
+    if command -v dovecot >/dev/null 2>&1; then
+        cat >> "$jail" <<JAIL
+
+[dovecot]
+enabled = true
+port = imap,imaps,pop3,pop3s,submission
+backend = systemd
+JAIL
+        ok "Fail2ban schützt Dovecot"
+    fi
+
+    hd_fail2ban_sernuvio "$jail"
+
+    chmod 0644 "$jail"
+}
+
+# Anmeldung der Oberfläche und Webmail. Die Oberfläche schreibt jeden Fehlversuch
+# als "sernuvio-panel: authentication failure; rhost=…" ins Journal (LoginGuard),
+# Roundcube schreibt "Login failed for … from …" in sein errors.log.
+hd_fail2ban_sernuvio() {
+    local jail="$1" ports="http,https"
+    [ -n "${PANEL_PORT:-}" ] && ports="$ports,$PANEL_PORT"
+
+    cat > /etc/fail2ban/filter.d/sernuvio-panel.conf <<'FILTER'
+# Von Sernuvio geschrieben: Fehlversuche an der Anmeldung der Oberfläche
+[INCLUDES]
+before = common.conf
+
+[Definition]
+_daemon = sernuvio-panel
+failregex = ^%(__prefix_line)sauthentication failure; rhost=<HOST>\s*$
+ignoreregex =
+journalmatch = SYSLOG_IDENTIFIER=sernuvio-panel
+FILTER
+    chmod 0644 /etc/fail2ban/filter.d/sernuvio-panel.conf
+    cat >> "$jail" <<JAIL
+
+[sernuvio-panel]
+enabled = true
+port = $ports
+filter = sernuvio-panel
+backend = systemd
+maxretry = 10
+JAIL
+    ok "Fail2ban schützt die Anmeldung der Oberfläche"
+
+    local rc_log=/var/lib/sernuvio-webmail/logs/errors.log
+    if [ -d /var/lib/sernuvio-webmail/logs ] && [ -f /etc/fail2ban/filter.d/roundcube-auth.conf ]; then
+        # Fail2ban startet die Jail nicht, solange die Datei fehlt
+        if [ ! -f "$rc_log" ]; then
+            : > "$rc_log"
+            chown sernuvio-webmail:sernuvio-webmail "$rc_log" 2>/dev/null || true
+            chmod 0640 "$rc_log"
+        fi
+        cat >> "$jail" <<JAIL
+
+[roundcube-auth]
+enabled = true
+port = $ports
+logpath = $rc_log
+backend = auto
+JAIL
+        ok "Fail2ban schützt die Webmail-Anmeldung"
+    fi
+
+    # Wer immer wieder gesperrt wird, bleibt eine Woche draußen
+    [ -f /var/log/fail2ban.log ] || : > /var/log/fail2ban.log
+    cat >> "$jail" <<JAIL
+
+[recidive]
+enabled = true
+logpath = /var/log/fail2ban.log
+banaction = %(banaction_allports)s
+bantime = 1w
+findtime = 1d
+maxretry = 5
+JAIL
+}
+
+# Sicherheitsupdates des Systems automatisch einspielen
+hd_auto_updates() {
+    if [ "${HD_AUTO_UPDATES:-1}" -ne 1 ]; then
+        hinweis "Automatische Sicherheitsupdates: übersprungen (--without-auto-updates)"
+        return 0
+    fi
+    if [ "$PM" = apt ]; then
+        pakete_installieren unattended-upgrades
+        # Eigene Datei mit höherer Nummer: gewinnt gegen 20auto-upgrades, ohne sie anzufassen
+        cat > /etc/apt/apt.conf.d/52sernuvio-auto-upgrades <<'APT'
+// Von Sernuvio geschrieben (install.sh). Nur Sicherheitsupdates, wie in 50unattended-upgrades vorgegeben.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+APT
+        chmod 0644 /etc/apt/apt.conf.d/52sernuvio-auto-upgrades
+        systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
+        ok "Sicherheitsupdates laufen täglich automatisch (unattended-upgrades)"
+    else
+        pakete_installieren dnf-automatic
+        local conf=/etc/dnf/automatic.conf
+        if [ -f "$conf" ]; then
+            sed -i -E 's/^upgrade_type *=.*/upgrade_type = security/; s/^apply_updates *=.*/apply_updates = yes/' "$conf"
+        fi
+        if systemctl enable --now dnf-automatic.timer >/dev/null 2>&1; then
+            ok "Sicherheitsupdates laufen täglich automatisch (dnf-automatic)"
+        else
+            hinweis "dnf-automatic ließ sich nicht einschalten. Prüfen: systemctl status dnf-automatic.timer"
+        fi
+    fi
+    hinweis "Roundcube ist auf eine Version festgelegt und kommt nicht über Systemupdates (siehe AGENTS.md)."
+}
+
+# SSH nur mit Schlüssel. Nur auf ausdrücklichen Wunsch und nur, wenn ein Schlüssel da ist.
+hd_ssh() {
+    [ "${HD_SSH_KEYS_ONLY:-0}" -eq 1 ] || return 0
+
+    local datei schluessel=0
+    for datei in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
+        [ -f "$datei" ] || continue
+        if grep -qE '^(ssh-|ecdsa-|sk-)' "$datei"; then
+            schluessel=1
+            break
+        fi
+    done
+    if [ "$schluessel" -ne 1 ]; then
+        hinweis "--ssh-keys-only: kein SSH-Schlüssel hinterlegt. Passwortanmeldung bleibt an, sonst sperrt man sich aus."
+        return 0
+    fi
+    if [ ! -d /etc/ssh/sshd_config.d ] || ! grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d' /etc/ssh/sshd_config; then
+        hinweis "--ssh-keys-only: sshd liest kein sshd_config.d. Bitte von Hand einstellen."
+        return 0
+    fi
+
+    # 10-…: sshd nimmt den ersten Wert, damit gewinnt diese Datei gegen 50-cloud-init.conf
+    datei=/etc/ssh/sshd_config.d/10-sernuvio.conf
+    cat > "$datei" <<'SSH'
+# Von Sernuvio geschrieben (install.sh --ssh-keys-only)
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+SSH
+    chmod 0644 "$datei"
+    if ! sshd -t 2>/dev/null; then
+        rm -f "$datei"
+        fehler "sshd lehnt die Einstellung ab, nichts geändert."
+        return 1
+    fi
+    systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || true
+    ok "SSH nur noch mit Schlüssel (laufende Verbindungen bleiben bestehen)"
+    hinweis "Vor dem Abmelden in einem zweiten Fenster prüfen, dass die Anmeldung mit Schlüssel klappt."
+}
+
+# ModSecurity für Webseiten, die man je Seite auf "nur protokollieren" oder
+# "blockieren" stellt. Je Modus eine Regeldatei, auf die die Vorlagen von
+# Sernuvio verweisen (Waf::RULES_FILE, Waf::BLOCK_RULES_FILE).
+hd_waf() {
+    local ordner=/etc/sernuvio/modsec
+    local regeln="$ordner/sernuvio-detect.conf"
+    local block="$ordner/sernuvio-block.conf"
+    local pakete=(modsecurity-crs)
+
+    if [ "$PM" != apt ]; then
+        hinweis "ModSecurity wird nur auf Debian/Ubuntu eingerichtet. Die Webseitenschalter bleiben ohne Wirkung."
+        return 0
+    fi
+
+    command -v nginx >/dev/null 2>&1 && pakete+=(libnginx-mod-http-modsecurity)
+    command -v apache2 >/dev/null 2>&1 && pakete+=(libapache2-mod-security2)
+    pakete_installieren "${pakete[@]}"
+
+    if [ ! -f /usr/share/modsecurity-crs/owasp-crs.load ]; then
+        hinweis "Die OWASP-Regeln fehlen (/usr/share/modsecurity-crs). ModSecurity bleibt aus."
+        return 0
+    fi
+
+    mkdir -p "$ordner"
+    chmod 0755 /etc/sernuvio "$ordner"
+    # Die Grundeinstellung (modsecurity.conf) setzt selbst eine SecRuleEngine;
+    # deshalb steht der Modus jeweils nach ihr.
+    local modus datei
+    for modus in DetectionOnly On; do
+        datei="$regeln"
+        [ "$modus" = On ] && datei="$block"
+        {
+            if [ "$modus" = On ]; then
+                echo "# Von Sernuvio geschrieben (install.sh). Blockieren."
+            else
+                echo "# Von Sernuvio geschrieben (install.sh). Nur protokollieren."
+            fi
+            # Ohne eigene Grundeinstellung wenigstens den Anfragekörper lesen, sonst
+            # bleibt POST ungeprüft. (modsecurity.conf-recommended passt nicht: sie ist
+            # für ModSecurity 2 geschrieben, nginx nutzt Version 3 und lehnt sie ab.)
+            if [ -f /etc/modsecurity/modsecurity.conf ]; then
+                echo "Include /etc/modsecurity/modsecurity.conf"
+            else
+                echo "SecRequestBodyAccess On"
+            fi
+            echo "SecRuleEngine $modus"
+            hd_waf_regeln
+        } > "$datei"
+        chmod 0644 "$datei"
+    done
+
+    if command -v a2enmod >/dev/null 2>&1 && [ -d /etc/apache2 ]; then
+        a2enmod security2 >/dev/null 2>&1
+    fi
+
+    ok "ModSecurity mit OWASP-Regeln eingerichtet (je Webseite: protokollieren oder blockieren)"
+}
+
+# Die Regeln aus owasp-crs.load, aber ohne IncludeOptional: das kennt nur
+# ModSecurity 2 (Apache). ModSecurity 3 (nginx) lehnt die ganze Datei ab, und
+# mit ihr die Webseite. Optionale Dateien werden nur eingebunden, wenn es sie gibt.
+hd_waf_regeln() {
+    local art pfad
+    while read -r art pfad _; do
+        case "$art" in
+            Include) echo "Include $pfad" ;;
+            IncludeOptional) [ -f "$pfad" ] && echo "Include $pfad" ;;
+        esac
+    done < /usr/share/modsecurity-crs/owasp-crs.load
+    return 0
 }
 
 hd_installieren() {
@@ -150,5 +435,8 @@ hd_installieren() {
     fi
 
     hd_fail2ban
+    hd_waf
     hd_firewall
+    hd_auto_updates || true
+    hd_ssh || true
 }

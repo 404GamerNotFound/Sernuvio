@@ -29,7 +29,7 @@ final class PhpSettingController
      */
     private static function back(array $website): string
     {
-        return '/websites/' . (int) $website['id'] . (Auth::isAdmin() ? '#sv-settings' : '#sv-php');
+        return '/websites/' . (int) $website['id'] . '?tab=php#sv-php';
     }
 
     public function save(array $params = []): void

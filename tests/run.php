@@ -165,6 +165,20 @@ pruefe('stats: Anfragen, Klassen, Pfade ohne Query, IPs, Bytes und Tage', static
     gleich(2, $r['ips']['203.0.113.5'] ?? 0, 'IP-Zähler');
     gleich(2, $r['days']['2026-11-26'] ?? 0, 'Tageszähler');
     gleich(1, $r['days']['2026-11-25'] ?? 0, 'Tageszähler Vortag');
+    gleich([['code' => 404, 'path' => '/index.html', 'count' => 1], ['code' => 500, 'path' => '/api', 'count' => 1]],
+        $r['errors'], 'Fehler je Pfad, ohne 2xx');
+});
+
+pruefe('stats: Fehler je Pfad und Code, häufigste zuerst, Pfad mit Leerzeichen', static function (): void {
+    $zeile = static fn (string $pfad, int $code): string => '203.0.113.9 - - [27/Nov/2026:10:00:00 +0100] "GET ' . $pfad . ' HTTP/1.1" ' . $code . ' 10 "-" "UA"';
+    $r = AccessStats::fromLines([
+        $zeile('/.git/config', 403), $zeile('/.git/config', 403), $zeile('/.git/config', 403),
+        $zeile('/wp-login.php', 404), $zeile('/wp-login.php', 404),
+        $zeile('/.git/config', 404), $zeile('/ok', 200), $zeile('/a%20b', 404),
+    ]);
+    gleich(['code' => 403, 'path' => '/.git/config', 'count' => 3], $r['errors'][0], 'häufigster zuerst');
+    gleich(['code' => 404, 'path' => '/wp-login.php', 'count' => 2], $r['errors'][1], 'zweiter');
+    gleich(4, count($r['errors']), 'Code und Pfad getrennt gezählt, 200 nicht dabei');
 });
 
 pruefe('stats: fehlende Datei ergibt leere Auswertung', static function (): void {
@@ -324,7 +338,449 @@ pruefe('audit: Steuerzeichen raus, Länge begrenzt', static function (): void {
     gleich(5, mb_strlen(\Sernuvio\Core\AuditLog::clean(str_repeat('ä', 20), 5)), 'Länge in Zeichen');
 });
 
+// --- DNS ---
+pruefe('dns: Zone und Name', static function (): void {
+    gleich('example.com.', \Sernuvio\Core\DnsRecords::zone('Example.COM.'), 'Zone normalisiert');
+    gleich(null, \Sernuvio\Core\DnsRecords::zone('localhost'), 'ohne Punkt keine Zone');
+    gleich(null, \Sernuvio\Core\DnsRecords::zone('-bad.example.com'), 'Bindestrich vorne');
+    gleich('example.com.', \Sernuvio\Core\DnsRecords::recordName('example.com.', '@'), 'Apex');
+    gleich('www.example.com.', \Sernuvio\Core\DnsRecords::recordName('example.com.', 'www'), 'relativer Name');
+    gleich('mail.example.com.', \Sernuvio\Core\DnsRecords::recordName('example.com.', 'mail.example.com'), 'vollständiger Name');
+    gleich(null, \Sernuvio\Core\DnsRecords::recordName('example.com.', 'fremd.example.org'), 'außerhalb der Zone');
+    gleich(null, \Sernuvio\Core\DnsRecords::recordName('example.com.', 'a b'), 'Leerzeichen im Namen');
+});
+
+pruefe('dns: TTL-Grenzen', static function (): void {
+    gleich(60, \Sernuvio\Core\DnsRecords::ttl('60'), 'untere Grenze');
+    gleich(86400, \Sernuvio\Core\DnsRecords::ttl(86400), 'obere Grenze');
+    gleich(null, \Sernuvio\Core\DnsRecords::ttl(59), 'zu klein');
+    gleich(null, \Sernuvio\Core\DnsRecords::ttl(86401), 'zu groß');
+    gleich(null, \Sernuvio\Core\DnsRecords::ttl('12x'), 'keine Zahl');
+});
+
+pruefe('dns: Inhalte je Typ', static function (): void {
+    gleich('192.0.2.10', \Sernuvio\Core\DnsRecords::content('A', '192.0.2.10'), 'A');
+    gleich(null, \Sernuvio\Core\DnsRecords::content('A', '2001:db8::1'), 'A mit IPv6');
+    gleich('2001:db8::1', \Sernuvio\Core\DnsRecords::content('AAAA', '2001:db8::1'), 'AAAA');
+    gleich('10 mail.example.com.', \Sernuvio\Core\DnsRecords::content('MX', '10 mail.example.com'), 'MX');
+    gleich(null, \Sernuvio\Core\DnsRecords::content('MX', '70000 mail.example.com'), 'MX-Priorität zu groß');
+    gleich('10 5 443 srv.example.com.', \Sernuvio\Core\DnsRecords::content('SRV', '10 5 443 srv.example.com'), 'SRV');
+    gleich('"v=spf1 -all"', \Sernuvio\Core\DnsRecords::content('TXT', 'v=spf1 -all'), 'TXT in Anführungszeichen');
+    gleich(null, \Sernuvio\Core\DnsRecords::content('TXT', 'a"b'), 'TXT mit Anführungszeichen');
+    gleich('0 issue "letsencrypt.org"', \Sernuvio\Core\DnsRecords::content('CAA', '0 issue "letsencrypt.org"'), 'CAA');
+    gleich(null, \Sernuvio\Core\DnsRecords::content('SOA', 'x'), 'unbekannter Typ');
+    gleich(null, \Sernuvio\Core\DnsRecords::content('A', "1.2.3.4\n"), 'Steuerzeichen');
+});
+
+pruefe('dns: RRset-Körper', static function (): void {
+    $körper = \Sernuvio\Core\DnsRecords::ersetzen('www.example.com.', 'A', 300, ['192.0.2.1', '192.0.2.2']);
+    gleich('REPLACE', $körper['changetype'], 'Änderungsart');
+    gleich([['content' => '192.0.2.1', 'disabled' => false], ['content' => '192.0.2.2', 'disabled' => false]], $körper['records'], 'Inhalte');
+    gleich('DELETE', \Sernuvio\Core\DnsRecords::loeschen('www.example.com.', 'A')['changetype'], 'Löschen');
+});
+
+pruefe('dns: nur lokale API-Adresse', static function (): void {
+    wahr(\Sernuvio\Core\PowerDns::validUrl('http://127.0.0.1:8081'), 'Loopback erlaubt');
+    wahr(\Sernuvio\Core\PowerDns::validUrl('http://localhost:8081'), 'localhost erlaubt');
+    wahr(!\Sernuvio\Core\PowerDns::validUrl('http://10.0.0.5:8081'), 'fremde Adresse abgelehnt');
+    wahr(!\Sernuvio\Core\PowerDns::validUrl('https://127.0.0.1:8081'), 'https abgelehnt');
+    wahr(!\Sernuvio\Core\PowerDns::validUrl('http://user:pw@127.0.0.1:8081'), 'Zugangsdaten abgelehnt');
+});
+
+// --- Mail ---
+pruefe('mail: Adressen und Domains', static function (): void {
+    gleich('info', \Sernuvio\Core\MailManager::localPart('Info'), 'lokaler Teil');
+    gleich(null, \Sernuvio\Core\MailManager::localPart('.info'), 'Punkt vorne');
+    gleich(null, \Sernuvio\Core\MailManager::localPart('a b'), 'Leerzeichen');
+    gleich('example.com', \Sernuvio\Core\MailManager::domain(' example.com '), 'Domain');
+    gleich(null, \Sernuvio\Core\MailManager::domain('nur-einwort'), 'ohne Punkt');
+    gleich('a@b.org', \Sernuvio\Core\MailManager::destination('A@B.org'), 'Ziel');
+    gleich(null, \Sernuvio\Core\MailManager::destination('keine-adresse'), 'kein @');
+});
+
+pruefe('mail: Passwort-Regeln und SHA512-CRYPT', static function (): void {
+    wahr(!\Sernuvio\Core\MailManager::validPassword('kurz'), 'zu kurz');
+    wahr(\Sernuvio\Core\MailManager::validPassword('ein sicheres Passwort'), 'lang genug');
+    wahr(!\Sernuvio\Core\MailManager::validPassword("langes\nPasswort1234"), 'Steuerzeichen');
+    $hash = \Sernuvio\Core\MailManager::hashPassword('ein sicheres Passwort');
+    wahr(preg_match('/^\$6\$[.\/0-9A-Za-z]{1,16}\$[.\/0-9A-Za-z]{86}$/', $hash) === 1, 'Format passt zum Helfer: ' . $hash);
+    wahr(crypt('ein sicheres Passwort', $hash) === $hash, 'Hash prüft das Passwort');
+});
+
+pruefe('mail: Zustand für den Helfer', static function (): void {
+    $zustand = \Sernuvio\Core\MailManager::state(
+        [['domain' => 'example.com', 'dkim_selector' => 'sernuvio', 'dkim_private' => '']],
+        [['domain' => 'example.com', 'local_part' => 'info', 'password_hash' => '$6$x$y']],
+        [['domain' => 'example.com', 'local_part' => 'hilfe', 'destination' => 'a@b.org']]
+    );
+    gleich('info@example.com', $zustand['accounts'][0]['address'], 'Konto-Adresse');
+    gleich('hilfe@example.com', $zustand['aliases'][0]['source'], 'Alias-Quelle');
+    gleich('a@b.org', $zustand['aliases'][0]['destination'], 'Alias-Ziel');
+});
+
+pruefe('mail: DKIM-Schlüssel und TXT-Eintrag', static function (): void {
+    $schluessel = \Sernuvio\Core\MailManager::generateDkim();
+    wahr(str_contains($schluessel['private'], 'PRIVATE KEY'), 'privater Schlüssel als PEM');
+    wahr(preg_match('/^[A-Za-z0-9+\/=]+$/', $schluessel['public']) === 1, 'öffentlicher Teil ohne Kopfzeilen');
+    gleich('v=DKIM1; k=rsa; p=' . $schluessel['public'], \Sernuvio\Core\MailManager::dkimRecord($schluessel['public']), 'TXT-Eintrag');
+});
+
+pruefe('mail: DNS bestätigt nur einen eindeutigen DKIM-Schlüssel', static function (): void {
+    $schluessel = 'YWJjZA==';
+    $status = static fn (array|false $antwort): string =>
+        \Sernuvio\Core\MailManager::evaluateDkimDns($antwort, $schluessel);
+
+    gleich('verified', $status([['txt' => 'v=DKIM1; p=YWJj ZA==; t=s;']]), 'optionale Tags und Leerzeichen');
+    gleich('verified', $status([['txt' => 'k=rsa; p=YWJjZA==']]), 'DKIM-Version als Standard');
+    gleich('missing', $status([]), 'kein TXT-Eintrag');
+    gleich('unavailable', $status(false), 'DNS-Abfrage fehlgeschlagen');
+    gleich('mismatch', $status([['txt' => 'p=YWJjZQ==']]), 'fremder Schlüssel');
+    gleich('mismatch', $status([['txt' => 'p=']]), 'widerrufener Schlüssel');
+    gleich('mismatch', $status([['txt' => 'k=ed25519; p=YWJjZA==']]), 'falscher Schlüsseltyp');
+    gleich('mismatch', $status([['txt' => 'v=DKIM2; p=YWJjZA==']]), 'falsche Version');
+    gleich('mismatch', $status([['txt' => 'p=YWJjZA==; p=YWJjZA==']]), 'doppeltes Tag');
+    gleich('mismatch', $status([['txt' => 'p=YWJjZA=='], ['txt' => 'p=YWJjZQ==']]), 'mehrere TXT-Einträge');
+});
+
+// --- Eigener PHP-FPM-Pool je Webseite ---
+pruefe('fpm: Name, Socket und Inhalt', static function (): void {
+    $seite = ['id' => 7, 'domain' => 'example.com', 'document_root' => '/var/www/vhosts/example.com/httpdocs/', 'fpm_pool' => 1];
+    $name = \Sernuvio\Core\FpmPool::name($seite);
+    wahr(preg_match('/^sernuvio-[a-f0-9]{20}$/', $name) === 1, 'Poolname: ' . $name);
+    gleich('/run/php/' . $name . '.sock', \Sernuvio\Core\FpmPool::socket($seite), 'Socket');
+    $inhalt = \Sernuvio\Core\FpmPool::config($seite, 'www-data', 5);
+    gleich(null, \Sernuvio\Core\FpmPool::check($inhalt, $name, 'www-data'), 'erzeugter Inhalt besteht die Prüfung');
+    wahr(str_contains($inhalt, 'chdir = /var/www/vhosts/example.com/httpdocs') && !str_contains($inhalt, 'httpdocs/\n'), 'chdir ohne Schrägstrich am Ende');
+    wahr(str_contains($inhalt, 'php_admin_value[open_basedir] = /var/www/vhosts/example.com/httpdocs/:/tmp/'), 'open_basedir');
+});
+
+pruefe('fpm: Prüfung lehnt Fremdes ab', static function (): void {
+    $name = 'sernuvio-0123456789abcdef0123';
+    $kopf = '[' . $name . ']' . "\n";
+    wahr(\Sernuvio\Core\FpmPool::check($kopf . "user = root\n", $name, 'www-data') !== null, 'root als Benutzer');
+    wahr(\Sernuvio\Core\FpmPool::check($kopf . "user = www-data\nlisten = /run/php/other.sock\n", $name, 'www-data') !== null, 'fremder Socket');
+    wahr(\Sernuvio\Core\FpmPool::check($kopf . "user = www-data\nauto_prepend_file = /etc/x\n", $name, 'www-data') !== null, 'unbekannte Richtlinie');
+    wahr(\Sernuvio\Core\FpmPool::check($kopf . "pm.max_children = 500\n", $name, 'www-data') !== null, 'zu viele Kinder');
+    wahr(\Sernuvio\Core\FpmPool::check("[anders]\n", $name, 'www-data') !== null, 'falscher Abschnittsname');
+    wahr(\Sernuvio\Core\FpmPool::check($kopf . "chdir = /var/www/../etc\n", $name, 'www-data') !== null, 'Pfad mit ..');
+});
+
+// --- Kontingent und Weiterleitung je Postfach ---
+pruefe('Postfach: Kontingent und Weiterleitung prüfen', static function (): void {
+    gleich(0, \Sernuvio\Core\MailManager::quotaMb(''), 'leer = keine Grenze');
+    gleich(500, \Sernuvio\Core\MailManager::quotaMb(' 500 '), 'Zahl');
+    gleich(null, \Sernuvio\Core\MailManager::quotaMb('-1'), 'negativ');
+    gleich(null, \Sernuvio\Core\MailManager::quotaMb('1.5'), 'Komma');
+    gleich(null, \Sernuvio\Core\MailManager::quotaMb('2000000'), 'zu groß');
+    gleich('', \Sernuvio\Core\MailManager::mailboxForward('', 'a@b.de'), 'leer = aus');
+    gleich('x@y.de', \Sernuvio\Core\MailManager::mailboxForward('X@Y.de', 'a@b.de'), 'Ziel');
+    gleich(null, \Sernuvio\Core\MailManager::mailboxForward('A@b.de', 'a@b.de'), 'nicht auf sich selbst');
+});
+pruefe('Mail: Vorschläge aus den Domains der Webseiten', static function (): void {
+    gleich(['example.org', 'shop.example.com'],
+        \Sernuvio\Core\MailManager::candidates(['www.example.com', 'Example.com', 'shop.example.com', 'example.org', 'kaputt_'], ['example.com']),
+        'ohne www, ohne vorhandene, ohne ungültige, sortiert');
+});
+pruefe('Postfach: Verbrauch aus doveadm lesen', static function (): void {
+    $aus = "Username\tQuota name\tType\tValue\tLimit\t%\nmax@a.test\tPostfach\tSTORAGE\t3616\t1024\t353\nmax@a.test\tPostfach\tMESSAGE\t5\t-\t0\ninfo@a.test\tPostfach\tSTORAGE\t12\t-\t0\n";
+    $v = \Sernuvio\Core\MailManager::parseQuota($aus);
+    gleich(['used_kb' => 3616, 'limit_kb' => 1024], $v['max@a.test'], 'mit Grenze');
+    gleich(['used_kb' => 12, 'limit_kb' => null], $v['info@a.test'], 'ohne Grenze');
+    gleich(2, count($v), 'nur STORAGE-Zeilen');
+});
+
+// --- Mail in Sicherungen ---
+pruefe('Sicherung: Mail-Domains einer Webseite', static function (): void {
+    $w = ['domain' => 'example.com', 'aliases' => "www.example.com example.org"];
+    gleich(['example.com', 'example.org'], \Sernuvio\Core\MailBackup::domainsFor($w, ['example.org', 'fremd.de', 'Example.com']), 'Domain und Alias');
+    gleich([], \Sernuvio\Core\MailBackup::domainsFor($w, ['fremd.de']), 'keine');
+    wahr(in_array('mail', \Sernuvio\Core\BackupManager::cleanScope(['mail', 'files', 'quatsch']), true), 'Umfang mail bekannt');
+});
+
+// --- Wildcard-Zertifikate ---
+pruefe('Zertifikate: Wildcard deckt genau eine Ebene', static function (): void {
+    $z = ['example.com', '*.example.com'];
+    wahr(\Sernuvio\Core\CertManager::nameCovered('www.example.com', $z), 'www');
+    wahr(\Sernuvio\Core\CertManager::nameCovered('example.com', $z), 'Apex ausdrücklich');
+    wahr(!\Sernuvio\Core\CertManager::nameCovered('a.b.example.com', $z), 'zwei Ebenen nicht');
+    wahr(!\Sernuvio\Core\CertManager::nameCovered('example.com', ['*.example.com']), 'Apex nicht durch Wildcard');
+    wahr(!\Sernuvio\Core\CertManager::nameCovered('evilexample.com', $z), 'kein Suffix-Trick');
+});
+pruefe('Zertifikate: Namen für Wildcard und weitere Hostnamen', static function (): void {
+    $n = \Sernuvio\Core\CertManager::wildcardNames('example.com', ['www.example.com', 'shop.example.com', 'example.org', 'a.b.example.com']);
+    gleich(['example.com', '*.example.com'], $n['wildcard'], 'Basis');
+    gleich(['example.org', 'a.b.example.com'], $n['extra'], 'nur nicht abgedeckte');
+});
+pruefe('Zertifikate: Delegation und Zone', static function (): void {
+    wahr(\Sernuvio\Core\CertManager::delegatedTo(['NS1.Example.net.', 'other.net'], ['ns1.example.net.']), 'gefunden');
+    wahr(!\Sernuvio\Core\CertManager::delegatedTo(['ns.fremd.de'], ['ns1.example.net.']), 'fremd');
+    wahr(!\Sernuvio\Core\CertManager::delegatedTo([], ['ns1.example.net.']), 'nichts gefunden');
+    gleich('sub.example.com.', \Sernuvio\Core\DnsRecords::zoneFor('www.sub.example.com', ['example.com.', 'sub.example.com.']), 'längste Zone');
+    gleich('example.com.', \Sernuvio\Core\DnsRecords::zoneFor('example.com', ['example.com.']), 'Apex');
+    gleich(null, \Sernuvio\Core\DnsRecords::zoneFor('notexample.com', ['example.com.']), 'kein Suffix-Trick');
+});
+
+// --- Mail-Extras ---
+pruefe('Mail: Weiterleitung ganzer Domains', static function (): void {
+    gleich('', \Sernuvio\Core\MailManager::forwardTarget('  ', 'a.de'), 'leer = aus');
+    gleich('b.de', \Sernuvio\Core\MailManager::forwardTarget('B.de', 'a.de'), 'klein geschrieben');
+    gleich(null, \Sernuvio\Core\MailManager::forwardTarget('a.de', 'a.de'), 'nicht auf sich selbst');
+    gleich(null, \Sernuvio\Core\MailManager::forwardTarget('info@b.de', 'a.de'), 'keine Adresse');
+    gleich(null, \Sernuvio\Core\MailManager::forwardTarget('localhost', 'a.de'), 'Name ohne Punkt');
+});
+pruefe('Mail: Catch-All', static function (): void {
+    gleich('', \Sernuvio\Core\MailManager::catchAll('', 'a.de', []), 'leer = aus');
+    gleich('chef@b.de', \Sernuvio\Core\MailManager::catchAll('Chef@B.de', 'a.de', []), 'fremde Domain frei');
+    gleich('info@a.de', \Sernuvio\Core\MailManager::catchAll('info@a.de', 'a.de', ['info']), 'eigenes Postfach');
+    gleich(null, \Sernuvio\Core\MailManager::catchAll('fehlt@a.de', 'a.de', ['info']), 'kein Postfach: Schleife');
+    gleich(null, \Sernuvio\Core\MailManager::catchAll('kein-at', 'a.de', []), 'ungültig');
+});
+pruefe('Mail: Abwesenheitsnotiz prüfen und als Sieve maskieren', static function (): void {
+    gleich("Hallo\nZeile", \Sernuvio\Core\MailManager::vacationText("Hallo\r\nZeile  "), 'Zeilenenden vereinheitlicht');
+    gleich(null, \Sernuvio\Core\MailManager::vacationText("a\x00b"), 'Nullbyte');
+    gleich(null, \Sernuvio\Core\MailManager::vacationText(str_repeat('x', 4001)), 'zu lang');
+    gleich(null, \Sernuvio\Core\MailManager::vacationSubject("a\nb"), 'Betreff mit Umbruch');
+    $skript = \Sernuvio\Core\MailManager::vacationScript('Bin "weg"', "C:\\Pfad\nGrüße");
+    gleich("require [\"vacation\"];\nvacation :days 3 :subject \"Bin \\\"weg\\\"\" \"C:\\\\Pfad\nGrüße\";\n", $skript, 'maskiert');
+    wahr(str_contains(\Sernuvio\Core\MailManager::vacationScript('', 'x'), '"Automatische Antwort"'), 'Standardbetreff');
+});
+pruefe('Mail: Zustand mit Zusatzfeldern und Vorgaben', static function (): void {
+    $z = \Sernuvio\Core\MailManager::state(
+        [['domain' => 'a.de', 'dkim_selector' => 's', 'dkim_private' => '', 'spam_filter' => 0, 'catch_all' => 'x@b.de', 'forward_to' => ''],
+         ['domain' => 'c.de', 'dkim_selector' => 's', 'dkim_private' => '']],
+        [['domain' => 'a.de', 'local_part' => 'info', 'password_hash' => 'h', 'vacation_subject' => 'S', 'vacation_text' => 'T']],
+        []
+    );
+    gleich(false, $z['domains'][0]['spam_filter'], 'Spamfilter aus');
+    gleich(true, $z['domains'][1]['spam_filter'], 'Vorgabe an');
+    gleich('', $z['domains'][1]['forward_to'], 'Vorgabe keine Weiterleitung');
+    gleich('T', $z['accounts'][0]['vacation_text'], 'Text übergeben');
+});
+
+// --- DNS-Vorlagen ---
+pruefe('DNS-Vorlagen: Standardeinträge mit gültigen Inhalten', static function (): void {
+    $liste = \Sernuvio\Core\DnsTemplates::build('Example.com', '192.0.2.10', '2001:db8::10', 'mail.example.com', null);
+    gleich(8, count($liste), 'ohne DKIM: A, AAAA, MX, SPF, DMARC, CAA und A/AAAA für mail.example.com');
+    $namen = array_map(static fn (array $v): string => $v['type'] . ' ' . $v['name'], $liste);
+    wahr(in_array('CAA example.com.', $namen, true), 'CAA am Apex');
+    wahr(in_array('A example.com.', $namen, true), 'A am Apex mit Punkt');
+    wahr(in_array('TXT _dmarc.example.com.', $namen, true), 'DMARC am Unterpunkt');
+    foreach ($liste as $v) {
+        wahr(str_ends_with($v['name'], '.'), 'Name endet auf Punkt: ' . $v['name']);
+    }
+    $spf = array_values(array_filter($liste, static fn (array $v): bool => $v['prefix'] === '"v=spf1'));
+    gleich('"v=spf1 mx -all"', $spf[0]['content'] ?? null, 'SPF-Inhalt');
+});
+pruefe('DNS-Vorlagen: DKIM in Stücke, jedes unter 255 Zeichen', static function (): void {
+    $schluessel = str_repeat('ABCD', 100);
+    $liste = \Sernuvio\Core\DnsTemplates::build('example.com', '', '', 'mail.example.com', $schluessel);
+    $dkim = array_values(array_filter($liste, static fn (array $v): bool => str_starts_with($v['name'], 'sernuvio._domainkey.')));
+    wahr(count($dkim) === 1, 'DKIM-Eintrag vorhanden');
+    preg_match_all('/"([^"]*)"/', $dkim[0]['content'] ?? '', $teile);
+    wahr(count($teile[1]) >= 2, 'DKIM in mehrere Stücke geteilt');
+    foreach ($teile[1] as $teil) {
+        wahr(strlen($teil) <= 200, 'Stück zu lang');
+    }
+    gleich('v=DKIM1; k=rsa; p=' . $schluessel, implode('', $teile[1]), 'DKIM-Wert vollständig');
+});
+pruefe('DNS-Vorlagen: Mailname in der Zone bekommt A und AAAA', static function (): void {
+    $liste = \Sernuvio\Core\DnsTemplates::build('example.com', '192.0.2.10', '2001:db8::10', 'mail.example.com', null);
+    $namen = array_map(static fn (array $v): string => $v['type'] . ' ' . $v['name'], $liste);
+    wahr(in_array('A mail.example.com.', $namen, true), 'A für mail.example.com');
+    wahr(in_array('AAAA mail.example.com.', $namen, true), 'AAAA für mail.example.com');
+    $fremd = \Sernuvio\Core\DnsTemplates::build('example.com', '192.0.2.10', '', 'host.anders.de', null);
+    $namen = array_map(static fn (array $v): string => $v['type'] . ' ' . $v['name'], $fremd);
+    wahr(!in_array('A host.anders.de.', $namen, true), 'kein Eintrag für fremden Mailnamen');
+});
+pruefe('DNS-Vorgaben: Konfiguration vor Erkennung, private Adressen verworfen', static function (): void {
+    $d = \Sernuvio\Core\DnsTemplates::defaults([], ['ipv4' => '10.0.0.5', 'ipv6' => 'fd00::1', 'mail_host' => 'ispconfig', 'nameservers' => ['ns1']]);
+    gleich('', $d['ipv4'], 'private IPv4 verworfen');
+    gleich('', $d['ipv6'], 'ULA verworfen');
+    gleich('', $d['mail_host'], 'Name ohne Punkt verworfen');
+    gleich([], $d['nameservers'], 'NS ohne Punkt verworfen');
+    $d = \Sernuvio\Core\DnsTemplates::defaults(['ipv4' => '203.0.113.7'], ['ipv4' => '198.51.100.1', 'mail_host' => 'Host.Example.com', 'nameservers' => ['host.example.com']]);
+    gleich('203.0.113.7', $d['ipv4'], 'Konfiguration gewinnt');
+    gleich('host.example.com', $d['mail_host'], 'Mailname klein, ohne Punkt am Ende');
+    gleich(['host.example.com.'], $d['nameservers'], 'NS mit Punkt am Ende');
+});
+pruefe('DNS-Vorlagen: ungültige Zone ergibt nichts', static function (): void {
+    gleich([], \Sernuvio\Core\DnsTemplates::build('nicht gültig_', '192.0.2.1', '', 'mail.x.de', null), 'leere Liste');
+});
+
 // --- Übersetzungen ---
+pruefe('lang: jede Zertifikats-Aktion und jeder Sicherungsumfang hat einen Text', static function (): void {
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (\Sernuvio\Core\CertManager::ACTIONS as $aktion) {
+        wahr(isset($de['cert.action_' . $aktion]), 'cert.action_' . $aktion);
+    }
+    foreach (\Sernuvio\Core\BackupManager::SCOPES as $teil) {
+        wahr(isset($de['backup.scope_' . $teil]), 'backup.scope_' . $teil);
+    }
+});
+pruefe('Webserver: Sperre versteckter Pfade in Vorlagen und Positivliste des Helfers', static function (): void {
+    $nginx = file_get_contents(__DIR__ . '/../resources/vhost/nginx.php');
+    $apache = file_get_contents(__DIR__ . '/../resources/vhost/apache.php');
+    $helfer = file_get_contents(__DIR__ . '/../deploy/sernuvio-apply');
+    $nginxZeile = 'if ($uri ~ "/\\.(?!well-known/|sernuvio-errors/)") { return 404; }';
+    $apacheZeile = 'RewriteRule "(^|/)\\.(?!well-known/|sernuvio-errors/)" - [R=404,L]';
+    wahr(str_contains($nginx, str_replace('\\', '\\\\', $nginxZeile)), 'nginx-Vorlage');
+    wahr(str_contains($helfer, str_replace('\\', '\\\\', $nginxZeile)), 'Helfer kennt nginx-Zeile');
+    wahr(str_contains($apache, $apacheZeile), 'Apache-Vorlage');
+    wahr(str_contains($helfer, str_replace('\\', '\\\\', $apacheZeile)), 'Helfer kennt Apache-Zeile');
+    wahr(str_contains($apache, '<DirectoryMatch "/\\.(?!well-known)[^/]+">'), 'Ordnersperre für alle Apache-Webseiten');
+    wahr(preg_match('/if \(\$isolated\)[^}]*DirectoryMatch/s', $apache) !== 1, 'nicht nur für isolierte');
+    // Die Regel selbst: was gesperrt wird und was nicht
+    $re = '#/\.(?!well-known/|sernuvio-errors/)#';
+    foreach (['/.git/config', '/.env', '/a/.svn/entries', '/.versteckt/x.php', '/geheim/.git/HEAD'] as $pfad) {
+        wahr(preg_match($re, $pfad) === 1, 'gesperrt: ' . $pfad);
+    }
+    foreach (['/', '/index.php', '/.well-known/acme-challenge/abc', '/.well-known/security.txt', '/datei.tar.gz', '/a.b/c'] as $pfad) {
+        wahr(preg_match($re, $pfad) !== 1, 'erlaubt: ' . $pfad);
+    }
+});
+// --- Mail-Kontingente ---
+pruefe('Mail-Kontingent: Benutzer vor Paket, leer heißt Paket, sonst keine Grenze', static function (): void {
+    $q = \Sernuvio\Core\MailQuota::class;
+    $paket = ['max_mail_domains' => 2, 'max_mailboxes' => 5, 'max_mail_aliases' => 0, 'max_mail_storage_mb' => 1000, 'mailbox_quota_mb' => 300];
+    $g = $q::limit(['max_mailboxes' => 8, 'max_mail_domains' => null], $paket);
+    gleich(8, $g['max_mailboxes'], 'Benutzer gewinnt');
+    gleich(2, $g['max_mail_domains'], 'NULL übernimmt das Paket');
+    gleich(0, $q::limit([], null)['max_mailboxes'], 'ohne Paket keine Grenze');
+    wahr(!$q::limited($q::limit([], null)), 'ohne Grenze nicht begrenzt');
+    wahr($q::limited($g), 'mit Grenze begrenzt');
+    gleich(['max_mail_domains', 'max_mailboxes', 'max_mail_aliases', 'max_mail_storage_mb', 'mailbox_quota_mb'], $q::LIMITS, 'Felder');
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach ($q::LIMITS as $feld) {
+        wahr(in_array($feld, \Sernuvio\Repositories\PlanRepository::LIMITS, true), 'Paket speichert ' . $feld);
+        wahr(isset($de['mail.quota_' . $feld]), 'Text mail.quota_' . $feld);
+    }
+});
+pruefe('Mail-Kontingent: Anzahl, Größe neuer Postfächer, Ändern der Größe', static function (): void {
+    $q = \Sernuvio\Core\MailQuota::class;
+    $g = ['max_mail_domains' => 1, 'max_mailboxes' => 3, 'max_mail_aliases' => 0, 'max_mail_storage_mb' => 1000, 'mailbox_quota_mb' => 300];
+    gleich(null, $q::countProblem('max_mailboxes', $g, ['max_mailboxes' => 2]), 'drittes passt');
+    gleich('mail.quota_exceeded', $q::countProblem('max_mailboxes', $g, ['max_mailboxes' => 3])[0] ?? null, 'viertes nicht');
+    gleich(null, $q::countProblem('max_mail_aliases', $g, ['max_mail_aliases' => 999]), '0 heißt unbegrenzt');
+    gleich(300, $q::newMailboxSize($g, ['max_mail_storage_mb' => 0]), 'Vorgabe je Postfach');
+    gleich(100, $q::newMailboxSize($g, ['max_mail_storage_mb' => 900]), 'gedeckelt durch freien Speicher');
+    gleich(null, $q::newMailboxSize($g, ['max_mail_storage_mb' => 1000]), 'voll');
+    gleich(1000, $q::newMailboxSize(['max_mail_storage_mb' => 1000], ['max_mail_storage_mb' => 0]), 'ohne Vorgabe der ganze freie Speicher');
+    gleich(0, $q::newMailboxSize(['mailbox_quota_mb' => 0], []), 'ohne Grenzen unbegrenzt');
+    gleich(250, $q::newMailboxSize(['mailbox_quota_mb' => 250], []), 'nur Größe je Postfach');
+    gleich('mail.quota_need_size', $q::sizeProblem(0, 300, $g, ['max_mail_storage_mb' => 600])[0] ?? null, 'unbegrenzt nicht erlaubt');
+    gleich('mail.quota_mailbox_too_big', $q::sizeProblem(301, 300, $g, ['max_mail_storage_mb' => 600])[0] ?? null, 'über der Größe je Postfach');
+    gleich(null, $q::sizeProblem(300, 200, $g, ['max_mail_storage_mb' => 900]), 'genau bis zur Grenze');
+    gleich('mail.quota_storage_full', $q::sizeProblem(300, 200, $g, ['max_mail_storage_mb' => 950])[0] ?? null, 'Speicher reicht nicht');
+    gleich(null, $q::sizeProblem(100, 300, $g, ['max_mail_storage_mb' => 5000]), 'verkleinern geht auch über der Grenze');
+    gleich(null, $q::sizeProblem(0, 0, ['mailbox_quota_mb' => 0, 'max_mail_storage_mb' => 0], []), 'ohne Grenzen alles');
+});
+
+pruefe('Auffang-Server: im Installer, ohne Verwaltungsmarke, beide Webserver', static function (): void {
+    $installer = (string) file_get_contents(__DIR__ . '/../install.sh');
+    $datei = (string) file_get_contents(__DIR__ . '/../deploy/default-vhost.sh');
+    wahr(str_contains($installer, '. "$PROJEKT/deploy/default-vhost.sh"') && str_contains($installer, 'dv_einrichten'), 'install.sh ruft ihn auf');
+    // Mit der Marke hielte sernuvio-apply die Datei für eine verwaiste Webseite und löschte sie
+    wahr(!str_contains($datei, '# sernuvio:managed'), 'keine Verwaltungsmarke');
+    wahr(str_contains($datei, 'listen 443 ssl default_server;') && str_contains($datei, 'ssl_reject_handshake on;'), 'nginx');
+    wahr(str_contains($datei, '000-sernuvio-default.conf') && str_contains($datei, '<VirtualHost *:443>'), 'Apache, sortiert vor jeder Domain');
+    wahr(str_contains($datei, 'dv_fremder_standard_nginx'), 'fremder default_server wird respektiert');
+});
+
+// --- Sicherheitsempfehlungen je Webseite ---
+pruefe('Webseiten-Sicherheit: Regeln, Reihenfolge, unbekannt heißt still', static function (): void {
+    $w = \Sernuvio\Core\WebsiteSecurity::class;
+    $schluessel = static fn (array $f): array => array_map(static fn (array $e): string => $e['key'], $w::advise($f));
+    gleich([], $w::advise([]), 'ohne Fakten keine Empfehlung');
+    gleich([], $w::advise(['status' => 'suspended', 'ssl_enabled' => false]), 'gesperrte Webseite: nichts');
+    $schlecht = [
+        'status' => 'active', 'ssl_enabled' => true, 'cert_state' => 'expiring', 'cert_days' => 9, 'cert_covers' => false,
+        'vhost_managed' => true, 'vhost_status' => 'outdated', 'php_version' => '7.4', 'php_phase' => 'eol',
+        'display_errors' => true, 'isolated' => false, 'isolation_available' => true, 'fpm_pool' => false,
+        'waf_available' => true, 'waf_mode' => 'off', 'backups_enabled' => true, 'backup_count' => 0,
+        'backup_schedule' => '', 'backup_offsite' => false, 'ftp_credentials' => 2, 'owner_2fa' => false,
+    ];
+    $liste = $w::advise($schlecht);
+    gleich(['php_eol', 'no_backup', 'cert_expiring', 'cert_names', 'vhost_outdated', 'display_errors', 'not_isolated',
+        'waf_off', 'no_schedule', 'no_offsite', 'ftp', 'owner_no_2fa'], array_map(static fn (array $e): string => $e['key'], $liste), 'alle, wichtigste zuerst');
+    gleich(['high', 'high'], [$liste[0]['level'], $liste[1]['level']], 'wichtig vorne');
+    gleich('9', $liste[2]['params']['days'], 'Tage als Text');
+    gleich(9, $w::urgent($liste), 'Abzeichen zählt ohne Hinweise (ftp, owner_no_2fa, no_offsite sind Hinweise)');
+    gleich(['ssl_off'], $schluessel(['ssl_enabled' => false]), 'HTTPS aus');
+    gleich(['cert_missing'], $schluessel(['ssl_enabled' => true, 'cert_state' => 'none']), 'kein Zertifikat');
+    gleich([], $schluessel(['ssl_enabled' => true, 'cert_state' => 'valid', 'cert_covers' => true]), 'gültig');
+    gleich(['no_fpm_pool'], $schluessel(['isolated' => false, 'isolation_available' => false, 'fpm_pool' => false]), 'ohne Isolation: Pool');
+    gleich([], $schluessel(['isolated' => true, 'fpm_pool' => null]), 'isoliert: nichts');
+    gleich(['waf_detect'], $schluessel(['waf_available' => true, 'waf_mode' => 'detect']), 'nach Beobachtung blockieren');
+    gleich([], $schluessel(['waf_available' => false, 'waf_mode' => 'off']), 'ohne ModSecurity kein Rat dazu');
+    gleich(['backup_old', 'no_schedule'], $schluessel(['backups_enabled' => true, 'backup_count' => 3, 'backup_age_days' => 12,
+        'backup_schedule' => '', 'backup_offsite' => true]), 'alte Sicherung');
+    gleich([], $schluessel(['backups_enabled' => true, 'backup_count' => 3, 'backup_age_days' => 12,
+        'backup_schedule' => 'daily', 'backup_offsite' => true]), 'mit Zeitplan zählt das Alter nicht');
+    gleich(['php_security'], $schluessel(['php_phase' => 'security', 'php_version' => '8.2']), 'nur Sicherheitsupdates');
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach ($liste as $e) {
+        wahr(isset($de['websec.' . $e['key']], $de['websec.' . $e['key'] . '_title']), 'Texte für ' . $e['key']);
+    }
+    foreach (['php_security', 'ssl_off', 'cert_missing', 'cert_expired', 'waf_detect', 'backup_old', 'no_fpm_pool'] as $k) {
+        wahr(isset($de['websec.' . $k], $de['websec.' . $k . '_title']), 'Texte für ' . $k);
+    }
+});
+
+// --- Sicherheit ---
+pruefe('Admin-Netze: Schreibweise, Hostbits, Familien, Fehler', static function (): void {
+    $n = \Sernuvio\Core\AdminNetworks::class;
+    gleich('10.253.44.0/24', $n::normalize('10.253.44.7/24'), 'Hostbits auf null');
+    gleich('203.0.113.10/32', $n::normalize('203.0.113.10'), 'einzelne Adresse');
+    gleich('2001:db8::/48', $n::normalize('2001:DB8:0:0::1/48'), 'IPv6 kanonisch');
+    gleich(null, $n::normalize('10.0.0.0/33'), 'Präfix zu groß');
+    gleich(null, $n::normalize('example.com'), 'kein Name');
+    gleich(null, $n::normalize('10.0.0.0/8/1'), 'zwei Schrägstriche');
+    $p = $n::parse("10.0.0.0/8, 192.0.2.1\n\n2001:db8::/32 ; quatsch 10.0.0.1/8");
+    gleich(['10.0.0.0/8', '192.0.2.1/32', '2001:db8::/32'], $p['networks'], 'bereinigt, doppelt entfernt');
+    gleich(['quatsch'], $p['invalid'], 'Fehler benannt');
+    wahr($n::contains('10.20.30.40', ['10.0.0.0/8']), 'im Netz');
+    wahr(!$n::contains('11.0.0.1', ['10.0.0.0/8']), 'außerhalb');
+    wahr($n::contains('2001:db8:1::5', ['2001:db8::/32']), 'IPv6 im Netz');
+    wahr(!$n::contains('::ffff:10.0.0.1', ['10.0.0.0/8']), 'keine Vermischung der Familien');
+    wahr(!$n::contains('', ['0.0.0.0/0']), 'leere Adresse nie');
+    wahr($n::contains('8.8.8.8', ['0.0.0.0/0']), '0.0.0.0/0 erlaubt alles IPv4');
+    wahr($n::contains('192.0.2.200', ['192.0.2.128/25']) && !$n::contains('192.0.2.127', ['192.0.2.128/25']), 'Grenze im Byte');
+    wahr($n::isLoopback('127.0.0.1') && $n::isLoopback('::1') && !$n::isLoopback('10.0.0.1'), 'Loopback');
+});
+pruefe('WAF: drei Modi, je eigene Regeldatei, Helfer kennt beide', static function (): void {
+    $w = \Sernuvio\Core\Waf::class;
+    gleich('block', $w::normalize('block'), 'blockieren');
+    gleich('off', $w::normalize('BLOCK'), 'unbekannt heißt aus');
+    gleich($w::BLOCK_RULES_FILE, $w::rulesFile('block'), 'Datei des Blockmodus');
+    gleich($w::RULES_FILE, $w::rulesFile('detect'), 'Datei des Protokollmodus');
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-apply');
+    preg_match("/'%waf%' => '([^']+)'/", $helfer, $m);
+    $muster = '/^' . ($m[1] ?? 'x') . '$/';
+    wahr(preg_match($muster, $w::RULES_FILE) === 1, 'Helfer nimmt Protokolldatei');
+    wahr(preg_match($muster, $w::BLOCK_RULES_FILE) === 1, 'Helfer nimmt Blockdatei');
+    wahr(preg_match($muster, '/etc/sernuvio/modsec/../../shadow') !== 1, 'sonst nichts');
+    wahr(str_contains($helfer, "'SecRuleEngine On',"), 'Helfer kennt SecRuleEngine On');
+    $apache = (string) file_get_contents(__DIR__ . '/../resources/vhost/apache.php');
+    wahr(substr_count($apache, "SecRuleEngine <?= \$wafBlock ? 'On' : 'DetectionOnly' ?>") === 2, 'beide Apache-Blöcke');
+    $haerten = (string) file_get_contents(__DIR__ . '/../deploy/hardening.sh');
+    wahr(str_contains($haerten, 'sernuvio-block.conf'), 'Serverschutz legt die Blockdatei an');
+});
+pruefe('Sicherheit: Fail2ban-Filter passt zur Zeile der Anmeldung', static function (): void {
+    $guard = (string) file_get_contents(__DIR__ . '/../src/Core/LoginGuard.php');
+    $haerten = (string) file_get_contents(__DIR__ . '/../deploy/hardening.sh');
+    wahr(str_contains($guard, "openlog('sernuvio-panel'"), 'Kennung im Journal');
+    wahr(str_contains($guard, "'authentication failure; rhost=' . \$ip"), 'Text der Zeile');
+    wahr(str_contains($haerten, 'journalmatch = SYSLOG_IDENTIFIER=sernuvio-panel'), 'Filter liest dieselbe Kennung');
+    wahr(str_contains($haerten, 'authentication failure; rhost=<HOST>'), 'Filter erwartet denselben Text');
+});
+pruefe('Sicherheit: Sprachtexte und Rettungsweg', static function (): void {
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (['login_blocked_network', 'security_changed'] as $aktion) {
+        wahr(isset($de['audit.action.' . $aktion]), 'audit.action.' . $aktion);
+    }
+    wahr(is_file(__DIR__ . '/../bin/security.php'), 'bin/security.php');
+    wahr(is_file(__DIR__ . '/../database/migrations/049_security.sql'), 'Migration');
+});
 pruefe('lang: alle Sprachen haben dieselben Schlüssel', static function (): void {
     $de = array_keys(require __DIR__ . '/../lang/de.php');
     foreach (['en', 'es'] as $sprache) {

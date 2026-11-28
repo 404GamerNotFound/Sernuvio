@@ -30,6 +30,7 @@ final class VhostManager
     {
         $domain = (string) $website['domain'];
         $documentRoot = (string) $website['document_root'];
+        $wafModus = Waf::normalize($website['waf_mode'] ?? null);
 
         if (!Hosting::isValidHostname($domain)) {
             throw new RuntimeException('Ungültige Domain: ' . $domain);
@@ -45,7 +46,14 @@ final class VhostManager
         $aliases = Hosting::parseAliases((string) ($website['aliases'] ?? ''), $domain);
         $routing = (new RoutingManager())->forVhost($website);
         $isolated = SiteIsolation::enabled($website);
-        $fpmSocket = $isolated ? SiteIsolation::socket($website) : Hosting::fpmSocket((string) ($website['php_version'] ?? ''));
+        // Isoliert: eigener Dienst. Eigener Pool: Socket des Pools. Sonst der gemeinsame Socket.
+        if ($isolated) {
+            $fpmSocket = SiteIsolation::socket($website);
+        } elseif (FpmPool::enabled($website)) {
+            $fpmSocket = FpmPool::socket($website);
+        } else {
+            $fpmSocket = Hosting::fpmSocket((string) ($website['php_version'] ?? ''));
+        }
 
         if (!Hosting::isValidPath($fpmSocket)) {
             throw new RuntimeException('Ungültiger FPM-Socket: ' . $fpmSocket);
@@ -70,6 +78,12 @@ final class VhostManager
             'sslCertificateKey' => Hosting::sslCertificateKey($domain),
             'suspended' => (string) ($website['status'] ?? 'active') === 'suspended',
             'http2' => (string) App::config('hosting.nginx_http2', 'listen'),
+            // ModSecurity nur bei eingerichteter Regeldatei; "wafAus" schaltet
+            // es an Apache-Seiten gezielt ab, wenn es global geladen ist.
+            'waf' => $proxyOriginPort === null && $wafModus !== Waf::OFF && Waf::installed($wafModus),
+            'wafBlock' => $proxyOriginPort === null && $wafModus === Waf::BLOCK && Waf::installed($wafModus),
+            'wafAus' => $proxyOriginPort === null && $wafModus === Waf::OFF && Waf::installed(),
+            'wafRegeln' => Waf::rulesFile($wafModus),
             // Ein "listen [::]" auf einem System ohne IPv6 lässt nginx gar
             // nicht mehr starten. Die Einstellung kann es abschalten, das
             // System kann es unmöglich machen — beides zählt.

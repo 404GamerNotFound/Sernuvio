@@ -107,7 +107,55 @@ final class LoginGuard
             // Siehe oben
         }
 
+        self::report();
         self::prune();
+    }
+
+    /**
+     * Eine Zeile ins Systemprotokoll, die Fail2ban liest (Filter sernuvio-panel).
+     * Ohne Konto: die Adresse genügt zum Sperren, die E-Mail gehört nicht ins Journal.
+     */
+    private static function report(): void
+    {
+        $ip = self::clientIp();
+        if ($ip === '' || !function_exists('syslog')) {
+            return;
+        }
+        if (@openlog('sernuvio-panel', LOG_PID, LOG_AUTH)) {
+            @syslog(LOG_WARNING, 'authentication failure; rhost=' . $ip);
+            @closelog();
+        }
+    }
+
+    /**
+     * Fehlversuche der letzten Sekunden, für die Sicherheitsmeldung.
+     *
+     * @return array{count: int, top: list<array{ip: string, count: int}>}
+     */
+    public static function recentFailures(int $seconds): array
+    {
+        $seit = self::stamp(time() - max(60, $seconds));
+
+        try {
+            $db = Database::connection();
+            $statement = $db->prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE created_at >= ?');
+            $statement->execute([$seit]);
+            $anzahl = (int) $statement->fetch()['c'];
+
+            $statement = $db->prepare(
+                'SELECT ip, COUNT(*) AS c FROM login_attempts WHERE created_at >= ?
+                 GROUP BY ip ORDER BY c DESC, ip LIMIT 5'
+            );
+            $statement->execute([$seit]);
+            $top = [];
+            foreach ($statement->fetchAll() as $zeile) {
+                $top[] = ['ip' => (string) $zeile['ip'], 'count' => (int) $zeile['c']];
+            }
+
+            return ['count' => $anzahl, 'top' => $top];
+        } catch (PDOException) {
+            return ['count' => 0, 'top' => []];
+        }
     }
 
     /** Nach einer erfolgreichen Anmeldung sind die Zähler dieses Kontos hinfällig. */
@@ -127,15 +175,19 @@ final class LoginGuard
         }
     }
 
-    /** Räumt weg, was älter ist als ein paar Fenster. */
+    /**
+     * Räumt weg, was älter ist als ein paar Fenster, mindestens aber zwei
+     * Stunden stehen bleibt: die Sicherheitsmeldung zählt die letzte Stunde.
+     */
     public static function prune(): void
     {
         $fenster = max(1, (int) App::config('auth.window_minutes', 15));
+        $behalten = max($fenster * 60 * 4, 7200);
 
         try {
             Database::connection()
                 ->prepare('DELETE FROM login_attempts WHERE created_at < ?')
-                ->execute([self::stamp(time() - $fenster * 60 * 4)]);
+                ->execute([self::stamp(time() - $behalten)]);
         } catch (PDOException) {
             // Siehe oben
         }

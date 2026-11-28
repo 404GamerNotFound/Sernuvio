@@ -15,6 +15,10 @@
  * @var string $sslCertificateKey
  * @var bool $suspended
  * @var string $logDir  leer = Protokolle bleiben beim Webserver
+ * @var bool $waf  ModSecurity an (protokollieren oder blockieren)
+ * @var bool $wafBlock  ModSecurity blockiert
+ * @var bool $wafAus  ModSecurity ausdrücklich aus
+ * @var string $wafRegeln  Regeldatei von ModSecurity
  * @var list<array{path: string, realm: string, file: string, root: bool}> $protections
  * @var list<array{path: string, target: string, code: int}> $redirects
  * @var ?array{hosts: list<string>} $hotlink  null = Hotlink-Schutz aus
@@ -64,15 +68,19 @@ $body = static function () use ($documentRoot, $fpmSocket, $suspended, $protecti
     <FilesMatch "^\.">
         Require all denied
     </FilesMatch>
-    CONF;
 
-    if ($isolated) {
-        $conf .= "\n\n" . <<<'CONF'
-    <DirectoryMatch "/\.[^/]+">
+    <DirectoryMatch "/\.(?!well-known)[^/]+">
         Require all denied
     </DirectoryMatch>
+
+    RewriteEngine On
+    RewriteRule "(^|/)\.(?!well-known/|sernuvio-errors/)" - [R=404,L]
     CONF;
-    }
+
+    // FilesMatch prüft nur den Dateinamen: /.git/config hieß dort "config" und wurde ausgeliefert,
+    // wenn die Ordnersperre fehlte. Sie gilt jetzt für jede Webseite. Die Rewrite-Regel greift vor
+    // der Rechteprüfung, sodass auch ein <LocationMatch> mit "Require valid-user" (geschützte
+    // Verzeichnisse) versteckte Dateien nicht wieder freigibt.
 
     // Passwortschutz. Apache schützt über das Verzeichnis, nicht über den
     // Pfad in der Adresse — damit gilt er auch für alles darunter.
@@ -190,6 +198,17 @@ foreach ($aliases as $alias) {
     </LocationMatch>
 <?php endif; ?>
 
+<?php if ($waf): ?>
+    <IfModule security2_module>
+        SecRuleEngine <?= $wafBlock ? 'On' : 'DetectionOnly' ?>
+
+    </IfModule>
+<?php elseif ($wafAus): ?>
+    <IfModule security2_module>
+        SecRuleEngine Off
+    </IfModule>
+<?php endif; ?>
+
 <?php if ($logDir !== ''): ?>
     ErrorLog <?= $logDir ?>/error.log
 
@@ -213,6 +232,17 @@ foreach ($aliases as $alias) {
     SSLProtocol -all +TLSv1.2 +TLSv1.3
 
 <?= $indent($body()) . "\n" ?>
+
+<?php if ($waf): ?>
+    <IfModule security2_module>
+        SecRuleEngine <?= $wafBlock ? 'On' : 'DetectionOnly' ?>
+
+    </IfModule>
+<?php elseif ($wafAus): ?>
+    <IfModule security2_module>
+        SecRuleEngine Off
+    </IfModule>
+<?php endif; ?>
 
 <?php if ($logDir !== ''): ?>
     ErrorLog <?= $logDir ?>/error.log

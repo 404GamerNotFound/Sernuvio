@@ -8,6 +8,7 @@
  * @var bool $busy
  * @var bool $vhostReady                Konfiguration verwaltet und abgelegt
  * @var bool $documentRootExists
+ * @var bool $dnsReady                  eigener PowerDNS eingerichtet (Wildcard per DNS-01 möglich)
  */
 use Sernuvio\Core\CertManager;
 use Sernuvio\Core\Auth;
@@ -30,6 +31,8 @@ $jobBadge = [
 
 $ready = $documentRootExists && $rootAllowed;
 $managed = (bool) $website['vhost_managed'];
+$dnsReady ??= false;
+$istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], true);
 ?>
 <div class="card mb-3"<?= $busy ? ' data-sv-poll="5"' : '' ?>>
     <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -37,6 +40,9 @@ $managed = (bool) $website['vhost_managed'];
             <?= icon('ssl', 'text-secondary') ?>
             <span class="fw-medium"><?= e(t('cert.title')) ?></span>
             <span class="badge text-bg-<?= e($tone) ?>"><?= e(t($label)) ?></span>
+            <?php if ($istWildcard): ?>
+                <span class="badge text-bg-info"><?= e(t('cert.wildcard_badge')) ?></span>
+            <?php endif; ?>
         </span>
         <?php if ($busy): ?>
             <span class="small text-secondary"><?= e(t('settings.auto_refresh')) ?></span>
@@ -137,6 +143,18 @@ $managed = (bool) $website['vhost_managed'];
                     <span><?= e($cert['state'] === 'none' ? t('cert.request') : t('cert.reissue')) ?></span>
                 </button>
         </form>
+
+        <?php if ($dnsReady): ?>
+            <form method="post" action="/websites/<?= $id ?>/ssl/wildcard" class="border rounded p-3 mb-3">
+                <?= csrf_field() ?>
+                <div class="fw-medium mb-1"><?= e(t('cert.wildcard_title', ['domain' => (string) $website['domain']])) ?></div>
+                <p class="small text-secondary mb-2"><?= e(t('cert.wildcard_hint')) ?></p>
+                <input type="hidden" name="email" value="<?= e((string) (Auth::user()['email'] ?? '')) ?>">
+                <button type="submit" class="btn sv-chip d-inline-flex align-items-center gap-2" <?= $busy ? 'disabled' : '' ?>>
+                    <?= icon('ssl') ?><span><?= e($istWildcard ? t('cert.wildcard_reissue') : t('cert.wildcard_request')) ?></span>
+                </button>
+            </form>
+        <?php endif; ?>
 
         <div class="d-flex flex-wrap gap-2">
             <?php if ($cert['state'] !== 'none'): ?>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Repositories;
 
 use Sernuvio\Core\GameQuota;
+use Sernuvio\Core\MailQuota;
 use Sernuvio\Core\Repository;
 
 /**
@@ -23,6 +24,7 @@ final class PlanRepository extends Repository
         'site_disk_mb', 'site_db_mb', 'site_traffic_mb',
         'site_databases', 'site_credentials', 'site_tasks',
         ...GameQuota::LIMITS,
+        ...MailQuota::LIMITS,
     ];
 
     /**

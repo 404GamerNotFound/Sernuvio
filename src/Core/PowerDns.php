@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sernuvio\Core;
+
+use RuntimeException;
+
+/**
+ * Kleiner Client für die HTTP-API des eigenen PowerDNS-Servers. Sprich nur mit
+ * Loopback: der API-Schlüssel darf das Gerät nicht verlassen.
+ */
+final class PowerDns
+{
+    private const SERVER = 'localhost';
+
+    public function __construct(private readonly string $url, private readonly string $key)
+    {
+    }
+
+    /** Null, solange kein Schlüssel hinterlegt oder die Adresse nicht lokal ist. */
+    public static function fromConfig(): ?self
+    {
+        $url = rtrim((string) App::config('dns.api_url', 'http://127.0.0.1:8081'), '/');
+        $datei = (string) App::config('dns.api_key_file', '/etc/sernuvio/powerdns.key');
+        if (!self::validUrl($url) || !is_readable($datei)) {
+            return null;
+        }
+        $key = trim((string) file_get_contents($datei));
+
+        return $key === '' ? null : new self($url, $key);
+    }
+
+    public static function validUrl(string $url): bool
+    {
+        $teile = parse_url($url);
+
+        return is_array($teile)
+            && ($teile['scheme'] ?? '') === 'http'
+            && in_array(strtolower((string) ($teile['host'] ?? '')), ['127.0.0.1', 'localhost'], true)
+            && !isset($teile['user'], $teile['pass'])
+            && !isset($teile['path'], $teile['query']);
+    }
+
+    /** @return list<string> Zonennamen mit Punkt am Ende */
+    public function zones(): array
+    {
+        $namen = [];
+        foreach ($this->request('GET', '/zones') as $zone) {
+            $namen[] = (string) ($zone['name'] ?? '');
+        }
+
+        return array_values(array_filter($namen, static fn (string $n): bool => $n !== ''));
+    }
+
+    /** @return list<array<string, mixed>> RRsets der Zone */
+    public function zone(string $name): array
+    {
+        $antwort = $this->request('GET', '/zones/' . rawurlencode($name));
+
+        return array_values((array) ($antwort['rrsets'] ?? []));
+    }
+
+    /** @param list<string> $nameservers */
+    public function createZone(string $name, array $nameservers): void
+    {
+        $this->request('POST', '/zones', [
+            'name' => $name,
+            'kind' => 'Native',
+            'nameservers' => array_values($nameservers),
+        ]);
+    }
+
+    public function deleteZone(string $name): void
+    {
+        $this->request('DELETE', '/zones/' . rawurlencode($name));
+    }
+
+    /** @param list<array<string, mixed>> $rrsets */
+    public function patch(string $name, array $rrsets): void
+    {
+        $this->request('PATCH', '/zones/' . rawurlencode($name), ['rrsets' => $rrsets]);
+    }
+
+    /** @return array<mixed> */
+    private function request(string $methode, string $pfad, ?array $body = null): array
+    {
+        $ch = curl_init($this->url . '/api/v1/servers/' . self::SERVER . $pfad);
+        if ($ch === false) {
+            throw new RuntimeException(t('dns.unreachable'));
+        }
+
+        $kopf = ['X-API-Key: ' . $this->key, 'Accept: application/json'];
+        if ($body !== null) {
+            $kopf[] = 'Content-Type: application/json';
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $methode,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => $kopf,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT => 10,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP,
+        ]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        }
+
+        $antwort = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $fehler = curl_errno($ch) !== 0;
+        curl_close($ch);
+
+        if ($fehler || $antwort === false) {
+            throw new RuntimeException(t('dns.unreachable'));
+        }
+
+        $daten = json_decode((string) $antwort, true);
+        $daten = is_array($daten) ? $daten : [];
+
+        if ($status >= 400) {
+            $meldung = is_string($daten['error'] ?? null) ? $daten['error'] : 'HTTP ' . $status;
+            throw new RuntimeException(t('dns.api_error', ['message' => $meldung]));
+        }
+
+        return $daten;
+    }
+}

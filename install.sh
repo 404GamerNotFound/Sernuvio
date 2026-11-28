@@ -62,8 +62,13 @@ GN_PANEL_URL=""
 GN_TOKEN=""
 GN_TOKEN_FILE=""
 GN_NODE=""
-MIT_HARDENING=0
+MIT_HARDENING=1
+MIT_DNS=1
+MIT_MAIL=1
+MIT_WEBMAIL=1
 HD_IGNORE=""
+HD_AUTO_UPDATES=1
+HD_SSH_KEYS_ONLY=0
 GN_HOST=""
 GN_EMAIL=""
 
@@ -112,11 +117,19 @@ Sernuvio — Einrichtung
   --game-node-token-file=… Root-lesbare Datei mit dem Token aus dem Panel
   --game-node-token=…      Token aus dem Panel (Knoten, Konfiguration)
   --game-node-id=…         Knoten-ID aus dem Panel
-  --with-hardening         Serverschutz: Firewall (ufw oder firewalld) und Fail2ban
-                           für SSH. Öffnet, was schon lauscht, plus SSH, 80, 443.
-                           Datenbanken bleiben zu.
+  Standardmäßig richtet der Installer auch Serverschutz, DNS und Mail ein.
+  Ein schon laufender fremder DNS- oder Mailserver wird erkannt und nicht angefasst.
+  --without-hardening      ohne Serverschutz (Firewall ufw/firewalld, Fail2ban, ModSecurity).
+                           Mit Schutz öffnet die Firewall, was lauscht, plus SSH, 80, 443,
+                           53/udp für DNS und die Ports von Wings. Datenbanken bleiben zu.
   --hardening-ignore=…     IP-Adressen (durch Leerzeichen getrennt), die Fail2ban
                            nie sperrt, z. B. die eigene Adresse
+  --without-auto-updates   ohne automatische Sicherheitsupdates des Systems
+  --ssh-keys-only          SSH nur noch mit Schlüssel, root nicht mit Passwort.
+                           Nur wenn schon ein Schlüssel hinterlegt ist; sonst Hinweis.
+  --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
+  --without-mail           ohne Mail (Postfix, Dovecot, OpenDKIM, Rspamd, Sieve)
+  --without-webmail        ohne Webmail (Roundcube unter /webmail/ auf der Adresse der Oberfläche)
   --help                   diese Übersicht
 HILFE
 }
@@ -156,8 +169,16 @@ for arg in "$@"; do
         --game-node-token=*) GN_TOKEN="${arg#*=}" ;;
         --game-node-token-file=*) GN_TOKEN_FILE="${arg#*=}" ;;
         --game-node-id=*)    GN_NODE="${arg#*=}" ;;
-        --with-hardening)    MIT_HARDENING=1 ;;
+        --with-hardening)    MIT_HARDENING=1 ;;   # Standard, bleibt für alte Aufrufe
+        --with-dns)          MIT_DNS=1 ;;
+        --with-mail)         MIT_MAIL=1 ;;
+        --without-hardening) MIT_HARDENING=0 ;;
+        --without-dns)       MIT_DNS=0 ;;
+        --without-mail)      MIT_MAIL=0; MIT_WEBMAIL=0 ;;
+        --without-webmail)   MIT_WEBMAIL=0 ;;
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
+        --without-auto-updates) HD_AUTO_UPDATES=0 ;;
+        --ssh-keys-only)     HD_SSH_KEYS_ONLY=1 ;;
         --help|-h)           hilfe; exit 0 ;;
         *)                   abbruch "Unbekannter Schalter: $arg (--help zeigt alle)" ;;
     esac
@@ -926,7 +947,15 @@ php_conf_auto_nachziehen /etc/sernuvio/php.conf
 
 schritt "Privilegierte Helfer"
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python)
+# Der Webserver-Benutzer ist die einzige Kennung, unter der eigene Pools laufen dürfen
+if [ -n "$WEBUSER" ]; then
+    mkdir -p /etc/sernuvio
+    printf '%s\n' "$WEBUSER" > /etc/sernuvio/web-user
+    chown root:root /etc/sernuvio/web-user
+    chmod 0644 /etc/sernuvio/web-user
+fi
+
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-mail sernuvio-fpm-pool)
 for helfer in "${HELFER[@]}"; do
     install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
     ok "/usr/local/sbin/$helfer"
@@ -1087,7 +1116,7 @@ if [ ! -e /etc/sernuvio/python.ini ]; then
 else
     python_ergaenzt=""
     for schluessel in python web_user roots; do
-        grep -qE "^[[:space:]]*$schluessel[[:space:]]*=" /etc/sernuvio/python.ini && continue
+        grep -qE "^[[:space:]]*${schluessel}[[:space:]]*=" /etc/sernuvio/python.ini && continue
 
         case "$schluessel" in
             python)   printf 'python = %s\n' "$(command -v python3 || echo /usr/bin/python3)" ;;
@@ -2021,6 +2050,14 @@ VHOST
     fi
 fi
 
+# --- Auffang-Server für Port 443 -------------------------------------------
+# Ohne ihn landet https://<neue-domain> ohne eigenes Zertifikat auf einer anderen Webseite.
+
+schritt "Auffang-Server für unbekannte Namen"
+# shellcheck source=deploy/default-vhost.sh
+. "$PROJEKT/deploy/default-vhost.sh"
+dv_einrichten || true
+
 # --- Erstes Administratorkonto ---------------------------------------------
 
 schritt "Administratorkonto"
@@ -2076,10 +2113,27 @@ fi
 
 spiele_installieren
 
+# DNS und Mail vor dem Serverschutz: die Firewall gibt frei, was dann schon lauscht.
+# Ein Fehler hier bricht die Einrichtung nicht ab; er steht in der Ausgabe und zählt als Problem.
+if [ "$MIT_DNS" -eq 1 ] || [ "$MIT_MAIL" -eq 1 ]; then
+    # shellcheck source=deploy/mail-dns.sh
+    . "$PROJEKT/deploy/mail-dns.sh"
+    if [ "$MIT_DNS" -eq 1 ]; then
+        dns_einrichten || true
+    fi
+    if [ "$MIT_MAIL" -eq 1 ]; then
+        mail_einrichten || true
+    fi
+    if [ "$MIT_WEBMAIL" -eq 1 ]; then
+        webmail_einrichten || true
+    fi
+    md_dns_info_schreiben || true
+fi
+
 if [ "$MIT_HARDENING" -eq 1 ]; then
     # shellcheck source=deploy/hardening.sh
     . "$PROJEKT/deploy/hardening.sh"
-    hd_installieren
+    hd_installieren || true
 fi
 
 # --- Abschluss -------------------------------------------------------------

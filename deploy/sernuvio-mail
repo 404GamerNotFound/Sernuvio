@@ -1,0 +1,607 @@
+#!/usr/bin/env php
+<?php
+
+/*
+ * Sernuvio: Mail-Helfer (root). Liest den Gesamtzustand aus stdin als JSON und
+ * schreibt daraus die Dateien von Postfix, Dovecot und OpenDKIM neu. Jede Zeile
+ * wird hier noch einmal geprüft, als käme sie von Fremden: der Helfer läuft als
+ * root, und die Anwendung ist nur der Absender, nicht die Prüfinstanz.
+ *
+ * Wird nur durch install.sh eingespielt, mit sudo ohne Argumente.
+ */
+
+declare(strict_types=1);
+
+const TIEFE_GRENZE = 512 * 1024;
+const POSTFIX_DOMAINS = '/etc/postfix/sernuvio_virtual_domains';
+const POSTFIX_MAILBOXES = '/etc/postfix/sernuvio_virtual_mailboxes';
+const POSTFIX_ALIASES = '/etc/postfix/sernuvio_virtual_aliases';
+const POSTFIX_ALIAS_DOMAINS = '/etc/postfix/sernuvio_virtual_alias_domains';
+const RSPAMD_LOCAL = '/etc/rspamd/local.d';
+const RSPAMD_SETTINGS = RSPAMD_LOCAL . '/settings.conf';
+const VMAIL_ROOT = '/var/vmail';
+const VMAIL_USER = 'vmail';
+const SIEVE_DATEI = 'sernuvio.sieve';
+const VACATION_DAYS = 3;
+const DOVECOT_USERS = '/etc/dovecot/sernuvio-users';
+const DKIM_KEYTABLE = '/etc/opendkim/sernuvio_keytable';
+const DKIM_SIGNING = '/etc/opendkim/sernuvio_signingtable';
+const DKIM_KEYS = '/etc/opendkim/keys';
+
+function fail(string $meldung): never
+{
+    fwrite(STDERR, $meldung . "\n");
+    exit(1);
+}
+
+function domainOk(string $domain): bool
+{
+    return strlen($domain) <= 253
+        && preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/', $domain) === 1;
+}
+
+function localOk(string $local): bool
+{
+    return preg_match('/^[a-z0-9]([a-z0-9._+-]{0,62}[a-z0-9])?$/', $local) === 1;
+}
+
+/** Adresse: lokaler Teil und eine gültige Domain, mehr nicht. */
+function addressOk(string $adresse): bool
+{
+    $teile = explode('@', $adresse);
+    return count($teile) === 2 && localOk($teile[0]) && domainOk($teile[1]);
+}
+
+function hashOk(string $hash): bool
+{
+    return preg_match('/^\$6\$[.\/0-9A-Za-z]{1,16}\$[.\/0-9A-Za-z]{86}$/', $hash) === 1;
+}
+
+function pemOk(string $pem): bool
+{
+    return strlen($pem) < 8192
+        && preg_match('/^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+\/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$/', $pem) === 1;
+}
+
+function laenge(string $text): int
+{
+    return function_exists('mb_strlen') ? mb_strlen($text, 'UTF-8') : strlen($text);
+}
+
+/** Betreff: eine Zeile, gültiges UTF-8, ohne Steuerzeichen. */
+function betreffOk(string $betreff): bool
+{
+    return laenge($betreff) <= 200 && preg_match('//u', $betreff) === 1
+        && preg_match('/[\x00-\x1f\x7f]/', $betreff) !== 1;
+}
+
+/** Text: Zeilenumbrüche erlaubt, sonst keine Steuerzeichen. */
+function textOk(string $text): bool
+{
+    return laenge($text) <= 4000 && preg_match('//u', $text) === 1
+        && preg_match('/[\x00-\x09\x0b-\x1f\x7f]/', $text) !== 1;
+}
+
+/** Gleiches Skript wie MailManager::vacationScript(). */
+function sieveSkript(string $betreff, string $text): string
+{
+    $q = static fn (string $s): string => '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $s) . '"';
+    $betreff = $betreff === '' ? 'Automatische Antwort' : $betreff;
+
+    return "require [\"vacation\"];\n"
+        . 'vacation :days ' . VACATION_DAYS . ' :subject ' . $q($betreff) . ' ' . $q($text) . ";\n";
+}
+
+/** Ordner anlegen oder prüfen: kein Symlink, gehört vmail. */
+function vmailOrdner(string $pfad, int $uid, int $gid, int $modus): void
+{
+    if (is_link($pfad)) {
+        fail('Symlink statt Ordner, Abbruch: ' . $pfad);
+    }
+    if (!is_dir($pfad) && !mkdir($pfad, $modus) && !is_dir($pfad)) {
+        fail('Ordner nicht anlegbar: ' . $pfad);
+    }
+    chown($pfad, $uid);
+    chgrp($pfad, $gid);
+}
+
+/**
+ * Setzt oder entfernt die Abwesenheitsnotiz eines Postfachs.
+ *
+ * Die Skripte liegen außerhalb der Maildirs, unter /var/vmail/sieve/<domain>/<postfach>/:
+ * Das Postfachverzeichnis ist zugleich Maildir, und dort hielte Dovecot ".dovecot.sieve"
+ * für einen Mailordner (Maildir++-Ordner beginnen mit einem Punkt). Ein Ordner "sieve"
+ * kann mit keiner Domain kollidieren, Domains enthalten immer einen Punkt.
+ */
+function abwesenheit(string $adresse, string $skript, int $uid, int $gid): void
+{
+    [$lokal, $domain] = explode('@', $adresse);
+    $wurzel = VMAIL_ROOT . '/sieve';
+    $domainOrdner = $wurzel . '/' . $domain;
+    $ordner = $domainOrdner . '/' . $lokal;
+    $skripte = $ordner . '/scripts';
+    $datei = $skripte . '/' . SIEVE_DATEI;
+    $aktiv = $ordner . '/active.sieve';
+
+    if ($skript === '') {
+        if (is_link($aktiv) && readlink($aktiv) === 'scripts/' . SIEVE_DATEI) {
+            unlink($aktiv);
+        }
+        if (is_dir($skripte) && !is_link($skripte) && !is_link($ordner)) {
+            foreach ([$datei, $skripte . '/sernuvio.svbin'] as $alt) {
+                if (is_file($alt) && !is_link($alt)) {
+                    unlink($alt);
+                }
+            }
+        }
+        return;
+    }
+
+    vmailOrdner($wurzel, $uid, $gid, 0750);
+    vmailOrdner($domainOrdner, $uid, $gid, 0750);
+    vmailOrdner($ordner, $uid, $gid, 0700);
+    vmailOrdner($skripte, $uid, $gid, 0700);
+    if (is_link($datei)) {
+        fail('Symlink statt Datei, Abbruch: ' . $datei);
+    }
+    schreiben($datei, $skript, 0600);
+    chown($datei, $uid);
+    chgrp($datei, $gid);
+    @unlink($skripte . '/sernuvio.svbin');   // Dovecot übersetzt neu
+
+    if (file_exists($aktiv) || is_link($aktiv)) {
+        if (!is_link($aktiv)) {
+            // Fremdes Skript: dieses Postfach überspringen, den Rest trotzdem abgleichen
+            fwrite(STDERR, 'Übersprungen, eigenes Sieve-Skript vorhanden: ' . $aktiv . "\n");
+            return;
+        }
+        unlink($aktiv);
+    }
+    if (!symlink('scripts/' . SIEVE_DATEI, $aktiv)) {
+        fail('Verweis nicht anlegbar: ' . $aktiv);
+    }
+    lchown($aktiv, $uid);
+    lchgrp($aktiv, $gid);
+}
+
+/** @return list<string> geprüfte, eindeutige Domains aus einem Auftrag */
+function domainListe(array $daten): array
+{
+    $liste = [];
+    foreach ((array) ($daten['domains'] ?? []) as $d) {
+        $d = strtolower((string) $d);
+        if (!domainOk($d)) {
+            fail('Ungültige Domain im Auftrag: ' . $d);
+        }
+        $liste[$d] = true;
+    }
+    if (count($liste) > 200) {
+        fail('Zu viele Domains in einem Auftrag.');
+    }
+
+    return array_keys($liste);
+}
+
+/** Ein Baum ohne Symlinks, harte Links und Sonderdateien. Bricht sonst ab. */
+function baumPruefen(string $wurzel, string $was): void
+{
+    $iter = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($wurzel, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($iter as $eintrag) {
+        $pfad = $eintrag->getPathname();
+        $st = lstat($pfad);
+        if ($st === false || is_link($pfad)) {
+            fail($was . ': Symlink nicht erlaubt: ' . $pfad);
+        }
+        $typ = $st['mode'] & 0170000;
+        if ($typ !== 0040000 && $typ !== 0100000) {
+            fail($was . ': Sonderdatei nicht erlaubt: ' . $pfad);
+        }
+        if ($typ === 0100000 && $st['nlink'] > 1) {
+            fail($was . ': harter Link nicht erlaubt: ' . $pfad);
+        }
+    }
+}
+
+/** Postfächer der Domains als tar.gz nach stdout. Sieve-Skripte entstehen aus dem Zustand neu. */
+function exportPostfaecher(array $domains): never
+{
+    if (is_link(VMAIL_ROOT) || !is_dir(VMAIL_ROOT)) {
+        fail(VMAIL_ROOT . ' fehlt.');
+    }
+    $vorhanden = [];
+    foreach ($domains as $d) {
+        $pfad = VMAIL_ROOT . '/' . $d;
+        if (is_dir($pfad) && !is_link($pfad)) {
+            $vorhanden[] = $d;
+        }
+    }
+    $befehl = $vorhanden === []
+        ? ['tar', '-czf', '-', '-T', '/dev/null']
+        : ['tar', '-czf', '-', '--warning=no-file-changed', '--warning=no-file-removed', '-C', VMAIL_ROOT, '--', ...$vorhanden];
+    $prozess = proc_open($befehl, [1 => STDOUT, 2 => STDERR], $pipes);
+    if (!is_resource($prozess)) {
+        fail('tar nicht startbar.');
+    }
+    $code = proc_close($prozess);
+    // 1 heißt: eine Datei hat sich beim Lesen geändert (laufende Zustellung). Das Archiv taugt.
+    exit($code <= 1 ? 0 : 1);
+}
+
+/**
+ * Spielt Postfächer aus einem Archiv ein. Das Archiv muss dem Benutzer gehören, der über sudo
+ * aufruft (SUDO_UID, setzt sudo selbst): so liest root keine Datei, die der Aufrufer nicht
+ * ohnehin hätte. Mails werden über den Bestand gelegt, nichts wird gelöscht.
+ */
+function importPostfaecher(array $domains, string $archiv): never
+{
+    $uid = (int) getenv('SUDO_UID');
+    if ($uid <= 0) {
+        fail('Einspielen nur über sudo aus dem Panel.');
+    }
+    clearstatcache();
+    if (preg_match('#^/[A-Za-z0-9/._-]+\.tar\.gz$#', $archiv) !== 1 || str_contains($archiv, '/..')
+        || is_link($archiv) || !is_file($archiv) || realpath($archiv) !== $archiv) {
+        fail('Archiv ungültig: ' . $archiv);
+    }
+    if (fileowner($archiv) !== $uid) {
+        fail('Das Archiv gehört nicht dem aufrufenden Benutzer.');
+    }
+    $vmail = function_exists('posix_getpwnam') ? posix_getpwnam(VMAIL_USER) : false;
+    if ($vmail === false || is_link(VMAIL_ROOT) || !is_dir(VMAIL_ROOT)) {
+        fail(VMAIL_ROOT . ' oder der Benutzer ' . VMAIL_USER . ' fehlt.');
+    }
+
+    $tmp = VMAIL_ROOT . '/.sernuvio-import-' . bin2hex(random_bytes(6));
+    if (!mkdir($tmp, 0700)) {
+        fail('Arbeitsordner nicht anlegbar.');
+    }
+    // fail() beendet mit exit: aufgeräumt wird deshalb beim Herunterfahren
+    register_shutdown_function(static function () use ($tmp): void {
+        if (is_dir($tmp) && !is_link($tmp)) {
+            $p = proc_open(['rm', '-rf', '--', $tmp], [], $pipes);
+            if (is_resource($p)) {
+                proc_close($p);
+            }
+        }
+    });
+
+    lauf(['tar', '-xzf', $archiv, '-C', $tmp, '--no-same-owner', '--no-same-permissions']);
+    baumPruefen($tmp, 'Archiv');
+
+    $eingespielt = [];
+    foreach ($domains as $d) {
+        $quelle = $tmp . '/' . $d;
+        if (!is_dir($quelle) || is_link($quelle)) {
+            continue;
+        }
+        $ziel = VMAIL_ROOT . '/' . $d;
+        if (is_link($ziel)) {
+            fail('Symlink statt Postfachordner: ' . $ziel);
+        }
+        if (is_dir($ziel)) {
+            baumPruefen($ziel, 'Bestand');
+        } elseif (!mkdir($ziel, 0750)) {
+            fail('Ordner nicht anlegbar: ' . $ziel);
+        }
+        lauf(['cp', '-a', '--no-preserve=ownership', $quelle . '/.', $ziel . '/']);
+        lauf(['chown', '-R', $vmail['uid'] . ':' . $vmail['gid'], $ziel]);
+        $eingespielt[] = $d;
+    }
+
+    // Dovecot-Indizes an die eingespielten Dateien anpassen. Fehlt doveadm, holt Dovecot das beim Zugriff nach.
+    foreach ($eingespielt as $d) {
+        $p = proc_open(['doveadm', 'force-resync', '-u', '*@' . $d, '*'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        if (is_resource($p)) {
+            proc_close($p);
+        }
+    }
+
+    echo 'Postfächer eingespielt: ' . ($eingespielt === [] ? 'keine' : implode(', ', $eingespielt)) . "\n";
+    exit(0);
+}
+
+/** Schreibt über eine Datei im selben Ordner und benennt sie um, damit nie eine halbe Datei stehen bleibt. */
+function schreiben(string $ziel, string $inhalt, int $modus, ?string $gruppe = null): void
+{
+    $tmp = $ziel . '.tmp';
+    if (file_put_contents($tmp, $inhalt, LOCK_EX) === false) {
+        fail('Schreiben fehlgeschlagen: ' . $ziel);
+    }
+    chmod($tmp, $modus);
+    if ($gruppe !== null && function_exists('posix_getgrnam') && posix_getgrnam($gruppe) !== false) {
+        chgrp($tmp, $gruppe);
+    }
+    if (!rename($tmp, $ziel)) {
+        fail('Umbenennen fehlgeschlagen: ' . $ziel);
+    }
+}
+
+/** @param list<string> $befehl Programm und Argumente, ohne Shell */
+function lauf(array $befehl): void
+{
+    $prozess = proc_open($befehl, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+    if (!is_resource($prozess)) {
+        fail('Befehl nicht startbar: ' . $befehl[0]);
+    }
+    $ausgabe = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    if (proc_close($prozess) !== 0) {
+        fail('Befehl fehlgeschlagen: ' . implode(' ', $befehl) . ' ' . trim($ausgabe));
+    }
+}
+
+function laufBereit(string $dienst): bool
+{
+    $prozess = proc_open(['systemctl', 'is-active', '--quiet', $dienst], [], $pipes);
+
+    return is_resource($prozess) && proc_close($prozess) === 0;
+}
+
+if (posix_geteuid() !== 0) {
+    fail('Nur als root ausführbar.');
+}
+
+$roh = (string) stream_get_contents(STDIN, TIEFE_GRENZE + 1);
+if (strlen($roh) > TIEFE_GRENZE) {
+    fail('Anfrage zu groß.');
+}
+$daten = json_decode($roh, true);
+if (!is_array($daten)) {
+    fail('Anfrage ist kein gültiges JSON.');
+}
+
+// Sicherung und Wiederherstellung der Postfächer statt Abgleich des Zustands
+$aktion = (string) ($daten['action'] ?? '');
+if ($aktion === 'export') {
+    exportPostfaecher(domainListe($daten));
+}
+if ($aktion === 'import') {
+    importPostfaecher(domainListe($daten), (string) ($daten['archive'] ?? ''));
+}
+if ($aktion === 'usage') {
+    // Nur lesen: Verbrauch aller Postfächer, Ausgabe von doveadm unverändert (Tabulatoren)
+    $prozess = proc_open(['doveadm', '-f', 'tab', 'quota', 'get', '-A'], [1 => STDOUT, 2 => ['file', '/dev/null', 'w']], $pipes);
+    exit(is_resource($prozess) && proc_close($prozess) === 0 ? 0 : 1);
+}
+if ($aktion !== '') {
+    fail('Unbekannte Aktion: ' . $aktion);
+}
+
+$domains = [];
+foreach ((array) ($daten['domains'] ?? []) as $d) {
+    $name = (string) ($d['domain'] ?? '');
+    $selector = (string) ($d['dkim_selector'] ?? '');
+    $privat = (string) ($d['dkim_private'] ?? '');
+    if (!domainOk($name) || preg_match('/^[a-z0-9]{1,32}$/', $selector) !== 1) {
+        fail('Ungültige Domain oder Selector: ' . $name);
+    }
+    if ($privat !== '' && !pemOk($privat)) {
+        fail('Ungültiger DKIM-Schlüssel für ' . $name);
+    }
+    if (isset($domains[$name])) {
+        fail('Domain doppelt: ' . $name);
+    }
+    $weiter = strtolower((string) ($d['forward_to'] ?? ''));
+    if ($weiter !== '' && (!domainOk($weiter) || $weiter === $name)) {
+        fail('Ungültige Weiterleitung für ' . $name);
+    }
+    $catchAll = strtolower((string) ($d['catch_all'] ?? ''));
+    if ($catchAll !== '' && (filter_var($catchAll, FILTER_VALIDATE_EMAIL) === false || strlen($catchAll) > 254)) {
+        fail('Ungültiger Catch-All für ' . $name);
+    }
+    $domains[$name] = [
+        'selector' => $selector,
+        'privat' => $privat,
+        'spam' => ($d['spam_filter'] ?? true) !== false,
+        'weiter' => $weiter,
+        'catch_all' => $catchAll,
+    ];
+}
+
+$konten = [];
+$abwesend = [];
+$kontingente = [];
+$weiterleitung = [];
+foreach ((array) ($daten['accounts'] ?? []) as $k) {
+    $adresse = (string) ($k['address'] ?? '');
+    $hash = (string) ($k['hash'] ?? '');
+    if (!addressOk($adresse) || !hashOk($hash) || !isset($domains[explode('@', $adresse)[1]])) {
+        fail('Ungültiges Konto: ' . $adresse);
+    }
+    if (isset($konten[$adresse])) {
+        fail('Konto doppelt: ' . $adresse);
+    }
+    $betreff = (string) ($k['vacation_subject'] ?? '');
+    $text = (string) ($k['vacation_text'] ?? '');
+    if (!betreffOk($betreff) || !textOk($text)) {
+        fail('Ungültige Abwesenheitsnotiz: ' . $adresse);
+    }
+    $kontingent = (int) ($k['quota_mb'] ?? 0);
+    if ($kontingent < 0 || $kontingent > 1048576) {
+        fail('Ungültiges Kontingent: ' . $adresse);
+    }
+    $weiter = strtolower((string) ($k['forward_to'] ?? ''));
+    if ($weiter !== '' && (filter_var($weiter, FILTER_VALIDATE_EMAIL) === false || strlen($weiter) > 254 || $weiter === $adresse)) {
+        fail('Ungültige Weiterleitung: ' . $adresse);
+    }
+    $konten[$adresse] = $hash;
+    $kontingente[$adresse] = $kontingent;
+    $weiterleitung[$adresse] = ['ziel' => $weiter, 'kopie' => ($k['forward_keep'] ?? true) !== false];
+    $abwesend[$adresse] = $text === '' ? '' : sieveSkript($betreff, $text);
+}
+
+// Ein Catch-All in derselben Domain muss ein Postfach sein, sonst kreist die Mail
+foreach ($domains as $name => $d) {
+    if ($d['catch_all'] !== '' && str_ends_with($d['catch_all'], '@' . $name) && !isset($konten[$d['catch_all']])) {
+        fail('Catch-All zeigt auf kein Postfach: ' . $name);
+    }
+}
+
+$aliase = [];
+foreach ((array) ($daten['aliases'] ?? []) as $a) {
+    $quelle = (string) ($a['source'] ?? '');
+    $ziel = strtolower((string) ($a['destination'] ?? ''));
+    $zielOk = filter_var($ziel, FILTER_VALIDATE_EMAIL) !== false && strlen($ziel) <= 254;
+    if (!addressOk($quelle) || !isset($domains[explode('@', $quelle)[1]]) || !$zielOk) {
+        fail('Ungültiger Alias: ' . $quelle);
+    }
+    if ($ziel === $quelle || isset($aliase[$quelle]) || isset($konten[$quelle])) {
+        fail('Alias nicht zulässig: ' . $quelle);
+    }
+    $aliase[$quelle] = $ziel;
+}
+
+// Dateien für Postfix
+ksort($domains);
+ksort($konten);
+ksort($aliase);
+
+// Weitergeleitete Domains sind für Postfix Alias-Domains: sie dürfen nicht zugleich
+// Postfach-Domains sein. Ihre Postfächer bekommen dann nichts mehr zugestellt.
+$zeilenDomains = '';
+$zeilenAliasDomains = '';
+foreach ($domains as $name => $d) {
+    if ($d['weiter'] !== '') {
+        $zeilenAliasDomains .= $name . " OK\n";
+    } else {
+        $zeilenDomains .= $name . " OK\n";
+    }
+}
+$zeilenKonten = '';
+foreach (array_keys($konten) as $adresse) {
+    if ($domains[explode('@', $adresse)[1]]['weiter'] === '') {
+        $zeilenKonten .= $adresse . " OK\n";
+    }
+}
+// Postfix sucht zuerst nach der ganzen Adresse, dann nach @domain. Einzelne Aliase gewinnen also.
+$zeilenAliase = '';
+foreach ($aliase as $quelle => $ziel) {
+    $zeilenAliase .= $quelle . ' ' . $ziel . "\n";
+}
+// Je Postfach höchstens eine Zeile: Weiterleitung (mit oder ohne Kopie) und, bei einem
+// Catch-All der Domain, der Selbst-Alias, sonst fängt der Catch-All auch die echten Postfächer.
+foreach (array_keys($konten) as $adresse) {
+    $d = $domains[explode('@', $adresse)[1]];
+    if ($d['weiter'] !== '') {
+        continue;
+    }
+    $ziele = [];
+    $w = $weiterleitung[$adresse];
+    if ($w['ziel'] !== '') {
+        $ziele = $w['kopie'] ? [$adresse, $w['ziel']] : [$w['ziel']];
+    } elseif ($d['catch_all'] !== '') {
+        $ziele = [$adresse];
+    }
+    if ($ziele !== []) {
+        $zeilenAliase .= $adresse . ' ' . implode(', ', $ziele) . "\n";
+    }
+}
+foreach ($domains as $name => $d) {
+    if ($d['weiter'] !== '') {
+        $zeilenAliase .= '@' . $name . ' @' . $d['weiter'] . "\n";
+    } elseif ($d['catch_all'] !== '') {
+        $zeilenAliase .= '@' . $name . ' ' . $d['catch_all'] . "\n";
+    }
+}
+
+schreiben(POSTFIX_DOMAINS, $zeilenDomains, 0644);
+schreiben(POSTFIX_ALIAS_DOMAINS, $zeilenAliasDomains, 0644);
+schreiben(POSTFIX_MAILBOXES, $zeilenKonten, 0644);
+schreiben(POSTFIX_ALIASES, $zeilenAliase, 0644);
+
+// Passwörter für Dovecot, immer alle sieben Felder: die userdb (passwd-file) findet Zeilen mit nur
+// Benutzer und Passwort sonst nicht. uid, gid und home kommen aus default_fields; das Kontingent
+// als zusätzliches userdb-Feld.
+$zeilenUsers = '';
+foreach ($konten as $adresse => $hash) {
+    $extra = $kontingente[$adresse] > 0 ? 'userdb_quota_rule=*:storage=' . $kontingente[$adresse] . 'M' : '';
+    $zeilenUsers .= $adresse . ':{SHA512-CRYPT}' . $hash . ':::::' . ':' . $extra . "\n";
+}
+schreiben(DOVECOT_USERS, $zeilenUsers, 0640, 'dovecot');
+
+// DKIM: Schlüssel je Domain, Tabellen für OpenDKIM
+$keytable = '';
+$signing = '';
+$behalten = [];
+foreach ($domains as $name => $d) {
+    if ($d['privat'] === '') {
+        continue;
+    }
+    $behalten[$name] = true;
+    $ordner = DKIM_KEYS . '/' . $name;
+    if (!is_dir($ordner) && !mkdir($ordner, 0750, true) && !is_dir($ordner)) {
+        fail('Ordner nicht anlegbar: ' . $ordner);
+    }
+    $datei = $ordner . '/' . $d['selector'] . '.private';
+    schreiben($datei, $d['privat'], 0600);
+    $keytable .= $d['selector'] . '._domainkey.' . $name . ' ' . $name . ':' . $d['selector'] . ':' . $datei . "\n";
+    $signing .= '*@' . $name . ' ' . $d['selector'] . '._domainkey.' . $name . "\n";
+}
+schreiben(DKIM_KEYTABLE, $keytable, 0644);
+schreiben(DKIM_SIGNING, $signing, 0644);
+
+// Schlüssel von entfernten Domains wegräumen. Nur Ordner mit gültigem Domainnamen.
+if (is_dir(DKIM_KEYS)) {
+    foreach (scandir(DKIM_KEYS) ?: [] as $eintrag) {
+        if ($eintrag === '.' || $eintrag === '..' || !domainOk($eintrag) || isset($behalten[$eintrag])) {
+            continue;
+        }
+        $pfad = DKIM_KEYS . '/' . $eintrag;
+        if (is_dir($pfad) && !is_link($pfad)) {
+            foreach (glob($pfad . '/*') ?: [] as $datei) {
+                if (is_file($datei) && !is_link($datei)) {
+                    unlink($datei);
+                }
+            }
+            rmdir($pfad);
+        }
+    }
+}
+
+// Spamfilter: Domains mit abgeschaltetem Filter überspringt Rspamd (want_spam)
+$rspamd = false;
+if (is_dir(RSPAMD_LOCAL)) {
+    $aus = [];
+    foreach ($domains as $name => $d) {
+        if (!$d['spam']) {
+            $aus[] = '"@' . $name . '"';
+        }
+    }
+    $inhalt = "# Von Sernuvio geschrieben (sernuvio-mail). Wird bei jeder Änderung neu geschrieben.\n";
+    if ($aus !== []) {
+        $inhalt .= "sernuvio_spamfilter_aus {\n  priority = high;\n  rcpt = [" . implode(', ', $aus) . "];\n  want_spam = yes;\n}\n";
+    }
+    schreiben(RSPAMD_SETTINGS, $inhalt, 0644);
+    $rspamd = true;
+}
+
+// Abwesenheitsnotizen als Sieve-Skript im Postfach
+$vmail = function_exists('posix_getpwnam') ? posix_getpwnam(VMAIL_USER) : false;
+$irgendwo = array_filter($abwesend, static fn (string $s): bool => $s !== '') !== [];
+if ($vmail !== false && is_dir(VMAIL_ROOT) && !is_link(VMAIL_ROOT)) {
+    foreach ($abwesend as $adresse => $skript) {
+        abwesenheit($adresse, $skript, (int) $vmail['uid'], (int) $vmail['gid']);
+    }
+} elseif ($irgendwo) {
+    fail('Abwesenheitsnotiz gesetzt, aber ' . VMAIL_ROOT . ' oder der Benutzer ' . VMAIL_USER . ' fehlt.');
+}
+
+// Tabellen für Postfix übersetzen, dann Dienste neu laden, wenn sie laufen
+lauf(['postmap', 'hash:' . POSTFIX_DOMAINS]);
+lauf(['postmap', 'hash:' . POSTFIX_ALIAS_DOMAINS]);
+lauf(['postmap', 'hash:' . POSTFIX_MAILBOXES]);
+lauf(['postmap', 'hash:' . POSTFIX_ALIASES]);
+
+foreach (['postfix', 'dovecot', 'opendkim', 'rspamd'] as $dienst) {
+    if ($dienst === 'rspamd' && !$rspamd) {
+        continue;
+    }
+    if (laufBereit($dienst)) {
+        lauf(['systemctl', 'reload', $dienst]);
+    }
+}
+
+echo 'ok: ' . count($domains) . ' Domains, ' . count($konten) . ' Konten, ' . count($aliase) . " Aliase\n";

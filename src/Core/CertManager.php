@@ -21,7 +21,7 @@ final class CertManager
     public const JOB_DONE = 'done';
     public const JOB_FAILED = 'failed';
 
-    public const ACTIONS = ['issue', 'renew'];
+    public const ACTIONS = ['issue', 'renew', 'wildcard'];
 
     /** Hängt ein Auftrag länger, gilt er als fehlgeschlagen. */
     private const STALE_AFTER_SECONDS = 900;
@@ -90,7 +90,7 @@ final class CertManager
             'state' => $this->stateFor($daysLeft),
             'domains' => array_values(array_filter(
                 array_map('strval', (array) ($data['domains'] ?? [])),
-                static fn (string $d): bool => Hosting::isValidHostname($d)
+                static fn (string $d): bool => Hosting::isValidHostname(str_starts_with($d, '*.') ? substr($d, 2) : $d)
             )),
             'expires_at' => (string) $data['expires_at'],
             'days_left' => $daysLeft,
@@ -115,12 +115,78 @@ final class CertManager
     public function covers(array $status, array $needed): bool
     {
         foreach ($needed as $name) {
-            if (!in_array($name, $status['domains'], true)) {
+            if (!self::nameCovered($name, $status['domains'])) {
                 return false;
             }
         }
 
         return $needed !== [];
+    }
+
+    /**
+     * Deckt einer der Zertifikatsnamen den Hostnamen ab? Ein Wildcard deckt genau eine Ebene:
+     * *.example.com deckt www.example.com, aber weder example.com noch a.b.example.com.
+     *
+     * @param list<string> $zertifikat
+     */
+    public static function nameCovered(string $name, array $zertifikat): bool
+    {
+        $name = strtolower($name);
+        foreach ($zertifikat as $eintrag) {
+            $eintrag = strtolower($eintrag);
+            if ($eintrag === $name) {
+                return true;
+            }
+            if (str_starts_with($eintrag, '*.')) {
+                $punkt = strpos($name, '.');
+                if ($punkt !== false && $punkt > 0 && substr($name, $punkt + 1) === substr($eintrag, 2)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Zeigt die öffentliche Delegation (NS-Einträge der Zone) auf einen der eigenen Nameserver?
+     * Ohne das fragt Let's Encrypt einen fremden Server und findet den Prüfeintrag nie.
+     *
+     * @param list<string> $ns      gefundene NS-Ziele
+     * @param list<string> $eigene  eigene Nameserver
+     */
+    public static function delegatedTo(array $ns, array $eigene): bool
+    {
+        $norm = static fn (string $n): string => strtolower(rtrim(trim($n), '.'));
+        $eigene = array_map($norm, $eigene);
+        foreach ($ns as $eintrag) {
+            if (in_array($norm($eintrag), $eigene, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Namen für ein Wildcard-Zertifikat: die Domain, *.domain und alle weiteren Hostnamen,
+     * die der Wildcard nicht abdeckt (andere Domains, tiefere Ebenen).
+     *
+     * @param list<string> $aliases
+     * @return array{wildcard: list<string>, extra: list<string>}
+     */
+    public static function wildcardNames(string $domain, array $aliases): array
+    {
+        $basis = [$domain, '*.' . $domain];
+        $extra = [];
+        foreach ($aliases as $alias) {
+            $alias = strtolower($alias);
+            if (!self::nameCovered($alias, $basis) && !in_array($alias, $extra, true)) {
+                $extra[] = $alias;
+            }
+        }
+
+        return ['wildcard' => $basis, 'extra' => $extra];
     }
 
     /**
@@ -143,6 +209,11 @@ final class CertManager
             if (!Hosting::isValidHostname($alias)) {
                 throw new RuntimeException('Ungültiger Hostname: ' . $alias);
             }
+        }
+
+        if ($action === 'wildcard' && $email !== ''
+            && (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false)) {
+            throw new RuntimeException(t('cert.invalid_email'));
         }
 
         if ($action === 'issue') {

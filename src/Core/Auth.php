@@ -44,6 +44,9 @@ final class Auth
             $settings = is_string($token) && Security::isHttps() && Security::cookieSecure()
                 ? ClusterLogin::settings() : null;
             $user = $settings === null ? null : ClusterLogin::verify($settings, $token, time());
+            if ($user !== null && !self::networkAllows($user)) {
+                $user = null;
+            }
             if ($user === null) {
                 unset($_SESSION['cluster_login_token']);
             }
@@ -79,7 +82,23 @@ final class Auth
             return null;
         }
 
+        // Administratoren nur aus den erlaubten Netzen. Wechselt ein Admin in ein
+        // fremdes Netz, endet seine Anmeldung dort; eine gestohlene Sitzung nützt
+        // von außen nichts.
+        if (!self::networkAllows($user)) {
+            self::forget();
+
+            return null;
+        }
+
         return self::$user = $user;
+    }
+
+    /** @param array<string, mixed> $user */
+    public static function networkAllows(array $user): bool
+    {
+        return !Role::isAdmin((string) ($user['role'] ?? ''))
+            || SecuritySettings::adminIpAllowed(LoginGuard::clientIp());
     }
 
     /** Die Sitzung verliert ihre Anmeldung, die Sprachwahl darf bleiben. */

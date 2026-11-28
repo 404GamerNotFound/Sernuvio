@@ -79,6 +79,8 @@ final class FeatureAccess
         'composer',     // Composer im Verzeichnis der eigenen Webseite — ebenfalls Ausführung
         'python',       // pip in der eigenen Umgebung — aus demselben Grund Ausführung
         'games',        // eigene Spieleserver anlegen, mit Kontingenten je Konto
+        'dns',          // DNS-Zonen der eigenen Webseiten, eigene Zonen nur mit Freischaltung
+        'mail',         // Postfächer und Aliase der eigenen Domains
     ];
 
     /**

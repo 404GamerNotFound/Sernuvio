@@ -7,6 +7,10 @@ use RuntimeException;
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\AcmeCheck;
 use Sernuvio\Core\CertManager;
+use Sernuvio\Core\CustomerAccess;
+use Sernuvio\Core\DnsRecords;
+use Sernuvio\Core\DnsTemplates;
+use Sernuvio\Core\PowerDns;
 use Sernuvio\Core\FeatureAccess;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Hosting;
@@ -43,6 +47,71 @@ final class CertController
             $manager->startWorker($job);
             AuditLog::record('certificate_requested', $domain);
             Flash::set('success', t('flash.cert_requested'));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+
+        Response::redirect($back);
+    }
+
+    /**
+     * Wildcard-Zertifikat (*.domain) per DNS-01 über den eigenen PowerDNS.
+     * Voraussetzungen: Die Zone liegt auf diesem Server, gehört dem Konto, und die Domain
+     * ist öffentlich an diesen Server delegiert. Der Helfer setzt den Prüfeintrag selbst.
+     */
+    public function requestWildcard(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+
+        $domain = (string) $website['domain'];
+        $back = self::back($website);
+
+        try {
+            if ($manager->hasUnfinishedJob($domain)) {
+                throw new RuntimeException(t('cert.job_exists'));
+            }
+            $api = PowerDns::fromConfig();
+            if ($api === null) {
+                throw new RuntimeException(t('cert.wildcard_no_dns'));
+            }
+            $zonen = $api->zones();
+            $zone = DnsRecords::zoneFor($domain, $zonen);
+            if ($zone === null || !CustomerAccess::ownsZone($zone)) {
+                throw new RuntimeException(t('cert.wildcard_no_zone', ['domain' => $domain]));
+            }
+
+            // Weitere Hostnamen, die *.domain nicht abdeckt, brauchen ebenfalls eine eigene Zone hier
+            $namen = CertManager::wildcardNames($domain, Hosting::parseAliases((string) $website['aliases'], $domain));
+            foreach ($namen['extra'] as $extra) {
+                $extraZone = DnsRecords::zoneFor($extra, $zonen);
+                if ($extraZone === null || !CustomerAccess::ownsZone($extraZone)) {
+                    throw new RuntimeException(t('cert.wildcard_extra_zone', ['name' => $extra]));
+                }
+            }
+
+            // Öffentliche Delegation prüfen, wenn die eigenen Nameserver bekannt sind
+            $eigene = DnsTemplates::defaults((array) \Sernuvio\Core\App::config('dns', []), DnsTemplates::detected())['nameservers'];
+            if ($eigene !== []) {
+                $ns = [];
+                foreach (@dns_get_record(rtrim($zone, '.'), DNS_NS) ?: [] as $eintrag) {
+                    $ns[] = (string) ($eintrag['target'] ?? '');
+                }
+                if (!CertManager::delegatedTo($ns, $eigene)) {
+                    throw new RuntimeException(t('cert.wildcard_not_delegated', [
+                        'zone' => rtrim($zone, '.'),
+                        'found' => $ns === [] ? '–' : implode(', ', $ns),
+                        'own' => implode(', ', array_map(static fn (string $n): string => rtrim($n, '.'), $eigene)),
+                    ]));
+                }
+            }
+
+            $job = $manager->createJob('wildcard', $domain, $namen['extra'], '', Input::text('email'));
+            $manager->startWorker($job);
+            AuditLog::record('certificate_requested', '*.' . $domain);
+            Flash::set('success', t('cert.wildcard_requested'));
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());
         }

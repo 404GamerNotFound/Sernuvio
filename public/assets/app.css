@@ -306,6 +306,46 @@ a.sv-tile:hover {
     font-size: .8125rem;
 }
 
+.sv-mail-domain-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .5rem 1rem;
+    list-style: none;
+    cursor: pointer;
+}
+
+.sv-mail-domain-summary::-webkit-details-marker { display: none; }
+.sv-mail-domain-summary:hover { background: var(--bs-tertiary-bg); }
+.sv-mail-domain-text { overflow-wrap: anywhere; }
+
+.sv-mail-domain-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-self: end;
+    gap: .5rem;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+}
+
+.sv-mail-domain-toggle::after {
+    content: "";
+    width: .45rem;
+    height: .45rem;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: rotate(45deg);
+}
+
+.sv-mail-domain[open] > summary .sv-mail-domain-toggle::after { transform: rotate(225deg); }
+.sv-mail-dkim { flex: 1 1 20rem; min-width: 0; }
+.sv-mail-dkim > summary { cursor: pointer; }
+
+@media (min-width: 768px) {
+    .sv-mail-domain-summary { grid-template-columns: minmax(0, 1fr) minmax(0, 20rem) auto; }
+    .sv-mail-domain-toggle { grid-column: auto; grid-row: auto; }
+}
+
 .sv-empty {
     text-align: center;
     padding: 2.5rem 1rem;

@@ -135,5 +135,33 @@ $menge = static function (int $bytes): string {
                 </div>
             </div>
         </div>
+
+        <?php if (($stats['errors'] ?? []) !== []): ?>
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header bg-transparent fw-medium"><?= e(t('logs.stats_error_paths')) ?></div>
+                    <div class="card-body pb-0"><p class="small text-secondary mb-2"><?= e(t('logs.stats_error_paths_hint')) ?></p></div>
+                    <div class="card-body p-0">
+                        <table class="table table-sm mb-0">
+                            <thead><tr>
+                                <th style="width: 6rem"><?= e(t('logs.stats_col_code')) ?></th>
+                                <th><?= e(t('logs.stats_col_path')) ?></th>
+                                <th class="text-end"><?= e(t('logs.stats_col_count')) ?></th>
+                            </tr></thead>
+                            <tbody>
+                                <?php foreach ($stats['errors'] as $fehler): ?>
+                                    <?php $code = (int) $fehler['code']; ?>
+                                    <tr>
+                                        <td><span class="badge text-bg-<?= $code >= 500 ? 'danger' : ($code === 404 ? 'secondary' : 'warning') ?> sv-mono"><?= e((string) $code) ?></span></td>
+                                        <td class="sv-mono small text-break"><?= e((string) $fehler['path']) ?></td>
+                                        <td class="text-end"><?= e($zahl((int) $fehler['count'])) ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        <?php endif; ?>
     </div>
 <?php endif; ?>

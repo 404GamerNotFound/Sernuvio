@@ -1,4 +1,4 @@
-# Sernuvio: Erlaubt dem Panel-Benutzer genau neun Befehle als root.
+# Sernuvio: Erlaubt dem Panel-Benutzer genau elf Befehle als root.
 #
 # install.sh ersetzt @PANEL_USER@ und prüft die fertige Datei mit visudo.
 #
@@ -16,6 +16,8 @@ Defaults!/usr/local/sbin/sernuvio-site-isolation !requiretty
 Defaults!/usr/local/sbin/sernuvio-terminal !requiretty
 Defaults!/usr/local/sbin/sernuvio-composer !requiretty
 Defaults!/usr/local/sbin/sernuvio-python   !requiretty
+Defaults!/usr/local/sbin/sernuvio-mail     !requiretty
+Defaults!/usr/local/sbin/sernuvio-fpm-pool !requiretty
 
 # Der Terminal-Helfer bekommt seinen Auftrag über diese eine Variable. Sie
 # enthält Kennung, Domain und Fenstergröße der Sitzung — nichts Geheimes, und
@@ -41,3 +43,5 @@ Defaults!/usr/local/sbin/sernuvio-python env_keep += "SERNUVIO_PYTHON"
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-terminal ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-composer ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-python ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-mail ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-fpm-pool ""

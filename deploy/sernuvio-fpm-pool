@@ -1,0 +1,183 @@
+#!/usr/bin/env php
+<?php
+
+/*
+ * Sernuvio: Helfer für eigene PHP-FPM-Pools je Webseite (root). Liest eine JSON-Anfrage
+ * von stdin: {"action":"write","pool":"sernuvio-…","version":"8.3","config":"…"} oder
+ * {"action":"remove","pool":"sernuvio-…"}. Jede Zeile der Konfiguration wird hier
+ * noch einmal geprüft; mit php-fpm -t wird vor dem Neuladen getestet, und bei einem
+ * Fehler kommt der vorige Stand zurück.
+ *
+ * Wird nur durch install.sh eingespielt, mit sudo ohne Argumente. Der Webserver-
+ * Benutzer steht in /etc/sernuvio/web-user (root-eigen) und ist die einzige Kennung,
+ * unter der ein Pool laufen darf.
+ */
+
+declare(strict_types=1);
+
+const WEB_USER_DATEI = '/etc/sernuvio/web-user';
+const PHP_ETC = '/etc/php';
+const SOCKET_DIR = '/run/php';
+
+const ERLAUBT = [
+    'user' => 'web',
+    'group' => 'web',
+    'listen' => '#^/run/php/sernuvio-[a-f0-9]{20}\.sock$#D',
+    'listen.owner' => 'web',
+    'listen.group' => 'web',
+    'listen.mode' => '#^0[0-7]{3}$#D',
+    'pm' => '#^(ondemand|dynamic|static)$#D',
+    'pm.max_children' => '#^[1-9][0-9]?$#D',
+    'pm.process_idle_timeout' => '#^[0-9]{1,4}s$#D',
+    'pm.max_requests' => '#^[0-9]{1,6}$#D',
+    'clear_env' => '#^(yes|no)$#D',
+    'security.limit_extensions' => '#^\.php$#D',
+    'chdir' => '#^/(?!.*\.\.)[A-Za-z0-9._/-]{1,250}$#D',
+    'php_admin_value[open_basedir]' => '#^[A-Za-z0-9._/:-]{1,500}$#D',
+    'php_admin_value[upload_tmp_dir]' => '#^/tmp$#D',
+];
+
+function fail(string $meldung): never
+{
+    fwrite(STDERR, $meldung . "\n");
+    exit(1);
+}
+
+function lauf(array $befehl): int
+{
+    $prozess = proc_open($befehl, [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+    if (!is_resource($prozess)) {
+        return 127;
+    }
+    stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return proc_close($prozess);
+}
+
+function dienstAktiv(string $dienst): bool
+{
+    $prozess = proc_open(['systemctl', 'is-active', '--quiet', $dienst], [], $pipes);
+
+    return is_resource($prozess) && proc_close($prozess) === 0;
+}
+
+function konfigurationOk(string $config, string $name, string $webUser): bool
+{
+    if (strlen($config) > 4096 || str_contains($config, "\r") || str_contains($config, "\0")) {
+        return false;
+    }
+    $zeilen = explode("\n", $config);
+    while ($zeilen !== [] && (trim($zeilen[0]) === '' || str_starts_with(trim($zeilen[0]), ';'))) {
+        array_shift($zeilen);
+    }
+    if (trim((string) array_shift($zeilen)) !== '[' . $name . ']') {
+        return false;
+    }
+    foreach ($zeilen as $zeile) {
+        $zeile = trim($zeile);
+        if ($zeile === '' || str_starts_with($zeile, ';')) {
+            continue;
+        }
+        if (preg_match('/^([a-z_.]+(?:\[[a-z_]+\])?)\s*=\s*(.*)$/', $zeile, $m) !== 1
+            || !array_key_exists($m[1], ERLAUBT)) {
+            return false;
+        }
+        $regel = ERLAUBT[$m[1]];
+        $wert = trim($m[2]);
+        $ok = $regel === 'web' ? $wert === $webUser : preg_match($regel, $wert) === 1;
+        if (!$ok) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+if (posix_geteuid() !== 0) {
+    fail('Nur als root ausführbar.');
+}
+
+$roh = (string) stream_get_contents(STDIN, 16 * 1024);
+$anfrage = json_decode($roh, true);
+if (!is_array($anfrage)) {
+    fail('Anfrage ist kein gültiges JSON.');
+}
+
+$webUser = trim((string) @file_get_contents(WEB_USER_DATEI));
+if (preg_match('/^[a-z_][a-z0-9_-]{0,31}$/', $webUser) !== 1) {
+    fail('Webserver-Benutzer fehlt oder ist ungültig in ' . WEB_USER_DATEI . '.');
+}
+
+$pool = (string) ($anfrage['pool'] ?? '');
+if (preg_match('/^sernuvio-[a-f0-9]{20}$/D', $pool) !== 1) {
+    fail('Ungültiger Poolname.');
+}
+
+// Alle installierten Versionen, in denen ein Pool liegen darf
+$versionen = [];
+foreach (scandir(PHP_ETC) ?: [] as $eintrag) {
+    if (preg_match('/^\d+\.\d+$/D', $eintrag) === 1 && is_dir(PHP_ETC . '/' . $eintrag . '/fpm/pool.d')) {
+        $versionen[] = $eintrag;
+    }
+}
+
+$aktion = (string) ($anfrage['action'] ?? '');
+
+if ($aktion === 'remove') {
+    $betroffen = [];
+    foreach ($versionen as $version) {
+        $datei = PHP_ETC . '/' . $version . '/fpm/pool.d/' . $pool . '.conf';
+        if (is_file($datei) && !is_link($datei)) {
+            unlink($datei);
+            $betroffen[] = $version;
+        }
+    }
+    foreach ($betroffen as $version) {
+        if (dienstAktiv('php' . $version . '-fpm')) {
+            lauf(['systemctl', 'reload', 'php' . $version . '-fpm']);
+        }
+    }
+    echo 'ok: entfernt aus ' . count($betroffen) . " Version(en)\n";
+    exit(0);
+}
+
+if ($aktion !== 'write') {
+    fail('Unbekannte Aktion.');
+}
+
+$version = (string) ($anfrage['version'] ?? '');
+$config = (string) ($anfrage['config'] ?? '');
+if (!in_array($version, $versionen, true)) {
+    fail('PHP-Version nicht installiert: ' . $version);
+}
+if (!konfigurationOk($config, $pool, $webUser)) {
+    fail('Konfiguration abgelehnt. Eine Zeile entspricht nicht der Vorgabe.');
+}
+
+$datei = PHP_ETC . '/' . $version . '/fpm/pool.d/' . $pool . '.conf';
+$vorher = is_file($datei) ? (string) file_get_contents($datei) : null;
+$tmp = $datei . '.tmp';
+if (file_put_contents($tmp, $config) === false || !rename($tmp, $datei)) {
+    @unlink($tmp);
+    fail('Schreiben fehlgeschlagen: ' . $datei);
+}
+chmod($datei, 0644);
+
+// Erst testen, dann neu laden. Bei Fehler kommt der vorige Stand zurück.
+if (lauf(['/usr/sbin/php-fpm' . $version, '-t']) !== 0) {
+    if ($vorher === null) {
+        unlink($datei);
+    } else {
+        file_put_contents($datei, $vorher);
+    }
+    fail('php-fpm -t meldet einen Fehler; die Datei wurde zurückgesetzt.');
+}
+
+if (dienstAktiv('php' . $version . '-fpm')) {
+    if (lauf(['systemctl', 'reload', 'php' . $version . '-fpm']) !== 0) {
+        fail('Neuladen von php' . $version . '-fpm ist fehlgeschlagen.');
+    }
+}
+
+echo 'ok: ' . $pool . ' für PHP ' . $version . "\n";

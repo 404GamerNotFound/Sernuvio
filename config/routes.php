@@ -8,6 +8,8 @@ use Sernuvio\Controllers\BackupController;
 use Sernuvio\Controllers\BillingController;
 use Sernuvio\Controllers\CheckoutController;
 use Sernuvio\Controllers\AuditController;
+use Sernuvio\Controllers\DnsController;
+use Sernuvio\Controllers\MailController;
 use Sernuvio\Controllers\CertController;
 use Sernuvio\Controllers\ClusterLoginController;
 use Sernuvio\Controllers\ClusterSetupController;
@@ -35,6 +37,7 @@ use Sernuvio\Controllers\ComposerController;
 use Sernuvio\Controllers\GameServerController;
 use Sernuvio\Controllers\GameOperationController;
 use Sernuvio\Controllers\NotificationController;
+use Sernuvio\Controllers\SecurityController;
 use Sernuvio\Controllers\PythonController;
 use Sernuvio\Controllers\TerminalController;
 use Sernuvio\Controllers\SettingsController;
@@ -121,6 +124,7 @@ $router->post('/websites/{id}/isolation', [SiteIsolationController::class, 'enab
 $router->post('/websites/{id}/isolation/keys', [SiteIsolationController::class, 'grant'], admin: true);
 $router->post('/websites/{id}/isolation/keys/revoke', [SiteIsolationController::class, 'revoke'], admin: true);
 $router->post('/websites/{id}/settings', [WebsiteController::class, 'updateSettings'], admin: true);
+$router->post('/websites/{id}/php-runtime', [WebsiteController::class, 'updatePhp'], admin: true);
 $router->post('/websites/{id}/owner', [WebsiteController::class, 'updateOwner'], admin: true);
 $router->post('/websites/{id}/cms/retry', [WebsiteController::class, 'retryCms']);
 $router->post('/websites/{id}/servers', [WebsiteController::class, 'updateServers'], admin: true);
@@ -140,6 +144,7 @@ $router->post('/websites/{id}/delete', [WebsiteController::class, 'destroy'], ad
 $router->post('/websites/{id}/ssl/check', [CertController::class, 'check']);
 $router->post('/websites/{id}/ssl/prepare', [CertController::class, 'prepare']);
 $router->post('/websites/{id}/ssl/request', [CertController::class, 'request']);
+$router->post('/websites/{id}/ssl/wildcard', [CertController::class, 'requestWildcard']);
 $router->post('/websites/{id}/ssl/renew', [CertController::class, 'renew']);
 $router->post('/websites/{id}/ssl/activate', [CertController::class, 'activate']);
 
@@ -275,6 +280,8 @@ $router->post('/games/{id}/settings', [GameOperationController::class, 'settings
 $router->post('/games/{id}/delete', [GameOperationController::class, 'destroy']);
 $router->post('/games/{id}/download', [GameOperationController::class, 'download']);
 $router->get('/settings/system/notifications', [NotificationController::class, 'show'], admin: true);
+$router->get('/settings/system/security', [SecurityController::class, 'show'], admin: true);
+$router->post('/settings/system/security', [SecurityController::class, 'save'], admin: true);
 $router->post('/settings/system/notifications', [NotificationController::class, 'save'], admin: true);
 $router->post('/settings/system/notifications/test', [NotificationController::class, 'test'], admin: true);
 $router->post('/settings/system/sync', [WebsiteSyncController::class, 'addServer'], admin: true);
@@ -298,6 +305,26 @@ $router->post('/plans/{id}', [PlanController::class, 'update'], admin: true);
 $router->post('/plans/{id}/delete', [PlanController::class, 'destroy'], admin: true);
 
 $router->get('/ereignisse', [AuditController::class, 'index'], admin: true);
+
+// DNS und Mail auf dem eigenen Server. Nur für Administratoren.
+$router->get('/dns', [DnsController::class, 'index']);
+$router->post('/dns/zones', [DnsController::class, 'createZone']);
+$router->post('/dns/zones/delete', [DnsController::class, 'deleteZone']);
+$router->post('/dns/records', [DnsController::class, 'addRecord']);
+$router->post('/dns/records/delete', [DnsController::class, 'deleteRecord']);
+$router->post('/dns/vorlagen', [DnsController::class, 'applyTemplates']);
+
+$router->get('/mail', [MailController::class, 'index']);
+$router->get('/mail/dkim-status', [MailController::class, 'dkimStatus']);
+$router->post('/mail/domains', [MailController::class, 'addDomain']);
+$router->post('/mail/domains/delete', [MailController::class, 'deleteDomain']);
+$router->post('/mail/domains/settings', [MailController::class, 'updateDomain']);
+$router->post('/mail/accounts', [MailController::class, 'addAccount']);
+$router->post('/mail/accounts/delete', [MailController::class, 'deleteAccount']);
+$router->post('/mail/accounts/vacation', [MailController::class, 'updateVacation']);
+$router->post('/mail/accounts/settings', [MailController::class, 'updateMailbox']);
+$router->post('/mail/aliases', [MailController::class, 'addAlias']);
+$router->post('/mail/aliases/delete', [MailController::class, 'deleteAlias']);
 $router->get('/users', [UserController::class, 'index'], admin: true);
 $router->post('/users', [UserController::class, 'store'], admin: true);
 $router->get('/users/{id}', [UserController::class, 'show'], admin: true);
@@ -306,6 +333,7 @@ $router->post('/users/{id}/delete', [UserController::class, 'destroy'], admin: t
 $router->post('/users/{id}/plan', [UserController::class, 'assignPlan'], admin: true);
 $router->post('/users/{id}/features', [UserController::class, 'assignFeatures'], admin: true);
 $router->post('/users/{id}/game-limits', [UserController::class, 'assignGameLimits'], admin: true);
+$router->post('/users/{id}/mail-limits', [UserController::class, 'assignMailLimits'], admin: true);
 
 // --- Verträge und Rechnungen ------------------------------------------------
 // Alles Administratorensache. Siehe AGENTS.md, Abschnitt Preise und Zahlungen.

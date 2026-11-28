@@ -106,7 +106,7 @@
 
 <div class="row g-4 mt-1">
     <div class="col-12 col-xl-6">
-        <div class="card h-100">
+        <div class="card h-100" id="sv-2fa">
             <div class="card-header bg-transparent d-flex align-items-center gap-2">
                 <?= icon('shield', 'text-secondary') ?>
                 <span class="fw-medium"><?= e(t('account.twofa_card')) ?></span>

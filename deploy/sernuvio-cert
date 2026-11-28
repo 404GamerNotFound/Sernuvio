@@ -17,11 +17,18 @@ declare(strict_types=1);
  * er von certbot direkt als root gestartet, nicht über sudo, und erkennt das an
  * der Umgebungsvariablen SERNUVIO_CERT_MODE=post-renew. Über sudo lässt sich
  * diese Variable nicht setzen, weil sudo die Umgebung zurücksetzt.
+ *
+ * Ebenso als Auth- und Cleanup-Hook für Wildcard-Zertifikate per DNS-01
+ * (SERNUVIO_CERT_MODE=dns-auth bzw. dns-cleanup): setzt oder entfernt den
+ * TXT-Eintrag _acme-challenge auf dem eigenen PowerDNS. certbot speichert
+ * die Hooks in der Erneuerungskonfiguration, die Erneuerung läuft also ohne Zutun.
  */
 
 const CONFIG_FILE = '/etc/sernuvio/cert.conf';
 const LOCK_FILE = '/run/sernuvio-cert.lock';
 const LIVE_DIR = '/etc/letsencrypt/live';
+const PDNS_KEY_FILE = '/etc/sernuvio/powerdns.key';
+const PDNS_API = 'http://127.0.0.1:8081/api/v1/servers/localhost';
 const HOSTNAME_PATTERN = '/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/';
 
 function fail(string $message): never
@@ -170,7 +177,8 @@ function refreshStatus(array $config): int
             $entry = trim($entry);
             if (str_starts_with($entry, 'DNS:')) {
                 $value = strtolower(substr($entry, 4));
-                if (preg_match(HOSTNAME_PATTERN, $value) === 1) {
+                $pruef = str_starts_with($value, '*.') ? substr($value, 2) : $value;
+                if (preg_match(HOSTNAME_PATTERN, $pruef) === 1) {
                     $domains[$value] = true;
                 }
             }
@@ -192,6 +200,109 @@ function refreshStatus(array $config): int
     return $written;
 }
 
+/**
+ * Anfrage an die PowerDNS-API, nur über 127.0.0.1. Ohne curl-Erweiterung.
+ *
+ * @return array{code: int, body: mixed}
+ */
+function pdns(string $method, string $path, ?array $body = null): array
+{
+    requireRootOwned(PDNS_KEY_FILE, 'Der PowerDNS-Schlüssel');
+    $key = trim((string) file_get_contents(PDNS_KEY_FILE));
+    if (preg_match('/^[A-Za-z0-9]{16,128}$/', $key) !== 1) {
+        fail('PowerDNS-Schlüssel ungültig.');
+    }
+    $kopf = "X-API-Key: $key\r\nAccept: application/json\r\n";
+    $inhalt = '';
+    if ($body !== null) {
+        $inhalt = (string) json_encode($body, JSON_UNESCAPED_SLASHES);
+        $kopf .= "Content-Type: application/json\r\n";
+    }
+    $kontext = stream_context_create(['http' => [
+        'method' => $method, 'header' => $kopf, 'content' => $inhalt,
+        'timeout' => 15, 'ignore_errors' => true, 'follow_location' => 0,
+    ]]);
+    $antwort = @file_get_contents(PDNS_API . $path, false, $kontext);
+    $code = 0;
+    $kopfzeilen = function_exists('http_get_last_response_headers')
+        ? (http_get_last_response_headers() ?? [])
+        : ($http_response_header ?? []);
+    foreach ($kopfzeilen as $zeile) {
+        if (preg_match('#^HTTP/\S+ (\d{3})#', $zeile, $m) === 1) {
+            $code = (int) $m[1];
+        }
+    }
+    if ($antwort === false || $code === 0) {
+        fail('PowerDNS antwortet nicht auf 127.0.0.1:8081.');
+    }
+
+    return ['code' => $code, 'body' => json_decode($antwort, true)];
+}
+
+/**
+ * Hook für DNS-01: setzt (oder entfernt) "_acme-challenge.<domain>" als TXT.
+ * Für domain und *.domain fragt certbot zwei Werte unter demselben Namen an,
+ * deshalb wird ergänzt und gezielt entfernt, nie ersetzt.
+ */
+function dnsHook(bool $setzen): int
+{
+    $domain = strtolower((string) getenv('CERTBOT_DOMAIN'));
+    $wert = (string) getenv('CERTBOT_VALIDATION');
+    if (str_starts_with($domain, '*.')) {
+        $domain = substr($domain, 2);
+    }
+    if (preg_match(HOSTNAME_PATTERN, $domain) !== 1 || preg_match('/^[A-Za-z0-9_-]{20,128}$/', $wert) !== 1) {
+        fail('Ungültige Angaben von certbot.');
+    }
+
+    $zonen = pdns('GET', '/zones');
+    $zone = null;
+    foreach ((array) $zonen['body'] as $eintrag) {
+        $name = strtolower((string) ($eintrag['name'] ?? ''));
+        if (($domain . '.' === $name || str_ends_with($domain . '.', '.' . $name))
+            && ($zone === null || strlen($name) > strlen($zone))) {
+            $zone = $name;
+        }
+    }
+    if ($zone === null) {
+        fail('Keine Zone auf diesem DNS-Server für ' . $domain);
+    }
+
+    $name = '_acme-challenge.' . $domain . '.';
+    $daten = pdns('GET', '/zones/' . rawurlencode($zone));
+    $werte = [];
+    foreach ((array) ($daten['body']['rrsets'] ?? []) as $rrset) {
+        if (($rrset['name'] ?? '') === $name && ($rrset['type'] ?? '') === 'TXT') {
+            foreach ((array) ($rrset['records'] ?? []) as $record) {
+                $werte[] = (string) ($record['content'] ?? '');
+            }
+        }
+    }
+
+    $inhalt = '"' . $wert . '"';
+    $werte = $setzen
+        ? array_values(array_unique([...$werte, $inhalt]))
+        : array_values(array_filter($werte, static fn (string $w): bool => $w !== $inhalt));
+
+    $rrset = $werte === []
+        ? ['name' => $name, 'type' => 'TXT', 'changetype' => 'DELETE']
+        : ['name' => $name, 'type' => 'TXT', 'ttl' => 60, 'changetype' => 'REPLACE',
+            'records' => array_map(static fn (string $w): array => ['content' => $w, 'disabled' => false], $werte)];
+    $antwort = pdns('PATCH', '/zones/' . rawurlencode($zone), ['rrsets' => [$rrset]]);
+    if ($antwort['code'] !== 204) {
+        fail('PowerDNS lehnt die Änderung ab (HTTP ' . $antwort['code'] . ').');
+    }
+
+    // Sonst beantwortet PowerDNS die Frage von Let's Encrypt aus dem Cache, mit dem alten Stand
+    pdns('PUT', '/cache/flush?domain=' . rawurlencode($name));
+    if ($setzen) {
+        sleep(2);
+    }
+    info(($setzen ? 'Gesetzt: ' : 'Entfernt: ') . $name);
+
+    return 0;
+}
+
 // ---------------------------------------------------------------------------
 
 if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
@@ -200,6 +311,13 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
 
 requireRootOwned(__FILE__, 'Der Helfer');
 $config = readConfig();
+
+// Aufruf als DNS-Hook durch certbot (Wildcard-Zertifikate). Vor der Sperre:
+// certbot startet den Hook, während der Auftrag die Sperre noch hält.
+$modus = getenv('SERNUVIO_CERT_MODE');
+if ($modus === 'dns-auth' || $modus === 'dns-cleanup') {
+    exit(dnsHook($modus === 'dns-auth'));
+}
 
 // Aufruf als Hook nach einer automatischen Erneuerung durch certbot
 if (getenv('SERNUVIO_CERT_MODE') === 'post-renew') {
@@ -259,7 +377,7 @@ foreach ($files as $file) {
     $webroot = (string) ($job['webroot'] ?? '');
 
     // Jede Angabe gegen die eigenen Regeln prüfen
-    if (!in_array($action, ['issue', 'renew'], true)) {
+    if (!in_array($action, ['issue', 'renew', 'wildcard'], true)) {
         $abort('Unbekannte Aktion: ' . $action);
         $handled++;
         continue;
@@ -348,6 +466,39 @@ foreach ($files as $file) {
             . ($isolatedRoot ? ' --force-renewal' : ' --keep-until-expiring')
             . ' -m ' . escapeshellarg($email);
 
+        if ($config['staging']) {
+            $command .= ' --staging';
+        }
+    } elseif ($action === 'wildcard') {
+        // DNS-01 über den eigenen PowerDNS. Die Hooks sind dieser Helfer selbst;
+        // der Pfad ist geprüft root-eigen, die Variable setzt certbot, nicht sudo.
+        $email = (string) ($job['email'] ?? '');
+        if ($email === '') {
+            $email = (string) $config['email'];
+        }
+        if (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $abort('Ungültige E-Mail-Adresse für ACME.');
+            $handled++;
+            continue;
+        }
+        $selbst = (string) realpath(__FILE__);
+        if (preg_match('#^/[A-Za-z0-9/._-]+$#', $selbst) !== 1) {
+            $abort('Pfad des Helfers ungeeignet für einen Hook: ' . $selbst);
+            $handled++;
+            continue;
+        }
+
+        $names = [$domain, '*.' . $domain, ...array_slice($names, 1)];
+        $command = escapeshellarg((string) $config['certbot'])
+            . ' certonly --manual --preferred-challenges dns'
+            . ' --manual-auth-hook ' . escapeshellarg('SERNUVIO_CERT_MODE=dns-auth ' . $selbst)
+            . ' --manual-cleanup-hook ' . escapeshellarg('SERNUVIO_CERT_MODE=dns-cleanup ' . $selbst)
+            . ' --cert-name ' . escapeshellarg($domain);
+        foreach (array_unique($names) as $name) {
+            $command .= ' -d ' . escapeshellarg($name);
+        }
+        $command .= ' --non-interactive --agree-tos --expand --keep-until-expiring'
+            . ' -m ' . escapeshellarg($email);
         if ($config['staging']) {
             $command .= ' --staging';
         }

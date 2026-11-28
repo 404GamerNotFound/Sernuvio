@@ -45,6 +45,32 @@
             }
         });
 
+        var mailDomains = document.querySelector('[data-sv-dkim-url]');
+        var dkimBadges = mailDomains && mailDomains.querySelectorAll('[data-sv-dkim-domain]');
+        if (dkimBadges && dkimBadges.length) {
+            dkimBadges.forEach(function (badge) {
+                badge.textContent = mailDomains.dataset.svDkimChecking;
+            });
+            var dkimRequest = new AbortController();
+            var dkimTimeout = setTimeout(function () { dkimRequest.abort(); }, 15000);
+            fetch(mailDomains.dataset.svDkimUrl, {
+                headers: { 'Accept': 'application/json' },
+                signal: dkimRequest.signal
+            })
+                .then(function (response) { return response.ok ? response.json() : {}; })
+                .catch(function () { return {}; })
+                .then(function (results) {
+                    clearTimeout(dkimTimeout);
+                    dkimBadges.forEach(function (badge) {
+                        var result = results[badge.dataset.svDkimDomain];
+                        badge.textContent = result ? result.text : mailDomains.dataset.svDkimUnavailable;
+                        badge.classList.toggle('text-bg-success', result && result.tone === 'success');
+                        badge.classList.toggle('text-bg-warning', result && result.tone === 'warning');
+                        badge.classList.toggle('text-bg-secondary', !result || result.tone === 'secondary');
+                    });
+                });
+        }
+
         // Vorschau des Dokumentenverzeichnisses, während die Domain getippt wird
         var domainField = document.querySelector('[data-sv-docroot-source]');
         var preview = document.querySelector('[data-sv-docroot-preview]');

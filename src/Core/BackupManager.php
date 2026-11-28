@@ -34,11 +34,12 @@ final class BackupManager
     public const ACTION_CREATE = 'create';
     public const ACTION_RESTORE = 'restore';
 
-    public const SCOPES = ['files', 'databases'];
+    public const SCOPES = ['files', 'databases', 'mail'];
     public const SCHEDULES = ['', 'daily', 'weekly'];
 
     private const MANIFEST = 'manifest.json';
     private const DB_DIR = 'databases';
+    private const MAIL_DIR = 'mail';
 
     public static function isEnabled(): bool
     {
@@ -322,7 +323,7 @@ final class BackupManager
         $ordner = !$dateien ? '' : ($releaseBase === null ? basename($docroot) : substr($docroot, strlen($releaseBase) + 1));
         $shared = $dateien && $releaseBase !== null && is_dir($releaseBase . '/shared')
             && !is_link($releaseBase . '/shared');
-        if ($dateien && ($ordner === '' || $ordner === self::DB_DIR || $ordner === self::MANIFEST)) {
+        if ($dateien && ($ordner === '' || $ordner === self::DB_DIR || $ordner === self::MANIFEST || $ordner === self::MAIL_DIR)) {
             return $this->fehler('Das Dokumentenverzeichnis heißt wie ein Eintrag im Archiv: ' . $ordner);
         }
 
@@ -349,6 +350,29 @@ final class BackupManager
                 }
             }
 
+            // E-Mail: nur in normalen Sicherungen, nicht für Spiegel und Kopien. Hat die Webseite
+            // keine Mail-Domain, fällt der Teil still weg und steht auch nicht im Inhalt.
+            $mailDomains = [];
+            if (in_array('mail', $scope, true) && !$mirror && !$websiteCopy) {
+                $mailDomains = MailBackup::domainsFor($website, array_map(
+                    static fn (array $d): string => (string) $d['domain'],
+                    (new \Sernuvio\Repositories\MailRepository())->domains()
+                ));
+                if ($mailDomains !== []) {
+                    $this->ensure($arbeit . '/' . self::MAIL_DIR, 0700);
+                    file_put_contents($arbeit . '/' . self::MAIL_DIR . '/' . MailBackup::CONFIG,
+                        json_encode(MailBackup::config($mailDomains), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+                    try {
+                        MailBackup::export($mailDomains, $arbeit . '/' . self::MAIL_DIR . '/' . MailBackup::ARCHIVE);
+                    } catch (RuntimeException $e) {
+                        return $this->fehler($e->getMessage());
+                    }
+                }
+            }
+            if ($mailDomains === []) {
+                $scope = array_values(array_diff($scope, ['mail']));
+            }
+
             $zeit = new DateTimeImmutable('now');
             $name = $this->filename($domain, $zeit);
             $ziel = ($outputDirectory ?? $this->websiteDir($websiteId)) . '/' . $name;
@@ -362,6 +386,7 @@ final class BackupManager
                 'files_dir' => $ordner,
                 'databases' => $gesichert,
                 'scope' => $scope,
+                'mail_domains' => $mailDomains,
             ];
             if ($releaseBase !== null) {
                 $manifest['release_base'] = $releaseBase;
@@ -390,6 +415,9 @@ final class BackupManager
             }
 
             $args = array_merge($args, ['-C', $arbeit, self::MANIFEST, self::DB_DIR]);
+            if ($mailDomains !== []) {
+                $args[] = self::MAIL_DIR;
+            }
 
             if ($dateien) {
                 $args = array_merge($args, ['-C', $releaseBase ?? dirname($docroot), '--', $ordner]);
@@ -425,6 +453,7 @@ final class BackupManager
                 'filename' => $name,
                 'size' => (int) filesize($ziel),
                 'databases' => $gesichert,
+                'scope' => $scope,
             ];
         } finally {
             $this->removeTree($arbeit);
@@ -720,6 +749,10 @@ final class BackupManager
                 $meldungen[] = $this->restoreDatabases($arbeit, $manifest, $erlaubteDatenbanken);
             }
 
+            if (in_array('mail', $scope, true)) {
+                $meldungen[] = $this->restoreMail($arbeit, $manifest, $website);
+            }
+
             $text = trim(implode("\n", array_filter($meldungen, static fn (string $z): bool => $z !== '')));
 
             if (str_contains($text, 'FEHLER')) {
@@ -730,6 +763,39 @@ final class BackupManager
         } finally {
             $this->removeTree($arbeit);
         }
+    }
+
+    /**
+     * E-Mail einspielen: erst fehlende Domains, Konten und Aliase, dann die Postfächer.
+     * Nur Domains, die heute noch zu dieser Webseite gehören.
+     *
+     * @param array<string, mixed> $manifest
+     * @param array<string, mixed> $website
+     */
+    private function restoreMail(string $arbeit, array $manifest, array $website): string
+    {
+        $gesichert = array_values(array_filter(array_map('strval', (array) ($manifest['mail_domains'] ?? []))));
+        $ordner = $arbeit . '/' . self::MAIL_DIR;
+        if ($gesichert === [] || !is_dir($ordner)) {
+            return 'Keine E-Mail in dieser Sicherung.';
+        }
+        $erlaubt = MailBackup::domainsFor($website, $gesichert);
+        if ($erlaubt === []) {
+            return 'FEHLER: Keine der gesicherten Mail-Domains gehört noch zu dieser Webseite.';
+        }
+
+        try {
+            $config = json_decode((string) @file_get_contents($ordner . '/' . MailBackup::CONFIG), true);
+            $zahl = is_array($config) ? MailBackup::restoreConfig($config, $erlaubt) : ['domains' => 0, 'accounts' => 0, 'aliases' => 0];
+            MailManager::sync();
+            $ausgabe = is_file($ordner . '/' . MailBackup::ARCHIVE)
+                ? MailBackup::import($erlaubt, $ordner . '/' . MailBackup::ARCHIVE) : '';
+        } catch (RuntimeException $e) {
+            return 'FEHLER: ' . $e->getMessage();
+        }
+
+        return sprintf('E-Mail eingespielt (%s): %d Domain(s), %d Postfach/Postfächer, %d Alias(e) neu angelegt. %s',
+            implode(', ', $erlaubt), $zahl['domains'], $zahl['accounts'], $zahl['aliases'], $ausgabe);
     }
 
     public function restoreMirrorFiles(MirrorSnapshot $snapshot, string $root, bool $clean, bool $websiteCopy = false): void

@@ -6,6 +6,7 @@ namespace Sernuvio\Core;
 use Sernuvio\Controllers\ComposerController;
 use Sernuvio\Controllers\HostedWebsiteController;
 use Sernuvio\Controllers\WebsiteController;
+use Sernuvio\Repositories\TwoFactorRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 
 final class Router
@@ -80,6 +81,11 @@ final class Router
                 return;
             }
 
+            if ($route['auth'] && self::secondFactorMissing($path)) {
+                Flash::set('error', t('security.2fa_required_flash'));
+                Response::redirect('/account#sv-2fa');
+            }
+
             $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
             [$class, $action] = $route['handler'];
             if ($class !== HostedWebsiteController::class
@@ -98,6 +104,22 @@ final class Router
         }
 
         $this->fail($pathFound ? 405 : 404, $pathFound ? 'error.405' : 'error.404');
+    }
+
+    /**
+     * Ist die Zwei-Faktor-Anmeldung für Administratoren Pflicht, kommt ein Admin
+     * ohne sie nur noch auf sein Konto, um sie einzurichten, und zur Abmeldung.
+     */
+    private static function secondFactorMissing(string $path): bool
+    {
+        if ($path === '/account' || str_starts_with($path, '/account/') || $path === '/logout'
+            || !SecuritySettings::requireAdmin2fa() || !Auth::isAdmin()) {
+            return false;
+        }
+        $id = Auth::id();
+
+        // Über die Cluster-Anmeldung gibt es kein lokales Konto; geprüft hat das Anmeldepanel.
+        return $id !== null && !(new TwoFactorRepository())->enabled($id);
     }
 
     /** @param string $messageKey Übersetzungsschlüssel der Fehlermeldung */

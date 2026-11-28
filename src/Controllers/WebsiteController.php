@@ -4,7 +4,9 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use Sernuvio\Core\AuditLog;
+use Sernuvio\Core\Waf;
 use Sernuvio\Core\ClusterHosting;
+use Sernuvio\Core\FpmPool;
 use Sernuvio\Core\ComposerManager;
 use Sernuvio\Core\PythonManager;
 use Sernuvio\Core\HostedSite;
@@ -45,6 +47,9 @@ use Sernuvio\Core\VhostManager;
 use Sernuvio\Core\WebsiteSync;
 use Sernuvio\Core\WebsiteLogin;
 use Sernuvio\Core\WebsiteSqlite;
+use Sernuvio\Core\WebsiteSecurity;
+use Sernuvio\Core\PhpReleases;
+use Sernuvio\Repositories\TwoFactorRepository;
 use Sernuvio\Repositories\BackupRepository;
 use Sernuvio\Repositories\PhpSettingRepository;
 use Sernuvio\Repositories\ProtectionRepository;
@@ -472,6 +477,13 @@ final class WebsiteController
             $loginServer['users'] = [];
         }
 
+        $sichtbareZugaenge = $sicht('credentials')
+            ? $credentials->forWebsite($id)
+            : $credentials->forWebsiteAndUser($id, (int) Auth::id());
+        $empfehlungen = WebsiteSecurity::advise($this->sicherheitsFakten(
+            $website, $cert, $vhost, $phpSettings, $backups, $sichtbareZugaenge, $effectivePhp
+        ));
+
         $servers = $isAdmin ? ClusterServers::available() : [];
         $syncRepository = new WebsiteSyncRepository();
         $syncServers = $sicht('mirror') ? $syncRepository->servers() : [];
@@ -488,9 +500,8 @@ final class WebsiteController
             'hostedOnly' => false,
             // Freigeschaltet sieht der Besitzer alle Zugänge seiner Webseite,
             // sonst nur die, die ihm ausdrücklich zugewiesen wurden.
-            'credentials' => $sicht('credentials')
-                ? $credentials->forWebsite($id)
-                : $credentials->forWebsiteAndUser($id, (int) Auth::id()),
+            'credentials' => $sichtbareZugaenge,
+            'security' => $empfehlungen,
             'statuses' => self::STATUSES,
             'loginServer' => $loginServer,
             'phpVersions' => $phpVersions,
@@ -619,6 +630,7 @@ final class WebsiteController
             Response::redirect('/websites/' . $id);
         }
 
+        $standardDocumentRoot = $documentRoot;
         if ($custom !== '' && Hosting::allowsCustomDocumentRoot()) {
             if (!Hosting::isValidPath($custom) || SiteIsolation::isReserved($custom) || WebsiteSqlite::overlapsDocumentRoot($custom)) {
                 Flash::set('error', t('flash.document_root_invalid'));
@@ -627,8 +639,20 @@ final class WebsiteController
             $documentRoot = rtrim($custom, '/');
         }
 
+        $managed = $documentRoot === $standardDocumentRoot
+            && trim((string) App::config('hosting.apply_command', '')) !== '';
+        if ($managed) {
+            try {
+                HostedSite::assertDomainAvailable($domain);
+            } catch (RuntimeException $exception) {
+                Flash::set('error', $exception->getMessage());
+                Response::redirect('/websites');
+            }
+        }
+
         try {
-            $id = (new WebsiteRepository())->create($name, $domain, $documentRoot);
+            $repository = new WebsiteRepository();
+            $id = $repository->create($name, $domain, $documentRoot, vhostManaged: $managed);
             $this->besitzerSetzen($id, $besitzer);
 
             AuditLog::record('website_created', $domain);
@@ -639,7 +663,29 @@ final class WebsiteController
                 LogManager::ensureDir($domain);
             }
 
-            if (Hosting::ensureDocumentRoot($documentRoot, $domain)) {
+            $rootReady = Hosting::ensureDocumentRoot($documentRoot, $domain);
+            if ($managed) {
+                try {
+                    $website = $repository->find($id);
+                    if ($website === null) {
+                        throw new RuntimeException(t('flash.website_not_found'));
+                    }
+                    $manager = new VhostManager();
+                    $manager->write($website);
+                    $result = $manager->apply();
+                    if (!$result['ok']) {
+                        Flash::set('error', t('hosting.webserver_failed'));
+                        if ($result['output'] !== '') {
+                            Flash::set('output', mb_substr($result['output'], 0, 2000));
+                        }
+                    }
+                    $rootReady = $rootReady || is_dir($documentRoot);
+                } catch (RuntimeException $exception) {
+                    Flash::set('error', $exception->getMessage());
+                }
+            }
+
+            if ($rootReady) {
                 Flash::set('success', t('flash.website_created_with_dir', ['path' => $documentRoot]));
             } else {
                 Flash::set('success', t('flash.website_created'));
@@ -696,7 +742,10 @@ final class WebsiteController
         return ['username' => $username, 'email' => $email, 'password' => $password];
     }
 
-    /** Speichert PHP-Version, SSL, Status, Pfad, Aliasnamen und die vHost-Verwaltung. */
+    /**
+     * Speichert Name, SSL, Status, Pfad, Aliasnamen, ModSecurity und die vHost-Verwaltung.
+     * PHP-Version und eigener Pool stehen im Reiter PHP (updatePhp) und bleiben hier, wie sie sind.
+     */
     public function updateSettings(array $params = []): void
     {
         $id = (int) ($params['id'] ?? 0);
@@ -716,11 +765,7 @@ final class WebsiteController
         $domain = (string) $website['domain'];
 
         $isolated = SiteIsolation::enabled($website);
-        $phpVersion = $isolated ? (string) $website['php_version'] : Input::text('php_version');
-        if ($phpVersion !== '' && preg_match('/^\d+\.\d+(\.\d+)?$/', $phpVersion) !== 1) {
-            Flash::set('error', t('flash.php_version_invalid'));
-            Response::redirect($back);
-        }
+        $phpVersion = (string) $website['php_version'];
 
         $documentRoot = $isolated ? (string) $website['document_root'] : Input::text('document_root');
         if ($documentRoot === '') {
@@ -753,6 +798,22 @@ final class WebsiteController
             Response::redirect($back);
         }
 
+        // Der eigene Pool kennt das Dokumentenverzeichnis (open_basedir): ändert es sich,
+        // wird er neu eingerichtet, bevor gespeichert wird.
+        $fpmPool = !$isolated && (int) ($website['fpm_pool'] ?? 0) === 1;
+        $fpmAlt = $fpmPool;
+        if ($fpmPool && rtrim($documentRoot, '/') !== rtrim((string) $website['document_root'], '/')) {
+            $neu = $website;
+            $neu['fpm_pool'] = $fpmPool ? 1 : 0;
+            $neu['php_version'] = $phpVersion;
+            $neu['document_root'] = rtrim($documentRoot, '/');
+            $fehler = FpmPool::apply($neu);
+            if ($fehler !== null) {
+                Flash::set('error', t('fpm.apply_failed', ['message' => $fehler]));
+                Response::redirect($back);
+            }
+        }
+
         (new WebsiteRepository())->updateSettings($id, [
             'name' => $name,
             'php_version' => $phpVersion,
@@ -761,10 +822,119 @@ final class WebsiteController
             'document_root' => rtrim($documentRoot, '/'),
             'aliases' => implode(' ', $aliases),
             'vhost_managed' => $isolated || Input::bool('vhost_managed'),
+            'waf_mode' => Waf::normalize(Input::text('waf_mode')),
+            'fpm_pool' => $fpmPool,
         ]);
 
         AuditLog::record('website_settings_changed', (string) $website['domain']);
         Flash::set('success', t('flash.website_updated'));
+        if ($fpmPool !== $fpmAlt) {
+            Flash::set('info', t('fpm.apply_hint'));
+        }
+        Response::redirect($back);
+    }
+
+    /**
+     * Fakten für die Sicherheitsempfehlungen. Was die Seite ohnehin geladen hat, wird
+     * nicht neu ermittelt; was der Betrachter nicht sehen darf, bleibt null (unbekannt).
+     *
+     * @param list<array<string, mixed>> $zugaenge
+     * @return array<string, mixed>
+     */
+    private function sicherheitsFakten(array $website, ?array $cert, ?array $vhost, ?array $phpSettings,
+        ?array $backups, array $zugaenge, string $effectivePhp): array
+    {
+        $version = (string) $website['php_version'] !== '' ? (string) $website['php_version'] : $effectivePhp;
+        $zweig = preg_match('/^(\d+\.\d+)/', $version, $m) === 1 ? $m[1] : '';
+        $phase = $zweig !== '' && PhpReleases::isEnabled() ? PhpReleases::phase($zweig) : null;
+
+        $fehler = $phpSettings === null ? null
+            : in_array(strtolower((string) ($phpSettings['values']['display_errors'] ?? '')), ['on', '1', 'true', 'yes'], true);
+
+        $alter = null;
+        $letzte = $backups['list'][0]['created_at'] ?? null;
+        if (is_string($letzte) && ($zeit = strtotime($letzte . ' UTC')) !== false) {
+            $alter = max(0, intdiv(time() - $zeit, 86400));
+        }
+
+        $besitzer = (int) ($website['owner_id'] ?? 0);
+        $isolated = SiteIsolation::enabled($website);
+
+        return [
+            'status' => (string) $website['status'],
+            'ssl_enabled' => (bool) $website['ssl_enabled'],
+            'cert_state' => $cert['status']['state'] ?? null,
+            'cert_days' => $cert['status']['days_left'] ?? null,
+            'cert_covers' => $cert === null ? null : (bool) $cert['covers'],
+            'vhost_managed' => (bool) $website['vhost_managed'],
+            'vhost_status' => $vhost['status'] ?? null,
+            'php_version' => $zweig,
+            'php_phase' => in_array($phase, [PhpReleases::EOL, PhpReleases::SECURITY, PhpReleases::ACTIVE], true) ? $phase : null,
+            'display_errors' => $fehler,
+            'isolated' => $isolated,
+            'isolation_available' => SiteIsolation::available(),
+            'fpm_pool' => $isolated ? null : (int) ($website['fpm_pool'] ?? 0) === 1,
+            'waf_available' => (bool) $website['vhost_managed'] && Waf::installed(),
+            'waf_mode' => Waf::normalize($website['waf_mode'] ?? null),
+            'backups_enabled' => $backups !== null,
+            'backup_count' => $backups === null ? null : count($backups['list']),
+            'backup_age_days' => $alter,
+            'backup_schedule' => $backups['schedule'] ?? '',
+            'backup_offsite' => $backups === null ? null
+                : ($backups['remote_url'] !== '' || $backups['copy_dir'] !== ''),
+            'ftp_credentials' => count(array_filter($zugaenge, static fn (array $z): bool => (string) $z['type'] === 'ftp')),
+            'owner_2fa' => $besitzer > 0 ? (new TwoFactorRepository())->enabled($besitzer) : null,
+        ];
+    }
+
+    /** Reiter PHP: PHP-Version und eigener FPM-Pool. */
+    public function updatePhp(array $params = []): void
+    {
+        $id = (int) ($params['id'] ?? 0);
+        $cmsLock = CmsInstaller::lockWebsite($id);
+        $back = '/websites/' . $id . '?tab=php#sv-php';
+        if (CmsInstaller::busy($id)) {
+            Flash::set('info', t('cms.working'));
+            Response::redirect($back);
+        }
+        $website = (new WebsiteRepository())->find($id);
+        if ($website === null) {
+            $this->notFound();
+
+            return;
+        }
+        if (SiteIsolation::enabled($website)) {
+            Flash::set('error', t('isolation.fixed_settings'));
+            Response::redirect($back);
+        }
+
+        $phpVersion = Input::text('php_version');
+        if ($phpVersion !== '' && preg_match('/^\d+\.\d+(\.\d+)?$/', $phpVersion) !== 1) {
+            Flash::set('error', t('flash.php_version_invalid'));
+            Response::redirect($back);
+        }
+
+        // Eigener PHP-FPM-Pool: zuerst am Server einrichten, dann speichern. Schlägt das fehl,
+        // bleibt die Einstellung unverändert.
+        $fpmPool = Input::bool('fpm_pool');
+        $fpmAlt = (int) ($website['fpm_pool'] ?? 0) === 1;
+        if ($fpmPool || $fpmAlt) {
+            $neu = $website;
+            $neu['fpm_pool'] = $fpmPool ? 1 : 0;
+            $neu['php_version'] = $phpVersion;
+            $fehler = FpmPool::apply($neu);
+            if ($fehler !== null) {
+                Flash::set('error', t('fpm.apply_failed', ['message' => $fehler]));
+                Response::redirect($back);
+            }
+        }
+
+        (new WebsiteRepository())->updatePhp($id, $phpVersion, $fpmPool);
+        AuditLog::record('website_settings_changed', (string) $website['domain']);
+        Flash::set('success', t('flash.website_updated'));
+        if ($fpmPool !== $fpmAlt || $phpVersion !== (string) $website['php_version']) {
+            Flash::set('info', t('fpm.apply_hint'));
+        }
         Response::redirect($back);
     }
 

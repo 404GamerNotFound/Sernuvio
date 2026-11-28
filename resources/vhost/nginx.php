@@ -18,6 +18,9 @@
  * @var string $http2
  * @var bool $ipv6
  * @var string $logDir  leer = Protokolle bleiben beim Webserver
+ * @var bool $waf  ModSecurity an; blockiert wird, wenn $wafRegeln die Datei des Blockmodus ist
+ * @var bool $wafAus  ModSecurity ausdrücklich aus
+ * @var string $wafRegeln  Regeldatei von ModSecurity
  * @var list<array{path: string, realm: string, file: string, root: bool}> $protections
  * @var list<array{path: string, target: string, code: int}> $redirects
  * @var ?array{hosts: list<string>} $hotlink  null = Hotlink-Schutz aus
@@ -120,6 +123,11 @@ $body = static function () use ($documentRoot, $suspended, $drupal, $rootAuth, $
     foreach ($fehlerseiten() as $zeile) {
         $zeilen[] = $zeile;
     }
+
+    // Versteckte Pfade (.git, .env, .svn …) in der Server-Phase sperren, also vor jeder Location:
+    // Die Regex-Location weiter unten greift nicht, wenn vorher die PHP-Regel, der Hotlink-Schutz
+    // oder ein geschütztes Verzeichnis (^~) passt. 404 statt 403 verrät nicht, dass es den Pfad gibt.
+    $zeilen[] = 'if ($uri ~ "/\\.(?!well-known/|sernuvio-errors/)") { return 404; }';
 
     if ($isolated) {
         $zeilen[] = 'disable_symlinks on from=$document_root;';
@@ -238,6 +246,11 @@ server {
     }
 <?php endif; ?>
 
+<?php if ($waf): ?>
+    modsecurity on;
+    modsecurity_rules_file <?= $wafRegeln ?>;
+<?php endif; ?>
+
 <?php if ($logDir !== ''): ?>
     access_log <?= $logDir ?>/access.log;
     error_log  <?= $logDir ?>/error.log;
@@ -279,6 +292,11 @@ server {
     ssl_certificate_key <?= $sslCertificateKey ?>;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers off;
+
+<?php if ($waf): ?>
+    modsecurity on;
+    modsecurity_rules_file <?= $wafRegeln ?>;
+<?php endif; ?>
 
 <?php if ($logDir !== ''): ?>
     access_log <?= $logDir ?>/access.log;

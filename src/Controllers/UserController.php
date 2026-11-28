@@ -13,6 +13,7 @@ use Sernuvio\Core\Billing;
 use Sernuvio\Core\FeatureAccess;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\GameQuota;
+use Sernuvio\Core\MailQuota;
 use Sernuvio\Core\GameServerManager;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\PlanManager;
@@ -83,6 +84,7 @@ final class UserController
             'plans' => (new PlanRepository())->all(),
             'planState' => $pakete->state($user, $plan),
             'gameState' => Role::isAdmin((string) $user['role']) ? [] : GameQuota::state($user, $plan),
+            'mailState' => MailQuota::state($user, $plan),
             'ownedSites' => (new WebsiteRepository())->ownedBy((int) $user['id']),
             'title' => (string) $user['name'],
             'breadcrumb' => [
@@ -368,6 +370,31 @@ final class UserController
         $users->setGameLimits($id, $limits);
         Flash::set('success', t('games.quota_saved'));
         Response::redirect('/users/' . $id . '#game-limits');
+    }
+
+    /** Mail-Kontingent am Benutzer. Ein leeres Feld übernimmt den Wert aus dem Paket. */
+    public function assignMailLimits(array $params = []): void
+    {
+        $id = (int) ($params['id'] ?? 0);
+        $users = new UserRepository();
+        $user = $users->find($id);
+        if ($user === null || $user['role'] !== Role::USER) {
+            $this->notFound();
+            return;
+        }
+        $limits = [];
+        foreach (MailQuota::LIMITS as $field) {
+            $raw = $_POST[$field] ?? '';
+            if (!is_string($raw) || ($raw !== '' && (!ctype_digit($raw) || (int) $raw !== QuotaManager::clampLimit((int) $raw)))) {
+                Flash::set('error', t('mail.quota_invalid'));
+                Response::redirect('/users/' . $id . '#mail-limits');
+            }
+            $limits[$field] = $raw === '' ? null : (int) $raw;
+        }
+        $users->setMailLimits($id, $limits);
+        AuditLog::record('mail_limits_changed', (string) $user['email']);
+        Flash::set('success', t('mail.quota_saved'));
+        Response::redirect('/users/' . $id . '#mail-limits');
     }
 
     public function revokeAccess(array $params = []): void

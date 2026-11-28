@@ -19,6 +19,16 @@ use Sernuvio\Core\BackupManager;
 $id = (int) $website['id'];
 $base = '/websites/' . $id . '/backups';
 $hatDatenbanken = $databases !== [];
+// Mail-Domains dieser Webseite (Domain oder weiterer Hostname). Ohne Mail-Tabelle: keine.
+try {
+    $mailDomains = \Sernuvio\Core\MailBackup::domainsFor($website, array_map(
+        static fn (array $d): string => (string) $d['domain'],
+        (new \Sernuvio\Repositories\MailRepository())->domains()
+    ));
+} catch (\Throwable) {
+    $mailDomains = [];
+}
+$hatMail = $mailDomains !== [];
 
 $badge = [
     BackupManager::STATUS_OK => ['success', 'backup.status_ok'],
@@ -74,6 +84,15 @@ $badge = [
                         <?= e($hatDatenbanken
                             ? t('backup.scope_databases_count', ['count' => count($databases)])
                             : t('backup.scope_databases_none')) ?>
+                    </label>
+                </div>
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" value="1" id="sv-backup-mail"
+                           name="mail" <?= $hatMail ? 'checked' : 'disabled' ?>>
+                    <label class="form-check-label" for="sv-backup-mail">
+                        <?= e($hatMail
+                            ? t('backup.scope_mail_domains', ['domains' => implode(', ', $mailDomains)])
+                            : t('backup.scope_mail_none')) ?>
                     </label>
                 </div>
                 <button type="submit" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-2"
@@ -150,6 +169,9 @@ $badge = [
                                 <?= csrf_field() ?>
                                 <div class="fw-medium mb-1"><?= e(t('backup.restore_title')) ?></div>
                                 <p class="small text-secondary mb-3"><?= e(t('backup.restore_hint')) ?></p>
+                                <?php if (in_array('mail', $backup['contents_list'], true)): ?>
+                                    <p class="small text-secondary mb-3"><?= e(t('backup.restore_mail_hint')) ?></p>
+                                <?php endif; ?>
 
                                 <div class="d-flex flex-wrap gap-3 mb-2">
                                     <?php $hatDateien = in_array('files', $backup['contents_list'], true); ?>
@@ -168,6 +190,15 @@ $badge = [
                                                <?= $hatDbs ? 'checked' : 'disabled' ?>>
                                         <label class="form-check-label" for="sv-restore-dbs-<?= $backupId ?>">
                                             <?= e(t('backup.scope_databases')) ?>
+                                        </label>
+                                    </div>
+                                    <?php $hatMailSicherung = in_array('mail', $backup['contents_list'], true); ?>
+                                    <div class="form-check mb-0">
+                                        <input class="form-check-input" type="checkbox" value="1"
+                                               id="sv-restore-mail-<?= $backupId ?>" name="mail"
+                                               <?= $hatMailSicherung ? '' : 'disabled' ?>>
+                                        <label class="form-check-label" for="sv-restore-mail-<?= $backupId ?>">
+                                            <?= e(t('backup.scope_mail')) ?>
                                         </label>
                                     </div>
                                     <div class="form-check mb-0">

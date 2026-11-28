@@ -55,6 +55,17 @@ final class AuthController
             return;
         }
 
+        // Administratoren nur aus den erlaubten Netzen. Gezählt wird wie ein
+        // Fehlversuch, damit Fail2ban auch hier greift.
+        if (!Auth::networkAllows($user)) {
+            LoginGuard::recordFailure($email);
+            AuditLog::record('login_blocked_network', $email);
+            http_response_code(403);
+            $this->renderLogin($email, t('auth.admin_network'));
+
+            return;
+        }
+
         // Mit Zwei-Faktor-Anmeldung folgt erst die Abfrage des Codes. Angemeldet
         // ist das Konto erst danach.
         if ((new TwoFactorRepository())->enabled((int) $user['id'])) {

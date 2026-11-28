@@ -219,6 +219,15 @@ if (!$dryRun && (int) $now->format('i') % 15 === 0) {
     }
 }
 
+// Sicherheitsmeldungen: neue Administratoren, gehäufte Fehlversuche. Alle fünf Minuten.
+if (!$dryRun && (int) $now->format('i') % 5 === 0) {
+    try {
+        (new NotificationManager())->checkSecurity();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Sicherheitsmeldungen: ' . $fehler->getMessage() . "\n");
+    }
+}
+
 // Traffic-Grenzen: ebenfalls alle Viertelstunde
 if (!$dryRun && (int) $now->format('i') % 15 === 0) {
     try {

@@ -327,6 +327,26 @@ vorhandenen Messungen und Reitern. Dazu gehören Speicher, Monatstraffic, Sicher
 aktive Aufgaben, Git-Rückstand und Zertifikatsablauf. Composer verwendet auf aktiven entfernten
 Webseiten die vorhandene signierte Schnittstelle.
 
+### Reiter PHP und Reiter Sicherheit
+
+- **PHP** ist ein eigener Reiter (`?tab=php`) und steht nicht mehr in den Einstellungen. Version und
+  Pool speichert `updatePhp`; `updateSettings` lässt beide unverändert und richtet den Pool nur neu
+  Reiter PHP zurück, für Administratoren wie Kunden.
+- **Sicherheit** (`?tab=security`, `templates/websites/security.php`): Empfehlungen aus der Einrichtung,
+  `Core\WebsiteSecurity::advise()`. Der Controller sammelt nur Fakten, die die Seite ohnehin geladen hat
+  (`WebsiteController::sicherheitsFakten`); was der Betrachter nicht sehen darf, bleibt `null` und
+  erzeugt keine Empfehlung. Stufen *Wichtig*, *Empfohlen*, *Hinweis*; das Abzeichen am Reiter zählt die
+  ersten beiden. Geprüft werden: HTTPS und Zertifikat (fehlt, abgelaufen, läuft ab, deckt nicht alle
+  Namen), veralteter vHost, PHP-Zweig ohne Pflege oder nur mit Sicherheitsupdates (`PhpReleases`),
+  `display_errors`, Isolation bzw. eigener Pool, ModSecurity aus oder nur protokollierend, Sicherungen
+  (keine, älter als 7 Tage ohne Zeitplan, kein Zeitplan, keine zweite Kopie), FTP-Zugänge, Besitzer
+  ohne Zwei-Faktor-Anmeldung. Gesperrte Webseiten bekommen keine Empfehlungen. „Öffnen" führt nur in
+  einen Reiter, den der Betrachter auch sehen darf. Neue Regeln brauchen `websec.<key>` und
+  `websec.<key>_title`; ein Test prüft das.
+- Nebenbei behoben: Der Reiter Sicherungen bekam `copy_dir`, `remote_url`, `remote_user` und
+  `remote_set` nicht übergeben; das Formular für zweite Kopie und entferntes Ziel zeigte immer leere
+  Felder (PHP-Warnungen „Undefined variable").
+
 ## Webseiten-Isolation und SFTP
 
 Administratoren stellen eine verwaltete Webseite unter **Webseiten → Webseite → Zugänge →
@@ -630,6 +650,13 @@ Drupal. Der CMS-Dialog erfasst das Administratorkonto für die neue Webseite. Be
 schreibt `Hosting::ensureDocumentRoot()` die übersetzte, responsive Startseite aus
 `templates/websites/placeholder.php` in ein leeres Verzeichnis. Legt der Helfer das Verzeichnis
 erst beim Anwenden des vHosts an, erzeugt er seine eigene Startseite im gleichen Stil.
+Bei einer lokalen leeren Webseite im Standard-Dokumentenverzeichnis schreibt und aktiviert
+`WebsiteController::store()` sofort den eigenen HTTP-vHost, sofern ein Apply-Befehl konfiguriert ist.
+Die Domain wird zuvor gegen bekannte und erkannte vHosts geprüft. Der Helfer weist gleichnamige
+fremde Dateien und Verknüpfungen im Zielverzeichnis ab. Bei einem Fehler bleibt die Webseite im
+Panel gespeichert und die Webserver-Konfiguration lässt sich dort erneut anwenden.
+Die Vorlagen erzeugen die HTTPS-Umleitung erst mit aktiviertem SSL. Der ACME-Prüfpfad bleibt
+über HTTP erreichbar. Abweichende Dokumentenverzeichnisse können weiterhin manuell verwaltet werden.
 
 `CmsCatalog` fragt beim Installieren die offiziellen Release-Daten ab. WordPress verwendet die
 Version-Check-API und die Prüfsummen für alle Paketdateien. Drupal verwendet die veröffentlichte
@@ -815,6 +842,30 @@ Regeln, die dabei nicht verhandelbar sind:
 Alles, was in eine Vorlage eingesetzt wird, muss vorher durch `Hosting::isValidHostname()` oder
 `Hosting::isValidPath()` gelaufen sein. Diese Prüfungen sind die einzige Trennung zwischen
 Benutzereingabe und einer Datei, die der Webserver als root liest.
+
+### Auffang-Server für Port 443
+
+**Fehler, gemeldet am 28.11.2026:** Eine neu verknüpfte Domain ohne eigenes Zertifikat zeigte unter
+`https://` Zertifikat und Inhalt einer **anderen** gehosteten Webseite. Ursache: Gibt es für einen Namen
+keinen Server-Block auf 443, nimmt nginx den mit `default_server` oder sonst den ersten, Apache den ersten
+`<VirtualHost *:443>`. Sernuvio richtete keinen eigenen Standard-Server ein. Auf Port 80 kann eine
+Domain ohne aktiven eigenen vHost ebenfalls im Standard-vHost landen und dessen HTTPS-Umleitung
+erben. Bei neuen leeren Webseiten im Standardpfad wendet die Anlage deshalb direkt den HTTP-vHost an.
+
+`deploy/default-vhost.sh` (von `install.sh` geladen, `dv_einrichten`) legt einen Auffang-Server an:
+- nginx: `/etc/nginx/conf.d/00-sernuvio-default.conf`, `listen 443 ssl default_server` (IPv6 nur mit
+  `/proc/net/if_inet6`), ab nginx 1.19.4 `ssl_reject_handshake on` — der Browser meldet einen
+  Verbindungsfehler, es wird gar kein Zertifikat gezeigt. Ältere nginx: snakeoil und `return 444`.
+  Ist schon ein anderer Server `default_server` auf 443 (auskommentierte Zeilen zählen nicht), bleibt alles
+  unverändert, weil nginx zwei davon ablehnt.
+- Apache: `sites-enabled/000-sernuvio-default.conf` (bzw. `/etc/httpd/conf.d/`), „000-" sortiert vor jeder
+  Domain und ist damit der erste VirtualHost auf 443; snakeoil, `Require all denied`, 403 mit kurzem Text.
+  Nur mit geladenem mod_ssl.
+- Die Datei trägt **nicht** die Marke `# sernuvio:managed`, sonst entfernte `sernuvio-apply` sie als verwaist.
+- `nginx -t` bzw. `apachectl configtest` vor dem Neuladen; scheitert das, wird der vorige Stand zurückgelegt.
+- Geprüft in Ubuntu 24.04: ohne Auffang lieferte `https://b.test` den Inhalt von a.test (Zertifikat CN a.test),
+  mit Auffang TLS-Fehler (nginx) bzw. 403 mit snakeoil (Apache); a.test über HTTPS und b.test über HTTP
+  unverändert; zweiter Lauf, fremder `default_server` und die snakeoil-Variante ebenfalls.
 
 ## PHP-Verwaltung
 
@@ -1817,6 +1868,36 @@ einzelne Webseite nachjustieren will, tut das weiterhin unter **Verbrauch**.
 
 0 heißt überall: keine Grenze.
 
+### Mail-Kontingente
+
+Fünf Werte, im Paket (0 = keine Grenze) und je Benutzer überschreibbar (NULL = aus dem Paket), wie die
+Spieleserver-Grenzen; Migration 050, `Core\MailQuota`:
+
+| Feld | Bedeutung |
+|---|---|
+| `max_mail_domains`, `max_mailboxes`, `max_mail_aliases` | Anzahl über alle Mail-Domains des Kontos |
+| `max_mail_storage_mb` | Summe der **vergebenen** Postfachgrößen, nicht des Inhalts |
+| `mailbox_quota_mb` | Größe neuer Postfächer und Obergrenze für jedes einzelne |
+
+- **Wem eine Mail-Domain zählt:** dem Besitzer der Webseite, die sie als Domain oder Alias trägt
+  (`OwnershipRepository::ownerOfDomain`). Ohne Besitzer oder bei einem Administrator zählt sie nirgends.
+- **Gezählt wird die vergebene Größe**, sonst ließe sich der Speicher verteilen, solange die Postfächer leer
+  sind. Folge: Mit Speichergrenze gibt es kein unbegrenztes Postfach mehr. Ein neues Postfach bekommt
+  `mailbox_quota_mb`, gedeckelt durch den freien Speicher (`MailQuota::newMailboxSize`); ist nichts mehr
+  frei, wird es nicht angelegt.
+- **Wer die Größe ändert:** der Administrator immer, der Kunde nur, wenn für sein Konto überhaupt eine
+  Mail-Grenze gilt (`MailQuota::limited`) — ohne Grenzen könnte er sich sonst unbegrenzt machen. Beide
+  bleiben in den Grenzen des Kundenkontos (`sizeProblem`); mehr gibt es über die Werte am Benutzer.
+  Verkleinern geht immer, auch über der Grenze (wie „Herabstufen geht immer").
+- Geprüft in `MailController` bei Domain, Postfach und Alias (`anzahlPruefen`) und bei der Größe. Die
+  Regeln selbst sind rein (`countProblem`, `newMailboxSize`, `sizeProblem`) und in `tests/run.php` geprüft.
+- Oberfläche: Paketformular und Benutzerseite (`templates/mail/quota-fields.php`, `POST /users/{id}/mail-limits`),
+  Kunden sehen auf der Mail-Seite Balken, sobald eine Grenze gilt. Bestehende Pakete stehen nach der
+  Migration auf 0, ändern also nichts, bis man Werte einträgt.
+- Geprüft über die echte Oberfläche (PHP-Server, SQLite): zweite Domain, viertes Postfach und zweiter Alias
+  abgelehnt, drittes Postfach bekam nur den Rest (200 statt 400 MB), Vergrößern über die Größe je Postfach
+  und auf 0 abgelehnt, Verkleinern angenommen, auch der Administrator bleibt in der Grenze.
+
 ### Besitzer und Anlage einer Webseite
 
 Vor den Paketen gehörte eine Webseite niemandem; der Zugriff lief ausschließlich über zugewiesene
@@ -2724,9 +2805,11 @@ Zwei Funktionen weichen vom Muster ab:
   kommen aus `ClusterHosting::nodes()`, also aus `/etc/sernuvio/cluster-hosting.json`; ohne diese
   Datei steht dort, dass keine hinterlegt ist. Die WireGuard-Adresse wird **nicht** gezeigt — sie
   nützt ihm nichts und verrät die innere Struktur.
-- **`php`** liegt beim Administrator im Einstellungen-Reiter, zwischen vHost und Besitzer. Der
-  Kunde bekommt stattdessen einen eigenen Reiter `#sv-php`, damit die Freischaltung nicht nebenbei
-  die Serverkonfiguration öffnet.
+- **`php`** hat für alle einen eigenen Reiter `#sv-php`. Der Administrator sieht dort zusätzlich
+  PHP-Version und eigenen Pool (`templates/websites/php-runtime.php`, `POST /websites/{id}/php-runtime`,
+  `WebsiteController::updatePhp`); der Kunde nur die freigeschalteten Einstellungen der `.user.ini`,
+  damit die Freischaltung nicht nebenbei die Serverkonfiguration öffnet. Ohne Freischaltung gibt es
+  für den Kunden keinen PHP-Reiter.
 
 Beim `login_server` leert der Controller `users` für alle außer Administratoren: der Besitzer sieht
 die Anmeldedaten seiner Webseite, aber nicht, welche Panel-Konten sich dort anmelden dürfen. Das
@@ -2913,10 +2996,10 @@ Sitzung in `$_SESSION['session_row']`; der Klartext liegt nie in der Datenbank.
   aktiv waren, entfernt das nächste Anmelden.
 - Das Beenden der eigenen Sitzung ist nicht vorgesehen; dafür gibt es die Abmeldung.
 
-## Serverschutz (install.sh --with-hardening)
+## Serverschutz (install.sh, abschaltbar mit --without-hardening)
 
-Liegt in `deploy/hardening.sh` (Präfix `hd_`). Nur mit dem Schalter, damit bestehende Server
-nicht überrascht werden.
+Liegt in `deploy/hardening.sh` (Präfix `hd_`). Läuft standardmäßig mit; `--without-hardening`
+schaltet ab.
 
 - **Firewall:** Öffnet SSH (Ports aus `sshd -T`), 80, 443 und alles, was beim Einrichten schon
   öffentlich lauscht. Datenbanken (3306, 5432, 6379, 11211) bleiben immer zu, auch wenn sie
@@ -2924,11 +3007,99 @@ nicht überrascht werden.
   Neue Dienste muss man selbst freigeben.
 - **Reihenfolge:** Die SSH-Ports kommen vor dem Aktivieren der Firewall. Sonst sperrt man sich
   beim ersten Aktivieren selbst aus.
-- **Fail2ban** sperrt nur SSH (`backend = systemd`). Die Anmeldung von Sernuvio hat ihre eigene
-  Drosselung; ein eigener Filter wäre Pflegeaufwand ohne Gewinn.
+- **Fail2ban** sperrt SSH (`backend = systemd`), FTP, Mail, die Anmeldung der Oberfläche und
+  Roundcube, dazu `recidive` (siehe „Sicherheit der Oberfläche"). Die eigene Drosselung von Sernuvio
+  (`LoginGuard`) wirkt je Konto und Adresse in der Anwendung; Fail2ban sperrt die Adresse zusätzlich an
+  der Firewall, für alle Dienste.
 - **`--hardening-ignore=…`** nimmt IP-Adressen oder Netze (Leerzeichen-getrennt) von Fail2ban aus,
   z. B. die eigene Adresse. Eingaben werden vorher auf Adressformat geprüft.
 - Auf Debian/Ubuntu ufw, auf RHEL-Familie firewalld (mit `--permanent` und `--reload`).
+
+## Sicherheit der Oberfläche
+
+Seite `/settings/system/security` (nur Administratoren), `Controllers\SecurityController`. Werte in
+`panel_settings` (Migration 049, Name und Wert), gelesen über `Core\SecuritySettings`. Fehlt die Tabelle,
+gilt alles als aus — wie bei `LoginGuard` lieber ungeschützt als ausgesperrt.
+
+- **Erlaubte Netze für Administratoren** (`admin_networks`, `Core\AdminNetworks`). Gilt nur für die Rollen
+  `admin` und `cluster_admin`; Kunden melden sich weiter von überall an. Durchgesetzt an zwei Stellen:
+  beim Anmelden (`AuthController::login`, nach dem Passwort, zählt als Fehlversuch und landet damit auch bei
+  Fail2ban) und bei **jeder** Anfrage in `Auth::user()` über `Auth::networkAllows()`. Eine Sitzung, die aus
+  einem fremden Netz kommt, endet dort; eine gestohlene Sitzung nützt von außen nichts.
+  - Loopback (127.0.0.0/8, ::1) ist immer erlaubt: ein SSH-Tunnel bleibt der Weg zurück. Kehrseite: steht
+    ein Proxy auf demselben Server davor und `auth.trust_forwarded_for` ist aus, kommt jede Anfrage von
+    127.0.0.1 und die Liste wirkt nicht.
+  - Familien werden nicht vermischt: 10.0.0.0/8 erlaubt kein `::ffff:10.0.0.1`.
+  - Wer speichert, muss danach noch hineinkommen; sonst lehnt das Formular ab. Rettung von der
+    Kommandozeile: `php bin/security.php --clear-admin-networks` (auch `--add-admin-network=NETZ`,
+    `--no-admin-2fa`; ohne Angabe zeigt es den Stand).
+- **Zwei-Faktor-Pflicht für Administratoren** (`require_admin_2fa`). Der Router lässt einen Admin ohne
+  zweiten Faktor nur noch auf `/account*` und `/logout` (`Router::secondFactorMissing`), Abschalten des
+  eigenen zweiten Faktors wird dann abgelehnt. Einschalten geht erst, wenn das eigene Konto ihn hat.
+  Konten über die Cluster-Anmeldung (ohne lokale Kennung) prüft das Anmeldepanel.
+- **Sicherheitsmeldungen** (`security_alerts`, an bis zum Abschalten; `login_alert_threshold`, Vorgabe 30)
+  über die vorhandenen Benachrichtigungen, `NotificationManager::checkSecurity()`, alle fünf Minuten im Planer:
+  - Neues Administratorkonto: Abgleich mit `known_admins` (Kennungen), egal ob über Oberfläche,
+    `create-user.php` oder `set-role.php` entstanden. Beim ersten Lauf still übernommen; scheitert der
+    Versand, bleibt die alte Liste und der nächste Takt versucht es wieder.
+  - Fehlversuche der letzten Stunde (`LoginGuard::recentFailures`) ab der Schwelle, mit den fünf häufigsten
+    Absendern. Eine Meldung je Welle (`notification_state` `security.logins`). `LoginGuard::prune()` behält
+    deshalb mindestens zwei Stunden.
+- **Fail2ban für die Oberfläche:** `LoginGuard::recordFailure()` schreibt
+  `sernuvio-panel[pid]: authentication failure; rhost=<ip>` (Facility auth) ins Journal, ohne E-Mail.
+  Filter `/etc/fail2ban/filter.d/sernuvio-panel.conf` mit `journalmatch = SYSLOG_IDENTIFIER=sernuvio-panel`,
+  Jail `sernuvio-panel` (10 Versuche, Ports 80, 443 und der Panel-Port). Ein Test in `tests/run.php` hält
+  Zeile und Filter gleich. Roundcube: mitgelieferter Filter `roundcube-auth` auf
+  `/var/lib/sernuvio-webmail/logs/errors.log` (Datei wird angelegt, sonst startet die Jail nicht). Dazu
+  `recidive`: wer fünfmal am Tag gesperrt wird, bleibt eine Woche draußen, auf allen Ports.
+  Geprüft mit `fail2ban-regex` gegen echte Zeilen und `fail2ban-client -t`; ein laufendes Journal gab es in
+  der Prüfumgebung nicht.
+- **Automatische Sicherheitsupdates:** `hd_auto_updates`, `unattended-upgrades` mit eigener Datei
+  `52sernuvio-auto-upgrades` (gewinnt gegen `20auto-upgrades`, ohne sie anzufassen), auf der RHEL-Familie
+  `dnf-automatic` nur mit Sicherheitsupdates. Abschaltbar mit `--without-auto-updates`. Roundcube kommt nicht
+  über Systemupdates: Version und Prüfsumme in `deploy/mail-dns.sh` (`RC_VERSION`, `RC_SHA256`) von Hand
+  nachziehen, wenn Roundcube eine Sicherheitsmeldung herausgibt.
+- **SSH nur mit Schlüssel** (`--ssh-keys-only`, sonst unberührt): `/etc/ssh/sshd_config.d/10-sernuvio.conf`
+  mit `PermitRootLogin prohibit-password`, `PasswordAuthentication no`. Nur, wenn in
+  `/root/.ssh/authorized_keys` oder `/home/*/.ssh/authorized_keys` ein Schlüssel steht und sshd das Verzeichnis
+  liest; `sshd -t` vor dem Neuladen, sonst wird die Datei entfernt. 10-…, weil sshd den ersten Wert nimmt und
+  `50-cloud-init.conf` sonst gewinnt. Kunden-SFTP der isolierten Webseiten läuft ohnehin über Schlüssel.
+
+### ModSecurity: drei Modi
+
+`websites.waf_mode` ist `off`, `detect` oder `block` (`Core\Waf`). Je Modus eine Regeldatei:
+`/etc/sernuvio/modsec/sernuvio-detect.conf` und `…/sernuvio-block.conf`; der Platzhalter `%waf%` im Helfer
+erlaubt genau diese zwei. Apache setzt den Modus im vHost (`SecRuleEngine DetectionOnly|On|Off`), die Regeln
+lädt dort `security2.conf` global. Erst eine Zeit lang protokollieren und das Fehlerprotokoll ansehen, dann
+blockieren — bei CMS gibt es Fehlalarme.
+
+**Falle, beim Prüfen gefunden:** `owasp-crs.load` enthält `IncludeOptional`, das nur ModSecurity 2 (Apache)
+kennt. nginx nutzt ModSecurity 3 und lehnte die ganze Regeldatei ab — `nginx -t` scheiterte, der Helfer rollte
+zurück. ModSecurity hat unter nginx also nie gewirkt. `hd_waf_regeln` schreibt die Liste jetzt mit `Include`
+und nur vorhandenen optionalen Dateien. `modsecurity.conf-recommended` taugt aus demselben Grund nicht
+(`SecRequestBodyInMemoryLimit` kennt Version 3 nicht); ohne eigene `modsecurity.conf` steht stattdessen
+`SecRequestBodyAccess On` in der Datei. Nach dem Ausrollen `bash ./install.sh` laufen lassen, damit die
+Regeldateien neu entstehen. Geprüft in Ubuntu 24.04 mit nginx 1.24 und Apache 2.4.58: normale Anfrage 200,
+SQL-Injection/XSS in der Abfrage 403 bei `block`, 200 und Eintrag im Fehlerprotokoll bei `detect`; der Helfer
+nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
+
+### Mail: echtes Zertifikat, Redis, CAA
+
+- `deploy/sernuvio-mail-tls` (nach `/usr/local/sbin`, ohne sudo-Regel, nur root): sucht unter
+  `/etc/letsencrypt/live` ein gültiges Zertifikat, das `myhostname` abdeckt (`openssl x509 -checkhost`, also
+  auch Wildcards), nimmt das mit der längsten Laufzeit und stellt Postfix (`smtpd_tls_cert_file`) und Dovecot
+  (`99-sernuvio-tls.conf`, 2.3: `ssl_cert = <…`, 2.4: `ssl_server_cert_file`) um. Der live-Pfad bleibt, damit
+  Erneuerungen ohne Umstellung greifen. Läuft beim Einrichten und als certbot-Hook
+  (`renewal-hooks/deploy/sernuvio-mail-tls`), lädt nach jeder Erneuerung neu (`RENEWED_LINEAGE`). Ohne
+  passendes Zertifikat bleibt snakeoil; die Systemprüfung meldet das als Warnung. Der einfachste Weg zum
+  Zertifikat: eine Webseite mit dem Mailnamen anlegen und SSL einschalten. Geprüft: Dovecot (993) und Postfix
+  (25, STARTTLS) liefern danach das Wildcard-Zertifikat aus.
+- Rspamd mit Redis (`redis-server`, nur 127.0.0.1, 6379 bleibt in der Firewall zu): `local.d/redis.conf`,
+  Bayes in Redis mit `autolearn`, Greylisting ab 4 Punkten. Läuft Redis nicht, wie bisher ohne beides.
+  Geprüft: `rspamadm configtest`, `rspamc stat` zeigt die Bayes-Statistik als `type: redis`.
+- DNS-Vorlagen setzen zusätzlich `CAA 0 issue "letsencrypt.org"`. Nur ein Eintrag: jede Vorlage ersetzt den
+  ganzen Satz gleichen Namens und Typs, ein zweiter (`issuewild`) hätte den ersten überschrieben; `issue`
+  gilt ohne `issuewild` auch für Wildcards.
 
 ## PHP-Einstellungen je Webseite
 
@@ -3188,9 +3359,191 @@ schreiben.**
 - Spieleserver über die API eines Pterodactyl-Panels: Eggs auswählen, Limits setzen, Server mit einem Klick
   anlegen, Verbindung testen
 - Ereignisprotokoll für Administratoren: Anmeldungen sowie Benutzer, Webseiten und Datenbanken, mit Aufbewahrungsfrist
+- Eigener PHP-FPM-Pool je Webseite ohne Isolation (`websites.fpm_pool`, Migration 045): eigener Socket
+  `/run/php/sernuvio-<kennung>.sock`, eigene Prozessgrenzen und `open_basedir`, läuft im gemeinsamen
+  PHP-FPM-Dienst als Webserver-Benutzer. Die Datei schreibt `deploy/sernuvio-fpm-pool`, der vorher
+  mit `php-fpm -t` prüft und bei Fehler zurücksetzt. Der Webserver-Benutzer steht in
+  `/etc/sernuvio/web-user`, den `install.sh` schreibt. Isolierte Webseiten behalten ihren eigenen Dienst.
+  Ungetestet auf einem echten Server.
 - Migrationssystem für Datenbankänderungen
+- DNS auf eigenem PowerDNS-Server (`/dns`): Zonen anlegen und löschen, Einträge A, AAAA, CNAME, MX, TXT,
+  NS, SRV, CAA. Die Prüfung steckt in `DnsRecords`, die API spricht `PowerDns` nur über 127.0.0.1 mit
+  Schlüssel aus `/etc/sernuvio/powerdns.key`. Einrichtung durch `install.sh` (Standard, abschaltbar mit
+  `--without-dns`, Code in `deploy/mail-dns.sh`). Fallen, die dort abgefangen werden:
+  - `pdns-server` empfiehlt `pdns-backend-bind`; dessen Datei in `pdns.d` bricht den Start ab
+    (»unknown setting 'bind-config'«). Installiert wird mit `--no-install-recommends`, das Paket wird
+    entfernt, fremde Dateien in `pdns.d` kommen nach `pdns.d.sernuvio-abgelegt`, `pdns.conf` schreibt
+    Sernuvio selbst (Original: `pdns.conf.sernuvio-orig`).
+  - `pdns.d/sernuvio.conf` muss `root:pdns 0640` sein, sonst »Unable to open«.
+  - Das Schema liegt je nach Version woanders; gesucht wird mit `dpkg -L pdns-backend-sqlite3`.
+  - Die Vorgabe `local-address=0.0.0.0, ::` bricht auf Servern ohne IPv6 ab und stößt mit
+    systemd-resolved (127.0.0.53) zusammen. `local-address` wird deshalb immer ausdrücklich gesetzt:
+    nur öffentliche Adressen (ohne RFC 1918, CGNAT, Link-Local, IPv6-ULA, ohne Docker-/Bridge-
+    Schnittstellen, ohne tentative/dadfailed), dazu 127.0.0.1 und `::1` nur mit IPv6. Ohne öffentliche
+    Adresse (NAT) gelten alle nutzbaren. Dazu `local-address-nonexist-fail=no`: eine nicht bindbare
+    Adresse wird übersprungen statt den Start zu verhindern (gesehen: ULA »Cannot assign requested
+    address« auf blue-alligator). Neue IP → `install.sh` erneut ausführen.
+  - Läuft ein fremder DNS-Dienst auf allen Adressen (BIND, dnsmasq), wird nichts eingerichtet.
+  - Nach dem Start wird gewartet und die API geprüft; bei Fehler steht das Journal in der Ausgabe.
+  Geprüft in Ubuntu 24.04 mit PowerDNS 4.8: Start, API, Zone anlegen, geteilter DKIM-TXT-Eintrag.
+  `install.sh` schreibt außerdem `/etc/sernuvio/dns.json` (öffentliche IPv4/IPv6, Mailname = Postfix
+  `myhostname`, Nameserver). Daraus nimmt `DnsTemplates::defaults()` die Werte, wenn `dns.*` in der
+  Konfiguration fehlt; private Adressen und Namen ohne Punkt werden verworfen.
+- Mail auf eigenem Server (`/mail`): virtuelle Domains, Postfächer mit SHA512-CRYPT-Passwörtern,
+  Aliase, DKIM-Schlüssel (2048 Bit, verschlüsselt in der Datenbank). Die Anwendung schickt den
+  Gesamtzustand an den Root-Helfer `sernuvio-mail`, der ihn jedes Mal vollständig neu schreibt und
+  jede Zeile vorher prüft. Einrichtung durch `install.sh` (Standard, abschaltbar mit `--without-mail`).
+  Webmail ist bewusst nicht enthalten. Läuft schon ein fremder Mailserver öffentlich auf Port 25 oder hat
+  Postfix eigene virtuelle Domains, wird Mail übersprungen. Dovecot 2.3 (Ubuntu 24.04) und 2.4 (Debian 13)
+  haben verschiedene Schreibweisen; der Installer erkennt die Version und prüft mit `doveconf -n`.
+  Ohne IPv6 bekommen Dovecot `listen = *` und Postfix `inet_protocols = ipv4`. OpenDKIM: Debian setzt den
+  Socket in `/etc/default/opendkim`, der die Konfigurationsdatei überschreibt; beide werden gesetzt,
+  Postfix kommt in die Gruppe opendkim, Milter `local:opendkim/opendkim.sock`. Port 587 nur mit TLS und
+  Anmeldung, bis zum eigenen Zertifikat mit snakeoil. Geprüft in Ubuntu 24.04: Dovecot-Anmeldung über
+  `sernuvio-users`, Postfachpfad, Sockets für Postfix. Dovecot 2.4 ist ungetestet.
+- `install.sh` ohne Schalter richtet Serverschutz, DNS und Mail ein (`--without-hardening`,
+  `--without-dns`, `--without-mail` schalten ab; `--with-*` bleibt für alte Aufrufe). DNS und Mail laufen
+  vor dem Serverschutz, damit die Firewall ihre Ports schon sieht; 53/udp wird bei laufendem PowerDNS
+  geöffnet, die Wings-Ports bei laufendem Wings auch ohne `--with-game-node`. Fehler in diesen Schritten
+  brechen die Einrichtung nicht ab. Die Systemprüfung (`doctor.php`) zeigt »DNS-Server« und »Mail«.
+  Ungetestet auf einem echten Server: Postfix, Dovecot und OpenDKIM laufen nur nach Konfiguration von
+  Hand gegen die Vorlagen in `deploy/mail-dns.sh` (TLS-Zertifikate, Firewall-Ports 25/587/993).
+- ModSecurity je Webseite: aus, protokollieren oder blockieren (`websites.waf_mode`, Migration 043, siehe
+  „ModSecurity: drei Modi"). Unter nginx wirkte es bis zum 28.11.2026 nie (IncludeOptional, siehe dort).
+- Fail2ban für FTP (vsftpd, Pure-FTPd), Mail (Postfix, Dovecot), die Anmeldung der Oberfläche, Roundcube und
+  `recidive`. Jede Jail nur, wenn der Dienst da ist.
+- Sicherheit der Oberfläche (Migration 049): erlaubte Netze für Administratoren, Zwei-Faktor-Pflicht,
+  Sicherheitsmeldungen, automatische Sicherheitsupdates, SSH nur mit Schlüssel auf Wunsch.
+- DNS-Vorlagen für Webseiten (`Core\DnsTemplates`): A, AAAA, MX, SPF, DKIM, DMARC und CAA. Sie werden beim
+  Anlegen einer Zone angewendet und sind über den Button »Vorlagen anwenden« jederzeit nachholbar. Ein
+  Eintrag wird nur ergänzt, wo er fehlt; Bestehendes bleibt. DKIM-Schlüssel stehen in Stücke von 200
+  Zeichen geteilt (PowerDNS fügt sie zusammen). Die Werte kommen aus `dns.ipv4`, `dns.ipv6`, `dns.mail_host`
+  in der Konfiguration. Bei fehlendem Wert entfällt der Eintrag.
+- Die Mailübersicht prüft den DKIM-Status nach dem Laden über `GET /mail/dkim-status`. Der Abruf
+  berücksichtigt dieselben Domainrechte wie die Übersicht und gibt die Sitzung vor der DNS-Abfrage frei.
+  `MailManager` fragt den TXT-Eintrag des hinterlegten Selektors über den Systemresolver ab.
+  Ein eindeutiger Eintrag mit passendem öffentlichem Schlüssel erhält eine grüne Bestätigung.
+  Die Anzeige unterscheidet fehlende Einträge, abweichende oder mehrdeutige Einträge und Abfragefehler.
+  Der Status bleibt in der kompakten Domainzeile sichtbar. Ein natives Klappelement öffnet die
+  Einstellungen über die volle Kartenbreite. DNS-Name und TXT-Wert lassen sich darunter einzeln
+  öffnen beziehungsweise über die gemeinsame Zwischenablage-Funktion kopieren.
+- Kunden-Selbstbedienung für DNS und Mail (`Core\CustomerAccess`): Die Funktionen `dns` und `mail` stehen in
+  `FeatureAccess::FEATURES`, also in den Plänen und auf dem Konto. Ein Kunde sieht und ändert nur Zonen und
+  Mail-Domains, deren Name zu einer seiner Webseiten gehört (Domain oder Alias). Zonen sind über
+  `dns_zones.owner_id` zugeordnet (0 = vom Administrator angelegt). Die Freischaltung allein reicht nicht.
+  Die Routen sind nicht mehr `admin: true`, die Prüfung steht im Controller. Ungetestet auf einem echten Server.
+  Migration 046: `dns_zones`, Spalten `mail_domains.spam_filter`, `mail_domains.forward_to`, `mail_accounts.vacation_text`.
+- Wildcard-Zertifikate per DNS-01 (SSL-Reiter, Knopf »Wildcard-Zertifikat«, Route `/websites/{id}/ssl/wildcard`):
+  Zertifikat für `domain` und `*.domain` plus weitere Hostnamen, die der Wildcard nicht abdeckt. Vorprüfung im
+  `CertController`: PowerDNS eingerichtet, Zone der Domain liegt hier und gehört dem Konto (`CustomerAccess::ownsZone`),
+  dasselbe für jeden weiteren Hostnamen, und die öffentlichen NS-Einträge zeigen auf einen der eigenen Nameserver
+  (`CertManager::delegatedTo`, eigene Nameserver aus `/etc/sernuvio/dns.json` oder `dns.nameservers`; ohne bekannte
+  Nameserver entfällt diese Prüfung). Der Helfer `sernuvio-cert` baut `certbot certonly --manual
+  --preferred-challenges dns` und gibt sich selbst als Auth-/Cleanup-Hook an (`SERNUVIO_CERT_MODE=dns-auth|dns-cleanup`,
+  vor der Auftragssperre ausgewertet, über sudo nicht setzbar). Der Hook ergänzt bzw. entfernt gezielt einzelne Werte
+  unter `_acme-challenge.<domain>` (für domain und *.domain kommen zwei Werte unter demselben Namen), TTL 60, und
+  leert danach den PowerDNS-Cache für diesen Namen. certbot speichert die Hooks, `certbot renew` erneuert also
+  ohne Zutun. Statusdateien behalten `*.`-Namen; `CertManager::nameCovered()` wertet sie aus (eine Ebene: deckt
+  www.domain, nicht domain selbst und nicht a.b.domain). Geprüft in Ubuntu 24.04 gegen PowerDNS 4.8 mit einem
+  nachgebauten certbot (Hooks über die Shell): beide Werte gleichzeitig gesetzt, DNS-Antwort sofort aktuell,
+  danach vollständig entfernt, ungültige Eingaben und fremde Domains abgewiesen. Gegen Let's Encrypt selbst
+  ungetestet (braucht eine an den Server delegierte Domain); Port 53 muss öffentlich erreichbar sein.
+- Versteckte Pfade (.git, .env, .svn …) sind in beiden vHost-Vorlagen gesperrt, mit Antwort 404 (28.11.2026).
+  nginx: `if ($uri ~ "/\.(?!well-known/|sernuvio-errors/)") { return 404; }` in der Server-Phase. Die Location
+  `~ /\.(?!well-known)` allein reichte nicht: nginx nimmt die erste passende Regex-Location, und PHP-Regel und
+  Hotlink-Schutz standen davor (PHP in versteckten Ordnern lief, Bilder darin kamen heraus); in geschützten
+  Verzeichnissen (`^~`) greift gar keine Regex-Location. Apache: `FilesMatch "^\."` prüft nur den Dateinamen,
+  `/.git/config` kam deshalb auf nicht isolierten Webseiten heraus (die Ordnersperre galt nur für isolierte). Jetzt
+  `<DirectoryMatch "/\.(?!well-known)[^/]+">` für alle und `RewriteRule "(^|/)\.(?!well-known/|sernuvio-errors/)"
+  - [R=404,L]`, die vor der Rechteprüfung greift und so auch von `<LocationMatch … Require valid-user>` nicht
+  ausgehebelt wird. `.well-known` bleibt erreichbar (Let's Encrypt, security.txt, Anmeldedienst). Beide Zeilen stehen in
+  der Positivliste von `sernuvio-apply`; ein Test prüft Vorlage, Positivliste und das Muster. Geprüft mit echtem nginx und
+  Apache in Ubuntu 24.04, alte gegen neue Vorlage. Bestehende Webseiten zeigen danach »veraltet« und übernehmen die
+  Sperre beim nächsten Anwenden. Der Git-Deploy selbst legt kein .git ins Dokumentenverzeichnis (bare-Klon außerhalb,
+  `checkout --work-tree`).
+- Prüfung der gesamten Anwendung (27.11.2026): Syntax aller 324 PHP-Dateien und PHP-Helfer, bash -n und
+  shellcheck aller Shell-Skripte, Tests; dazu eigene Prüfskripte (nur lesend): jede Route zeigt auf eine vorhandene
+  Controller-Methode (232), jeder statische Zugriff `Klasse::methode()`/`KONSTANTE` existiert (3332), jeder feste
+  Schlüssel `t('…')` hat Texte in allen Sprachen, alle Migrationen lassen sich einspielen und jede SQL-Anweisung aus
+  `src/` lässt sich gegen das Schema vorbereiten (349), jedes Formular und jede Weiterleitung trifft eine Route.
+  Behoben: Text für die Zertifikats-Aktion `wildcard` fehlte (Auftragsliste zeigte den Schlüssel; dazu ein Test, der
+  alle `CertManager::ACTIONS` und `BackupManager::SCOPES` abdeckt); `OwnershipRepository::domainsOf` trennte weitere
+  Hostnamen nur an Leerzeichen, nicht an Kommas wie `Hosting::parseAliases` (Kunden verloren den Zugriff auf DNS und
+  Mail solcher Domains); Kunden sahen DNS und Mail in der Seitenleiste auch ohne eingerichteten Dienst;
+  shellcheck SC1087 in install.sh. PHPStan ließ sich in der Prüfumgebung nicht laden.
+- Postfach-Kontingent und Weiterleitung je Postfach (Migration 048: `quota_mb`, 0 = keine Grenze; `forward_to`,
+  `forward_keep`). Kontingente setzt nur der Administrator (`MailController::updateMailbox`), Weiterleitungen auch
+  Kunden. Der Helfer schreibt `sernuvio-users` immer mit allen sieben Feldern (`adresse:{SHA512-CRYPT}hash::::::extra`):
+  die userdb ist jetzt `passwd-file` mit `default_fields` statt `static`, und sie findet Zeilen mit nur Benutzer und
+  Passwort nicht (»User no longer exists«). Das Kontingent steht als `userdb_quota_rule=*:storage=<n>M`. Zähler `count`,
+  `quota_grace` 10 %, Policy-Dienst `quota-status` auf 127.0.0.1:12340 in `smtpd_recipient_restrictions`: Postfix
+  lehnt schon bei RCPT ab, wenn der Absender die Größe ankündigt; sonst lehnt LMTP mit 552 ab. Konfiguration in
+  `89-sernuvio-quota.conf` (muss vor `91-…` stehen, sonst greift `mail_plugins` nicht im protocol-Block der Sieve-Datei).
+  Nur Dovecot 2.3; mit 2.4 meldet der Installer, dass Postfächer ohne Grenze laufen. Weiterleitung: je Postfach eine
+  Zeile in `sernuvio_virtual_aliases` (`adr adr, ziel` mit Kopie, `adr ziel` ohne), zusammengeführt mit dem
+  Selbst-Alias des Catch-All. Verbrauch: Helfer-Aktion `usage` (`doveadm -f tab quota get -A`), `MailManager::parseQuota`,
+  Balken auf der Mail-Seite. Geprüft in Ubuntu 24.04: 2,7-MB-Mail an 1-MB-Postfach per LMTP mit 552 abgelehnt, bei
+  angekündigter Größe schon bei RCPT, Postfach ohne Grenze nimmt sie an; Kette mit Kopie und Weiterleitung ohne Kopie.
+  Achtung beim Testen mit swaks: `--attach datei` hängt den Namen an, den Inhalt nur `--attach @datei`.
+  Achtung beim Bearbeiten mit Python: `read_text()` wandelt `\r` in `\n` um. Escape-Folgen in PHP-Quelltext deshalb
+  nie als echte Steuerzeichen schreiben (so ist es bei `vacationText` einmal passiert und wurde korrigiert).
+- E-Mail in den Sicherungen: dritter Umfang `mail` (`BackupManager::SCOPES`, also auch in geplanten
+  Sicherungen). Gehört zur Webseite, wenn der Name einer Mail-Domain ihre Domain oder ein weiterer Hostname ist
+  (`MailBackup::domainsFor`); ohne passende Mail-Domain fällt der Teil still weg und steht nicht im Inhalt.
+  Im Archiv unter `mail/`: `config.json` (Domains mit Einstellungen und verschlüsseltem DKIM-Schlüssel, Konten mit
+  Hash und Abwesenheitsnotiz, Aliase; nur für dieses Panel brauchbar) und `postfaecher.tar.gz`. Die Postfächer
+  liefert `sernuvio-mail` (`{"action":"export"}`, tar nach stdout), denn `/var/vmail` gehört vmail. Einspielen
+  (`{"action":"import","archive":…}`): das Archiv muss dem Benutzer gehören, der über sudo aufruft (`SUDO_UID`,
+  von sudo gesetzt); entpackt wird in einen root-eigenen Ordner unter `/var/vmail`, Symlinks, harte Links und
+  Sonderdateien brechen ab (auch im Bestand), dann `cp -a` über den Bestand, `chown -R vmail`, `doveadm
+  force-resync`. Vorher legt `MailBackup::restoreConfig` fehlende Domains, Konten und Aliase an; Vorhandenes bleibt
+  (geänderte Passwörter werden nicht zurückgedreht). Nicht für Spiegel und Website-Kopien. Geprüft in Ubuntu 24.04:
+  Export, gelöschte Mail zurück, Eigentümer vmail, Dovecot zählt richtig; abgewiesen: root-eigenes Archiv, Symlink
+  auf /etc/shadow im Archiv, `..` im Pfad, Symlink als Archivpfad, Domain mit Pfadteil.
+- Webmail: Roundcube unter `/webmail/` auf der Adresse der Oberfläche (Standard in `install.sh`, abschaltbar mit
+  `--without-webmail`). Version und SHA-256 stehen fest in `deploy/mail-dns.sh` (`RC_VERSION`, `RC_SHA256`, Quelle
+  roundcube.net/download); für ein Update beide ändern und `install.sh` laufen lassen (neuer Ordner unter
+  `/opt/sernuvio-webmail/releases/`, `current` wird umgehängt, `bin/updatedb.sh` passt die Datenbank an). Nicht das
+  Debian-Paket: es zieht Apache nach. Programm root-eigen, Konfiguration `/etc/sernuvio/webmail/config.inc.php`
+  (einmal geschrieben, `des_key` bleibt), Daten in `/var/lib/sernuvio-webmail` (SQLite, temp, Protokolle). Eigener
+  PHP-FPM-Pool `sernuvio-webmail` mit eigenem Benutzer und `open_basedir`. Roundcube ab 1.7 verlangt `public_html`
+  als Wurzel (sonst nur die Meldung »configure your HTTP server to point to /public_html«): nginx `alias` darauf,
+  nur `index.php` und `static.php` (PATH_INFO) laufen als PHP, `installer.php` und der Installer-Ordner sind
+  gesperrt bzw. gelöscht. Eingebunden über `/etc/nginx/snippets/sernuvio-webmail.conf` bzw.
+  `/etc/sernuvio/webmail/apache.conf` und eine Zeile im vHost der Oberfläche (Marke `sernuvio-webmail`, Sicherung
+  `.vor-webmail`, bei Fehler zurück). IMAP `localhost:143`, Versand `tls://localhost:587` mit Anmeldung.
+  Geprüft in Ubuntu 24.04 mit nginx, PHP-FPM 8.3, Dovecot 2.3 und Postfix: Login-Seite, Anmeldung, Nachrichtenliste,
+  falsches Passwort (401, protokolliert), Versand über 587 mit STARTTLS, alle Sperren, zweiter Lauf. Apache-Einbindung
+  ungetestet.
+- Mail-Extras (Migration 047: `mail_domains.catch_all`, `mail_accounts.vacation_subject`), alles über den
+  Gesamtzustand an `sernuvio-mail`, der jedes Feld selbst noch einmal prüft:
+  - Spamfilter je Domain: Rspamd als zweiter Milter (`inet:127.0.0.1:11332`, nach OpenDKIM), ablehnen ab 15,
+    markieren ab 6 Punkten, Greylisting ab 4 mit Redis (siehe „Mail: echtes Zertifikat, Redis, CAA"). Domains mit abgeschaltetem Filter schreibt der Helfer
+    nach `/etc/rspamd/local.d/settings.conf` (`want_spam`). Markierte Mail (`X-Spam: Yes`) legt das globale
+    Sieve-Skript `/etc/dovecot/sieve/sernuvio-spam.sieve` (sieve_before, mit `sievec` übersetzt) in `Junk`.
+    Achtung beim Testen: GTUBE greift in Rspamd vor `want_spam`, taugt also nicht, um die Ausnahme zu prüfen;
+    das Muster `YJS…` (markieren) kennt Rspamd 3.8 nicht.
+  - Catch-All: `@domain ziel` in `sernuvio_virtual_aliases` plus Selbst-Aliase für jedes Postfach, sonst
+    verschluckt der Catch-All die echten Postfächer. In derselben Domain muss das Ziel ein Postfach sein (sonst
+    Schleife); wird das Postfach gelöscht, fällt der Catch-All weg (`MailRepository::deleteAccount`).
+  - Weiterleitung ganzer Domains: Domain wandert nach `sernuvio_virtual_alias_domains` (neue Map,
+    `virtual_alias_domains`) und bekommt `@domain @ziel`. Einzelne Aliase gewinnen weiter, Postfächer der
+    Domain bekommen nichts mehr. Direkte Rückweiterleitung wird abgelehnt.
+  - Abwesenheitsnotiz: Sieve `vacation :days 3`, Skript unter `/var/vmail/sieve/<domain>/<postfach>/scripts/`,
+    aktiv über `active.sieve`. Nicht im Postfachverzeichnis: das ist zugleich Maildir, dort hielte Dovecot
+    `.dovecot.sieve` für einen Mailordner (im Test so passiert: »Not a directory«, Zustellung hing). Sieve
+    antwortet nur, wenn die eigene Adresse in To/Cc steht, also nicht auf Mail über Catch-All oder Listen.
+  Geprüft in Ubuntu 24.04 (Postfix 3.8, Dovecot 2.3, Rspamd 3.8) mit echter SMTP-Zustellung: Catch-All, Alias vor
+  Domain-Weiterleitung, Selbst-Aliase, harter Spam abgelehnt, markierter Spam in Junk, Ausnahme je Domain,
+  Abwesenheitsantwort mit leerem Absender erzeugt. Dovecot 2.4 (Debian 13) ungetestet; die Sieve-Konfiguration
+  liegt deshalb in einer eigenen Datei (`91-sernuvio-sieve.conf`), die der Installer bei Fehlern wieder entfernt.
 
 **Offen:**
+- Mail: Lernen über Junk-Ordner (IMAPSieve; Bayes lernt bisher nur automatisch), MTA-STS und TLS-RPT,
+  DMARC nach einer Beobachtungszeit auf `quarantine` (bisher bewusst `p=none`), Webmail auch unter
+  webmail.<domain> (bisher nur /webmail/ auf der Adresse der Oberfläche), Roundcube-Updates aus der Oberfläche
+- Aufräumen: die leere Datei `src/Core/CustomerAccess.php.tmp` entfernen (Löschen war nicht erlaubt) und
+  `lang/en 2.php` prüfen (Dublette)
 - Ein eigener Systembenutzer je Webseite statt eines gemeinsamen Webserver-Benutzers.
   Erst damit sind echte Quoten des Dateisystems möglich (`setquota`) statt der Prüfung
   in der Anwendung.
@@ -3198,7 +3551,6 @@ schreiben.**
 - Verwaltung von Python-Anwendungen
 - Dateimanager mit Schreibrechten bei getrennten Systembenutzern je Webseite
 - Git: Submodule, flache Klone, mehrere Repositories je Webseite
-- DNS-Verwaltung: Einträge anlegen und ändern. Der DNS-Anbieter ist noch nicht gewählt.
 - Vorschaubilder: Aufnahme hinter einem Passwortschutz
 - Protokolle: Protokolle von PHP-FPM je Webseite
 - PostgreSQL neben MySQL
@@ -3206,13 +3558,13 @@ schreiben.**
 - Zertifikate widerrufen und löschen
 - Zertifikate selbst beantragen und erneuern (bisher wird nur geprüft, ob die Datei da ist)
 
-- PHP-FPM-Pool je Webseite statt eines gemeinsamen Sockets
 - Erweiterungen und PHP-Versionen wieder entfernen (bisher nur installieren)
 - Die Paketquellen selbst einrichten (ondrej-PPA beziehungsweise Remi)
 - Der Domainname
   lässt sich noch nicht ändern, weil daran der vHost, die Zertifikate und das Dokumentenverzeichnis hängen.
 - Paketierung als herunterladbares Release
 - Einrichtung: Deinstallation, unbeaufsichtigte Einrichtung aus einer Antwortdatei
-- Serverschutz, Rest: Fail2ban für FTP und Mail (noch nicht eingerichtet), ModSecurity und
-  Virenscanner (bewusst zurückgestellt: Fehlalarme bei CMS, Ressourcenbedarf). Die Firewall-Regeln
-  sind bisher nur in der Entwicklungsumgebung geprüft, nicht auf einem echten Server.
+- Serverschutz, Rest: Virenscanner (bewusst zurückgestellt: Ressourcenbedarf). ModSecurity und
+  Fail2ban sind in der Prüfumgebung getestet, nicht auf einem echten Server; ebenso die Firewall-Regeln.
+  Weiter offen: neue Webseiten standardmäßig isolieren (berührt Anlage, CMS-Installation und entfernte
+  Knoten), verschlüsselte Sicherungen, DNSSEC mit Anzeige der DS-Einträge, Sicherheits-Header je Webseite.

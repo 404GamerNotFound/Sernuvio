@@ -38,6 +38,7 @@ final class BackupController
         $scope = BackupManager::cleanScope([
             Input::bool('files') ? 'files' : '',
             Input::bool('databases') ? 'databases' : '',
+            Input::bool('mail') ? 'mail' : '',
         ]);
 
         if ($scope === []) {
@@ -74,6 +75,7 @@ final class BackupController
         $scope = BackupManager::cleanScope([
             Input::bool('files') ? 'files' : '',
             Input::bool('databases') ? 'databases' : '',
+            Input::bool('mail') ? 'mail' : '',
         ]);
 
         if ($scope === []) {

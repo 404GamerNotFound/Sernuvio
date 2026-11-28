@@ -128,9 +128,11 @@ return [
         'ssl_certificate' => '/etc/letsencrypt/live/{domain}/fullchain.pem',
         'ssl_certificate_key' => '/etc/letsencrypt/live/{domain}/privkey.pem',
 
-        // Befehl, mit dem die erzeugten Konfigurationen angewendet werden.
-        // Ohne Argumente, damit die sudo-Regel so eng wie möglich bleibt.
-        'apply_command' => 'sudo -n /usr/local/sbin/sernuvio-apply',
+        // Ohne installierten Helfer bleibt die Webserver-Verwaltung manuell.
+        // Der Aufruf hat keine Argumente, damit die sudo-Regel eng bleibt.
+        'apply_command' => is_executable('/usr/local/sbin/sernuvio-apply')
+            ? 'sudo -n /usr/local/sbin/sernuvio-apply'
+            : '',
     ],
 
     'php' => [

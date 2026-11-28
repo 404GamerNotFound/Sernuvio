@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Repositories;
 
 use Sernuvio\Core\Repository;
+use Sernuvio\Core\Waf;
 
 final class WebsiteRepository extends Repository
 {
@@ -127,7 +128,7 @@ final class WebsiteRepository extends Repository
         return $this->execute(
             'UPDATE websites
              SET name = ?, php_version = ?, ssl_enabled = ?, status = ?, document_root = ?,
-                 aliases = ?, vhost_managed = ?
+                 aliases = ?, vhost_managed = ?, waf_mode = ?, fpm_pool = ?
              WHERE id = ?',
             [
                 (string) $settings['name'],
@@ -137,9 +138,17 @@ final class WebsiteRepository extends Repository
                 (string) $settings['document_root'],
                 (string) $settings['aliases'],
                 $settings['vhost_managed'] ? 1 : 0,
+                Waf::normalize($settings['waf_mode'] ?? null),
+                !empty($settings['fpm_pool']) ? 1 : 0,
                 $id,
             ]
         ) > 0;
+    }
+
+    /** PHP-Version und eigener Pool, aus dem Reiter PHP. */
+    public function updatePhp(int $id, string $version, bool $fpmPool): void
+    {
+        $this->execute('UPDATE websites SET php_version = ?, fpm_pool = ? WHERE id = ?', [$version, $fpmPool ? 1 : 0, $id]);
     }
 
     public function activateIsolation(int $id, string $previous, string $root, string $version): void

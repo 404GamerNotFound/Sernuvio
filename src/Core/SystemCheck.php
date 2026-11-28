@@ -34,7 +34,7 @@ final class SystemCheck
 
     /** Erweiterungen, die nur einzelne Bereiche brauchen. */
     private const OPTIONAL_EXTENSIONS = ['curl' => 'Abrufe geplanter Aufgaben', 'gd' => 'Verkleinern der Vorschaubilder'];
-    private const HELPERS = ['sernuvio-apply', 'sernuvio-php', 'sernuvio-cert', 'sernuvio-discover', 'sernuvio-update', 'sernuvio-site-isolation'];
+    private const HELPERS = ['sernuvio-apply', 'sernuvio-php', 'sernuvio-cert', 'sernuvio-discover', 'sernuvio-update', 'sernuvio-site-isolation', 'sernuvio-mail', 'sernuvio-fpm-pool'];
 
     /** Ist das Installationsskript gelaufen? */
     public static function installed(): bool
@@ -98,6 +98,9 @@ final class SystemCheck
                 $this->checkPython(),
                 $this->checkTerminal(),
                 $this->checkMysql(),
+                $this->checkDns(),
+                $this->checkMail(),
+                $this->checkWebmail(),
             ]
         );
     }
@@ -459,6 +462,80 @@ final class SystemCheck
                 mb_substr($exception->getMessage(), 0, 160),
                 'Zugangsdaten stehen im Abschnitt mysql der Konfiguration.');
         }
+    }
+
+    /** PowerDNS: Schlüssel lesbar und die API antwortet. */
+    private function checkDns(): array
+    {
+        $api = PowerDns::fromConfig();
+        if ($api === null) {
+            return $this->result('dns', 'DNS-Server', self::WARN, 'nicht eingerichtet',
+                'install.sh richtet PowerDNS ein (abschaltbar mit --without-dns).');
+        }
+
+        try {
+            $zonen = count($api->zones());
+
+            return $this->result('dns', 'DNS-Server', self::OK, 'PowerDNS antwortet, ' . $zonen . ' Zone(n)', '');
+        } catch (Throwable $exception) {
+            return $this->result('dns', 'DNS-Server', self::WARN, mb_substr($exception->getMessage(), 0, 160),
+                'Prüfen: systemctl status pdns und journalctl -u pdns');
+        }
+    }
+
+    /** Mail: Helfer da, Postfix, Dovecot und OpenDKIM laufen. */
+    private function checkMail(): array
+    {
+        if ($this->which('postconf') === null) {
+            return $this->result('mail', 'Mail', self::WARN, 'nicht eingerichtet',
+                'install.sh richtet Postfix, Dovecot und OpenDKIM ein (abschaltbar mit --without-mail).');
+        }
+
+        $dienste = ['postfix', 'dovecot', 'opendkim'];
+        $namen = ['Postfix', 'Dovecot', 'OpenDKIM'];
+        if ($this->which('rspamd') !== null) {
+            $dienste[] = 'rspamd';
+            $namen[] = 'Rspamd';
+        }
+        $ergebnis = $this->run(array_merge(['systemctl', 'is-active'], $dienste), 5);
+        $zustaende = preg_split('/\s+/', trim($ergebnis['output'])) ?: [];
+        $aus = [];
+        foreach ($namen as $i => $name) {
+            if (($zustaende[$i] ?? '') !== 'active') {
+                $aus[] = $name;
+            }
+        }
+
+        if ($aus !== []) {
+            return $this->result('mail', 'Mail', self::WARN, 'läuft nicht: ' . implode(', ', $aus),
+                'Prüfen: systemctl status postfix dovecot opendkim');
+        }
+
+        // Selbst ausgestellt nehmen andere Mailserver hin, Mailprogramme meist nicht
+        $zertifikat = trim($this->run(['postconf', '-h', 'smtpd_tls_cert_file'], 5)['output']);
+        if ($zertifikat === '' || str_contains($zertifikat, 'snakeoil')) {
+            return $this->result('mail', 'Mail', self::WARN, implode(', ', $namen) . ' laufen, TLS selbst ausgestellt',
+                'Sobald es ein Let\'s-Encrypt-Zertifikat für den Mailnamen gibt (etwa eine Webseite mit diesem Namen und SSL), '
+                . 'stellt sernuvio-mail-tls Postfix und Dovecot um. Sofort: sudo /usr/local/sbin/sernuvio-mail-tls');
+        }
+
+        return $this->result('mail', 'Mail', self::OK, implode(', ', $namen) . ' laufen, TLS mit ' . basename(dirname($zertifikat)), '');
+    }
+
+    /** Webmail: Roundcube installiert, Pool-Socket da. */
+    private function checkWebmail(): array
+    {
+        if (!is_file('/opt/sernuvio-webmail/current/public_html/index.php')) {
+            return $this->result('webmail', 'Webmail', self::WARN, 'nicht eingerichtet',
+                'install.sh richtet Roundcube unter /webmail/ ein (abschaltbar mit --without-webmail).');
+        }
+        $version = basename((string) realpath('/opt/sernuvio-webmail/current'));
+        if (!file_exists('/run/php/sernuvio-webmail.sock')) {
+            return $this->result('webmail', 'Webmail', self::WARN, 'Roundcube ' . $version . ', PHP-FPM-Pool läuft nicht',
+                'Prüfen: systemctl status php*-fpm und /etc/php/*/fpm/pool.d/sernuvio-webmail.conf');
+        }
+
+        return $this->result('webmail', 'Webmail', self::OK, 'Roundcube ' . $version . ' unter /webmail/', '');
     }
 
     // --- Werkzeug ----------------------------------------------------------

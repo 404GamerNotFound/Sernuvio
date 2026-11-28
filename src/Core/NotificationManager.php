@@ -6,6 +6,7 @@ namespace Sernuvio\Core;
 use RuntimeException;
 use Sernuvio\Payments\Http;
 use Sernuvio\Repositories\NotificationRepository;
+use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 use Throwable;
 
@@ -242,6 +243,64 @@ final class NotificationManager
                 null
             );
         }
+    }
+
+    /**
+     * Sicherheitsmeldungen: ein neues Administratorkonto, gleich auf welchem Weg
+     * es entstand (Oberfläche, bin/create-user.php, bin/set-role.php), und eine
+     * Häufung fehlgeschlagener Anmeldungen in der letzten Stunde.
+     */
+    public function checkSecurity(): void
+    {
+        if (!$this->settings()['enabled'] || !SecuritySettings::alertsEnabled()) {
+            return;
+        }
+        $host = gethostname() ?: 'localhost';
+
+        $admins = [];
+        foreach ((new UserRepository())->all() as $konto) {
+            if (Role::isAdmin((string) $konto['role'])) {
+                $admins[(int) $konto['id']] = (string) $konto['email'];
+            }
+        }
+        ksort($admins);
+        $jetzt = implode(',', array_keys($admins));
+        $bekannt = SecuritySettings::get(SecuritySettings::KNOWN_ADMINS);
+
+        if ($bekannt !== $jetzt) {
+            // Beim ersten Lauf gibt es nichts zu vergleichen: still übernehmen.
+            $neu = $bekannt === '' ? [] : array_diff(array_keys($admins), array_map('intval', explode(',', $bekannt)));
+            $gemeldet = true;
+            if ($neu !== []) {
+                $params = ['accounts' => implode(', ', array_map(static fn (int $id): string => $admins[$id], $neu)),
+                    'host' => $host];
+                try {
+                    $this->deliver(t('notifications.subject_new_admin', $params), t('notifications.body_new_admin', $params));
+                } catch (Throwable $fehler) {
+                    // Liste bleibt alt, der nächste Takt versucht es erneut
+                    error_log('Benachrichtigung neuer Administrator: ' . $fehler->getMessage());
+                    $gemeldet = false;
+                }
+            }
+            if ($gemeldet) {
+                SecuritySettings::save([SecuritySettings::KNOWN_ADMINS => $jetzt]);
+            }
+        }
+
+        $versuche = LoginGuard::recentFailures(3600);
+        $schwelle = SecuritySettings::loginAlertThreshold();
+        $quellen = implode(', ', array_map(
+            static fn (array $q): string => ($q['ip'] !== '' ? $q['ip'] : '?') . ' (' . $q['count'] . ')',
+            $versuche['top']
+        ));
+        $params = ['count' => (string) $versuche['count'], 'threshold' => (string) $schwelle,
+            'sources' => $quellen !== '' ? $quellen : '–', 'host' => $host];
+        $this->transition(
+            'security.logins',
+            $versuche['count'] >= $schwelle,
+            [t('notifications.subject_logins', $params), t('notifications.body_logins', $params)],
+            null
+        );
     }
 
     /**

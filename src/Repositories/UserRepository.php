@@ -10,7 +10,18 @@ use Sernuvio\Core\Repository;
 final class UserRepository extends Repository
 {
     private const PUBLIC_COLUMNS = 'id, email, name, role, created_at, session_version, plan_id, hosting_server_id,
-        max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent';
+        max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent,
+        max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb';
+
+    /** @param array<string, ?int> $limits NULL übernimmt den Wert aus dem Paket */
+    public function setMailLimits(int $id, array $limits): void
+    {
+        $this->execute("UPDATE users SET max_mail_domains = ?, max_mailboxes = ?, max_mail_aliases = ?,
+            max_mail_storage_mb = ?, mailbox_quota_mb = ? WHERE id = ? AND role = 'user'", [
+            $limits['max_mail_domains'], $limits['max_mailboxes'], $limits['max_mail_aliases'],
+            $limits['max_mail_storage_mb'], $limits['mailbox_quota_mb'], $id,
+        ]);
+    }
 
     public function setGameLimits(int $id, array $limits): void
     {

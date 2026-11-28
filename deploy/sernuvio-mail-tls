@@ -1,0 +1,83 @@
+#!/bin/bash
+# Von Sernuvio: TLS-Zertifikat für Postfix und Dovecot.
+#
+# Sucht unter /etc/letsencrypt/live ein gültiges Zertifikat, das den Mailnamen
+# (myhostname von Postfix) abdeckt, auch über einen Wildcard-Eintrag, und stellt
+# beide Dienste darauf um. Ohne passendes Zertifikat bleibt alles, wie es ist
+# (bis dahin das selbst ausgestellte snakeoil-Paar).
+#
+# Läuft als certbot-Hook nach jeder Ausstellung und Erneuerung
+# (/etc/letsencrypt/renewal-hooks/deploy/sernuvio-mail-tls) und einmal beim
+# Einrichten. Nimmt keine Argumente entgegen.
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+command -v postconf >/dev/null 2>&1 || exit 0
+command -v openssl >/dev/null 2>&1 || exit 0
+
+host="$(postconf -h myhostname 2>/dev/null | tr 'A-Z' 'a-z')"
+printf '%s' "$host" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$' || exit 0
+
+# Das passende Zertifikat mit der längsten Restlaufzeit
+cert="" key="" bestes=0
+for dir in /etc/letsencrypt/live/*/; do
+    kette="${dir}fullchain.pem"
+    schluessel="${dir}privkey.pem"
+    [ -s "$kette" ] && [ -s "$schluessel" ] || continue
+    openssl x509 -in "$kette" -noout -checkend 86400 >/dev/null 2>&1 || continue
+    openssl x509 -in "$kette" -noout -checkhost "$host" 2>/dev/null | grep -q 'does match' || continue
+    ende="$(date -d "$(openssl x509 -in "$kette" -noout -enddate 2>/dev/null | cut -d= -f2)" +%s 2>/dev/null || echo 0)"
+    if [ "$ende" -gt "$bestes" ]; then
+        bestes="$ende"
+        # Der live-Pfad, nicht das Ziel des Links: er zeigt nach einer Erneuerung auf die neue Datei
+        cert="$kette"
+        key="$schluessel"
+    fi
+done
+
+if [ -z "$cert" ]; then
+    echo "Kein gültiges Zertifikat für $host unter /etc/letsencrypt/live; Mail bleibt beim bisherigen."
+    exit 0
+fi
+
+geaendert=0
+if [ "$(postconf -h smtpd_tls_cert_file 2>/dev/null)" != "$cert" ] \
+        || [ "$(postconf -h smtpd_tls_key_file 2>/dev/null)" != "$key" ]; then
+    postconf -e "smtpd_tls_cert_file = $cert" "smtpd_tls_key_file = $key" 'smtpd_tls_security_level = may'
+    geaendert=1
+fi
+
+if command -v dovecot >/dev/null 2>&1 && [ -d /etc/dovecot/conf.d ]; then
+    datei=/etc/dovecot/conf.d/99-sernuvio-tls.conf
+    version="$(dovecot --version 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+' | head -n1 || true)"
+    if [ "$version" = "2.3" ] || [ -z "$version" ]; then
+        inhalt="# Von Sernuvio geschrieben (sernuvio-mail-tls)
+ssl = yes
+ssl_cert = <$cert
+ssl_key = <$key"
+    else
+        inhalt="# Von Sernuvio geschrieben (sernuvio-mail-tls)
+ssl = yes
+ssl_server_cert_file = $cert
+ssl_server_key_file = $key"
+    fi
+    if [ "$(cat "$datei" 2>/dev/null)" != "$inhalt" ]; then
+        alt="$(cat "$datei" 2>/dev/null || true)"
+        printf '%s\n' "$inhalt" > "$datei"
+        chmod 0644 "$datei"
+        if ! doveconf -n >/dev/null 2>&1; then
+            echo "Dovecot lehnt die TLS-Einstellung ab; zurückgesetzt." >&2
+            if [ -n "$alt" ]; then printf '%s\n' "$alt" > "$datei"; else rm -f "$datei"; fi
+        else
+            geaendert=1
+        fi
+    fi
+fi
+
+# Nach einer Erneuerung bleibt der Pfad gleich, der Inhalt ist neu: dann immer neu laden
+if [ "$geaendert" -eq 1 ] || [ -n "${RENEWED_LINEAGE:-}" ]; then
+    systemctl reload postfix >/dev/null 2>&1 || postfix reload >/dev/null 2>&1 || true
+    systemctl reload dovecot >/dev/null 2>&1 || doveadm reload >/dev/null 2>&1 || true
+fi
+echo "Mail nutzt das Zertifikat $cert für $host."
+exit 0

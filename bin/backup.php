@@ -190,7 +190,7 @@ function sichere(
         $websiteId,
         (string) $ergebnis['filename'],
         (int) $ergebnis['size'],
-        $scope,
+        $ergebnis['scope'] ?? $scope,
         $ergebnis['databases'],
         (string) $job['source'],
         CronManager::stamp()

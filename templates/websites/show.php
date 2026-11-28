@@ -7,6 +7,7 @@ use Sernuvio\Core\SyncStatus;
 use Sernuvio\Core\VhostManager;
 use Sernuvio\Core\View;
 use Sernuvio\Core\WebsiteCopy;
+use Sernuvio\Core\WebsiteSecurity;
 
 $id = (int) $website['id'];
 $isAdmin = Auth::isAdmin();
@@ -54,9 +55,13 @@ $tabs = $hostedOnly ? [] : [
     'backups' => ($isAdmin || $darf('backups')) && $backupsEnabled && $backups !== null,
     'git' => ($isAdmin || $darf('git')) && $gitEnabled && $git !== null,
     'protected' => $protected !== null,
-    'php' => !$isAdmin && $darf('php') && $phpSettings !== null,
+    // Eigener Reiter: für Administratoren mit Version und Pool, für Kunden mit freigeschalteten Einstellungen
+    'php' => $localTools || (!$isAdmin && $darf('php') && $phpSettings !== null),
     'webserver' => $localTools,
+    'security' => true,
 ];
+$security ??= [];
+$securityUrgent = WebsiteSecurity::urgent($security);
 $active = static fn(string $tab): bool => $selectedTab === $tab && ($tabs[$tab] ?? false);
 $syncActive = $active('sync');
 $settingsActive = $active('settings');
@@ -104,7 +109,7 @@ $groups = [
             'note' => t('tile.copy_note'), 'reason' => t($isAdmin ? 'website_copy.unavailable' : 'tile.admin_only')],
     ]],
     ['title' => t('website.group_dev'), 'icon' => 'php', 'tiles' => [
-        'php' => ['icon' => 'php', 'title' => t('tile.php'), 'tab' => $isAdmin ? 'settings' : 'php',
+        'php' => ['icon' => 'php', 'title' => t('tile.php'), 'tab' => 'php',
             'note' => $website['php_version'] !== '' ? t('tile.php_version', ['version' => $website['php_version']])
                 : ($effectivePhp !== '' ? t('tile.php_effective', ['version' => $effectivePhp]) : t('tile.php_unset')),
             'reason' => $isAdmin || $darf('php') ? t('tile.feature_unavailable') : t('tile.package_access')],
@@ -383,6 +388,17 @@ unset($group);
             </button>
         </li>
     <?php endif; ?>
+    <?php if ($tabs['security'] ?? false): ?>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link<?= $active('security') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-security"
+                    type="button" role="tab" aria-selected="<?= $active('security') ? 'true' : 'false' ?>">
+                <?= e(t('website.tab_security')) ?>
+                <?php if ($securityUrgent > 0): ?>
+                    <span class="badge text-bg-warning ms-1"><?= $securityUrgent ?></span>
+                <?php endif; ?>
+            </button>
+        </li>
+    <?php endif; ?>
     <?php if ($isAdmin || $darf('backups') || $darf('tls') || $darf('git')
         || $darf('protection') || $darf('login_server') || $darf('php')): ?>
         <?php if ($isAdmin && $dbEnabled && $hosted === null): ?>
@@ -449,7 +465,7 @@ unset($group);
                 </button>
             </li>
         <?php endif; ?>
-        <?php if (!$isAdmin && $darf('php') && $phpSettings !== null): ?>
+        <?php if ($tabs['php'] ?? false): ?>
             <li class="nav-item" role="presentation">
                 <button class="nav-link<?= $active('php') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-php"
                     type="button" role="tab" aria-selected="<?= $active('php') ? 'true' : 'false' ?>"><?= e(t('website.tab_php')) ?></button>
@@ -635,6 +651,7 @@ unset($group);
                     && $vhost !== null
                     && $vhost['status'] === Sernuvio\Core\VhostManager::STATUS_CURRENT,
                 'documentRootExists' => $documentRootExists,
+                'dnsReady' => \Sernuvio\Core\PowerDns::fromConfig() !== null,
             ]) ?>
             <?php if ($nurLesen('tls')): ?></fieldset><?php endif; ?>
         </div>
@@ -688,12 +705,22 @@ unset($group);
         </div>
     <?php endif; ?>
 
-    <?php if (!$isAdmin && $darf('php') && $phpSettings !== null): ?>
-        <!-- PHP-Einstellungen des Besitzers. Bedienbar, sobald freigeschaltet:
-             geschrieben wird eine .user.ini aus einer Positivliste mit
-             Grenzen, und was der FPM-Pool bestimmt, steht nicht darin. -->
+    <?php if ($tabs['php'] ?? false): ?>
+        <!-- PHP: Version und Pool (Administratoren) und die Einstellungen der .user.ini.
+             Kunden bedienen nur die Einstellungen, sobald freigeschaltet: geschrieben wird
+             eine .user.ini aus einer Positivliste mit Grenzen. -->
         <div class="tab-pane fade<?= $active('php') ? ' show active' : '' ?>" id="sv-php" role="tabpanel">
-            <?php if ($nurLesen('php')): ?>
+            <?php if ($localTools): ?>
+                <?= View::partial('websites/php-runtime', [
+                    'website' => $website,
+                    'phpVersions' => $phpVersions,
+                    'phpVersionInstalled' => $phpVersionInstalled,
+                    'effectivePhp' => $effectivePhp,
+                    'isolated' => $isolated,
+                ]) ?>
+            <?php endif; ?>
+            <?php if ($phpSettings !== null): ?>
+            <?php if (!$isAdmin && $nurLesen('php')): ?>
                 <div class="alert alert-secondary d-flex align-items-start gap-2 small">
                     <?= icon('info', 'mt-1 flex-shrink-0') ?><div><?= e(t('feature.readonly_note')) ?></div>
                 </div>
@@ -707,7 +734,16 @@ unset($group);
                     'fileExists' => $phpSettings['file_exists'],
                     'iniValues' => null,
                 ]) ?>
-            <?php if ($nurLesen('php')): ?></fieldset><?php endif; ?>
+            <?php if (!$isAdmin && $nurLesen('php')): ?></fieldset><?php endif; ?>
+            <?php elseif (!$localTools): ?>
+                <p class="text-secondary"><?= e(t('website.php_settings_off')) ?></p>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
+
+    <?php if ($tabs['security'] ?? false): ?>
+        <div class="tab-pane fade<?= $active('security') ? ' show active' : '' ?>" id="sv-security" role="tabpanel">
+            <?= View::partial('websites/security', ['security' => $security, 'tabs' => $tabs, 'url' => $url]) ?>
         </div>
     <?php endif; ?>
 
@@ -765,6 +801,11 @@ unset($group);
                 'usedText' => $backups['used_text'],
                 'freeText' => $backups['free_text'],
                 'databases' => $backups['databases'],
+                // Zweite Kopie und entferntes Ziel: fehlten hier, das Formular zeigte dann immer leere Felder
+                'copy_dir' => $backups['copy_dir'],
+                'remote_url' => $backups['remote_url'],
+                'remote_user' => $backups['remote_user'],
+                'remote_set' => $backups['remote_set'],
             ]) ?>
             <?php if ($nurLesen('backups')): ?></fieldset><?php endif; ?>
         </div>
@@ -938,24 +979,6 @@ unset($group);
                             <div class="form-text"><?= e(t('website.name_hint')) ?></div>
                         </div>
                         <div class="col-12 col-md-4">
-                            <label for="php_version" class="form-label"><?= e(t('website.php_version')) ?></label>
-                            <select class="form-select<?= $phpVersionInstalled ? '' : ' is-invalid' ?>"
-                                    id="php_version" name="php_version" <?= $isolated ? 'disabled' : '' ?>>
-                                <option value=""<?= (string) $website['php_version'] === '' ? ' selected' : '' ?>>
-                                    <?= e(t('common.not_set')) ?>
-                                </option>
-                                <?php foreach ($phpVersions as $version => $isInstalled): ?>
-                                    <option value="<?= e($version) ?>"<?= (string) $website['php_version'] === (string) $version ? ' selected' : '' ?>>
-                                        PHP <?= e($version) ?><?= $isInstalled ? '' : ' — ' . e(t('settings.not_installed')) ?>
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                            <div class="form-text">
-                                <?= e(t('website.php_version_hint')) ?>
-                                <a href="/settings/php"><?= e(t('website.php_manage_link')) ?></a>
-                            </div>
-                        </div>
-                        <div class="col-12 col-md-4">
                             <label for="status" class="form-label"><?= e(t('website.status')) ?></label>
                             <select class="form-select" id="status" name="status">
                                 <?php foreach ($statuses as $status): ?>
@@ -964,6 +987,16 @@ unset($group);
                                     </option>
                                 <?php endforeach; ?>
                             </select>
+                        </div>
+                        <div class="col-12 col-md-4">
+                            <label for="waf_mode" class="form-label"><?= e(t('website.waf')) ?></label>
+                            <select class="form-select" id="waf_mode" name="waf_mode">
+                                <?php $wafModus = \Sernuvio\Core\Waf::normalize($website['waf_mode'] ?? null); ?>
+                                <option value="off"<?= $wafModus === 'off' ? ' selected' : '' ?>><?= e(t('website.waf_off')) ?></option>
+                                <option value="detect"<?= $wafModus === 'detect' ? ' selected' : '' ?>><?= e(t('website.waf_detect')) ?></option>
+                                <option value="block"<?= $wafModus === 'block' ? ' selected' : '' ?>><?= e(t('website.waf_block')) ?></option>
+                            </select>
+                            <div class="form-text"><?= e(t('website.waf_hint')) ?></div>
                         </div>
                         <div class="col-12 col-md-4 d-flex align-items-center">
                             <div class="form-check form-switch mt-md-4">
@@ -1031,16 +1064,6 @@ unset($group);
                 ]) ?>
             <?php endif; ?>
 
-            <?php if ($phpSettings !== null): ?>
-                <?= View::partial('php/settings', [
-                    'website' => $website,
-                    'values' => $phpSettings['values'],
-                    'allowed' => $phpSettings['allowed'],
-                    'file' => $phpSettings['file'],
-                    'fileExists' => $phpSettings['file_exists'],
-                    'iniValues' => null,
-                ]) ?>
-            <?php endif; ?>
         </div>
     <?php endif; ?>
     <?php endif; ?>

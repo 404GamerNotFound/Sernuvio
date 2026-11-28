@@ -10,6 +10,8 @@ use Sernuvio\Core\Crypto;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\Totp;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\Role;
+use Sernuvio\Core\SecuritySettings;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\SessionRepository;
 use Sernuvio\Repositories\TwoFactorRepository;
@@ -97,6 +99,11 @@ final class AccountController
         $voll = (new UserRepository())->findWithHash((int) $user['id']);
         if ($voll === null || !password_verify(Input::raw('current_password'), (string) $voll['password_hash'])) {
             Flash::set('error', t('flash.account_current_wrong'));
+            Response::redirect('/account');
+        }
+
+        if (SecuritySettings::requireAdmin2fa() && Role::isAdmin((string) $user['role'])) {
+            Flash::set('error', t('security.2fa_cannot_disable'));
             Response::redirect('/account');
         }
 

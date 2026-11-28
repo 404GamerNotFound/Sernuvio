@@ -24,7 +24,18 @@ if (App::config('billing.enabled', false) === true && !Auth::isAdmin()) {
     $items[] = ['url' => '/billing', 'label' => t('nav.billing'), 'icon' => 'billing', 'match' => 'prefix'];
 }
 
+// Kunden sehen DNS und Mail nur, wenn ihr Konto die Funktion freigeschaltet hat und der Dienst
+// auf diesem Server eingerichtet ist; sonst führte der Eintrag auf eine Seite »nicht eingerichtet«.
+if (!Auth::isAdmin() && \Sernuvio\Core\CustomerAccess::may('dns') && \Sernuvio\Core\PowerDns::fromConfig() !== null) {
+    $items[] = ['url' => '/dns', 'label' => t('nav.dns'), 'icon' => 'link', 'match' => 'prefix'];
+}
+if (!Auth::isAdmin() && \Sernuvio\Core\CustomerAccess::may('mail') && is_file('/usr/local/sbin/' . \Sernuvio\Core\MailManager::HELPER)) {
+    $items[] = ['url' => '/mail', 'label' => t('nav.mail'), 'icon' => 'key', 'match' => 'prefix'];
+}
+
 if (Auth::isAdmin()) {
+    $items[] = ['url' => '/dns', 'label' => t('nav.dns'), 'icon' => 'link', 'match' => 'prefix'];
+    $items[] = ['url' => '/mail', 'label' => t('nav.mail'), 'icon' => 'key', 'match' => 'prefix'];
     $items[] = ['url' => '/monitor', 'label' => t('nav.monitor'), 'icon' => 'activity', 'match' => 'prefix'];
     $items[] = ['url' => '/games', 'label' => t('nav.games'), 'icon' => 'stack', 'match' => 'prefix'];
     $items[] = ['url' => '/users', 'label' => t('nav.users'), 'icon' => 'users', 'match' => 'prefix'];

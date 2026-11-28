@@ -188,6 +188,8 @@ function placeholders(): array
         '%refs%' => '[a-z0-9.*-]+(?: [a-z0-9.*-]+)*',
         // Hosts im Referer-Schutz, Apache-Schreibweise als Teil eines Musters
         '%hostgroup%' => '[^\s"<>]+',
+        // Regeldatei von ModSecurity: genau diese eine Datei, kein Platzhalter für andere Pfade
+        '%waf%' => '\/etc\/sernuvio\/modsec\/sernuvio-(?:detect|block)\.conf',
     ];
 }
 
@@ -204,7 +206,7 @@ function compileRule(string $vorlage): array
     $namen = array_keys($platzhalter);
     $art = null;
 
-    foreach (['%path%' => 'path', '%logpath%' => 'log', '%socket%' => 'socket'] as $name => $bezeichnung) {
+    foreach (['%path%' => 'path', '%logpath%' => 'log', '%socket%' => 'socket', '%waf%' => 'waf'] as $name => $bezeichnung) {
         if (str_contains($vorlage, $name)) {
             $art = $bezeichnung;
         }
@@ -251,6 +253,7 @@ function nginxTemplates(): array
         'error_log %logpath%;',
         'root %path%;',
         'index index.php index.html;',
+        'if ($uri ~ "/\\.(?!well-known/|sernuvio-errors/)") { return 404; }',
         'if ($uri ~* ^/vendor(/|$)) { return 404; }',
         'if ($uri ~* ^/sites/[^/]+/files/config_[^/]+(/|$)) { return 404; }',
         'if ($uri ~* ^/sites/[^/]+/files/.*\.php(/|$)) { return 404; }',
@@ -285,6 +288,10 @@ function nginxTemplates(): array
         'ssl_prefer_server_ciphers off;',
         'auth_basic "%realm%";',
         'auth_basic_user_file %path%.htpasswd;',
+
+        // ModSecurity je Webseite, protokollieren oder blockieren (je eigene Regeldatei)
+        'modsecurity on;',
+        'modsecurity_rules_file %waf%;',
 
         // Weiterleitungen: ein Block je Pfad, Query-String wahlweise angehängt
         'location ~ ^%quoted%(/|$) {',
@@ -326,6 +333,8 @@ function apacheTemplates(): array
         'AllowOverride None',
         'FallbackResource /index.php',
         '<DirectoryMatch "/\.[^/]+">',
+        '<DirectoryMatch "/\.(?!well-known)[^/]+">',
+        'RewriteRule "(^|/)\\.(?!well-known/|sernuvio-errors/)" - [R=404,L]',
         '</DirectoryMatch>',
         'Alias "/.well-known/acme-challenge/" "%acmeroot%/.well-known/acme-challenge/"',
         'Require all granted',
@@ -365,6 +374,13 @@ function apacheTemplates(): array
         'ErrorDocument 404 /.sernuvio-errors/404.html',
         'ErrorDocument 503 /.sernuvio-errors/503.html',
         'Alias "/.sernuvio-errors/" "%path%/"',
+
+        // ModSecurity je Webseite: protokollieren, blockieren oder ausdrücklich aus
+        '</IfModule>',
+        '<IfModule security2_module>',
+        'SecRuleEngine DetectionOnly',
+        'SecRuleEngine On',
+        'SecRuleEngine Off',
     ];
 }
 
@@ -428,6 +444,11 @@ function isSocketPath(string $pfad, array $config): bool
     }
 
     if (preg_match('#^/run/sernuvio-svs_[a-f0-9]{20}/php\.sock$#D', $pfad)) {
+        return true;
+    }
+
+    // Eigener Pool je Webseite (sernuvio-fpm-pool)
+    if (preg_match('#^/run/php/sernuvio-[a-f0-9]{20}\.sock$#D', $pfad)) {
         return true;
     }
 
@@ -554,6 +575,8 @@ function checkContent(string $content, array $config): ?string
                     'errdir' => isErrorDir($pfad, $config)
                         ? null
                         : 'Fehlerseiten-Ordner außerhalb der erlaubten Orte (log_bases in ' . CONFIG_FILE . ')',
+                    // fester Pfad aus placeholders(), kein Freitext
+                    'waf' => null,
                     default => isSafePath($pfad) ? null : 'Pfad nicht erlaubt',
                 };
 
@@ -862,6 +885,14 @@ info('Lese ' . $config['staging_dir']);
 $abgelehnt = [];
 $staged = collectStaged($config['staging_dir'], $config, $abgelehnt);
 $existing = collectManaged($config['target_dir']);
+
+foreach ($staged as $name => $content) {
+    $target = $config['target_dir'] . '/' . $name;
+    if (!isset($existing[$name]) && (file_exists($target) || is_link($target))) {
+        $abgelehnt[$name] = 'Im Ziel liegt bereits eine fremde Konfiguration: ' . $target;
+        unset($staged[$name]);
+    }
+}
 
 // Vorabprüfung: Ein fehlendes Zertifikat lässt den Webserver-Test scheitern und
 // würde damit auch alle anderen anstehenden Änderungen blockieren. Deshalb hier
