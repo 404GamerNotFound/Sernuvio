@@ -331,6 +331,7 @@ Webseiten die vorhandene signierte Schnittstelle.
 
 - **PHP** ist ein eigener Reiter (`?tab=php`) und steht nicht mehr in den Einstellungen. Version und
   Pool speichert `updatePhp`; `updateSettings` lässt beide unverändert und richtet den Pool nur neu
+  ein, wenn sich das Dokumentenverzeichnis ändert (open_basedir). `PhpSettingController` leitet in den
   Reiter PHP zurück, für Administratoren wie Kunden.
 - **Sicherheit** (`?tab=security`, `templates/websites/security.php`): Empfehlungen aus der Einrichtung,
   `Core\WebsiteSecurity::advise()`. Der Controller sammelt nur Fakten, die die Seite ohnehin geladen hat
