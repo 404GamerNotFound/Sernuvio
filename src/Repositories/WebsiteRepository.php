@@ -145,6 +145,12 @@ final class WebsiteRepository extends Repository
         ) > 0;
     }
 
+    /** Matomo-Seite einer Webseite und ein Prüfwert ihrer Adressen (Core\Analytics). */
+    public function setAnalytics(int $id, int $siteId, string $urlsHash): void
+    {
+        $this->execute('UPDATE websites SET analytics_site_id = ?, analytics_urls = ? WHERE id = ?', [$siteId, $urlsHash, $id]);
+    }
+
     /** PHP-Version und eigener Pool, aus dem Reiter PHP. */
     public function updatePhp(int $id, string $version, bool $fpmPool): void
     {
@@ -170,6 +176,12 @@ final class WebsiteRepository extends Repository
             'UPDATE websites SET backup_schedule = ?, backup_keep = ? WHERE id = ?',
             [$schedule, $keep, $id]
         ) > 0;
+    }
+
+    /** Webserver-Konfiguration von Sernuvio verwalten lassen (oder nicht). */
+    public function setVhostManaged(int $id, bool $managed): void
+    {
+        $this->execute('UPDATE websites SET vhost_managed = ? WHERE id = ?', [$managed ? 1 : 0, $id]);
     }
 
     public function setSslEnabled(int $id): void

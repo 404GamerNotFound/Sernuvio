@@ -163,6 +163,27 @@ function archiveSqlite(string $user, string $name): void
             checked(['/usr/bin/systemctl', 'start', $unit]);
         }
     }
+    pruneSqliteArchives();
+}
+
+/** Archivierte (gelöschte) SQLite-Dateien bleiben 30 Tage, dann weg. Nur reguläre Dateien, keine Links. */
+function pruneSqliteArchives(): void
+{
+    $grenze = time() - 30 * 86400;
+    foreach (glob(SQLITE_ARCHIVES . '/svs_*') ?: [] as $ordner) {
+        $stat = @lstat($ordner);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0040000 || $stat['mtime'] >= $grenze) {
+            continue;
+        }
+        foreach (scandir($ordner) ?: [] as $name) {
+            $datei = $ordner . '/' . $name;
+            $info = @lstat($datei);
+            if ($name !== '.' && $name !== '..' && $info !== false && ($info['mode'] & 0170000) === 0100000) {
+                @unlink($datei);
+            }
+        }
+        @rmdir($ordner);
+    }
 }
 
 function installPool(string $user, string $version, string $web, string $panel, string $jail, string $private): void
@@ -380,6 +401,22 @@ try {
     $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
     $jail = JAILS . '/' . $user;
     $state = AUTH . '/' . $user;
+    if ($action === 'sqlite-archive') {
+        // Webseiten im gemeinsamen PHP-Pool haben keine site.json; ihr Verzeichnis prüft archiveSqlite
+        $identity = $state . '/site.json';
+        if (trusted($identity)) {
+            $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+            if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+                throw new RuntimeException('Invalid SQLite archive request.');
+            }
+        }
+        if (!is_string($request['name'] ?? null)) {
+            throw new RuntimeException('Invalid SQLite archive request.');
+        }
+        archiveSqlite($user, $request['name']);
+        echo "OK\n";
+        exit(0);
+    }
     if ($action === 'sqlite-prepare') {
         if (!is_bool($request['isolated'] ?? null)) {
             throw new RuntimeException('Invalid SQLite access mode.');
@@ -440,14 +477,6 @@ try {
         $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
         if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id) {
             throw new RuntimeException('Unexpected website identity.');
-        }
-        if ($action === 'sqlite-archive') {
-            if (($current['retired'] ?? false) || !is_string($request['name'] ?? null)) {
-                throw new RuntimeException('Invalid SQLite archive request.');
-            }
-            archiveSqlite($user, $request['name']);
-            echo "OK\n";
-            exit(0);
         }
         $file = $state . '/authorized_keys';
         if (is_file($file) && !trusted($file)) {

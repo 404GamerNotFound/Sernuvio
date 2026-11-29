@@ -66,6 +66,7 @@ MIT_HARDENING=1
 MIT_DNS=1
 MIT_MAIL=1
 MIT_WEBMAIL=1
+MIT_ANALYTICS=1
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
 HD_SSH_KEYS_ONLY=0
@@ -130,6 +131,8 @@ Sernuvio — Einrichtung
   --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
   --without-mail           ohne Mail (Postfix, Dovecot, OpenDKIM, Rspamd, Sieve)
   --without-webmail        ohne Webmail (Roundcube unter /webmail/ auf der Adresse der Oberfläche)
+  --without-analytics      ohne Statistik (Matomo unter /analytics/; Knoten im Verbund installieren
+                           es nie, sie schicken ihre Zugriffsprotokolle an den Hauptserver)
   --help                   diese Übersicht
 HILFE
 }
@@ -176,6 +179,7 @@ for arg in "$@"; do
         --without-dns)       MIT_DNS=0 ;;
         --without-mail)      MIT_MAIL=0; MIT_WEBMAIL=0 ;;
         --without-webmail)   MIT_WEBMAIL=0 ;;
+        --without-analytics) MIT_ANALYTICS=0 ;;
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
         --without-auto-updates) HD_AUTO_UPDATES=0 ;;
         --ssh-keys-only)     HD_SSH_KEYS_ONLY=1 ;;
@@ -2150,6 +2154,13 @@ if [ "$MIT_DNS" -eq 1 ] || [ "$MIT_MAIL" -eq 1 ]; then
         webmail_einrichten || true
     fi
     md_dns_info_schreiben || true
+fi
+
+# Statistik nach dem vHost der Oberfläche: Matomo hängt sich dort unter /analytics/ ein
+if [ "$MIT_ANALYTICS" -eq 1 ]; then
+    # shellcheck source=deploy/analytics.sh
+    . "$PROJEKT/deploy/analytics.sh"
+    analytics_einrichten || true
 fi
 
 if [ "$MIT_HARDENING" -eq 1 ]; then

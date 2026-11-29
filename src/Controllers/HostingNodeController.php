@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Sernuvio\Controllers;
 
+use Sernuvio\Core\Analytics;
+
 use RuntimeException;
 use Sernuvio\Core\ClusterHosting;
 use Sernuvio\Core\ComposerManager;
@@ -106,6 +108,24 @@ final class HostingNodeController
             $updates->startWorker($updates->createJob($aktion));
 
             return $this->updateReport($updates);
+        }
+
+        // Statistik: der Hauptserver gibt den Importschlüssel. Die Adresse baut der Knoten aus
+        // der privaten Adresse, von der dieser geprüfte Auftrag kam, und dem Port des
+        // Hauptservers: so geht der Import durch das private Netz, nie über eine Adresse aus
+        // dem Auftrag.
+        if ($operation === 'analytics-config') {
+            $pfad = $this->text($input, 'public_path', 64);
+            $schluessel = $this->text($input, 'import_token', 64);
+            $quelle = WebsiteSync::privateAddress((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+            $port = (int) (parse_url((string) ClusterHosting::primaryOrigin(), PHP_URL_PORT) ?: 8443);
+            if ($quelle === null || preg_match('#^/[a-z0-9/_-]*/$#', $pfad) !== 1) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+            $host = str_contains($quelle, ':') ? '[' . $quelle . ']' : $quelle;
+            Analytics::connectNode('https://' . $host . ':' . $port . $pfad, $schluessel);
+
+            return ['connected' => true];
         }
 
         // --- Das Web-Terminal -------------------------------------------

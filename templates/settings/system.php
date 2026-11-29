@@ -30,6 +30,9 @@ $ton = [
         <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/cluster">
             <?= icon('stack') ?> <?= e(t('cluster_setup.title')) ?>
         </a>
+        <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/analytics">
+            <?= icon('activity') ?> <?= e(t('analytics.title')) ?>
+        </a>
         <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/security">
             <?= icon('security') ?> <?= e(t('security.title')) ?>
         </a>

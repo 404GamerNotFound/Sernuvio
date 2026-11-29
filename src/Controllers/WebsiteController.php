@@ -641,6 +641,9 @@ final class WebsiteController
 
         $managed = $documentRoot === $standardDocumentRoot
             && trim((string) App::config('hosting.apply_command', '')) !== '';
+        if (!$managed && $documentRoot === $standardDocumentRoot) {
+            Flash::set('info', t('vhost.created_external'));
+        }
         if ($managed) {
             try {
                 HostedSite::assertDomainAvailable($domain);
@@ -1013,6 +1016,109 @@ final class WebsiteController
         }
 
         Response::redirect('/websites/' . $id);
+    }
+
+    /**
+     * POST /websites/{id}/vhost/manage — eine bisher externe Webseite an Sernuvio übergeben:
+     * Konfiguration schreiben und anwenden, mit Prüfpfad für Let's Encrypt. Vorher wird geprüft,
+     * ob eine fremde Konfiguration die Domain belegt; die bliebe sonst aktiv und gewönne womöglich.
+     */
+    public function vhostManage(array $params = []): void
+    {
+        $id = (int) ($params['id'] ?? 0);
+        $cmsLock = CmsInstaller::lockWebsite($id);
+        $repository = new WebsiteRepository();
+        $website = $repository->find($id);
+        if ($website === null) {
+            $this->notFound();
+
+            return;
+        }
+        $back = '/websites/' . $id . '?tab=ssl';
+        if ((bool) $website['vhost_managed'] || HostedSite::validKey($website['hosting_key'] ?? null)) {
+            Response::redirect($back);
+        }
+        if (trim((string) App::config('hosting.apply_command', '')) === '') {
+            Flash::set('error', t('vhost.manage_no_helper'));
+            Response::redirect($back);
+        }
+        $namen = array_values(array_filter(array_merge([(string) $website['domain']], preg_split('/\s+/', (string) $website['aliases']) ?: [])));
+        $fremd = $this->fremdeKonfigurationen($namen);
+        if ($fremd !== []) {
+            Flash::set('error', t('vhost.manage_conflict', ['files' => implode(', ', $fremd)]));
+            Response::redirect($back);
+        }
+
+        $repository->setVhostManaged($id, true);
+        $website = $repository->find($id) ?? $website;
+        $manager = new VhostManager();
+        $certificate = $manager->certificateState($website);
+        if ($certificate['state'] === 'missing') {
+            $repository->setVhostManaged($id, false);
+            Flash::set('error', t('flash.certificate_missing', ['path' => $certificate['path']]));
+            Response::redirect($back);
+        }
+        try {
+            Hosting::ensureDocumentRoot((string) $website['document_root'], (string) $website['domain']);
+            $manager->write($website);
+            $result = $manager->apply();
+            if (!$result['ok']) {
+                // Zurück auf extern: die abgelegte Datei weg, sonst bleibt der kaputte Stand stehen
+                $manager->remove((string) $website['domain']);
+                $repository->setVhostManaged($id, false);
+                $manager->apply();
+                Flash::set('error', t('hosting.webserver_failed'));
+                if ($result['output'] !== '') {
+                    Flash::set('output', mb_substr($result['output'], 0, 2000));
+                }
+                Response::redirect($back);
+            }
+        } catch (RuntimeException $exception) {
+            $repository->setVhostManaged($id, false);
+            Flash::set('error', $exception->getMessage());
+            Response::redirect($back);
+        }
+        AuditLog::record('website_vhost_managed', (string) $website['domain']);
+        Flash::set('success', t('vhost.manage_done'));
+        Response::redirect($back);
+    }
+
+    /**
+     * Dateien der laufenden Webserver-Konfiguration, die einen dieser Namen in server_name bzw.
+     * ServerName/ServerAlias tragen und nicht von Sernuvio stammen. Leer, wenn die Prüfung nicht
+     * möglich ist (kein Helfer) — dann greift nur der Webserver-Test beim Anwenden.
+     *
+     * @param list<string> $namen
+     * @return list<string>
+     */
+    private function fremdeKonfigurationen(array $namen): array
+    {
+        $discovery = new DiscoveryManager();
+        if (!DiscoveryManager::isEnabled() || !$discovery->helperInstalled()) {
+            return [];
+        }
+        $abzug = $discovery->dump();
+        if (!$abzug['ok']) {
+            return [];
+        }
+        $teile = preg_split('/^# configuration file (\/[^\r\n]+?):\h*$/m', (string) $abzug['dump'], -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+        $dateien = [];
+        for ($i = 1; $i + 1 < count($teile); $i += 2) {
+            $datei = $teile[$i];
+            $inhalt = $teile[$i + 1];
+            if (str_contains($inhalt, VhostManager::MARKER)) {
+                continue;
+            }
+            foreach ($namen as $name) {
+                $muster = '/^\s*(server_name|ServerName|ServerAlias)\b[^;\n]*(?<=\s)' . preg_quote($name, '/') . '(?=[\s;]|$)/mi';
+                if (preg_match($muster, $inhalt) === 1) {
+                    $dateien[] = $datei;
+                    break;
+                }
+            }
+        }
+
+        return array_values(array_unique($dateien));
     }
 
     /** Lässt den Helfer alle abgelegten Konfigurationen anwenden. */

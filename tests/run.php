@@ -735,6 +735,122 @@ pruefe('ACME-Prüfung: Umleitungen wie Let\'s Encrypt', static function (): void
     }
 });
 
+// --- SQLite ansehen und bearbeiten ---
+pruefe('SQLite-Browser: Aufteilen, Sperren, Transaktion, Zeilen', static function (): void {
+    $s = \Sernuvio\Core\SqliteBrowser::class;
+    $teile = $s::split("select 1; select ';' x; -- k;\nCREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE a SET b=1; DELETE FROM a; END; select [a;b];");
+    gleich(4, count($teile), 'Anweisungen getrennt');
+    wahr(str_ends_with($teile[2], 'DELETE FROM a; END') && $teile[1] === "select ';' x" && $teile[3] === 'select [a;b]', 'Trigger und Zeichenketten bleiben ganz');
+    if (!$s::available()) {
+        return;
+    }
+    $datei = sys_get_temp_dir() . '/sv-sqlite-' . bin2hex(random_bytes(4)) . '.sqlite';
+    $db = new SQLite3($datei);
+    $db->exec("CREATE TABLE p(id INTEGER PRIMARY KEY, name TEXT NOT NULL, bild BLOB); INSERT INTO p(name, bild) VALUES ('a', x'00'), ('b', NULL); CREATE TABLE w(k TEXT PRIMARY KEY) WITHOUT ROWID");
+    $db->close();
+    try {
+        $b = new $s($datei, true);
+        foreach (["ATTACH '/etc/hostname' AS x", "/* */ attach '/tmp/x' as x", "VACUUM INTO '/tmp/x.sqlite'", "SELECT load_extension('x')"] as $sql) {
+            $fehler = '';
+            try {
+                $b->query($sql);
+            } catch (Throwable $e) {
+                $fehler = $e->getMessage();
+            }
+            gleich(t('sqlbrowser.query_forbidden'), $fehler, 'gesperrt: ' . $sql);
+        }
+        try {
+            $b->query("INSERT INTO p(name) VALUES ('c'); INSERT INTO fehlt VALUES (1)");
+        } catch (Throwable) {
+        }
+        gleich(2, $b->query('SELECT COUNT(*) FROM p')['rows'][0][0]['text'] === '2' ? 2 : 0, 'Transaktion zurückgenommen');
+        $p = $b->table('p');
+        $id = $b->saveRow($p, null, ['name' => 'neu', 'fremd' => 'x']);
+        $b->saveRow($p, $id, ['name' => 'geändert']);
+        gleich('geändert', $b->row($p, $id)['name']['value'], 'Zeile gespeichert');
+        gleich('blob', $b->rows($p, 1, 'id', false)['rows'][0]['cells'][2]['kind'], 'Blob erkannt');
+        gleich(null, $b->rowidName($b->table('w')), 'WITHOUT ROWID nicht einzeln bearbeitbar');
+        $b->deleteRow($p, $id);
+        $lesend = new $s($datei, false);
+        $fehler = '';
+        try {
+            $lesend->query('DELETE FROM p');
+        } catch (Throwable $e) {
+            $fehler = $e->getMessage();
+        }
+        gleich(t('sqlbrowser.readonly_error'), $fehler, 'nur lesend');
+    } finally {
+        @unlink($datei);
+    }
+});
+
+// --- Statistik (Matomo) ---
+pruefe('Statistik: Protokollzeilen werden zu Tracking-Aufrufen, wie bei import_logs.py', static function (): void {
+    $i = \Sernuvio\Core\AnalyticsImport::class;
+    $ua = 'Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0';
+    $zeile = static fn (string $pfad, int $status = 200, string $agent = '', string $methode = 'GET', string $ref = 'https://suche.example/?q=x'): string
+        => '203.0.113.9 - - [28/Nov/2026:17:01:02 +0100] "' . $methode . ' ' . $pfad . ' HTTP/1.1" ' . $status . ' 512 "' . $ref . '" "' . ($agent === '' ? $ua : $agent) . "\"\n";
+    $a = $i::request($zeile('/kontakt?x=1'), 7, 'https://a.de');
+    wahr($a !== null, 'Seitenaufruf zählt');
+    parse_str(substr((string) $a, 1), $p);
+    gleich('7', $p['idsite'] ?? null, 'Seite');
+    gleich('https://a.de/kontakt?x=1', $p['url'] ?? null, 'Adresse mit Host der Datei');
+    gleich('2026-11-28 16:01:02', $p['cdt'] ?? null, 'Zeit in UTC');
+    gleich('203.0.113.9', $p['cip'] ?? null, 'Adresse des Besuchers (kürzt Matomo)');
+    gleich('https://suche.example/?q=x', $p['urlref'] ?? null, 'Verweis');
+    wahr(!isset($p['download']), 'kein Download');
+    parse_str(substr((string) $i::request($zeile('/datei.pdf'), 7, 'https://a.de'), 1), $d);
+    gleich('https://a.de/datei.pdf', $d['download'] ?? null, 'PDF als Download');
+    gleich(null, $i::request($zeile('/bild.png'), 7, 'https://a.de'), 'statische Datei nicht');
+    gleich(null, $i::request($zeile('/app.js?v=2'), 7, 'https://a.de'), 'Skript mit Abfrage nicht');
+    gleich(null, $i::request($zeile('/x', 404), 7, 'https://a.de'), '404 nicht');
+    gleich(null, $i::request($zeile('/x', 301), 7, 'https://a.de'), 'Umleitung nicht');
+    wahr($i::request($zeile('/x', 304), 7, 'https://a.de') !== null, '304 zählt');
+    gleich(null, $i::request($zeile('/x', 200, '', 'POST'), 7, 'https://a.de'), 'POST nicht');
+    gleich(null, $i::request($zeile('/x', 200, 'Mozilla/5.0 (compatible; Googlebot/2.1)'), 7, 'https://a.de'), 'Bot nicht');
+    gleich(null, $i::request($zeile('/x', 200, 'curl/8.5.0'), 7, 'https://a.de'), 'curl nicht');
+    gleich(null, $i::request($zeile('/x', 200, '-'), 7, 'https://a.de'), 'ohne Browserkennung nicht');
+    gleich(null, $i::request($zeile('/.well-known/acme-challenge/t'), 7, 'https://a.de'), 'ACME nicht');
+    gleich(null, $i::request($zeile('/wp-cron.php?doing=1'), 7, 'https://a.de'), 'wp-cron nicht');
+    gleich(null, $i::request('kaputte Zeile', 7, 'https://a.de'), 'unlesbare Zeile nicht');
+    wahr($i::request($zeile('/x', 200, $ua, 'GET', '-'), 7, 'https://a.de') !== null, 'ohne Verweis zählt');
+});
+pruefe('Statistik: Konfiguration, Adressen, Kanal zu den Knoten', static function (): void {
+    $a = \Sernuvio\Core\Analytics::class;
+    gleich('https://10.0.0.1:8443/analytics/', $a::validUrl('https://10.0.0.1:8443/analytics'), 'Schrägstrich am Ende');
+    gleich(null, $a::validUrl('ftp://x/analytics/'), 'nur http(s)');
+    gleich(null, $a::validUrl('https://u:p@x/analytics/'), 'keine Zugangsdaten');
+    gleich(null, $a::validUrl('https://x/analytics/?token_auth=1'), 'keine Abfrage');
+    $t = str_repeat('a', 32);
+    wahr($a::normalize(['import_url' => 'https://x/analytics/', 'import_token' => $t], 'node') !== null, 'Knoten braucht nur Import');
+    gleich(null, $a::normalize(['import_url' => 'https://x/analytics/', 'import_token' => $t], 'primary'), 'Hauptserver braucht Superuser-Schlüssel');
+    gleich(null, $a::normalize(['import_url' => 'https://x/analytics/', 'import_token' => 'zu-kurz'], 'node'), 'Schlüssel geprüft');
+    gleich(['https://a.de', 'http://a.de', 'https://www.a.de', 'http://www.a.de'], $a::siteUrls(['domain' => 'A.de', 'aliases' => 'www.a.de']), 'Domain und Aliasse');
+    $knoten = (string) file_get_contents(__DIR__ . '/../src/Controllers/HostingNodeController.php');
+    wahr(str_contains($knoten, "\$operation === 'analytics-config'") && str_contains($knoten, 'WebsiteSync::privateAddress((string) ($_SERVER[\'REMOTE_ADDR\']'), 'Knoten baut die Adresse aus dem privaten Absender');
+    $installer = (string) file_get_contents(__DIR__ . '/../install.sh');
+    wahr(str_contains($installer, '. "$PROJEKT/deploy/analytics.sh"') && str_contains($installer, '--without-analytics'), 'Installer');
+    $sh = (string) file_get_contents(__DIR__ . '/../deploy/analytics.sh');
+    $upd = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-analytics-update');
+    wahr(str_contains($upd, 'MA_GPG_FPR=F529A27008477483777FC23D63BB30D0E5D2C749') && str_contains($upd, 'VALIDSIG $MA_GPG_FPR'), 'Signatur geprüft');
+    wahr(str_contains($upd, 'flock -n') && str_contains($upd, 'mysqldump') && str_contains($upd, 'zurück auf'), 'Aktualisierung: Sperre, Sicherung, Rückfall');
+    wahr(str_contains($sh, '$MA_UPDATE --php') && str_contains($sh, 'sernuvio-analytics-update'), 'Aktualisierung täglich');
+    wahr(str_contains($sh, 'return 404;') && str_contains($sh, '(config|tmp|core|lang|vendor|misc/user)'), 'nginx: Positivliste');
+    // Anmeldung in Matomo: Schlüssel nur auf dem Hauptserver, Plugin prüft Signatur, Ablauf und Nonce
+    $geheim = str_repeat('ab', 32);
+    $primaer = ['import_url' => 'https://x/analytics/', 'import_token' => $t, 'api_url' => 'https://x/analytics/', 'token' => $t, 'sso_secret' => $geheim];
+    gleich($geheim, $a::normalize($primaer, 'primary')['sso_secret'], 'SSO-Schlüssel auf dem Hauptserver');
+    gleich('', $a::normalize($primaer, 'node')['sso_secret'], 'nie auf Knoten');
+    gleich('', $a::normalize(['sso_secret' => 'kurz'] + $primaer, 'primary')['sso_secret'], 'SSO-Schlüssel geprüft');
+    $plugin = (string) file_get_contents(__DIR__ . '/../deploy/matomo-plugin/SernuvioLogin/Controller.php');
+    wahr(str_contains($plugin, 'hash_equals(hash_hmac(\'sha256\'') && str_contains($plugin, 'OPTION_NONCE') && str_contains($plugin, 'MAX_AGE'), 'Plugin prüft Ticket');
+    wahr(str_contains($plugin, "'view'") && str_contains($plugin, 'setSuperUserAccess'), 'Plugin gleicht Rechte ab');
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (['visits', 'visitors', 'pageviews', 'bounce', 'duration', 'top_pages', 'top_referrers', 'channels', 'browsers', 'devices', 'downloads', 'role_primary', 'role_node'] as $k) {
+        wahr(isset($de['analytics.' . $k]), 'analytics.' . $k);
+    }
+});
+
 // --- Sicherheitsempfehlungen je Webseite ---
 pruefe('Webseiten-Sicherheit: Regeln, Reihenfolge, unbekannt heißt still', static function (): void {
     $w = \Sernuvio\Core\WebsiteSecurity::class;

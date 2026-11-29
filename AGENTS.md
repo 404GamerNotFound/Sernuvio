@@ -656,6 +656,8 @@ Bei einer lokalen leeren Webseite im Standard-Dokumentenverzeichnis schreibt und
 Die Domain wird zuvor gegen bekannte und erkannte vHosts geprüft. Der Helfer weist gleichnamige
 fremde Dateien und Verknüpfungen im Zielverzeichnis ab. Bei einem Fehler bleibt die Webseite im
 Panel gespeichert und die Webserver-Konfiguration lässt sich dort erneut anwenden.
+`WebsiteDiscovery::apache()` protokolliert nicht lesbare Konfigurationsdateien über `error_log()`
+und setzt die Prüfung fort. `STDERR` ist unter PHP-FPM nicht verfügbar und führte hier zu HTTP 500.
 Die Vorlagen erzeugen die HTTPS-Umleitung erst mit aktiviertem SSL. Der ACME-Prüfpfad bleibt
 über HTTP erreichbar. Abweichende Dokumentenverzeichnisse können weiterhin manuell verwaltet werden.
 
@@ -1167,6 +1169,24 @@ Verbindungsdaten für bestehende Serverkonten. Ein auf das Hosting-Verzeichnis b
 Dateizugriff wird im SSH- oder FTP-Dienst des Servers durchgesetzt. Eine SSH-Shell und SFTP
 erfordern unterschiedliche Betriebs- und Rechtekonzepte.
 
+## Externe Webseiten an Sernuvio übergeben
+
+Eine Webseite ist „extern“ (`vhost_managed = 0`), wenn beim Anlegen ein eigenes Dokumentenverzeichnis
+gewählt wurde **oder der Helfer `sernuvio-apply` fehlte** (`hosting.apply_command` leer, z. B. vor
+`install.sh`) — oder wenn der Schalter in den Einstellungen aus ist. Dann schreibt Sernuvio keinen
+Server-Block, die Domain landet bei irgendeinem anderen Block (Umleitung auf HTTPS, 403 …) und die
+ACME-Prüfung scheitert. Früher geschah das beim Anlegen stillschweigend; jetzt gibt es dazu den
+Hinweis `vhost.created_external`.
+
+Im SSL-Reiter steht bei externen Webseiten **„Von Sernuvio verwalten lassen“**
+(`POST /websites/{id}/vhost/manage`, `WebsiteController::vhostManage`): prüft den Helfer, sucht in
+`nginx -T`/`apachectl -S`-Abzug (Discovery-Helfer) nach **fremden** Dateien mit der Domain oder einem
+Alias in `server_name`/`ServerName`/`ServerAlias` (Dateien mit `# sernuvio:managed` zählen nicht) und
+bricht mit deren Pfad ab, setzt dann `vhost_managed`, schreibt und wendet an. Scheitert der
+Webserver-Test, wird die Datei entfernt, neu angewendet und die Webseite wieder extern. Der
+Sernuvio-Block enthält den Prüfpfad vor jeder Umleitung (`resources/vhost/nginx.php`). Ohne
+Discovery-Helfer entfällt die Vorprüfung, dann entscheidet nur der Webserver-Test.
+
 ## Datenbanken
 
 Sernuvio verbindet sich mit einem **eigenen** MySQL-Konto (`mysql.admin_user`), nicht als root.
@@ -1270,6 +1290,48 @@ unterstützen ihre Anlage derzeit nicht. Die bestehende Registrierung in
 `/etc/sernuvio/website-sqlite.json` mit `/var/lib/sernuvio/website-sqlite/<domain>/website.sqlite`
 bleibt separat, einschließlich ihres Snapshot-Verfahrens für Spiegel. Sernuvio-Sicherungen und
 die automatische Synchronisierung erfassen die neu angelegten SQLite-Dateien derzeit nicht.
+
+### SQLite ansehen, bearbeiten, löschen
+
+Jede SQLite-Zeile unter **Webseiten → Datenbanken** hat **Öffnen**, **Exportieren** (Download) und
+Löschen; die bestehende Datenbank der Webseite (`website-sqlite.json`) nur Öffnen, **nur lesend**
+(ihre Anwendung benutzt sie direkt, auf Spiegeln wird sie überschrieben). Nur Administratoren, wie
+phpMyAdmin. `SqliteController` unter `/websites/{id}/sqlite/{db}` (`{db}` = Dateiname oder `_site`,
+`SqliteBrowser::REGISTERED`; ein gültiger Dateiname kann nicht mit `_` beginnen). Welche Datei,
+entscheidet nur `SqliteBrowser::locate()` über `WebsiteSqlite::managed()`/`info()` — nie ein Pfad
+aus der Anfrage.
+
+- Tabellen und Sichten mit Zeilenzahl, Daten seitenweise (50, sortierbar), Struktur (Spalten aus
+  `table_xinfo`, Indizes, `CREATE`), Zeilen bearbeiten/einfügen/löschen über die Zeilen-ID (`rowid`,
+  bei gleichnamiger Spalte `_rowid_`/`oid`; Sichten und `WITHOUT ROWID` nur über SQL). Werte gehen
+  als Text hinein, die Typaffinität der Spalte wandelt; Blobs bleiben beim Bearbeiten unverändert;
+  leere Felder einer neuen Zeile bekommen den Standardwert.
+- SQL-Konsole: ohne „Änderungen erlauben“ öffnet die Datei `SQLITE3_OPEN_READONLY`; mit Häkchen
+  laufen alle Anweisungen in **einer** Transaktion (`BEGIN IMMEDIATE`, Rücknahme bei Fehler), außer
+  sie steuern sie selbst (BEGIN/COMMIT/VACUUM …). `SqliteBrowser::split()` trennt an Semikolons
+  außerhalb von Zeichenketten, Bezeichnern, Kommentaren und `CREATE TRIGGER … END`. Ergebnis der
+  letzten Anweisung mit Spalten, höchstens 500 Zeilen.
+- **Sicherheit:** Erweiterung `sqlite3` statt PDO, weil nur sie `setAuthorizer` hat: ATTACH/DETACH,
+  `load_extension` und `temp_store_directory`/`data_store_directory` sind verboten, zusätzlich
+  ATTACH und `VACUUM INTO` per Text. Sonst käme man über die Konsole an jede Datei, die der
+  Panel-Benutzer lesen oder schreiben darf (auch an die Panel-Datenbank). Falle: `VACUUM INTO` löst
+  beim Authorizer ATTACH aus — der Download nimmt deshalb `WebsiteSqlite::snapshot()` (PDO, nur
+  lesend), Kopie in `storage/tmp/sqlite-*`, danach gelöscht. Ohne Erweiterung (`php-sqlite3`) kein
+  Öffnen-Knopf.
+- Löschen verlangt den getippten Namen und geht über den root-Helfer (`sqlite-archive`): Datei samt
+  `-wal`/`-shm`/`-journal` nach `/var/lib/sernuvio/site-sqlite-archives/<konto>-<zufall>/`, bei
+  isolierten Webseiten mit kurz angehaltenem FPM-Dienst. **30 Tage** aufbewahrt, ältere Archive
+  entfernt der Helfer bei jedem Archivieren (`pruneSqliteArchives`). Der Helfer verlangt `site.json`
+  nur noch, wenn es sie gibt — Webseiten im gemeinsamen PHP-Pool haben keine. Helfer-Änderung wirkt
+  erst nach `install.sh`.
+- Falle: `t()` ersetzt Platzhalter der Reihe nach, `:page` zerstört `:pages` („2s“) — Platzhalter
+  dürfen nicht Präfix eines anderen sein.
+- Protokoll (Audit): Löschen, gespeicherte/gelöschte Zeilen, SQL mit Änderungen.
+- Geprüft in der Testumgebung: Ansicht, Sortierung, Seiten, Blob/NULL/HTML-Escaping, Struktur,
+  `WITHOUT ROWID`, Sicht, Konsole lesend/schreibend/Rücknahme, Sperren, Bearbeiten, Einfügen
+  (NOT NULL-Fehler), Löschen, Download, `_site` nur lesend, 404 für fremde Namen, Helfer-Archiv und
+  Aufräumen. Nicht gegen einen Hosting-Knoten: dort liegen die Dateien auf dem Knoten, die Seite
+  sieht sie nicht.
 
 ### phpMyAdmin
 
@@ -3150,6 +3212,131 @@ nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
 - DNS-Vorlagen setzen zusätzlich `CAA 0 issue "letsencrypt.org"`. Nur ein Eintrag: jede Vorlage ersetzt den
   ganzen Satz gleichen Namens und Typs, ein zweiter (`issuewild`) hätte den ersten überschrieben; `issue`
   gilt ohne `issuewild` auch für Wildcards.
+
+## Statistik (Matomo)
+
+Matomo läuft **einmal im Verbund, auf dem Hauptserver**, unter `/analytics/` auf der Adresse der
+Oberfläche. Jeder Server mit Webseiten — Hauptserver, Hosting-Knoten, Server mit Spiegeln hinter dem
+Verteiler — liest die Zugriffsprotokolle **seiner** Webseiten und schickt neue Zeilen über die
+Tracking-Schnittstelle (`matomo.php`, Bulk) an diese Instanz. Protokolldateien verlassen nie den Server.
+Bei Lastverteilung landen die Teile aller Server in derselben Matomo-Seite.
+
+**Einrichtung** (`deploy/analytics.sh`, `analytics_einrichten`, abschaltbar mit `--without-analytics`):
+- Auf einem Knoten (`cluster-login.json` mit `"mode": "target"`) wird nichts installiert.
+- **Immer die neueste Version:** `deploy/sernuvio-analytics-update` (installiert nach
+  `/usr/local/sbin`, täglich 04:41 aus `/etc/cron.d/sernuvio-analytics`, auch bei jedem `install.sh`).
+  Neueste stabile Version von `api.matomo.org/1.0/getLatestVersion/` mit `php_version` (dieselbe Quelle
+  wie die Update-Prüfung von Matomo; liefert nur, was zur PHP-Version passt), sonst
+  `builds.matomo.org/LATEST`. Offizielles Paket, geprüft mit GPG gegen den fest eingetragenen Schlüssel
+  `F529A27008477483777FC23D63BB30D0E5D2C749` (wie im offiziellen Docker-Image; Ersatzweg
+  `builds.matomo.org/signature.asc` nur mit passendem Fingerabdruck), ohne `VALIDSIG` wird nichts
+  ausgepackt; zusätzlich PHP-Mindestversion aus `composer.json`. Ablauf: `flock`, `mysqldump` nach
+  `/var/backups/sernuvio-analytics` (3 behalten), `current` atomar umschalten, FPM neu laden,
+  `core:update`; scheitert es, zurück auf die alte Version **und** die Sicherung. Nie auf eine ältere
+  Version. Programmordner: aktuelle und vorige Version bleiben. Stand für die Oberfläche in
+  `/etc/sernuvio/analytics-update.json` (Einstellungen → System → Statistik, Systemprüfung warnt bei
+  Fehler oder wenn er seit 3 Tagen nicht lief), Protokoll `/var/log/sernuvio-analytics-update.log`.
+  Ohne Netz: Plugin und `bootstrap.php` trotzdem auffrischen, als Fehler melden. `MA_VERSION` in
+  `analytics.sh` ist nur noch Ersatz für die allererste Einrichtung. Matomos eigener Updater bleibt aus
+  (`enable_auto_update = 0`: der Programmordner gehört root). Geprüft: Umschalten, Rückfall samt
+  Sicherung (mit absichtlich kaputtem `core:update`), ohne Netz; nicht live: Download und Signatur.
+- Programm root-eigen unter `/opt/sernuvio-analytics/releases/<v>`, `current` zeigt darauf.
+  Konfiguration und temporäre Dateien unter `/var/lib/sernuvio-analytics` (`bootstrap.php` im
+  Programmordner setzt `PIWIK_USER_PATH`). Eigener Benutzer, eigener FPM-Pool
+  (`/run/php/sernuvio-analytics.sock`), eigene MariaDB-Datenbank `sernuvio_matomo` (MariaDB wird bei
+  Bedarf installiert, Zugang als root über den Socket).
+- **Ohne Assistent im Browser:** Matomo hat keinen Installationsbefehl. `deploy/matomo-install.php`
+  macht die Schritte des Assistenten nach (`DbHelper::createTables`, Updater, Superuser, Abschluss),
+  legt das Konto `sernuvio-import` an und gibt zwei Schlüssel aus. Falle beim Bauen:
+  `UsersManager\Model::addTokenAuth()` hasht selbst — wer vorher hasht, bekommt einen Schlüssel, den
+  Matomo nie annimmt. Die Tabellen müssen vor `FrontController::init()` entstehen, sonst bricht es an
+  `matomo_option` ab.
+- `/etc/sernuvio/analytics.json` (root, Gruppe der Oberfläche, 0640): `api_url` und `token` (Superuser,
+  bleibt auf dem Hauptserver), `import_url`/`import_token`, `public_path`. Zugang für Administratoren zur
+  Matomo-Oberfläche: `/root/sernuvio-analytics-admin.txt` (0600), Benutzer `admin`.
+- Einstellungen: Berichte nur im Zeitplan (`/etc/cron.d/sernuvio-analytics`, stündlich `core:archive`),
+  kein Archivieren beim Aufruf, keine Aktualisierung und kein Marktplatz aus der Oberfläche,
+  `enable_trusted_host_check = 0` (die Oberfläche kennt ihren öffentlichen Namen nicht immer; erreichbar
+  ist Matomo nur über ihren vHost), `force_ssl` bei TLS, IP-Adressen um zwei Bytes gekürzt.
+- vHost: wie Webmail eine eigene Datei (`snippets/sernuvio-analytics.conf` bzw.
+  `/etc/sernuvio/analytics/apache.conf`), im vHost eine Zeile. nginx mit **Positivliste**: Einstiegspunkte
+  (`index.php`, `matomo.php` …) und statische Dateien, alles andere 404 (geprüft: `console`, `LICENSE`,
+  `config/`, `core/`, `vendor/`, `bootstrap.php`, `.gitignore`). Apache-Einbindung ungetestet.
+
+**Zwei Schlüssel.** Der Superuser-Schlüssel legt Seiten an und liest Berichte, nur auf dem Hauptserver.
+Das Importkonto hat Schreibrecht nur auf die Seiten, die Sernuvio anlegt (`UsersManager.setUserAccess`);
+Schreibrecht genügt für Aufrufe mit `cip` und alten `cdt` (`Request::authenticateSuperUserOrAdminOrWrite`).
+Nur dieser Schlüssel geht an andere Server. Missbraucht ließe er erfundene Besuche zu, sonst nichts.
+
+**Abgleich** (`Analytics::syncSites`, nur Hauptserver, stündlich und per Knopf): je Webseite der
+Hauptdatenbank — auch die auf Knoten — eine Matomo-Seite mit Domain und Aliasnamen (http und https).
+Kennung in `websites.analytics_site_id`, Prüfwert der Adressen in `analytics_urls`; ändern sich die
+Aliasnamen, wird die Seite angepasst. Falle: `SitesManager.addSite` antwortet mit `{"value": id}`, und
+`(int)` auf ein Feld ergibt immer 1 — im Test landeten so alle Webseiten auf Seite 1. Gelöschte Webseiten
+behalten ihre Matomo-Seite (Verlauf).
+
+**Knoten.** `Analytics::pushToNodes` schickt beim Abgleich `analytics-config` über den signierten
+Hosting-Kanal (`ClusterHosting::serverTarget`). Der Knoten baut die Adresse selbst aus der **privaten
+Absenderadresse** des geprüften Auftrags (WireGuard) und dem Port des Hauptservers — die öffentliche
+Adresse hat meist ein selbst ausgestelltes Zertifikat, und eine Adresse aus dem Auftrag wäre ein Weg,
+den Import umzulenken. Speichert `storage/analytics-node.json` (0600). Server ohne Hosting-Kanal (Spiegel
+im HA-Verbund): `php bin/analytics.php connect URL TOKEN`, die Zeile zeigt der Hauptserver unter
+Einstellungen → System → Statistik. TLS wird geprüft, außer das Ziel ist eine Loopback- oder private
+Adresse (`Analytics::post`).
+
+**Import** (`AnalyticsImport`, `bin/analytics.php`, vom Planer jede Minute gestartet, läuft nie doppelt,
+importiert alle 15 Minuten):
+- Je Webseite ohne `hosting_server_id` das Protokoll aus `LogManager::path()`. Matomo-Seite aus der
+  Datenbank, sonst auf Knoten über `SitesManager.getSitesIdFromSiteUrl` nach Domain (noch nicht angelegt:
+  überspringen, der Hauptserver legt sie beim Abgleich an).
+- Stand je Datei in `analytics_offsets` (Inode, Position) der Datenbank **dieses** Servers. Nur bis zum
+  letzten Zeilenende; anderer Inode: erst Rest von `access.log.1`, dann die neue Datei von vorn; kleiner
+  als die Position: von vorn. Die Position rückt erst nach Annahme durch Matomo vor; höchstens 50 000
+  Zeilen je Webseite und Lauf, je Anfrage 200.
+- Eigener Code statt `import_logs.py`: kein Python, keine Matomo-Kopie auf Knoten. Gleiche Regeln wie dessen
+  Vorgaben: nur GET mit 200/304, Downloads (pdf, zip …) als Download, ohne statische Dateien, ohne Bots
+  und Werkzeuge (Liste `BOT`), ohne `.well-known`, `wp-cron.php` und Ähnliches. Die Zeilen (Format
+  combined) nennen keinen Host; Schema und Domain kommen von der Webseite.
+
+**Anmeldung mit dem Sernuvio-Konto** (Plugin `deploy/matomo-plugin/SernuvioLogin`, vom Update-Skript
+in jede Version gelegt und aktiviert):
+- `GET /analytics-login` (Sernuvio, nur Hauptserver, `Analytics::ssoAvailable`) stellt ein Ticket aus:
+  base64url(JSON) `.` HMAC-SHA256 mit `sso_secret` (64 hex, in `analytics.json` und in Matomos
+  `[SernuvioLogin] secret`; `install.sh` legt es an, auch bei älteren Installationen), 60 s gültig, Nonce
+  wird in Matomos `option`-Tabelle gemerkt (zweiter Aufruf scheitert), Ziel nur `index.php?…` ohne
+  `module=Login`. Inhalt: uid, E-Mail, admin, Matomo-Seiten aus `allForUser`, Sprache.
+- Das Plugin (`index.php?module=SernuvioLogin&action=sso`) legt den Benutzer an (Login = Sernuvio-E-Mail,
+  bei Kollision mit Zusatz; nie ein fremdes Konto wie `admin`), Zuordnung über uid in `option`. Bei jeder
+  Anmeldung: Administratoren → Superuser, alle anderen → `view` genau auf ihre Seiten (alte Rechte weg).
+  Kein bekanntes Passwort, E-Mail `…@sernuvio.invalid` (Zurücksetzen per Mail führt ins Leere);
+  `Login.userRequiresPasswordConfirmation` → aus für diese Konten (wie LoginLdap), sonst könnten
+  Admins nichts bestätigen. Sitzung über `Session\SessionInitializer` mit eigener `Auth`.
+- Matomos Anmeldeformular (GET, nicht angemeldet) leitet nach `/analytics-login?ziel=…`; Notfallzugang
+  des lokalen `admin`: `/analytics/index.php?module=Login&local=1`. Abmelden: `login_logout_url` →
+  `SernuvioLogin.loggedOut` → `/` (sonst sofort wieder angemeldet). Falle: ein Cookie beim Abmelden
+  geht nicht, Matomos `Common::sendHeader` ersetzt alle `Set-Cookie`. Falle: Matomo cacht die Ereignisse
+  der Plugins — nach neuen Plugin-Dateien `console cache:clear`.
+- Gelöschte Sernuvio-Benutzer behalten ihr Matomo-Konto, können sich aber nicht mehr anmelden.
+
+**Oberfläche:** Reiterleiste der Webseite → „Statistik“ (`/websites/{id}/statistik`, Besitzer und
+Administratoren, auch für Webseiten auf Knoten). Kacheln, Verlauf, Seiten, Verweise, Herkunft, Browser,
+Geräte, Downloads, 7/30/90 Tage, Bezeichnungen in der Sprache der Oberfläche, 15 Minuten
+zwischengespeichert (`storage/cache/analytics`). „In Matomo öffnen“ für alle, die die Webseite sehen
+(über `/analytics-login?site=…`).
+Leerer Zeitraum: Hinweis statt nur Nullen. `Analytics::report` fragt dann `Live.getCounters` (Rohdaten,
+**höchstens 2880 Minuten**, mehr lehnt Matomo ab) und unterscheidet „eingelesen, aber noch nicht
+ausgewertet“, „noch kein Import“ (Stand aus `storage/analytics-state.json`, Fehler nur für Admins) und
+„Webseite auf anderem Server“. Leere Berichte werden nur 2 Minuten zwischengespeichert. Der Hinweis sagt
+auch, dass kein Tracking-Code nötig ist — Nutzer erwarten sonst einen. Einstellungen → System → Statistik: Stand, Knoten, Abgleich per Knopf,
+Befehl zum Verbinden. Systemprüfung: „Statistik“.
+
+**Geprüft in Ubuntu 24.04** mit Matomo 6.0.0 aus dem Git-Stand des Tags (das Paket selbst war aus der
+Prüfumgebung nicht erreichbar; Signaturprüfung daher nicht live getestet), MariaDB 10.11, PHP 8.3, nginx:
+Einrichtung und zweiter Lauf (keine neuen Schlüssel), Auslieferung und Sperren, Abgleich (2 Seiten,
+Aliasse nachgezogen), Import (527 Zeilen → 251 Aufrufe → 149 Besuche), `core:archive`, Berichte über die
+API und als Seite für Admin und Kunde, fremde Webseite 404, ein zweiter Server mit eigener Datenbank per
+`connect` in dieselbe Matomo-Seite, gedrehtes Protokoll ohne Doppelungen. Nicht getestet: der signierte
+Auftrag an einen echten Knoten, Apache, Debian 13.
 
 ## PHP-Einstellungen je Webseite
 

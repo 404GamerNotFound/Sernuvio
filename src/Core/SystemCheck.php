@@ -101,6 +101,7 @@ final class SystemCheck
                 $this->checkDns(),
                 $this->checkMail(),
                 $this->checkWebmail(),
+                $this->checkAnalytics(),
             ]
         );
     }
@@ -520,6 +521,37 @@ final class SystemCheck
         }
 
         return $this->result('mail', 'Mail', self::OK, implode(', ', $namen) . ' laufen, TLS mit ' . basename(dirname($zertifikat)), '');
+    }
+
+    /** Statistik: Matomo auf dem Hauptserver erreichbar, oder auf einem Knoten mit dem Hauptserver verbunden. */
+    private function checkAnalytics(): array
+    {
+        $config = Analytics::config();
+        if ($config === null) {
+            return $this->result('analytics', 'Statistik', self::WARN, 'nicht eingerichtet',
+                'install.sh richtet Matomo auf dem Hauptserver ein (abschaltbar mit --without-analytics). '
+                . 'Andere Server verbindet der Hauptserver selbst oder: php bin/analytics.php connect URL TOKEN');
+        }
+        if ($config['role'] !== 'primary') {
+            return $this->result('analytics', 'Statistik', self::OK, 'schickt an ' . $config['import_url'], '');
+        }
+        try {
+            $version = (new Analytics())->api('API.getMatomoVersion', [], 5);
+            $text = 'Matomo ' . (string) ($version['value'] ?? '?') . ' unter ' . $config['public_path'];
+            // Automatische Aktualisierung: Fehler oder seit Tagen nicht gelaufen
+            $update = Analytics::updateStatus();
+            if ($update === null || $update['checked_at'] < time() - 3 * 86400) {
+                return $this->result('analytics', 'Statistik', self::WARN, $text . ', Aktualisierung läuft nicht',
+                    'Täglich per /etc/cron.d/sernuvio-analytics. Von Hand: sudo sernuvio-analytics-update; Protokoll: /var/log/sernuvio-analytics-update.log');
+            }
+            if ($update['result'] !== 'ok') {
+                return $this->result('analytics', 'Statistik', self::WARN, $text . ', Aktualisierung fehlgeschlagen', $update['message']);
+            }
+
+            return $this->result('analytics', 'Statistik', self::OK, $text, '');
+        } catch (\Throwable $fehler) {
+            return $this->result('analytics', 'Statistik', self::WARN, 'Matomo antwortet nicht', $fehler->getMessage());
+        }
     }
 
     /** Webmail: Roundcube installiert, Pool-Socket da. */

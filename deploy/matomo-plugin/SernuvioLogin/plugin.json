@@ -1,0 +1,15 @@
+{
+    "name": "SernuvioLogin",
+    "version": "1.0.0",
+    "description": "Anmeldung über das Sernuvio-Panel: Benutzer und Rechte kommen aus Sernuvio.",
+    "theme": false,
+    "license": "GPL v3+",
+    "require": {
+        "matomo": ">=5.0.0-b1,<8.0.0-b1"
+    },
+    "authors": [
+        {
+            "name": "Sernuvio"
+        }
+    ]
+}

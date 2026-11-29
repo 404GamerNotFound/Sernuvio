@@ -1,5 +1,6 @@
 <?php
 use Sernuvio\Core\PhpMyAdmin;
+use Sernuvio\Core\SqliteBrowser;
 
 /**
  * Alle Datenbanken einer Webseite in einer Liste: MySQL und SQLite
@@ -21,6 +22,7 @@ use Sernuvio\Core\PhpMyAdmin;
  * @var string $userHost
  */
 $phpMyAdmin = PhpMyAdmin::available();
+$sqliteBrowser = SqliteBrowser::available();
 $anzahl = count($databases) + count($sqliteManaged) + ($sqliteRegistered === null ? 0 : 1);
 $mysqlNeu = $mysqlEnabled && $mysqlError === null;
 $sqliteNeu = $sqliteAvailable && $sqliteLocalAllowed;
@@ -265,6 +267,10 @@ $kannAnlegen = $mysqlNeu || $sqliteNeu;
                             <span class="text-warning-emphasis"><?= e(t('sqlite.missing')) ?></span>
                         <?php endif; ?>
                     </span>
+                    <?php if ($sqliteBrowser && $sqliteRegistered['size'] !== false): ?>
+                        <a class="btn btn-sm sv-chip ms-auto d-inline-flex align-items-center gap-1"
+                           href="/websites/<?= (int) $websiteId ?>/sqlite/<?= SqliteBrowser::REGISTERED ?>"><?= icon('search') ?><?= e(t('sqlbrowser.open')) ?></a>
+                    <?php endif; ?>
                     <code class="sv-mono small text-break w-100 mt-1 ps-4"><?= e((string) $sqliteRegistered['path']) ?></code>
                 </div>
             <?php endif; ?>
@@ -277,9 +283,20 @@ $kannAnlegen = $mysqlNeu || $sqliteNeu;
                     <span class="small text-secondary flex-grow-1">
                         <?= e(bytes_text($datei['size'])) ?> · <?= e(date('d.m.Y H:i', $datei['updated'])) ?>
                     </span>
-                    <button type="button" class="btn btn-sm sv-chip ms-auto"
-                            data-sv-copy="<?= e($datei['path']) ?>"
-                            data-sv-copied="<?= e(t('common.copied')) ?>"><?= e(t('sqlite.copy_path')) ?></button>
+                    <span class="d-flex flex-wrap gap-2 ms-auto">
+                        <?php if ($sqliteBrowser): ?>
+                            <a class="btn btn-sm sv-chip d-inline-flex align-items-center gap-1"
+                               href="/websites/<?= (int) $websiteId ?>/sqlite/<?= e(rawurlencode($datei['name'])) ?>"><?= icon('search') ?><?= e(t('sqlbrowser.open')) ?></a>
+                        <?php endif; ?>
+                        <a class="btn btn-sm sv-chip d-inline-flex align-items-center gap-1"
+                           href="/websites/<?= (int) $websiteId ?>/sqlite/<?= e(rawurlencode($datei['name'])) ?>/download"><?= icon('download') ?><?= e(t('db.export')) ?></a>
+                        <button type="button" class="btn btn-sm sv-chip"
+                                data-sv-copy="<?= e($datei['path']) ?>"
+                                data-sv-copied="<?= e(t('common.copied')) ?>"><?= e(t('sqlite.copy_path')) ?></button>
+                        <button type="button" class="btn btn-sm sv-chip text-danger"
+                                data-bs-toggle="modal" data-bs-target="#sv-sqlite-del-<?= e($datei['name']) ?>"
+                                aria-label="<?= e(t('db.delete_title')) ?>: <?= e($datei['name']) ?>"><?= icon('delete') ?></button>
+                    </span>
                     <code class="sv-mono small text-break w-100 mt-1 ps-4"><?= e($datei['path']) ?></code>
                 </div>
             <?php endforeach; ?>
@@ -307,6 +324,30 @@ $kannAnlegen = $mysqlNeu || $sqliteNeu;
                         <?= e(t('db.delete_typed', ['name' => $name])) ?>
                     </label>
                     <input type="text" class="form-control sv-mono" id="sv-db-del-name-<?= $id ?>"
+                           name="confirm" autocomplete="off" spellcheck="false" required>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn sv-chip" data-bs-dismiss="modal"><?= e(t('common.cancel')) ?></button>
+                    <button type="submit" class="btn btn-danger"><?= e(t('common.delete')) ?></button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endforeach; ?>
+
+<?php foreach ($sqliteManaged as $datei): ?>
+    <div class="modal fade" id="sv-sqlite-del-<?= e($datei['name']) ?>" tabindex="-1" aria-labelledby="sv-sqlite-del-<?= e($datei['name']) ?>-title" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form class="modal-content" method="post" action="/websites/<?= (int) $websiteId ?>/sqlite/<?= e(rawurlencode($datei['name'])) ?>/delete">
+                <?= csrf_field() ?>
+                <div class="modal-header">
+                    <h2 class="modal-title h6" id="sv-sqlite-del-<?= e($datei['name']) ?>-title"><?= e(t('db.delete_title')) ?></h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= e(t('common.cancel')) ?>"></button>
+                </div>
+                <div class="modal-body">
+                    <p><?= e(t('sqlbrowser.delete_confirm', ['name' => $datei['name']])) ?></p>
+                    <label class="form-label" for="sv-sqlite-del-name-<?= e($datei['name']) ?>"><?= e(t('db.delete_typed', ['name' => $datei['name']])) ?></label>
+                    <input type="text" class="form-control sv-mono" id="sv-sqlite-del-name-<?= e($datei['name']) ?>"
                            name="confirm" autocomplete="off" spellcheck="false" required>
                 </div>
                 <div class="modal-footer">

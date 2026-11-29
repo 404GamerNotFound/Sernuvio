@@ -38,6 +38,8 @@ use Sernuvio\Controllers\GameServerController;
 use Sernuvio\Controllers\GameOperationController;
 use Sernuvio\Controllers\NotificationController;
 use Sernuvio\Controllers\SecurityController;
+use Sernuvio\Controllers\AnalyticsController;
+use Sernuvio\Controllers\SqliteController;
 use Sernuvio\Controllers\PythonController;
 use Sernuvio\Controllers\TerminalController;
 use Sernuvio\Controllers\SettingsController;
@@ -133,6 +135,7 @@ $router->post('/websites/mirrors/{source}/sync', [WebsiteSyncController::class, 
 $router->post('/websites/{id}/sync/mirror', [WebsiteSyncController::class, 'updateMirror'], admin: true);
 $router->post('/websites/{id}/vhost/write', [WebsiteController::class, 'vhostWrite'], admin: true);
 $router->post('/websites/{id}/vhost/apply', [WebsiteController::class, 'vhostApply'], admin: true);
+$router->post('/websites/{id}/vhost/manage', [WebsiteController::class, 'vhostManage'], admin: true);
 $router->post('/websites/{id}/delete', [WebsiteController::class, 'destroy'], admin: true);
 
 // Zertifikate
@@ -161,6 +164,13 @@ $router->post('/websites/{id}/files/delete', [FileController::class, 'delete']);
 // Datenbanken
 $router->post('/websites/{id}/databases', [DatabaseController::class, 'store'], admin: true);
 $router->post('/websites/{id}/sqlite-databases', [DatabaseController::class, 'storeSqlite'], admin: true);
+// SQLite-Dateien ansehen und bearbeiten (wie phpMyAdmin), herunterladen, löschen
+$router->get('/websites/{id}/sqlite/{db}', [SqliteController::class, 'show'], admin: true);
+$router->get('/websites/{id}/sqlite/{db}/download', [SqliteController::class, 'download'], admin: true);
+$router->post('/websites/{id}/sqlite/{db}/query', [SqliteController::class, 'query'], admin: true);
+$router->post('/websites/{id}/sqlite/{db}/row', [SqliteController::class, 'saveRow'], admin: true);
+$router->post('/websites/{id}/sqlite/{db}/row/delete', [SqliteController::class, 'deleteRow'], admin: true);
+$router->post('/websites/{id}/sqlite/{db}/delete', [SqliteController::class, 'destroy'], admin: true);
 $router->post('/databases/{id}/phpmyadmin', [DatabaseController::class, 'phpMyAdmin'], admin: true);
 $router->get('/databases/{id}/export', [DatabaseController::class, 'export'], admin: true);
 $router->post('/databases/{id}/import', [DatabaseController::class, 'import'], admin: true);
@@ -281,6 +291,10 @@ $router->post('/games/{id}/delete', [GameOperationController::class, 'destroy'])
 $router->post('/games/{id}/download', [GameOperationController::class, 'download']);
 $router->get('/settings/system/notifications', [NotificationController::class, 'show'], admin: true);
 $router->get('/settings/system/security', [SecurityController::class, 'show'], admin: true);
+$router->get('/analytics-login', [AnalyticsController::class, 'login']);
+$router->get('/settings/system/analytics', [AnalyticsController::class, 'settings'], admin: true);
+$router->post('/settings/system/analytics/sync', [AnalyticsController::class, 'sync'], admin: true);
+$router->get('/websites/{id}/statistik', [AnalyticsController::class, 'website']);
 $router->post('/settings/system/security', [SecurityController::class, 'save'], admin: true);
 $router->post('/settings/system/notifications', [NotificationController::class, 'save'], admin: true);
 $router->post('/settings/system/notifications/test', [NotificationController::class, 'test'], admin: true);

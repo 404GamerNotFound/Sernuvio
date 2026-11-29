@@ -30,7 +30,7 @@ final class WebsiteDiscovery
             $lines = $files[$file];
             $offset = (int) $line - 1;
             if ($lines === false || !isset($lines[$offset])) {
-                fwrite(STDERR, "Apache-Konfiguration nicht lesbar: $file:$line\n");
+                error_log("Apache-Konfiguration nicht lesbar: $file:$line");
                 continue;
             }
             if (!preg_match('/^\h*<VirtualHost\h+([^>]+)>/i', $lines[$offset], $opening)) {

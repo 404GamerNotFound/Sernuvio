@@ -92,7 +92,15 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
                     <?php if (!$documentRootExists): ?><p class="small mb-1"><?= e(t('cert.prereq_docroot')) ?></p><?php endif; ?>
                     <?php if ($documentRootExists && !$rootAllowed): ?><p class="small mb-1"><?= e(t('cert.check_root')) ?></p><?php endif; ?>
                     <?php if (!$managed): ?>
-                        <p class="small mb-0"><?= e(t('cert.external_vhost')) ?></p>
+                        <p class="small mb-2"><?= e(t('cert.external_vhost')) ?></p>
+                        <?php if (empty($website['hosting_key'])): ?>
+                            <form method="post" action="/websites/<?= $id ?>/vhost/manage" class="d-flex flex-wrap align-items-center gap-2"
+                                  data-sv-confirm="<?= e(t('vhost.manage_confirm')) ?>">
+                                <?= csrf_field() ?>
+                                <button type="submit" class="btn btn-sm btn-primary"><?= e(t('vhost.manage_button')) ?></button>
+                                <span class="small"><?= e(t('vhost.manage_hint')) ?></span>
+                            </form>
+                        <?php endif; ?>
                     <?php elseif (!$vhostReady): ?>
                         <p class="small mb-0"><?= e(t('cert.prereq_vhost')) ?></p>
                     <?php endif; ?>

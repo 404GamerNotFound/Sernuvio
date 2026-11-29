@@ -375,6 +375,10 @@ if (!$dryRun) {
             $workers[] = 'website-sqlite';
         }
     }
+    // Statistik: Abgleich (Hauptserver) und Import der Zugriffsprotokolle (jeder Server mit Verbindung)
+    if (\Sernuvio\Core\Analytics::config() !== null) {
+        $workers[] = 'analytics';
+    }
     foreach ($workers as $name) {
         $worker = escapeshellarg(App::phpCli()) . ' ' . escapeshellarg(__DIR__ . '/' . $name . '.php');
         $process = popen($worker . ' > /dev/null 2>&1 &', 'r');

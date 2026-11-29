@@ -330,6 +330,11 @@ unset($group);
             </a>
         </li>
     <?php endif; ?>
+    <?php if (\Sernuvio\Core\Analytics::available() && (int) ($website['analytics_site_id'] ?? 0) > 0): ?>
+        <li class="nav-item" role="presentation">
+            <a class="nav-link" href="/websites/<?= (int) $website['id'] ?>/statistik" role="tab"><?= e(t('website.tab_analytics')) ?></a>
+        </li>
+    <?php endif; ?>
     <?php if ($hostedOnly): ?>
         <?php
         $lockedTabs = ['nav.credentials', 'website.tab_ssl', 'website.tab_settings'];
