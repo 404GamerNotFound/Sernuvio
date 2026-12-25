@@ -127,7 +127,7 @@ final class SystemCheck
 
         return $this->result(
             'php',
-            'PHP-Version',
+            t('website.php_version'),
             $ok ? self::OK : self::FAIL,
             PHP_VERSION,
             $ok ? '' : t('msg.braucht_php')
