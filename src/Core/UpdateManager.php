@@ -260,7 +260,7 @@ final class UpdateManager
     public function createJob(string $action): string
     {
         if (!in_array($action, self::ACTIONS, true)) {
-            throw new RuntimeException('Unbekannte Aktion: ' . $action);
+            throw new RuntimeException(t('msg.unbekannte_aktion', ['v1' => $action]));
         }
 
         $bereit = $this->readiness();
@@ -271,12 +271,12 @@ final class UpdateManager
         }
 
         if ($this->busy()) {
-            throw new RuntimeException('Es läuft schon eine Aktualisierung.');
+            throw new RuntimeException(t('msg.es_laeuft_schon_eine_aktualisierung'));
         }
 
         $directory = $this->jobsDir();
         if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {
-            throw new RuntimeException('Auftragsordner konnte nicht angelegt werden: ' . $directory);
+            throw new RuntimeException(t('msg.auftragsordner_konnte_nicht_angelegt_werde', ['v1' => $directory]));
         }
 
         $id = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
@@ -287,7 +287,7 @@ final class UpdateManager
 
         $pfad = $directory . '/' . $id . '.json';
         if (file_put_contents($pfad, (string) $inhalt, LOCK_EX) === false) {
-            throw new RuntimeException('Auftrag konnte nicht geschrieben werden: ' . $pfad);
+            throw new RuntimeException(t('msg.auftrag_konnte_nicht_geschrieben_werden', ['v1' => $pfad]));
         }
 
         chmod($pfad, 0640);
@@ -340,7 +340,7 @@ final class UpdateManager
     {
         $befehl = trim((string) App::config('update.command', ''));
         if ($befehl === '') {
-            throw new RuntimeException('Kein Befehl konfiguriert (update.command).');
+            throw new RuntimeException(t('msg.kein_befehl_konfiguriert_update_command'));
         }
 
         $ziel = '/dev/null';

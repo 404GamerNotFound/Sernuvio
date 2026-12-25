@@ -48,13 +48,13 @@ final class MonitorManager
         $dir = (string) App::config('monitor.run_dir', '');
 
         if ($dir === '') {
-            throw new RuntimeException('Kein Arbeitsordner für die Leistungsanzeige (monitor.run_dir).');
+            throw new RuntimeException(t('msg.kein_arbeitsordner_fuer_die_leistungsanzei'));
         }
 
         $dir = rtrim($dir, '/');
 
         if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
-            throw new RuntimeException('Verzeichnis ließ sich nicht anlegen: ' . $dir);
+            throw new RuntimeException(t('msg.verzeichnis_liess_sich_nicht_anlegen', ['v1' => $dir]));
         }
 
         return $dir;

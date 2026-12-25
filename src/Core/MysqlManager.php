@@ -59,7 +59,7 @@ final class MysqlManager
     public function fullName(string $name): string
     {
         if (!self::isValidName($name)) {
-            throw new RuntimeException('Ungültiger Name: ' . $name);
+            throw new RuntimeException(t('msg.ungueltiger_name_2', ['v1' => $name]));
         }
 
         return self::prefix() . $name;
@@ -72,18 +72,18 @@ final class MysqlManager
         }
 
         if (!self::isEnabled()) {
-            throw new RuntimeException('Die Datenbankverwaltung ist abgeschaltet (mysql.enabled).');
+            throw new RuntimeException(t('msg.die_datenbankverwaltung_ist_abgeschaltet_m'));
         }
 
         $password = (string) App::config('mysql.admin_password', '');
         if ($password === '') {
-            throw new RuntimeException('Es ist kein Passwort für das MySQL-Konto hinterlegt (install.sh oder SERNUVIO_MYSQL_PASSWORD).');
+            throw new RuntimeException(t('msg.es_ist_kein_passwort_fuer_das_mysql_konto'));
         }
 
         try {
             return $this->connection = $this->connectAs((string) App::config('mysql.admin_user', 'sernuvio'), $password);
         } catch (PDOException $exception) {
-            throw new RuntimeException('Keine Verbindung zum MySQL-Server: ' . $exception->getMessage(), 0, $exception);
+            throw new RuntimeException(t('msg.keine_verbindung_zum_mysql_server', ['v1' => $exception->getMessage()]), 0, $exception);
         }
     }
 
@@ -378,7 +378,7 @@ final class MysqlManager
     private function quoteIdentifier(string $identifier): string
     {
         if (!self::isValidIdentifier($identifier)) {
-            throw new RuntimeException('Ungültiger Bezeichner: ' . $identifier);
+            throw new RuntimeException(t('msg.ungueltiger_bezeichner', ['v1' => $identifier]));
         }
 
         return '`' . $identifier . '`';

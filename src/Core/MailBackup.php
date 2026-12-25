@@ -168,7 +168,7 @@ final class MailBackup
         $ergebnis = self::helfer(['action' => 'export', 'domains' => $domains], ['file', $ziel, 'w']);
         if ($ergebnis['code'] !== 0 || !is_file($ziel)) {
             @unlink($ziel);
-            throw new RuntimeException('Postfächer ließen sich nicht sichern: ' . trim($ergebnis['stderr']));
+            throw new RuntimeException(t('msg.postfaecher_liessen_sich_nicht_sichern', ['v1' => trim($ergebnis['stderr'])]));
         }
     }
 
@@ -182,7 +182,7 @@ final class MailBackup
     {
         $ergebnis = self::helfer(['action' => 'import', 'domains' => $domains, 'archive' => $archiv], ['pipe', 'w']);
         if ($ergebnis['code'] !== 0) {
-            throw new RuntimeException('Postfächer ließen sich nicht einspielen: ' . trim($ergebnis['stderr'] . ' ' . $ergebnis['stdout']));
+            throw new RuntimeException(t('msg.postfaecher_liessen_sich_nicht_einspielen', ['v1' => trim($ergebnis['stderr'] . ' ' . $ergebnis['stdout'])]));
         }
 
         return trim($ergebnis['stdout']);
@@ -201,7 +201,7 @@ final class MailBackup
             $pipes
         );
         if (!is_resource($prozess)) {
-            throw new RuntimeException('Mail-Helfer nicht startbar.');
+            throw new RuntimeException(t('msg.mail_helfer_nicht_startbar'));
         }
         fwrite($pipes[0], json_encode($auftrag, JSON_THROW_ON_ERROR));
         fclose($pipes[0]);

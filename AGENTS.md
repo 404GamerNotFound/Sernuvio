@@ -54,7 +54,7 @@ bin/                      CLI: migrate.php, create-user.php, set-role.php, docto
 config/app.php            Konfiguration (Secret, DB, Abschnitt "hosting")
 config/routes.php         Alle HTTP-Routen, mit Flags für Anmeldung und Adminrechte
 database/migrations/      Nummerierte SQL-Dateien, werden der Reihe nach angewendet
-lang/                     Übersetzungen: de.php, en.php, es.php
+lang/                     Übersetzungen: de.php, en.php, es.php, fr.php
 public/                   Webroot: index.php, .htaccess, assets/ (app.css, app.js, vendor/)
 deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           sernuvio-update, sernuvio-panel-cert (Zertifikat der Oberfläche,
@@ -4523,8 +4523,8 @@ echtem Dovecot 2.3.21 und IMAP (nach Junk = learn_spam, zurück = learn_ham, Pap
 
 - Code auf Englisch. Jede PHP-Datei beginnt mit `declare(strict_types=1);`, Namespace `Sernuvio\…`,
   ein Typ pro Datei.
-- **Alle** sichtbaren Texte laufen über `t('bereich.schluessel')` und stehen in allen drei
-  Sprachdateien. Keine festen Texte in Templates oder Controllern. Fallback ist Deutsch.
+- **Alle** sichtbaren Texte laufen über `t('bereich.schluessel')` und stehen in allen vier
+  Sprachdateien (`Translator::SUPPORTED`). Das gilt auch für Ausnahmen und Meldungen aus `src/` (`msg.*`). Keine festen Texte in Templates oder Controllern. Fallback ist Deutsch.
   Nach jeder Textänderung `php bin/check-translations.php` ausführen.
 - SQL nur in Repositories, ausschließlich mit Prepared Statements.
 - Ausgaben in Templates immer mit `e()` escapen. Schreibende Formulare enthalten `csrf_field()`;
@@ -4795,7 +4795,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   einschalten; automatische Erneuerung über certbot samt Hook zum Neuladen
 - FTP- und SSH-Zugänge: anlegen, auflisten, löschen, Verbindungsdaten anzeigen
 - Benutzerverwaltung: anlegen, auflisten, löschen, Zugänge zuweisen und entziehen
-- Mehrsprachige Oberfläche (Deutsch, Englisch, Spanisch) mit Browser-Erkennung und Umschalter
+- Mehrsprachige Oberfläche (Deutsch, Englisch, Spanisch, Französisch) mit Browser-Erkennung und Umschalter
 - Heller und dunkler Modus, Mobilansicht mit ausfahrbarem Menü
 - Eigenes Konto: Name und Passwort ändern; Administratoren setzen Passwörter zurück
 - Rate-Limit der Anmeldung, je Adresse und je Konto

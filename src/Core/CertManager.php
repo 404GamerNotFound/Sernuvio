@@ -198,16 +198,16 @@ final class CertManager
     public function createJob(string $action, string $domain, array $aliases, string $webroot, string $email = ''): string
     {
         if (!in_array($action, self::ACTIONS, true)) {
-            throw new RuntimeException('Unbekannte Aktion: ' . $action);
+            throw new RuntimeException(t('msg.unbekannte_aktion', ['v1' => $action]));
         }
 
         if (!Hosting::isValidHostname($domain)) {
-            throw new RuntimeException('Ungültige Domain: ' . $domain);
+            throw new RuntimeException(t('msg.ungueltige_domain', ['v1' => $domain]));
         }
 
         foreach ($aliases as $alias) {
             if (!Hosting::isValidHostname($alias)) {
-                throw new RuntimeException('Ungültiger Hostname: ' . $alias);
+                throw new RuntimeException(t('msg.ungueltiger_hostname', ['v1' => $alias]));
             }
         }
 
@@ -218,11 +218,11 @@ final class CertManager
 
         if ($action === 'issue') {
             if (!Hosting::isValidPath($webroot)) {
-                throw new RuntimeException('Ungültiges Dokumentenverzeichnis: ' . $webroot);
+                throw new RuntimeException(t('msg.ungueltiges_dokumentenverzeichnis', ['v1' => $webroot]));
             }
 
             if (!is_dir($webroot)) {
-                throw new RuntimeException('Das Dokumentenverzeichnis gibt es nicht: ' . $webroot);
+                throw new RuntimeException(t('msg.das_dokumentenverzeichnis_gibt_es_nicht', ['v1' => $webroot]));
             }
             if ($email !== '' && (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false)) {
                 throw new RuntimeException(t('cert.invalid_email'));
@@ -247,11 +247,11 @@ final class CertManager
     {
         if (!in_array($action, ['probe', 'unprobe'], true) || !Hosting::isValidHostname($domain)
             || !Hosting::isValidPath($webroot) || preg_match('/^sernuvio-[a-f0-9]{36}$/D', $token) !== 1) {
-            throw new RuntimeException('Ungültige Prüfdatei.');
+            throw new RuntimeException(t('msg.ungueltige_pruefdatei'));
         }
         $command = trim((string) App::config('ssl.command', ''));
         if ($command === '') {
-            throw new RuntimeException('Kein Befehl konfiguriert (ssl.command).');
+            throw new RuntimeException(t('msg.kein_befehl_konfiguriert_ssl_command'));
         }
 
         $id = $this->writeJob(['action' => $action, 'domain' => $domain, 'aliases' => [],
@@ -296,7 +296,7 @@ final class CertManager
     {
         $command = trim((string) App::config('ssl.command', ''));
         if ($command === '' || preg_match('/^\d{8}-\d{6}-[a-f0-9]{6}$/D', $jobId) !== 1) {
-            throw new RuntimeException('Kein Befehl konfiguriert (ssl.command).');
+            throw new RuntimeException(t('msg.kein_befehl_konfiguriert_ssl_command'));
         }
 
         $base = $this->jobsDir() . '/' . $jobId;

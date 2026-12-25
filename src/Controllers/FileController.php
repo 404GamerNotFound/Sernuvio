@@ -67,7 +67,7 @@ final class FileController
         try {
             $absolute = $manager->resolve($this->path());
             if (!is_file($absolute)) {
-                throw new RuntimeException('Keine Datei.');
+                throw new RuntimeException(t('msg.keine_datei'));
             }
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());
@@ -149,7 +149,7 @@ final class FileController
 
         try {
             if (!is_array($files) || !is_array($files['name'] ?? null)) {
-                throw new RuntimeException('Es wurde nichts ausgewählt.');
+                throw new RuntimeException(t('msg.es_wurde_nichts_ausgewaehlt'));
             }
 
             // Quote vor dem ersten Schreiben prüfen: lieber gar nichts

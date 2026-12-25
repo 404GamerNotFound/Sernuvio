@@ -46,7 +46,7 @@ final class ErrorPageManager
         $ordner = self::dir($domain);
 
         if (!is_dir($ordner) && !@mkdir($ordner, 02750, true) && !is_dir($ordner)) {
-            throw new RuntimeException('Ordner ließ sich nicht anlegen: ' . $ordner);
+            throw new RuntimeException(t('msg.ordner_liess_sich_nicht_anlegen', ['v1' => $ordner]));
         }
 
         // Wie bei den Passwortdateien: der Webserver liest über die gemeinsame
@@ -60,7 +60,7 @@ final class ErrorPageManager
         $pfad = self::fileFor($domain, $code);
 
         if (file_put_contents($pfad, $html, LOCK_EX) === false) {
-            throw new RuntimeException('Fehlerseite ließ sich nicht schreiben: ' . $pfad);
+            throw new RuntimeException(t('msg.fehlerseite_liess_sich_nicht_schreiben', ['v1' => $pfad]));
         }
 
         if (Hosting::webGroup() !== '') {

@@ -429,15 +429,14 @@ final class LogManager
     /** Hinweis für den Fall, dass es noch keine Dateien gibt. */
     public static function missingHint(): string
     {
-        return 'Der Webserver schreibt erst dorthin, wenn die Konfiguration dieser Webseite '
-            . 'neu erzeugt und angewendet wurde.';
+        return t('msg.der_webserver_schreibt_erst_dorthin_wenn_d');
     }
 
     /** @throws RuntimeException wenn der Ordner fehlt und sich nicht anlegen lässt */
     public static function requireDir(string $domain): string
     {
         if (!self::ensureDir($domain)) {
-            throw new RuntimeException('Protokollordner konnte nicht angelegt werden: ' . self::dir($domain));
+            throw new RuntimeException(t('msg.protokollordner_konnte_nicht_angelegt_werd', ['v1' => self::dir($domain)]));
         }
 
         return self::dir($domain);

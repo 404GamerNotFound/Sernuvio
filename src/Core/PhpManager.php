@@ -32,12 +32,12 @@ final class PhpManager
 
         $name = (string) App::config('php.profile', 'debian');
         if (preg_match('/^[a-z]+$/', $name) !== 1) {
-            throw new RuntimeException('Ungültiges Paketprofil: ' . $name);
+            throw new RuntimeException(t('msg.ungueltiges_paketprofil', ['v1' => $name]));
         }
 
         $file = App::root() . '/resources/php/' . $name . '.php';
         if (!is_file($file)) {
-            throw new RuntimeException('Paketprofil nicht gefunden: ' . $name);
+            throw new RuntimeException(t('msg.paketprofil_nicht_gefunden', ['v1' => $name]));
         }
 
         return $this->profile = require $file;
@@ -286,7 +286,7 @@ final class PhpManager
     public function expand(string $pattern, string $version, string $extension = ''): string
     {
         if (!self::isValidVersion($version)) {
-            throw new RuntimeException('Ungültige PHP-Version: ' . $version);
+            throw new RuntimeException(t('msg.ungueltige_php_version', ['v1' => $version]));
         }
 
         return strtr($pattern, [
@@ -406,25 +406,25 @@ final class PhpManager
     public function createJob(string $version, array $extensions, bool $withFpm): string
     {
         if (!in_array($version, $this->offeredVersions(), true)) {
-            throw new RuntimeException('Diese PHP-Version wird nicht angeboten: ' . $version);
+            throw new RuntimeException(t('msg.diese_php_version_wird_nicht_angeboten', ['v1' => $version]));
         }
 
         $allowed = $this->offeredExtensions();
         $selected = [];
         foreach ($extensions as $extension) {
             if (!in_array($extension, $allowed, true)) {
-                throw new RuntimeException('Diese Erweiterung wird nicht angeboten: ' . $extension);
+                throw new RuntimeException(t('msg.diese_erweiterung_wird_nicht_angeboten', ['v1' => $extension]));
             }
             $selected[] = $extension;
         }
 
         if ($selected === [] && !$withFpm) {
-            throw new RuntimeException('Es wurde nichts zum Installieren ausgewählt.');
+            throw new RuntimeException(t('msg.es_wurde_nichts_zum_installieren_ausgewaeh'));
         }
 
         $directory = $this->jobsDir();
         if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {
-            throw new RuntimeException('Auftragsordner konnte nicht angelegt werden: ' . $directory);
+            throw new RuntimeException(t('msg.auftragsordner_konnte_nicht_angelegt_werde', ['v1' => $directory]));
         }
 
         $id = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
@@ -439,7 +439,7 @@ final class PhpManager
 
         $path = $directory . '/' . $id . '.json';
         if (file_put_contents($path, json_encode($job, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) === false) {
-            throw new RuntimeException('Auftrag konnte nicht geschrieben werden: ' . $path);
+            throw new RuntimeException(t('msg.auftrag_konnte_nicht_geschrieben_werden', ['v1' => $path]));
         }
 
         chmod($path, 0640);
@@ -452,7 +452,7 @@ final class PhpManager
     {
         $command = trim((string) App::config('php.install_command', ''));
         if ($command === '') {
-            throw new RuntimeException('Kein Befehl konfiguriert (php.install_command).');
+            throw new RuntimeException(t('msg.kein_befehl_konfiguriert_php_install_comma'));
         }
 
         // Abgekoppelt starten: apt braucht Minuten, der Request darf nicht warten

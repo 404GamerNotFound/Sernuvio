@@ -49,7 +49,7 @@ final class SmtpConnection
         do {
             $line = fgets($this->socket, 1024);
             if ($line === false) {
-                throw new \RuntimeException('SMTP: Der Server hat die Verbindung beendet.');
+                throw new \RuntimeException(t('msg.smtp_der_server_hat_die_verbindung_beendet'));
             }
             $reply .= $line;
         } while (isset($line[3]) && $line[3] === '-');

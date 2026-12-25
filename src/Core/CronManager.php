@@ -230,7 +230,7 @@ final class CronManager
     public function problem(array $task, array $website): string
     {
         if (!self::isValidType((string) $task['type'])) {
-            return 'Unbekannte Art von Aufgabe.';
+            return t('msg.unbekannte_art_von_aufgabe');
         }
 
         if (!CronExpression::isValid((string) $task['schedule'])) {
@@ -242,22 +242,22 @@ final class CronManager
                 return t('isolation.script');
             }
             if (!self::isValidScriptPath((string) $task['target'])) {
-                return 'Der Pfad des Skripts passt nicht. Erwartet wird eine .php-Datei im Dokumentenverzeichnis.';
+                return t('msg.der_pfad_des_skripts_passt_nicht_erwartet');
             }
 
             if (!self::isValidArguments((string) ($task['arguments'] ?? ''))) {
-                return 'Die Argumente enthalten Zeichen, die nicht erlaubt sind.';
+                return t('msg.die_argumente_enthalten_zeichen_die_nicht');
             }
 
             if ($this->scriptPath($task, $website) === null) {
-                return 'Die Datei gibt es im Dokumentenverzeichnis nicht.';
+                return t('msg.die_datei_gibt_es_im_dokumentenverzeichnis');
             }
 
             return '';
         }
 
         if ($this->url($task, $website) === null) {
-            return 'Die Adresse passt nicht. Erlaubt sind nur Adressen dieser Webseite.';
+            return t('msg.die_adresse_passt_nicht_erlaubt_sind_nur_a');
         }
 
         return '';
@@ -311,7 +311,7 @@ final class CronManager
                 'status' => self::STATUS_FAILED,
                 'exit_code' => null,
                 'duration_ms' => 0,
-                'output' => 'Kein PHP für Version "' . (string) ($website['php_version'] ?? '') . '" gefunden.',
+                'output' => t('msg.kein_php_fuer_version_gefunden', ['v1' => (string) ($website['php_version'] ?? '')]),
             ];
         }
 
@@ -384,9 +384,7 @@ final class CronManager
                 $naechste = $this->url(['target' => self::absolute($antwort['location'], $url)], $website);
                 if ($naechste === null) {
                     return ['status' => self::STATUS_FAILED, 'exit_code' => $code, 'duration_ms' => 0,
-                        'output' => implode(' → ', $weg) . ' → HTTP ' . $code . "\n"
-                            . 'Umleitung auf eine Adresse außerhalb der Webseite wird nicht verfolgt: '
-                            . mb_substr($antwort['location'], 0, 200)];
+                        'output' => t('msg.http_umleitung_auf_eine_adresse_ausserhal', ['v1' => implode(' → ', $weg), 'v2' => $code, 'v3' => mb_substr($antwort['location'], 0, 200)])];
                 }
                 $url = $naechste;
                 continue;
@@ -409,7 +407,7 @@ final class CronManager
     {
         $handle = curl_init($url);
         if ($handle === false) {
-            return ['code' => 0, 'body' => '', 'location' => '', 'error' => 'Die Adresse ließ sich nicht aufrufen.'];
+            return ['code' => 0, 'body' => '', 'location' => '', 'error' => t('msg.die_adresse_liess_sich_nicht_aufrufen')];
         }
 
         curl_setopt_array($handle, [
@@ -435,7 +433,7 @@ final class CronManager
 
         if ($body === false) {
             return ['code' => 0, 'body' => '', 'location' => '',
-                'error' => $error !== '' ? $error : 'Die Adresse war nicht erreichbar.'];
+                'error' => $error !== '' ? $error : t('msg.die_adresse_war_nicht_erreichbar')];
         }
 
         return ['code' => $code, 'body' => (string) $body, 'location' => $location, 'error' => null];
@@ -466,7 +464,7 @@ final class CronManager
         }
 
         if ($body === false) {
-            return ['code' => 0, 'body' => '', 'location' => '', 'error' => 'Die Adresse war nicht erreichbar.'];
+            return ['code' => 0, 'body' => '', 'location' => '', 'error' => t('msg.die_adresse_war_nicht_erreichbar')];
         }
 
         return ['code' => $code, 'body' => $body, 'location' => $location, 'error' => null];
@@ -531,7 +529,7 @@ final class CronManager
             // Damit ein Skript erkennen kann, woher es gestartet wurde
             'SERNUVIO_CRON' => '1',
         ], $timeout, max(4096, (int) App::config('cron.max_output_bytes', 65536)),
-            'Das Programm ließ sich nicht starten: ' . ($args[0] ?? ''));
+            t('msg.das_programm_liess_sich_nicht_starten', ['v1' => ($args[0] ?? '')]));
     }
 
     private function trim(string $output): string
@@ -543,7 +541,7 @@ final class CronManager
             return $output;
         }
 
-        return mb_strcut($output, 0, $limit) . "\n[…gekürzt]";
+        return t('msg.gekuerzt', ['v1' => mb_strcut($output, 0, $limit)]);
     }
 
     // --- Lebenszeichen des Planers ----------------------------------------
@@ -552,11 +550,11 @@ final class CronManager
     {
         $dir = rtrim((string) App::config('cron.run_dir', ''), '/');
         if ($dir === '') {
-            throw new RuntimeException('Kein Arbeitsverzeichnis konfiguriert (cron.run_dir).');
+            throw new RuntimeException(t('msg.kein_arbeitsverzeichnis_konfiguriert_cron'));
         }
 
         if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
-            throw new RuntimeException('Arbeitsverzeichnis konnte nicht angelegt werden: ' . $dir);
+            throw new RuntimeException(t('msg.arbeitsverzeichnis_konnte_nicht_angelegt_w', ['v1' => $dir]));
         }
 
         return $dir;
@@ -602,7 +600,7 @@ final class CronManager
     {
         $command = trim((string) App::config('cron.scheduler_command', ''));
         if ($command === '' || $taskId <= 0) {
-            throw new RuntimeException('Kein Planer konfiguriert (cron.scheduler_command).');
+            throw new RuntimeException(t('msg.kein_planer_konfiguriert_cron_scheduler_co'));
         }
 
         $handle = popen($command . ' --task=' . $taskId . ' > /dev/null 2>&1 &', 'r');

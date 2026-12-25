@@ -47,7 +47,7 @@ trait JobFiles
         $directory = $this->jobsDir();
 
         if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {
-            throw new RuntimeException('Auftragsordner konnte nicht angelegt werden: ' . $directory);
+            throw new RuntimeException(t('msg.auftragsordner_konnte_nicht_angelegt_werde', ['v1' => $directory]));
         }
 
         $id = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
@@ -55,7 +55,7 @@ trait JobFiles
         $path = $directory . '/' . $id . '.json';
 
         if (file_put_contents($path, json_encode($job, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) === false) {
-            throw new RuntimeException('Auftrag konnte nicht geschrieben werden.');
+            throw new RuntimeException(t('msg.auftrag_konnte_nicht_geschrieben_werden_2'));
         }
 
         chmod($path, 0640);

@@ -14,6 +14,7 @@ final class Translator
         'de' => 'Deutsch',
         'en' => 'English',
         'es' => 'Español',
+        'fr' => 'Français',
     ];
 
     private const DEFAULT_LOCALE = 'de';

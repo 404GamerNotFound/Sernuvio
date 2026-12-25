@@ -38,7 +38,7 @@ final class ScreenshotController
         if (!is_file($file)) {
             http_response_code(404);
             header('Content-Type: text/plain; charset=utf-8');
-            echo 'Für diese Webseite gibt es noch kein Vorschaubild.';
+            echo t('msg.fuer_diese_webseite_gibt_es_noch_kein_vors');
 
             return;
         }

@@ -228,11 +228,11 @@ final class PhpSettings
         $ordner = dirname($pfad);
 
         if (!is_dir($ordner)) {
-            throw new RuntimeException('Das Dokumentenverzeichnis gibt es nicht: ' . $ordner);
+            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_gibt_es_nicht', ['v1' => $ordner]));
         }
 
         if (file_put_contents($pfad, self::render($gesetzt), LOCK_EX) === false) {
-            throw new RuntimeException('Die Datei ließ sich nicht schreiben: ' . $pfad);
+            throw new RuntimeException(t('msg.die_datei_liess_sich_nicht_schreiben', ['v1' => $pfad]));
         }
 
         // Lesbar für den Webserver, nicht beschreibbar für die Welt

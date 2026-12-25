@@ -31,15 +31,15 @@ final class Mailer
         $to = self::clean($to);
 
         if ($host === '' || $port < 1 || $port > 65535) {
-            throw new RuntimeException('SMTP: Server oder Port fehlt.');
+            throw new RuntimeException(t('msg.smtp_server_oder_port_fehlt'));
         }
 
         if (!in_array($encryption, ['none', 'starttls', 'ssl'], true)) {
-            throw new RuntimeException('SMTP: unbekannte Verschlüsselung.');
+            throw new RuntimeException(t('msg.smtp_unbekannte_verschluesselung'));
         }
 
         if (filter_var($from, FILTER_VALIDATE_EMAIL) === false || filter_var($to, FILTER_VALIDATE_EMAIL) === false) {
-            throw new RuntimeException('SMTP: Absender oder Empfänger ist keine gültige Adresse.');
+            throw new RuntimeException(t('msg.smtp_absender_oder_empfaenger_ist_keine_gu'));
         }
 
         $socket = self::connect($host, $port, $encryption);
@@ -52,7 +52,7 @@ final class Mailer
             if ($encryption === 'starttls') {
                 $conn->command('STARTTLS', 220);
                 if (!stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
-                    throw new RuntimeException('SMTP: STARTTLS ist fehlgeschlagen.');
+                    throw new RuntimeException(t('msg.smtp_starttls_ist_fehlgeschlagen'));
                 }
                 $ehlo = $conn->command('EHLO sernuvio.local', 250);
             }
@@ -97,7 +97,7 @@ final class Mailer
         );
 
         if ($socket === false) {
-            throw new RuntimeException('SMTP: Verbindung zu ' . $host . ':' . $port . ' fehlgeschlagen (' . $error . ').');
+            throw new RuntimeException(t('msg.smtp_verbindung_zu_fehlgeschlagen', ['v1' => $host, 'v2' => $port, 'v3' => $error]));
         }
 
         stream_set_timeout($socket, self::TIMEOUT);
@@ -128,7 +128,7 @@ final class Mailer
             return;
         }
 
-        throw new RuntimeException('SMTP: Der Server bietet keine unterstützte Anmeldung an (PLAIN oder LOGIN).');
+        throw new RuntimeException(t('msg.smtp_der_server_bietet_keine_unterstuetzte'));
     }
 
     /** Eine Kopfzeile darf keinen Zeilenumbruch enthalten, sonst ließen sich weitere Kopfzeilen einschleusen. */

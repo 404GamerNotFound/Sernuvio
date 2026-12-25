@@ -95,11 +95,11 @@ final class ScreenshotManager
     {
         $dir = rtrim((string) App::config('screenshots.dir', ''), '/');
         if ($dir === '') {
-            throw new RuntimeException('Kein Ablageordner konfiguriert (screenshots.dir).');
+            throw new RuntimeException(t('msg.kein_ablageordner_konfiguriert_screenshots'));
         }
 
         if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
-            throw new RuntimeException('Ablageordner konnte nicht angelegt werden: ' . $dir);
+            throw new RuntimeException(t('msg.ablageordner_konnte_nicht_angelegt_werden', ['v1' => $dir]));
         }
 
         return $dir;
@@ -283,7 +283,7 @@ final class ScreenshotManager
     {
         $command = trim((string) App::config('screenshots.command', ''));
         if ($command === '' || $websiteId <= 0) {
-            throw new RuntimeException('Kein Aufnahmeprogramm konfiguriert (screenshots.command).');
+            throw new RuntimeException(t('msg.kein_aufnahmeprogramm_konfiguriert_screens'));
         }
 
         $handle = popen($command . ' --website=' . $websiteId . ' > /dev/null 2>&1 &', 'r');
@@ -303,12 +303,12 @@ final class ScreenshotManager
         $browser = $this->binary();
 
         if ($browser === null) {
-            return $this->fail($id, 'Es ist kein Browser installiert, mit dem sich aufnehmen ließe.');
+            return $this->fail($id, t('msg.es_ist_kein_browser_installiert_mit_dem_si'));
         }
 
         $url = $this->url($website);
         if ($url === null) {
-            return $this->fail($id, 'Der Hostname der Webseite passt nicht.');
+            return $this->fail($id, t('msg.der_hostname_der_webseite_passt_nicht'));
         }
 
         // Nur öffentliche Adressen. Die Seite stammt vom Kunden: ohne diese Sperre
@@ -316,8 +316,7 @@ final class ScreenshotManager
         // (127.0.0.1, 10.x, 169.254.169.254) und deren Inhalt im Vorschaubild zeigen.
         $ziele = self::publicTargets($website);
         if (!isset($ziele[strtolower((string) $website['domain'])])) {
-            return $this->fail($id, $url . "\n"
-                . 'Die Domain zeigt auf keine öffentliche Adresse. Aus Sicherheitsgründen wird keine Vorschau aufgenommen.');
+            return $this->fail($id, t('msg.die_domain_zeigt_auf_keine_oeffentliche_a', ['v1' => $url]));
         }
 
         // Erst anklopfen. Antwortet die Seite gar nicht, malt Chromium seine
@@ -330,12 +329,12 @@ final class ScreenshotManager
         // Sperre. Zwei Aufnahmen derselben Webseite gleichzeitig bringen nichts.
         $lock = $this->lockFile($id);
         if ($this->isRunning($id)) {
-            return ['ok' => false, 'message' => 'Für diese Webseite läuft schon eine Aufnahme.'];
+            return ['ok' => false, 'message' => t('msg.fuer_diese_webseite_laeuft_schon_eine_aufn')];
         }
 
         $handle = @fopen($lock, 'x');
         if ($handle === false) {
-            return ['ok' => false, 'message' => 'Für diese Webseite läuft schon eine Aufnahme.'];
+            return ['ok' => false, 'message' => t('msg.fuer_diese_webseite_laeuft_schon_eine_aufn')];
         }
 
         fclose($handle);
@@ -411,12 +410,10 @@ final class ScreenshotManager
                 $meldung = $this->onlyMessages($ergebnis['output']);
 
                 if (str_contains($meldung, 'No usable sandbox') || str_contains($meldung, 'SUID sandbox')) {
-                    $meldung = 'Chromium startet mit seiner Sandbox nicht. '
-                        . 'In der Konfiguration lässt sich screenshots.no_sandbox setzen. '
-                        . $meldung;
+                    $meldung = t('msg.chromium_startet_mit_seiner_sandbox_nicht', ['v1' => $meldung]);
                 }
 
-                return $this->fail($id, $url . "\n" . ($meldung !== '' ? $meldung : 'Es kam kein Bild zurück.'));
+                return $this->fail($id, $url . "\n" . ($meldung !== '' ? $meldung : t('msg.es_kam_kein_bild_zurueck')));
             }
 
             // Ist das wirklich ein Bild?
@@ -424,7 +421,7 @@ final class ScreenshotManager
             if ($groesse === false || $groesse[2] !== IMAGETYPE_PNG) {
                 @unlink($ziel);
 
-                return $this->fail($id, 'Die Aufnahme ist kein PNG geworden.');
+                return $this->fail($id, t('msg.die_aufnahme_ist_kein_png_geworden'));
             }
 
             // Chromiums eigene Fehlerseite als Vorschau abzulegen wäre irreführend:
@@ -435,8 +432,7 @@ final class ScreenshotManager
 
                 return $this->fail(
                     $id,
-                    $url . "\n" . 'Der Browser konnte die Seite nicht laden und hat seine eigene '
-                    . 'Fehlerseite gezeigt. Ist sie von diesem Server aus erreichbar?'
+                    t('msg.der_browser_konnte_die_seite_nicht_laden', ['v1' => $url])
                 );
             }
 
@@ -447,7 +443,7 @@ final class ScreenshotManager
 
                 return $this->fail(
                     $id,
-                    $url . "\n" . 'Die Seite kam leer zurück. Ist sie unter dieser Adresse erreichbar?'
+                    t('msg.die_seite_kam_leer_zurueck_ist_sie_unter', ['v1' => $url])
                 );
             }
 
@@ -457,7 +453,7 @@ final class ScreenshotManager
             if (!@rename($ziel, $this->file($id))) {
                 @unlink($ziel);
 
-                return $this->fail($id, 'Das Bild ließ sich nicht ablegen.');
+                return $this->fail($id, t('msg.das_bild_liess_sich_nicht_ablegen'));
             }
 
             @chmod($this->file($id), 0640);
@@ -487,7 +483,7 @@ final class ScreenshotManager
         if (function_exists('curl_init')) {
             $handle = curl_init($url);
             if ($handle === false) {
-                return ['ok' => false, 'message' => 'Die Adresse ließ sich nicht aufrufen.'];
+                return ['ok' => false, 'message' => t('msg.die_adresse_liess_sich_nicht_aufrufen')];
             }
 
             // Ohne Umleitungen und fest auf die geprüfte Adresse: eine Umleitung (3xx)
@@ -516,8 +512,8 @@ final class ScreenshotManager
 
             if (!$ok || $code === 0) {
                 return ['ok' => false, 'message' => $fehler !== ''
-                    ? 'Die Webseite antwortet nicht: ' . $fehler
-                    : 'Die Webseite antwortet nicht.'];
+                    ? t('msg.die_webseite_antwortet_nicht', ['v1' => $fehler])
+                    : t('msg.die_webseite_antwortet_nicht_2')];
             }
 
             return ['ok' => true, 'message' => 'HTTP ' . $code];
@@ -531,7 +527,7 @@ final class ScreenshotManager
         $kopf = @get_headers($url, true, $context);
 
         return $kopf === false
-            ? ['ok' => false, 'message' => 'Die Webseite antwortet nicht.']
+            ? ['ok' => false, 'message' => t('msg.die_webseite_antwortet_nicht_2')]
             : ['ok' => true, 'message' => 'erreichbar'];
     }
 
@@ -707,7 +703,7 @@ final class ScreenshotManager
             'XDG_CONFIG_HOME' => $heim,
             'XDG_CACHE_HOME' => $heim,
             'XDG_DATA_HOME' => $heim,
-        ], $timeout, 32768, 'Der Browser ließ sich nicht starten.');
+        ], $timeout, 32768, t('msg.der_browser_liess_sich_nicht_starten'));
     }
 
     private function removeTree(string $path): void

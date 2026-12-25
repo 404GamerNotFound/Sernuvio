@@ -122,7 +122,7 @@ final class ProtectionManager
         $ordner = self::authDir($domain);
 
         if (!is_dir($ordner) && !@mkdir($ordner, 02750, true) && !is_dir($ordner)) {
-            throw new RuntimeException('Ordner ließ sich nicht anlegen: ' . $ordner);
+            throw new RuntimeException(t('msg.ordner_liess_sich_nicht_anlegen', ['v1' => $ordner]));
         }
 
         // Lesen muss der Webserver, schreiben die Anwendung. Beides trägt die
@@ -149,7 +149,7 @@ final class ProtectionManager
         $pfad = $this->fileFor($domain, $dirId);
 
         if (file_put_contents($pfad, $zeilen, LOCK_EX) === false) {
-            throw new RuntimeException('Passwortdatei ließ sich nicht schreiben: ' . $pfad);
+            throw new RuntimeException(t('msg.passwortdatei_liess_sich_nicht_schreiben', ['v1' => $pfad]));
         }
 
         // Der Webserver liest als sein eigener Benutzer; mehr als lesen muss

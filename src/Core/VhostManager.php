@@ -33,14 +33,14 @@ final class VhostManager
         $wafModus = Waf::normalize($website['waf_mode'] ?? null);
 
         if (!Hosting::isValidHostname($domain)) {
-            throw new RuntimeException('Ungültige Domain: ' . $domain);
+            throw new RuntimeException(t('msg.ungueltige_domain', ['v1' => $domain]));
         }
 
         if (!Hosting::isValidPath($documentRoot) || WebsiteSqlite::overlapsDocumentRoot($documentRoot)) {
-            throw new RuntimeException('Ungültiges Dokumentenverzeichnis: ' . $documentRoot);
+            throw new RuntimeException(t('msg.ungueltiges_dokumentenverzeichnis', ['v1' => $documentRoot]));
         }
         if ($proxyOriginPort !== null && ($proxyOriginPort < 1 || $proxyOriginPort > 65535 || (int) ($website['id'] ?? 0) <= 0)) {
-            throw new RuntimeException('Ungültiger Port oder fehlende Webseiten-ID für das Proxy-Ziel.');
+            throw new RuntimeException(t('msg.ungueltiger_port_oder_fehlende_webseiten_i'));
         }
 
         $aliases = Hosting::parseAliases((string) ($website['aliases'] ?? ''), $domain);
@@ -56,7 +56,7 @@ final class VhostManager
         }
 
         if (!Hosting::isValidPath($fpmSocket)) {
-            throw new RuntimeException('Ungültiger FPM-Socket: ' . $fpmSocket);
+            throw new RuntimeException(t('msg.ungueltiger_fpm_socket', ['v1' => $fpmSocket]));
         }
 
         // Webstamm in einem Unterordner (Laravel: public/), nur isoliert: dort liegt
@@ -141,7 +141,7 @@ final class VhostManager
 
         $template = App::root() . '/resources/vhost/' . Hosting::webserver() . '.php';
         if (!is_file($template)) {
-            throw new RuntimeException('Vorlage nicht gefunden: ' . $template);
+            throw new RuntimeException(t('msg.vorlage_nicht_gefunden', ['v1' => $template]));
         }
 
         extract($data, EXTR_SKIP);
@@ -238,7 +238,7 @@ final class VhostManager
     public function fileName(string $domain): string
     {
         if (!Hosting::isValidHostname($domain)) {
-            throw new RuntimeException('Ungültige Domain: ' . $domain);
+            throw new RuntimeException(t('msg.ungueltige_domain', ['v1' => $domain]));
         }
 
         return $domain . '.conf';
@@ -267,12 +267,12 @@ final class VhostManager
         $directory = Hosting::stagingDir();
 
         if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {
-            throw new RuntimeException('Ablageordner konnte nicht angelegt werden: ' . $directory);
+            throw new RuntimeException(t('msg.ablageordner_konnte_nicht_angelegt_werden', ['v1' => $directory]));
         }
 
         $path = $this->stagedPath((string) $website['domain']);
         if (file_put_contents($path, $config, LOCK_EX) === false) {
-            throw new RuntimeException('Konfiguration konnte nicht geschrieben werden: ' . $path);
+            throw new RuntimeException(t('msg.konfiguration_konnte_nicht_geschrieben_wer', ['v1' => $path]));
         }
 
         chmod($path, 0640);
@@ -384,7 +384,7 @@ final class VhostManager
     {
         $command = trim((string) App::config('hosting.apply_command', ''));
         if ($command === '') {
-            return ['ok' => false, 'output' => 'Kein Befehl konfiguriert (hosting.apply_command).'];
+            return ['ok' => false, 'output' => t('msg.kein_befehl_konfiguriert_hosting_apply_com')];
         }
 
         // Über ProcessRunner: beide Leitungen gleichzeitig gelesen (vorher erst
@@ -392,7 +392,7 @@ final class VhostManager
         // hängen lassen) und mit Frist.
         $ergebnis = ProcessRunner::run(['/bin/sh', '-c', $command], null,
             ['PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'], 300, 262144,
-            'Befehl konnte nicht gestartet werden: ' . $command);
+            t('msg.befehl_konnte_nicht_gestartet_werden', ['v1' => $command]));
 
         return ['ok' => $ergebnis['code'] === 0, 'output' => trim($ergebnis['output'])];
     }

@@ -104,7 +104,7 @@ final class BackupRemote
     public static function upload(string $datei, string $url, string $user, string $verschluesselt, string $name): void
     {
         if (!is_file($datei) || !BackupManager::isValidFilename($name)) {
-            throw new RuntimeException('Die Sicherung fehlt.');
+            throw new RuntimeException(t('msg.die_sicherung_fehlt'));
         }
 
         if (self::schema($url) === 's3') {
@@ -285,7 +285,7 @@ final class BackupRemote
     private static function sftpBereit(): void
     {
         if (!function_exists('curl_init') || !in_array('sftp', (array) (curl_version()['protocols'] ?? []), true)) {
-            throw new RuntimeException('Die PHP-Erweiterung curl ist ohne SFTP-Unterstützung gebaut.');
+            throw new RuntimeException(t('msg.die_php_erweiterung_curl_ist_ohne_sftp_unt'));
         }
     }
 
@@ -294,12 +294,12 @@ final class BackupRemote
     {
         $zeile = self::knownHostsLine($url);
         if ($zeile === null) {
-            throw new RuntimeException('Der Host-Schlüssel fehlt oder ist ungültig.');
+            throw new RuntimeException(t('msg.der_host_schluessel_fehlt_oder_ist_unguelt'));
         }
 
         $datei = tempnam(sys_get_temp_dir(), 'svkh');
         if ($datei === false) {
-            throw new RuntimeException('Die Host-Schlüssel-Datei ließ sich nicht anlegen.');
+            throw new RuntimeException(t('msg.die_host_schluessel_datei_liess_sich_nicht'));
         }
         chmod($datei, 0600);
         file_put_contents($datei, $zeile, LOCK_EX);
@@ -410,12 +410,12 @@ final class BackupRemote
         }
 
         if ($antwort === false) {
-            throw new RuntimeException('Verbindung fehlgeschlagen: ' . ($fehler !== '' ? $fehler : 'unbekannter Fehler'));
+            throw new RuntimeException(t('msg.verbindung_fehlgeschlagen', ['v1' => ($fehler !== '' ? $fehler : 'unbekannter Fehler')]));
         }
 
         if ($status < 200 || $status > 299) {
             $text = trim(mb_substr(preg_replace('/\s+/', ' ', (string) $antwort) ?? '', 0, 200));
-            throw new RuntimeException('Der Speicher antwortet mit ' . $status . ($text !== '' ? ': ' . $text : ''));
+            throw new RuntimeException(t('msg.der_speicher_antwortet_mit', ['v1' => $status, 'v2' => ($text !== '' ? ': ' . $text : '')]));
         }
     }
 
@@ -441,7 +441,7 @@ final class BackupRemote
     private static function curl(string $url)
     {
         if (!function_exists('curl_init')) {
-            throw new RuntimeException('Die PHP-Erweiterung curl fehlt.');
+            throw new RuntimeException(t('msg.die_php_erweiterung_curl_fehlt'));
         }
 
         return curl_init($url);
@@ -452,7 +452,7 @@ final class BackupRemote
     {
         $handle = @fopen($datei, 'rb');
         if ($handle === false) {
-            throw new RuntimeException('Die Sicherung ließ sich nicht öffnen.');
+            throw new RuntimeException(t('msg.die_sicherung_liess_sich_nicht_oeffnen'));
         }
 
         return $handle;

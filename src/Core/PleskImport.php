@@ -65,7 +65,7 @@ final class PleskImport
     private static function ensureDir(string $path): void
     {
         if (!is_dir($path) && !mkdir($path, 0700, true) && !is_dir($path)) {
-            throw new RuntimeException('Ordner nicht anlegbar: ' . $path);
+            throw new RuntimeException(t('msg.ordner_nicht_anlegbar', ['v1' => $path]));
         }
         @chmod($path, 0700);
     }
@@ -95,7 +95,7 @@ final class PleskImport
         self::ensureDir(self::dir());
         $path = self::dir() . '/source.json';
         if (file_put_contents($path, json_encode($source, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) === false) {
-            throw new RuntimeException('Verbindung ließ sich nicht speichern.');
+            throw new RuntimeException(t('msg.verbindung_liess_sich_nicht_speichern'));
         }
         @chmod($path, 0600);
     }
@@ -243,7 +243,7 @@ final class PleskImport
         $old = umask(0077);
         try {
             if (file_put_contents($path, $content) === false) {
-                throw new RuntimeException('Arbeitsdatei nicht schreibbar.');
+                throw new RuntimeException(t('msg.arbeitsdatei_nicht_schreibbar'));
             }
         } finally {
             umask($old);

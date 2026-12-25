@@ -92,7 +92,7 @@ final class BackupManager
     {
         $dir = (string) App::config('backups.dir', '');
         if ($dir === '') {
-            throw new RuntimeException('Kein Ablageort für Sicherungen konfiguriert (backups.dir).');
+            throw new RuntimeException(t('msg.kein_ablageort_fuer_sicherungen_konfigurie'));
         }
 
         return rtrim($dir, '/');
@@ -102,7 +102,7 @@ final class BackupManager
     {
         $dir = (string) App::config('backups.run_dir', '');
         if ($dir === '') {
-            throw new RuntimeException('Kein Arbeitsordner für Sicherungen konfiguriert (backups.run_dir).');
+            throw new RuntimeException(t('msg.kein_arbeitsordner_fuer_sicherungen_konfig'));
         }
 
         $dir = rtrim($dir, '/');
@@ -176,15 +176,15 @@ final class BackupManager
     public function problem(): string
     {
         if ($this->tarBinary() === null) {
-            return 'tar ist nicht installiert.';
+            return t('msg.tar_ist_nicht_installiert');
         }
 
         if (MysqlManager::isEnabled() && $this->dumpBinary() === null) {
-            return 'mysqldump (oder mariadb-dump) ist nicht installiert.';
+            return t('msg.mysqldump_oder_mariadb_dump_ist_nicht_inst');
         }
 
         if (MysqlManager::isEnabled() && $this->clientBinary() === null) {
-            return 'mysql (oder mariadb) ist nicht installiert.';
+            return t('msg.mysql_oder_mariadb_ist_nicht_installiert');
         }
 
         return '';
@@ -272,7 +272,7 @@ final class BackupManager
     {
         $command = trim((string) App::config('backups.worker_command', ''));
         if ($command === '' || $jobId <= 0) {
-            throw new RuntimeException('Kein Arbeiter konfiguriert (backups.worker_command).');
+            throw new RuntimeException(t('msg.kein_arbeiter_konfiguriert_backups_worker'));
         }
 
         $handle = popen($command . ' --job=' . $jobId . ' > /dev/null 2>&1 &', 'r');
@@ -303,12 +303,12 @@ final class BackupManager
     {
         $scope = self::cleanScope($scope);
         if ($scope === []) {
-            return $this->fehler('Es war nichts ausgewählt, was gesichert werden soll.');
+            return $this->fehler(t('msg.es_war_nichts_ausgewaehlt_was_gesichert_we'));
         }
 
         $tar = $this->tarBinary();
         if ($tar === null) {
-            return $this->fehler('tar ist nicht installiert.');
+            return $this->fehler(t('msg.tar_ist_nicht_installiert'));
         }
 
         $websiteId = (int) $website['id'];
@@ -319,17 +319,17 @@ final class BackupManager
         $dbs = in_array('databases', $scope, true) ? $datenbanken : [];
 
         if ($dateien && !is_dir($docroot)) {
-            return $this->fehler('Das Dokumentenverzeichnis gibt es nicht: ' . $docroot);
+            return $this->fehler(t('msg.das_dokumentenverzeichnis_gibt_es_nicht', ['v1' => $docroot]));
         }
 
         if ($releaseBase !== null && !str_starts_with($docroot, $releaseBase . '/releases/')) {
-            return $this->fehler('Das Release liegt außerhalb des angegebenen Website-Verzeichnisses.');
+            return $this->fehler(t('msg.das_release_liegt_ausserhalb_des_angegeben'));
         }
         $ordner = !$dateien ? '' : ($releaseBase === null ? basename($docroot) : substr($docroot, strlen($releaseBase) + 1));
         $shared = $dateien && $releaseBase !== null && is_dir($releaseBase . '/shared')
             && !is_link($releaseBase . '/shared');
         if ($dateien && ($ordner === '' || $ordner === self::DB_DIR || $ordner === self::MANIFEST || $ordner === self::MAIL_DIR)) {
-            return $this->fehler('Das Dokumentenverzeichnis heißt wie ein Eintrag im Archiv: ' . $ordner);
+            return $this->fehler(t('msg.das_dokumentenverzeichnis_heisst_wie_ein_e', ['v1' => $ordner]));
         }
 
         $arbeit = $this->runDir() . '/work-' . $websiteId . '-' . bin2hex(random_bytes(6));
@@ -438,15 +438,15 @@ final class BackupManager
             if ($lauf['code'] !== 0 && ($lauf['code'] !== 1 || $websiteCopy)) {
                 @unlink($ziel);
 
-                return $this->fehler('tar ist fehlgeschlagen (' . $lauf['code'] . "):\n" . trim($lauf['output']));
+                return $this->fehler(t('msg.tar_ist_fehlgeschlagen', ['v1' => $lauf['code'], 'v2' => trim($lauf['output'])]));
             }
 
             if ($lauf['code'] === 1) {
-                $meldungen[] = 'Einzelne Dateien haben sich während der Sicherung geändert.';
+                $meldungen[] = t('msg.einzelne_dateien_haben_sich_waehrend_der_s');
             }
 
             if (!is_file($ziel)) {
-                return $this->fehler('Das Archiv wurde nicht geschrieben: ' . $ziel);
+                return $this->fehler(t('msg.das_archiv_wurde_nicht_geschrieben', ['v1' => $ziel]));
             }
 
             @chmod($ziel, 0640);
@@ -504,7 +504,7 @@ final class BackupManager
     public function copyArchive(string $pfad, string $dir, string $dateiname): void
     {
         if (!is_file($pfad) || !self::isValidFilename($dateiname)) {
-            throw new RuntimeException('Die Sicherung fehlt.');
+            throw new RuntimeException(t('msg.die_sicherung_fehlt'));
         }
 
         $ziel = rtrim($dir, '/') . '/' . $dateiname;
@@ -513,7 +513,7 @@ final class BackupManager
         if (!@copy($pfad, $temp) || !@rename($temp, $ziel)) {
             @unlink($temp);
 
-            throw new RuntimeException('Die Kopie konnte nicht geschrieben werden: ' . $dir);
+            throw new RuntimeException(t('msg.die_kopie_konnte_nicht_geschrieben_werden', ['v1' => $dir]));
         }
 
         @chmod($ziel, 0640);
@@ -545,7 +545,7 @@ final class BackupManager
         if ($ergebnis['done'] === []) {
             $this->removeTree($ordner);
 
-            throw new RuntimeException(trim(implode(' ', $ergebnis['messages'])) ?: 'Der Export ist fehlgeschlagen.');
+            throw new RuntimeException(trim(implode(' ', $ergebnis['messages'])) ?: t('msg.der_export_ist_fehlgeschlagen'));
         }
 
         return $ordner . '/' . $name . '.sql';
@@ -560,7 +560,7 @@ final class BackupManager
 
         $client = $this->clientBinary();
         if ($client === null) {
-            throw new RuntimeException('mysql ist nicht installiert.');
+            throw new RuntimeException(t('msg.mysql_ist_nicht_installiert'));
         }
 
         $zugang = $this->credentialsFile();
@@ -576,7 +576,7 @@ final class BackupManager
         }
 
         if ($lauf['code'] !== 0) {
-            throw new RuntimeException(trim($lauf['output']) ?: 'Das Einspielen ist fehlgeschlagen.');
+            throw new RuntimeException(trim($lauf['output']) ?: t('msg.das_einspielen_ist_fehlgeschlagen'));
         }
     }
 
@@ -584,7 +584,7 @@ final class BackupManager
     {
         $dump = $this->dumpBinary();
         if ($dump === null) {
-            return ['done' => [], 'failed' => $namen, 'messages' => ['mysqldump ist nicht installiert.']];
+            return ['done' => [], 'failed' => $namen, 'messages' => [t('msg.mysqldump_ist_nicht_installiert')]];
         }
 
         $zugang = $this->credentialsFile();
@@ -703,16 +703,16 @@ final class BackupManager
             $scope = array_values(array_diff($scope, ['mail']));
             $leeren = false;
             if ($mirrorSourceId !== null) {
-                return $this->fehler('Ein Rücksync-Archiv lässt sich nur ganz einspielen.');
+                return $this->fehler(t('msg.ein_ruecksync_archiv_laesst_sich_nur_ganz'));
             }
         }
         if ($scope === []) {
-            return $this->fehler('Es war nichts ausgewählt, was eingespielt werden soll.');
+            return $this->fehler(t('msg.es_war_nichts_ausgewaehlt_was_eingespielt'));
         }
 
         $tar = $this->tarBinary();
         if ($tar === null) {
-            return $this->fehler('tar ist nicht installiert.');
+            return $this->fehler(t('msg.tar_ist_nicht_installiert'));
         }
 
         $websiteId = (int) $website['id'];
@@ -720,7 +720,7 @@ final class BackupManager
         $archiv = $this->path($websiteId, $filename);
 
         if (!is_file($archiv)) {
-            return $this->fehler('Die Sicherung gibt es nicht mehr: ' . $filename);
+            return $this->fehler(t('msg.die_sicherung_gibt_es_nicht_mehr', ['v1' => $filename]));
         }
 
         $arbeit = $this->runDir() . '/restore-' . $websiteId . '-' . bin2hex(random_bytes(6));
@@ -738,7 +738,7 @@ final class BackupManager
                     $this->restoreMirrorDatabases($snapshot, $erlaubteDatenbanken);
                 }
 
-                return ['ok' => true, 'message' => 'Rücksync-Archiv eingespielt.'];
+                return ['ok' => true, 'message' => t('msg.ruecksync_archiv_eingespielt')];
             }
 
             $mitglieder = [];
@@ -752,7 +752,7 @@ final class BackupManager
                 }
                 foreach ($pfade as $pfad) {
                     if (!self::validRestorePath($pfad) || !self::indexHas($index['entries'], $pfad)) {
-                        return $this->fehler('Diesen Pfad gibt es in der Sicherung nicht: ' . $pfad);
+                        return $this->fehler(t('msg.diesen_pfad_gibt_es_in_der_sicherung_nicht', ['v1' => $pfad]));
                     }
                     $mitglieder[] = $index['files_dir'] . '/' . rtrim($pfad, '/');
                 }
@@ -763,16 +763,16 @@ final class BackupManager
             $lauf = $this->exec(array_merge([$tar, '-xzf', $archiv, '-C', $arbeit],
                 $mitglieder === [] ? [] : array_merge(['--no-wildcards', '--'], $mitglieder)), null, $this->timeout());
             if ($lauf['code'] !== 0) {
-                return $this->fehler('Das Archiv ließ sich nicht auspacken:' . "\n" . trim($lauf['output']));
+                return $this->fehler(t('msg.das_archiv_liess_sich_nicht_auspacken', ['v1' => trim($lauf['output'])]));
             }
 
             $manifest = $this->readManifest($arbeit . '/' . self::MANIFEST);
             if ($manifest === null) {
-                return $this->fehler('Im Archiv fehlt die manifest.json. Es stammt nicht von Sernuvio.');
+                return $this->fehler(t('msg.im_archiv_fehlt_die_manifest_json_es_stamm'));
             }
 
             if ((int) ($manifest['website_id'] ?? 0) !== $websiteId) {
-                return $this->fehler('Die Sicherung gehört zu einer anderen Webseite.');
+                return $this->fehler(t('msg.die_sicherung_gehoert_zu_einer_anderen_web'));
             }
 
             $meldungen = [];
@@ -791,7 +791,7 @@ final class BackupManager
 
             $text = trim(implode("\n", array_filter($meldungen, static fn (string $z): bool => $z !== '')));
 
-            if (str_contains($text, 'FEHLER')) {
+            if (preg_match('/^(FEHLER|ERROR|ERREUR)\b/mu', $text) === 1) {
                 return ['ok' => false, 'message' => $text];
             }
 
@@ -813,9 +813,9 @@ final class BackupManager
     {
         $archiv = $this->path($websiteId, $filename);
         if (!is_file($archiv)) {
-            throw new RuntimeException('Die Sicherung gibt es nicht mehr: ' . $filename);
+            throw new RuntimeException(t('msg.die_sicherung_gibt_es_nicht_mehr', ['v1' => $filename]));
         }
-        $tar = $this->tarBinary() ?? throw new RuntimeException('tar ist nicht installiert.');
+        $tar = $this->tarBinary() ?? throw new RuntimeException(t('msg.tar_ist_nicht_installiert'));
         $cache = $this->runDir() . '/index-' . $websiteId . '-' . sha1($filename . ':' . filemtime($archiv) . ':' . filesize($archiv)) . '.json';
         $daten = json_decode((string) @file_get_contents($cache), true);
         if (is_array($daten) && isset($daten['files_dir'], $daten['entries'])) {
@@ -828,14 +828,14 @@ final class BackupManager
             $lauf = $this->exec([$tar, '-xzOf', $archiv, self::MANIFEST], null, $this->timeout(), null, $manifestDatei);
             $manifest = $lauf['code'] === 0 ? $this->readManifest($manifestDatei) : null;
             if ($manifest === null || (int) ($manifest['website_id'] ?? 0) !== $websiteId) {
-                throw new RuntimeException('Diese Sicherung lässt sich nicht durchblättern (kein Manifest dieser Webseite).');
+                throw new RuntimeException(t('msg.diese_sicherung_laesst_sich_nicht_durchbla'));
             }
             $ordner = (string) ($manifest['files_dir'] ?? '');
             $eintraege = [];
             if ($ordner !== '') {
                 $lauf = $this->exec([$tar, '-tzf', $archiv], null, $this->timeout(), null, $listeDatei);
                 if ($lauf['code'] !== 0) {
-                    throw new RuntimeException('Das Archiv ließ sich nicht lesen: ' . trim($lauf['output']));
+                    throw new RuntimeException(t('msg.das_archiv_liess_sich_nicht_lesen', ['v1' => trim($lauf['output'])]));
                 }
                 $praefix = $ordner . '/';
                 $griff = fopen($listeDatei, 'rb');
@@ -849,7 +849,7 @@ final class BackupManager
                     }
                     $eintraege[] = substr($zeile, strlen($praefix));
                     if (count($eintraege) > self::MAX_INDEX) {
-                        throw new RuntimeException('Die Sicherung hat zu viele Dateien zum Durchblättern; bitte ganz einspielen.');
+                        throw new RuntimeException(t('msg.die_sicherung_hat_zu_viele_dateien_zum_dur'));
                     }
                 }
                 if ($griff !== false) {
@@ -947,11 +947,11 @@ final class BackupManager
         $gesichert = array_values(array_filter(array_map('strval', (array) ($manifest['mail_domains'] ?? []))));
         $ordner = $arbeit . '/' . self::MAIL_DIR;
         if ($gesichert === [] || !is_dir($ordner)) {
-            return 'Keine E-Mail in dieser Sicherung.';
+            return t('msg.keine_e_mail_in_dieser_sicherung');
         }
         $erlaubt = MailBackup::domainsFor($website, $gesichert);
         if ($erlaubt === []) {
-            return 'FEHLER: Keine der gesicherten Mail-Domains gehört noch zu dieser Webseite.';
+            return t('msg.fehler_keine_der_gesicherten_mail_domains');
         }
 
         try {
@@ -961,10 +961,10 @@ final class BackupManager
             $ausgabe = is_file($ordner . '/' . MailBackup::ARCHIVE)
                 ? MailBackup::import($erlaubt, $ordner . '/' . MailBackup::ARCHIVE) : '';
         } catch (RuntimeException $e) {
-            return 'FEHLER: ' . $e->getMessage();
+            return t('msg.fehler_allgemein', ['v1' => $e->getMessage()]);
         }
 
-        return sprintf('E-Mail eingespielt (%s): %d Domain(s), %d Postfach/Postfächer, %d Alias(e) neu angelegt. %s',
+        return sprintf(t('msg.e_mail_eingespielt_s_d_domain_s_d_postfach'),
             implode(', ', $erlaubt), $zahl['domains'], $zahl['accounts'], $zahl['aliases'], $ausgabe);
     }
 
@@ -1045,18 +1045,18 @@ final class BackupManager
     {
         $ordner = (string) ($manifest['files_dir'] ?? '');
         if ($ordner === '' || !is_dir($arbeit . '/' . $ordner)) {
-            return 'FEHLER: In dieser Sicherung sind keine Dateien.';
+            return t('msg.fehler_in_dieser_sicherung_sind_keine_date');
         }
 
         if (!is_dir($docroot)) {
             if (!@mkdir($docroot, 0755, true) && !is_dir($docroot)) {
-                return 'FEHLER: Das Dokumentenverzeichnis ließ sich nicht anlegen: ' . $docroot;
+                return t('msg.fehler_das_dokumentenverzeichnis_liess_sic', ['v1' => $docroot]);
             }
         }
 
         if ($leeren) {
             if (!$this->mayClear($docroot)) {
-                return 'FEHLER: Dieses Verzeichnis darf nicht geleert werden: ' . $docroot;
+                return t('msg.fehler_dieses_verzeichnis_darf_nicht_gelee', ['v1' => $docroot]);
             }
 
             $this->clearDir($docroot);
@@ -1071,8 +1071,8 @@ final class BackupManager
         Hosting::shareTree($docroot);
 
         return $leeren
-            ? 'Dateien: Verzeichnis geleert, ' . $anzahl . ' Einträge eingespielt.'
-            : 'Dateien: ' . $anzahl . ' Einträge eingespielt, vorhandene überschrieben.';
+            ? t('msg.dateien_verzeichnis_geleert_eintraege_eing', ['v1' => $anzahl])
+            : t('msg.dateien_eintraege_eingespielt_vorhandene_u', ['v1' => $anzahl]);
     }
 
     /**
@@ -1083,12 +1083,12 @@ final class BackupManager
     {
         $client = $this->clientBinary();
         if ($client === null) {
-            return 'FEHLER: mysql ist nicht installiert.';
+            return t('msg.fehler_mysql_ist_nicht_installiert');
         }
 
         $dateien = glob($arbeit . '/' . self::DB_DIR . '/*.sql') ?: [];
         if ($dateien === []) {
-            return 'FEHLER: In dieser Sicherung sind keine Datenbanken.';
+            return t('msg.fehler_in_dieser_sicherung_sind_keine_date_2');
         }
 
         $zugang = $this->credentialsFile();
@@ -1137,18 +1137,17 @@ final class BackupManager
         }
 
         if ($uebersprungen !== []) {
-            $zeilen[] = 'Übersprungen, gehört nicht mehr zu dieser Webseite: '
-                . implode(', ', $uebersprungen) . '.';
+            $zeilen[] = t('msg.uebersprungen_gehoert_nicht_mehr_zu_dieser', ['v1' => implode(', ', $uebersprungen)]);
         }
 
         if ($kaputt !== []) {
-            $zeilen[] = 'FEHLER beim Einspielen: ' . implode(' | ', $kaputt);
+            $zeilen[] = t('msg.fehler_beim_einspielen', ['v1' => implode(' | ', $kaputt)]);
         }
 
         // Nichts eingespielt ist kein Erfolg, auch wenn kein Befehl gescheitert
         // ist: sonst stünde "Fertig" da, obwohl nichts passiert ist.
         if ($fertig === []) {
-            array_unshift($zeilen, 'FEHLER: Es wurde keine Datenbank eingespielt.');
+            array_unshift($zeilen, t('msg.fehler_es_wurde_keine_datenbank_eingespiel'));
         }
 
         return implode("\n", $zeilen);
@@ -1336,7 +1335,7 @@ final class BackupManager
     private function ensure(string $dir, int $modus): void
     {
         if (!is_dir($dir) && !@mkdir($dir, $modus, true) && !is_dir($dir)) {
-            throw new RuntimeException('Verzeichnis ließ sich nicht anlegen: ' . $dir);
+            throw new RuntimeException(t('msg.verzeichnis_liess_sich_nicht_anlegen', ['v1' => $dir]));
         }
     }
 
@@ -1471,7 +1470,7 @@ final class BackupManager
         ]);
 
         if (!is_resource($process)) {
-            return ['code' => -1, 'output' => 'Das Programm ließ sich nicht starten: ' . ($args[0] ?? '')];
+            return ['code' => -1, 'output' => t('msg.das_programm_liess_sich_nicht_starten', ['v1' => ($args[0] ?? '')])];
         }
 
         $offen = [];
@@ -1529,7 +1528,7 @@ final class BackupManager
         if ($abgebrochen) {
             return [
                 'code' => 124,
-                'output' => rtrim($ausgabe) . "\nAbgebrochen: länger als " . $timeout . " Sekunden.",
+                'output' => t('msg.abgebrochen_laenger_als_sekunden', ['v1' => rtrim($ausgabe), 'v2' => $timeout]),
             ];
         }
 

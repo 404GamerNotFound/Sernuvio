@@ -63,7 +63,7 @@ final class CronExpression
 
         $fields = preg_split('/\s+/', $expression) ?: [];
         if (count($fields) !== 5) {
-            throw new InvalidArgumentException('Ein Zeitplan braucht genau fünf Felder.');
+            throw new InvalidArgumentException(t('msg.ein_zeitplan_braucht_genau_fuenf_felder'));
         }
 
         $this->minutes = self::field($fields[0], 0, 59, [], 'Minute');
@@ -107,7 +107,7 @@ final class CronExpression
     public static function problem(string $expression): string
     {
         if (strlen($expression) > 120) {
-            return 'Der Zeitplan ist zu lang.';
+            return t('msg.der_zeitplan_ist_zu_lang');
         }
 
         try {
@@ -129,7 +129,7 @@ final class CronExpression
     {
         $field = trim($field);
         if ($field === '') {
-            throw new InvalidArgumentException('Das Feld "' . $label . '" ist leer.');
+            throw new InvalidArgumentException(t('msg.das_feld_ist_leer', ['v1' => $label]));
         }
 
         $allowed = [];
@@ -137,7 +137,7 @@ final class CronExpression
         foreach (explode(',', $field) as $part) {
             $part = trim($part);
             if ($part === '') {
-                throw new InvalidArgumentException('Das Feld "' . $label . '" hat einen leeren Eintrag.');
+                throw new InvalidArgumentException(t('msg.das_feld_hat_einen_leeren_eintrag', ['v1' => $label]));
             }
 
             $step = 1;
@@ -146,12 +146,12 @@ final class CronExpression
                 $part = trim($part);
 
                 if (preg_match('/^\d{1,3}$/', trim($stepText)) !== 1) {
-                    throw new InvalidArgumentException('Ungültige Schrittweite im Feld "' . $label . '".');
+                    throw new InvalidArgumentException(t('msg.ungueltige_schrittweite_im_feld', ['v1' => $label]));
                 }
 
                 $step = (int) $stepText;
                 if ($step < 1) {
-                    throw new InvalidArgumentException('Die Schrittweite im Feld "' . $label . '" muss größer als null sein.');
+                    throw new InvalidArgumentException(t('msg.die_schrittweite_im_feld_muss_groesser_als', ['v1' => $label]));
                 }
             }
 
@@ -164,7 +164,7 @@ final class CronExpression
                 $to = self::value($toText, $names, $min, $max, $label);
 
                 if ($from > $to) {
-                    throw new InvalidArgumentException('Im Feld "' . $label . '" läuft ein Bereich rückwärts.');
+                    throw new InvalidArgumentException(t('msg.im_feld_laeuft_ein_bereich_rueckwaerts', ['v1' => $label]));
                 }
             } else {
                 $from = $to = self::value($part, $names, $min, $max, $label);
@@ -196,13 +196,13 @@ final class CronExpression
         }
 
         if (preg_match('/^\d{1,2}$/', $text) !== 1) {
-            throw new InvalidArgumentException('Ungültiger Wert "' . $text . '" im Feld "' . $label . '".');
+            throw new InvalidArgumentException(t('msg.ungueltiger_wert_im_feld', ['v1' => $text, 'v2' => $label]));
         }
 
         $value = (int) $text;
         if ($value < $min || $value > $max) {
             throw new InvalidArgumentException(
-                'Der Wert ' . $value . ' liegt im Feld "' . $label . '" außerhalb von ' . $min . '-' . $max . '.'
+                t('msg.der_wert_liegt_im_feld_ausserhalb_von', ['v1' => $value, 'v2' => $label, 'v3' => $min, 'v4' => $max])
             );
         }
 

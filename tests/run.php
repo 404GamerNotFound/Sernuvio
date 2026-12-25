@@ -1072,7 +1072,7 @@ pruefe('SSH-Zugang: Fehler des Helfers übersetzt, Stand in fester Form', static
     $codes = array_values(array_unique($m[1]));
     wahr(count($codes) > 15, 'Kennungen gefunden');
     gleich([], array_values(array_diff($codes, $g::ERRORS)), 'jede Kennung ist bekannt');
-    foreach (['de', 'en', 'es'] as $sprache) {
+    foreach (['de', 'en', 'es', 'fr'] as $sprache) {
         $texte = require __DIR__ . '/../lang/' . $sprache . '.php';
         foreach ($g::ERRORS as $code) {
             wahr(isset($texte['ssh.error.' . $code]), $sprache . ' ssh.error.' . $code);
@@ -2717,10 +2717,29 @@ pruefe('Paket tauscht jeden installierten Helfer aus', static function (): void 
 });
 pruefe('lang: alle Sprachen haben dieselben Schlüssel', static function (): void {
     $de = array_keys(require __DIR__ . '/../lang/de.php');
-    foreach (['en', 'es'] as $sprache) {
+    foreach (array_diff(array_keys(\Sernuvio\Core\Translator::SUPPORTED), ['de']) as $sprache) {
         $anderen = array_keys(require __DIR__ . '/../lang/' . $sprache . '.php');
         gleich([], array_values(array_diff($de, $anderen)), 'fehlt in ' . $sprache);
         gleich([], array_values(array_diff($anderen, $de)), 'zu viel in ' . $sprache);
+    }
+});
+pruefe('lang: Platzhalter stimmen in allen Sprachen überein', static function (): void {
+    $platzhalter = static function (string $text): array {
+        preg_match_all('/(?<![\w:\/.\[]):[a-z_]+\d?|%[sd]/', $text, $m);
+        $namen = array_unique($m[0]);
+        sort($namen);
+        return $namen;
+    };
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (array_diff(array_keys(\Sernuvio\Core\Translator::SUPPORTED), ['de']) as $sprache) {
+        $falsch = [];
+        foreach (require __DIR__ . '/../lang/' . $sprache . '.php' as $schluessel => $text) {
+            // Währung vor oder nach dem Betrag, je nach Sprache
+            if ($schluessel !== 'money.format' && $platzhalter($text) !== $platzhalter($de[$schluessel])) {
+                $falsch[] = $schluessel;
+            }
+        }
+        gleich([], $falsch, 'Platzhalter in ' . $sprache);
     }
 });
 

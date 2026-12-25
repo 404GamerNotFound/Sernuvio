@@ -5,7 +5,7 @@ SSH-Zugänge samt Zuweisung an Benutzer, erzeugt die Webserver-Konfiguration je 
 installiert PHP-Versionen und Erweiterungen nach, verwaltet MySQL-Datenbanken, holt
 Let's-Encrypt-Zertifikate und bringt einen Dateimanager mit.
 
-Die Oberfläche gibt es auf Deutsch, Englisch und Spanisch, in hell und dunkel.
+Die Oberfläche gibt es auf Deutsch, Englisch, Spanisch und Französisch, in hell und dunkel.
 
 Projektdetails, Konventionen und der aktuelle Stand stehen in [AGENTS.md](AGENTS.md).
 

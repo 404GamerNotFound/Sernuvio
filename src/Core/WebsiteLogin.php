@@ -343,7 +343,7 @@ final class WebsiteLogin
 
         $signatur = '';
         if (openssl_sign($teile, $signatur, self::privateKey(), OPENSSL_ALGO_SHA256) !== true) {
-            throw new RuntimeException('Der Anmeldeschein konnte nicht signiert werden.');
+            throw new RuntimeException(t('msg.der_anmeldeschein_konnte_nicht_signiert_we'));
         }
 
         return $teile . '.' . self::base64UrlEncode($signatur);
@@ -359,7 +359,7 @@ final class WebsiteLogin
     {
         $details = openssl_pkey_get_details(self::privateKey());
         if ($details === false || !isset($details['rsa']['n'], $details['rsa']['e'])) {
-            throw new RuntimeException('Der Schlüssel des Anmeldedienstes ist unlesbar.');
+            throw new RuntimeException(t('msg.der_schluessel_des_anmeldedienstes_ist_unl'));
         }
 
         return ['keys' => [[
@@ -445,13 +445,13 @@ final class WebsiteLogin
 
         $ordner = dirname($pfad);
         if (!is_dir($ordner) && !@mkdir($ordner, 0700, true) && !is_dir($ordner)) {
-            throw new RuntimeException('Der Ordner für den Schlüssel des Anmeldedienstes fehlt: ' . $ordner);
+            throw new RuntimeException(t('msg.der_ordner_fuer_den_schluessel_des_anmelde', ['v1' => $ordner]));
         }
         @chmod($ordner, 0700);
 
         $sperre = @fopen($pfad . '.lock', 'c');
         if ($sperre === false) {
-            throw new RuntimeException('Der Schlüssel des Anmeldedienstes lässt sich nicht anlegen.');
+            throw new RuntimeException(t('msg.der_schluessel_des_anmeldedienstes_laesst'));
         }
 
         try {
@@ -468,19 +468,19 @@ final class WebsiteLogin
             ]);
             $pem = '';
             if ($neu === false || openssl_pkey_export($neu, $pem) !== true) {
-                throw new RuntimeException('Der Schlüssel des Anmeldedienstes konnte nicht erzeugt werden.');
+                throw new RuntimeException(t('msg.der_schluessel_des_anmeldedienstes_konnte'));
             }
 
             // Erst daneben schreiben, dann umbenennen: so gibt es nie eine
             // halb geschriebene Schlüsseldatei, die beim Lesen Unsinn ergibt.
             $vorlaeufig = $pfad . '.' . bin2hex(random_bytes(6));
             if (@file_put_contents($vorlaeufig, $pem) === false) {
-                throw new RuntimeException('Der Schlüssel des Anmeldedienstes ließ sich nicht ablegen.');
+                throw new RuntimeException(t('msg.der_schluessel_des_anmeldedienstes_liess_s'));
             }
             @chmod($vorlaeufig, 0600);
             if (!@rename($vorlaeufig, $pfad)) {
                 @unlink($vorlaeufig);
-                throw new RuntimeException('Der Schlüssel des Anmeldedienstes ließ sich nicht ablegen.');
+                throw new RuntimeException(t('msg.der_schluessel_des_anmeldedienstes_liess_s'));
             }
 
             return $schluessel = $neu;

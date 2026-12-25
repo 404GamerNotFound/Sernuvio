@@ -10,5 +10,5 @@ namespace Sernuvio\Core;
  */
 final class Version
 {
-    public const NUMBER = '0.14.0';
+    public const NUMBER = '0.15.0';
 }

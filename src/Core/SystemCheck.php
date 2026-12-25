@@ -33,7 +33,7 @@ final class SystemCheck
     private const REQUIRED_EXTENSIONS = ['pdo', 'pdo_sqlite', 'sodium', 'mbstring', 'json', 'fileinfo'];
 
     /** Erweiterungen, die nur einzelne Bereiche brauchen. */
-    private const OPTIONAL_EXTENSIONS = ['curl' => 'Abrufe geplanter Aufgaben', 'gd' => 'Verkleinern der Vorschaubilder'];
+    private const OPTIONAL_EXTENSIONS = ['curl' => 'msg.ext_curl', 'gd' => 'msg.ext_gd'];
     private const HELPERS = ['sernuvio-apply', 'sernuvio-php', 'sernuvio-cert', 'sernuvio-discover', 'sernuvio-update', 'sernuvio-site-isolation', 'sernuvio-mail', 'sernuvio-fpm-pool'];
 
     /** Ist das Installationsskript gelaufen? */
@@ -92,7 +92,7 @@ final class SystemCheck
                 $this->checkBrowser(),
                 $this->checkBackups(),
                 $this->checkProgram('git', 'git', 'Git-Anbindung'),
-                $this->checkProgram('certbot', 'certbot', 'Zertifikate von Let\'s Encrypt'),
+                $this->checkProgram('certbot', 'certbot', t('msg.zertifikate_von_let_s_encrypt')),
                 $this->checkWebrootBases(),
                 $this->checkComposer(),
                 $this->checkPython(),
@@ -130,7 +130,7 @@ final class SystemCheck
             'PHP-Version',
             $ok ? self::OK : self::FAIL,
             PHP_VERSION,
-            $ok ? '' : 'Sernuvio braucht PHP 8.2 oder neuer.'
+            $ok ? '' : t('msg.braucht_php')
         );
     }
 
@@ -146,23 +146,23 @@ final class SystemCheck
         $optional = [];
         foreach (self::OPTIONAL_EXTENSIONS as $ext => $wofuer) {
             if (!extension_loaded($ext)) {
-                $optional[] = $ext . ' (' . $wofuer . ')';
+                $optional[] = $ext . ' (' . t($wofuer) . ')';
             }
         }
 
         if ($fehlt !== []) {
-            return $this->result('extensions', 'PHP-Erweiterungen', self::FAIL,
-                'fehlt: ' . implode(', ', $fehlt),
-                'Nachinstallieren, etwa mit apt install php-' . $fehlt[0] . '.');
+            return $this->result('extensions', t('msg.php_erweiterungen'), self::FAIL,
+                t('msg.fehlt', ['v1' => implode(', ', $fehlt)]),
+                t('msg.nachinstallieren_etwa_mit_apt_install_php', ['v1' => $fehlt[0]]));
         }
 
         if ($optional !== []) {
-            return $this->result('extensions', 'PHP-Erweiterungen', self::WARN,
-                'fehlt: ' . implode(', ', $optional),
-                'Nicht zwingend, aber einzelne Bereiche arbeiten ohne sie eingeschränkt.');
+            return $this->result('extensions', t('msg.php_erweiterungen'), self::WARN,
+                t('msg.fehlt', ['v1' => implode(', ', $optional)]),
+                t('msg.nicht_zwingend_aber_einzelne_bereiche_arbe'));
         }
 
-        return $this->result('extensions', 'PHP-Erweiterungen', self::OK, 'alle vorhanden', '');
+        return $this->result('extensions', t('msg.php_erweiterungen'), self::OK, t('msg.alle_vorhanden'), '');
     }
 
     private function checkSecret(): array
@@ -170,16 +170,16 @@ final class SystemCheck
         $secret = (string) App::config('secret', '');
 
         if ($secret === '') {
-            return $this->result('secret', 'Schlüssel', self::FAIL, 'nicht gesetzt',
-                'Das Installationsskript legt ihn unter /etc/sernuvio/secret an.');
+            return $this->result('secret', t('msg.schluessel'), self::FAIL, t('msg.nicht_gesetzt'),
+                t('msg.das_installationsskript_legt_ihn_unter_etc'));
         }
 
         if (strlen($secret) < 32) {
-            return $this->result('secret', 'Schlüssel', self::FAIL, 'zu kurz',
-                'Mindestens 32 Zeichen. Achtung: ein neuer Schlüssel macht gespeicherte Zugangsdaten unlesbar.');
+            return $this->result('secret', t('msg.schluessel'), self::FAIL, t('msg.zu_kurz'),
+                t('msg.mindestens_32_zeichen_achtung_ein_neuer_sc'));
         }
 
-        return $this->result('secret', 'Schlüssel', self::OK, strlen($secret) . ' Zeichen', '');
+        return $this->result('secret', t('msg.schluessel'), self::OK, t('msg.zeichen', ['v1' => strlen($secret)]), '');
     }
 
     private function checkStorage(): array
@@ -207,12 +207,12 @@ final class SystemCheck
         }
 
         if ($fehlt !== []) {
-            return $this->result('storage', 'Ablageordner', self::FAIL,
-                'nicht beschreibbar: ' . implode(', ', array_slice($fehlt, 0, 6)),
-                'Dem Webserver-Benutzer übereignen, etwa chown -R www-data storage/.');
+            return $this->result('storage', t('msg.ablageordner'), self::FAIL,
+                t('msg.nicht_beschreibbar', ['v1' => implode(', ', array_slice($fehlt, 0, 6))]),
+                t('msg.dem_webserver_benutzer_uebereignen_etwa_ch'));
         }
 
-        return $this->result('storage', 'Ablageordner', self::OK, count($ordner) . ' Ordner beschreibbar', '');
+        return $this->result('storage', t('msg.ablageordner'), self::OK, t('msg.ordner_beschreibbar', ['v1' => count($ordner)]), '');
     }
 
     private function checkMigrations(): array
@@ -220,17 +220,17 @@ final class SystemCheck
         try {
             $offen = Migrator::pendingForApp();
         } catch (PDOException $exception) {
-            return $this->result('database', 'Datenbank', self::FAIL, $exception->getMessage(),
-                'Erreichbar? Bei SQLite muss der Ordner storage/ beschreibbar sein.');
+            return $this->result('database', t('msg.datenbank'), self::FAIL, $exception->getMessage(),
+                t('msg.erreichbar_bei_sqlite_muss_der_ordner_stor'));
         }
 
         if ($offen !== []) {
-            return $this->result('database', 'Datenbank', self::FAIL,
+            return $this->result('database', t('msg.datenbank'), self::FAIL,
                 count($offen) . ' Migration(en) offen',
-                'php bin/migrate.php ausführen.');
+                t('msg.php_bin_migrate_php_ausfuehren'));
         }
 
-        return $this->result('database', 'Datenbank', self::OK, 'auf dem neuesten Stand', '');
+        return $this->result('database', t('msg.datenbank'), self::OK, t('msg.auf_dem_neuesten_stand'), '');
     }
 
     private function checkWebserver(): array
@@ -241,13 +241,13 @@ final class SystemCheck
         foreach ($programm as $name) {
             $pfad = $this->which($name);
             if ($pfad !== null) {
-                return $this->result('webserver', 'Webserver', self::OK, $pfad, '');
+                return $this->result('webserver', t('msg.webserver'), self::OK, $pfad, '');
             }
         }
 
-        return $this->result('webserver', 'Webserver', self::WARN,
-            implode(' / ', $programm) . ' nicht gefunden',
-            'Ohne ihn lassen sich die erzeugten Konfigurationen nicht anwenden.');
+        return $this->result('webserver', t('msg.webserver'), self::WARN,
+            t('msg.nicht_gefunden', ['v1' => implode(' / ', $programm)]),
+            t('msg.ohne_ihn_lassen_sich_die_erzeugten_konfigu'));
     }
 
     /**
@@ -269,9 +269,8 @@ final class SystemCheck
                 'fpm',
                 'PHP-FPM',
                 self::WARN,
-                'kein Socket gefunden',
-                'Erwartet wird ' . self::tidyPath(Hosting::fpmSocket('')) . '. '
-                    . 'Ohne FPM beantwortet der Webserver jede PHP-Datei mit 502.'
+                t('msg.kein_socket_gefunden'),
+                t('msg.erwartet_wird_ohne_fpm_beantwortet_der_web', ['v1' => self::tidyPath(Hosting::fpmSocket(''))])
             );
         }
 
@@ -282,9 +281,8 @@ final class SystemCheck
                 'fpm',
                 'PHP-FPM',
                 self::WARN,
-                'Vorgabe ' . $vorgabe . ' fehlt, es greift ' . $benutzt,
-                'Vorhanden: ' . $liste . '. Entweder PHP ' . $vorgabe . ' nachinstallieren '
-                    . 'oder hosting.default_php_version auf ' . $benutzt . ' setzen.'
+                t('msg.vorgabe_fehlt_es_greift', ['v1' => $vorgabe, 'v2' => $benutzt]),
+                t('msg.vorhanden_entweder_php_nachinstallieren_od', ['v1' => $liste, 'v2' => $vorgabe, 'v3' => $benutzt])
             );
         }
 
@@ -314,25 +312,25 @@ final class SystemCheck
         }
 
         if ($fremd !== []) {
-            return $this->result('helpers', 'Helfer', self::FAIL,
-                'gehören nicht root: ' . implode(', ', $fremd),
-                'chown root:root /usr/local/sbin/sernuvio-* und chmod 755.');
+            return $this->result('helpers', t('msg.helfer'), self::FAIL,
+                t('msg.gehoeren_nicht_root', ['v1' => implode(', ', $fremd)]),
+                t('msg.chown_root_root_usr_local_sbin_sernuvio_un'));
         }
 
         if ($fehlt !== []) {
-            return $this->result('helpers', 'Helfer', self::WARN,
-                'fehlt: ' . implode(', ', $fehlt),
-                'Ohne sie lassen sich vHosts, PHP-Pakete und Zertifikate nicht verwalten.');
+            return $this->result('helpers', t('msg.helfer'), self::WARN,
+                t('msg.fehlt', ['v1' => implode(', ', $fehlt)]),
+                t('msg.ohne_sie_lassen_sich_vhosts_php_pakete_und'));
         }
 
-        return $this->result('helpers', 'Helfer', self::OK, 'alle vorhanden', '');
+        return $this->result('helpers', t('msg.helfer'), self::OK, t('msg.alle_vorhanden'), '');
     }
 
     private function checkSudo(): array
     {
         $sudo = $this->which('sudo');
         if ($sudo === null) {
-            return $this->result('sudo', 'sudo-Regel', self::WARN, 'sudo nicht gefunden', '');
+            return $this->result('sudo', t('msg.sudo_regel'), self::WARN, t('msg.sudo_nicht_gefunden'), '');
         }
 
         // -l prüft die Berechtigung für genau dieses Kommando, ohne es zu starten. Alle
@@ -366,18 +364,18 @@ final class SystemCheck
         }
 
         if ($fehlt !== []) {
-            return $this->result('sudo', 'sudo-Regel', self::WARN,
-                'nicht erlaubt: ' . implode(', ', $fehlt),
-                'install.sh richtet die Regel für den Panel-Benutzer ein.');
+            return $this->result('sudo', t('msg.sudo_regel'), self::WARN,
+                t('msg.nicht_erlaubt', ['v1' => implode(', ', $fehlt)]),
+                t('msg.install_sh_richtet_die_regel_fuer_den_pane'));
         }
 
-        return $this->result('sudo', 'sudo-Regel', self::OK, 'alle Helfer erlaubt', '');
+        return $this->result('sudo', t('msg.sudo_regel'), self::OK, t('msg.alle_helfer_erlaubt'), '');
     }
 
     private function checkScheduler(): array
     {
         if (!CronManager::isEnabled()) {
-            return $this->result('scheduler', 'Planer', self::WARN, 'abgeschaltet', '');
+            return $this->result('scheduler', t('msg.planer'), self::WARN, t('msg.abgeschaltet'), '');
         }
 
         $cron = new CronManager();
@@ -385,66 +383,66 @@ final class SystemCheck
         if ($cron->schedulerAlive()) {
             $letzter = $cron->lastBeat();
 
-            return $this->result('scheduler', 'Planer', self::OK,
-                'zuletzt ' . ($letzter?->format('d.m.Y H:i') ?? 'gerade eben'), '');
+            return $this->result('scheduler', t('msg.planer'), self::OK,
+                t('msg.zuletzt', ['v1' => $letzter?->format('d.m.Y H:i') ?? t('msg.gerade_eben')]), '');
         }
 
-        return $this->result('scheduler', 'Planer', self::WARN, 'läuft nicht',
-            'Diese Zeile gehört in die Crontab: ' . CronManager::crontabLine());
+        return $this->result('scheduler', t('msg.planer'), self::WARN, t('msg.laeuft_nicht'),
+            t('msg.diese_zeile_gehoert_in_die_crontab', ['v1' => CronManager::crontabLine()]));
     }
 
     private function checkBrowser(): array
     {
         if (!ScreenshotManager::isEnabled()) {
-            return $this->result('browser', 'Browser für Vorschaubilder', self::WARN, 'abgeschaltet', '');
+            return $this->result('browser', t('msg.browser_fuer_vorschaubilder'), self::WARN, t('msg.abgeschaltet'), '');
         }
 
         $shots = new ScreenshotManager();
         $browser = $shots->binary();
 
         return $browser === null
-            ? $this->result('browser', 'Browser für Vorschaubilder', self::WARN, 'nicht gefunden',
+            ? $this->result('browser', t('msg.browser_fuer_vorschaubilder'), self::WARN, t('msg.nicht_gefunden_2'),
                 ScreenshotManager::installHint())
-            : $this->result('browser', 'Browser für Vorschaubilder', self::OK, $browser, '');
+            : $this->result('browser', t('msg.browser_fuer_vorschaubilder'), self::OK, $browser, '');
     }
 
     private function checkBackups(): array
     {
         if (!BackupManager::isEnabled()) {
-            return $this->result('backups', 'Sicherungen', self::WARN, 'abgeschaltet', '');
+            return $this->result('backups', t('msg.sicherungen'), self::WARN, t('msg.abgeschaltet'), '');
         }
 
         $manager = new BackupManager();
         $problem = $manager->problem();
 
         if ($problem !== '') {
-            return $this->result('backups', 'Sicherungen', self::WARN, 'Werkzeug fehlt', $problem);
+            return $this->result('backups', t('msg.sicherungen'), self::WARN, t('msg.werkzeug_fehlt'), $problem);
         }
 
         try {
             $ablage = self::tidyPath($manager->dir());
         } catch (RuntimeException $fehler) {
-            return $this->result('backups', 'Sicherungen', self::FAIL, 'kein Ablageort', $fehler->getMessage());
+            return $this->result('backups', t('msg.sicherungen'), self::FAIL, t('msg.kein_ablageort'), $fehler->getMessage());
         }
 
         if (!is_dir($ablage)) {
             // Der Ordner entsteht bei der ersten Sicherung; prüfen lässt sich
             // nur, ob das übergeordnete Verzeichnis beschreibbar ist.
             return is_writable(dirname($ablage))
-                ? $this->result('backups', 'Sicherungen', self::OK, 'bereit, noch nichts gesichert', '')
-                : $this->result('backups', 'Sicherungen', self::FAIL, 'Ablage nicht beschreibbar',
-                    'Verzeichnis anlegen und dem Webserver-Benutzer geben: ' . $ablage);
+                ? $this->result('backups', t('msg.sicherungen'), self::OK, t('msg.bereit_noch_nichts_gesichert'), '')
+                : $this->result('backups', t('msg.sicherungen'), self::FAIL, t('msg.ablage_nicht_beschreibbar'),
+                    t('msg.verzeichnis_anlegen_und_dem_webserver_benu', ['v1' => $ablage]));
         }
 
         if (!is_writable($ablage)) {
-            return $this->result('backups', 'Sicherungen', self::FAIL, 'Ablage nicht beschreibbar',
-                'Dem Webserver-Benutzer geben: ' . $ablage);
+            return $this->result('backups', t('msg.sicherungen'), self::FAIL, t('msg.ablage_nicht_beschreibbar'),
+                t('msg.dem_webserver_benutzer_geben', ['v1' => $ablage]));
         }
 
         $frei = $manager->freeBytes();
 
-        return $this->result('backups', 'Sicherungen', self::OK,
-            $frei === null ? $ablage : $ablage . ' (frei: ' . $this->bytes($frei) . ')', '');
+        return $this->result('backups', t('msg.sicherungen'), self::OK,
+            $frei === null ? $ablage : t('msg.frei', ['v1' => $ablage, 'v2' => $this->bytes($frei)]), '');
     }
 
     private function bytes(int $bytes): string
@@ -466,24 +464,24 @@ final class SystemCheck
         $pfad = $this->which($name);
 
         return $pfad === null
-            ? $this->result($id, $name, self::WARN, 'nicht gefunden', 'Wird gebraucht für: ' . $wofuer . '.')
+            ? $this->result($id, $name, self::WARN, t('msg.nicht_gefunden_2'), t('msg.wird_gebraucht_fuer', ['v1' => $wofuer]))
             : $this->result($id, $name, self::OK, $pfad, '');
     }
 
     private function checkMysql(): array
     {
         if (!(bool) App::config('mysql.enabled', false)) {
-            return $this->result('mysql', 'MySQL / MariaDB', self::WARN, 'abgeschaltet', '');
+            return $this->result('mysql', 'MySQL / MariaDB', self::WARN, t('msg.abgeschaltet'), '');
         }
 
         try {
             (new MysqlManager())->connection();
 
-            return $this->result('mysql', 'MySQL / MariaDB', self::OK, 'erreichbar', '');
+            return $this->result('mysql', 'MySQL / MariaDB', self::OK, t('msg.erreichbar'), '');
         } catch (Throwable $exception) {
             return $this->result('mysql', 'MySQL / MariaDB', self::WARN,
                 mb_substr($exception->getMessage(), 0, 160),
-                'Zugangsdaten stehen im Abschnitt mysql der Konfiguration.');
+                t('msg.zugangsdaten_stehen_im_abschnitt_mysql_der'));
         }
     }
 
@@ -492,17 +490,17 @@ final class SystemCheck
     {
         $api = PowerDns::fromConfig();
         if ($api === null) {
-            return $this->result('dns', 'DNS-Server', self::WARN, 'nicht eingerichtet',
-                'install.sh richtet PowerDNS ein (abschaltbar mit --without-dns).');
+            return $this->result('dns', t('msg.dns_server'), self::WARN, t('msg.nicht_eingerichtet'),
+                t('msg.install_sh_richtet_powerdns_ein_abschaltba'));
         }
 
         try {
             $zonen = count($api->zones());
 
-            return $this->result('dns', 'DNS-Server', self::OK, 'PowerDNS antwortet, ' . $zonen . ' Zone(n)', '');
+            return $this->result('dns', t('msg.dns_server'), self::OK, t('msg.powerdns_antwortet', ['v1' => $zonen]), '');
         } catch (Throwable $exception) {
-            return $this->result('dns', 'DNS-Server', self::WARN, mb_substr($exception->getMessage(), 0, 160),
-                'Prüfen: systemctl status pdns und journalctl -u pdns');
+            return $this->result('dns', t('msg.dns_server'), self::WARN, mb_substr($exception->getMessage(), 0, 160),
+                t('msg.pruefen_systemctl_status_pdns_und_journalc'));
         }
     }
 
@@ -510,8 +508,8 @@ final class SystemCheck
     private function checkMail(): array
     {
         if ($this->which('postconf') === null) {
-            return $this->result('mail', 'Mail', self::WARN, 'nicht eingerichtet',
-                'install.sh richtet Postfix, Dovecot und OpenDKIM ein (abschaltbar mit --without-mail).');
+            return $this->result('mail', 'Mail', self::WARN, t('msg.nicht_eingerichtet'),
+                t('msg.install_sh_richtet_postfix_dovecot_und_ope'));
         }
 
         $dienste = ['postfix', 'dovecot', 'opendkim'];
@@ -530,19 +528,18 @@ final class SystemCheck
         }
 
         if ($aus !== []) {
-            return $this->result('mail', 'Mail', self::WARN, 'läuft nicht: ' . implode(', ', $aus),
-                'Prüfen: systemctl status postfix dovecot opendkim');
+            return $this->result('mail', 'Mail', self::WARN, t('msg.laeuft_nicht_2', ['v1' => implode(', ', $aus)]),
+                t('msg.pruefen_systemctl_status_postfix_dovecot_o'));
         }
 
         // Selbst ausgestellt nehmen andere Mailserver hin, Mailprogramme meist nicht
         $zertifikat = trim($this->run(['postconf', '-h', 'smtpd_tls_cert_file'], 5)['output']);
         if ($zertifikat === '' || str_contains($zertifikat, 'snakeoil')) {
-            return $this->result('mail', 'Mail', self::WARN, implode(', ', $namen) . ' laufen, TLS selbst ausgestellt',
-                'Sobald es ein Let\'s-Encrypt-Zertifikat für den Mailnamen gibt (etwa eine Webseite mit diesem Namen und SSL), '
-                . 'stellt sernuvio-mail-tls Postfix und Dovecot um. Sofort: sudo /usr/local/sbin/sernuvio-mail-tls');
+            return $this->result('mail', 'Mail', self::WARN, t('msg.laufen_tls_selbst', ['v1' => implode(', ', $namen)]),
+                t('msg.sobald_es_ein_let_s_encrypt_zertifikat_fue'));
         }
 
-        return $this->result('mail', 'Mail', self::OK, implode(', ', $namen) . ' laufen, TLS mit ' . basename(dirname($zertifikat)), '');
+        return $this->result('mail', 'Mail', self::OK, t('msg.laufen_tls_mit', ['v1' => implode(', ', $namen), 'v2' => basename(dirname($zertifikat))]), '');
     }
 
     /** Statistik: Matomo auf dem Hauptserver erreichbar, oder auf einem Knoten mit dem Hauptserver verbunden. */
@@ -550,29 +547,28 @@ final class SystemCheck
     {
         $config = Analytics::config();
         if ($config === null) {
-            return $this->result('analytics', 'Statistik', self::WARN, 'nicht eingerichtet',
-                'install.sh richtet Matomo auf dem Hauptserver ein (abschaltbar mit --without-analytics). '
-                . 'Andere Server verbindet der Hauptserver selbst oder: php bin/analytics.php connect URL TOKEN');
+            return $this->result('analytics', t('msg.statistik'), self::WARN, t('msg.nicht_eingerichtet'),
+                t('msg.install_sh_richtet_matomo_auf_dem_hauptser'));
         }
         if ($config['role'] !== 'primary') {
-            return $this->result('analytics', 'Statistik', self::OK, 'schickt an ' . $config['import_url'], '');
+            return $this->result('analytics', t('msg.statistik'), self::OK, t('msg.schickt_an', ['v1' => $config['import_url']]), '');
         }
         try {
             $version = (new Analytics())->api('API.getMatomoVersion', [], 5);
-            $text = 'Matomo ' . (string) ($version['value'] ?? '?') . ' unter ' . $config['public_path'];
+            $text = t('msg.matomo_unter', ['v1' => (string) ($version['value'] ?? '?'), 'v2' => $config['public_path']]);
             // Automatische Aktualisierung: Fehler oder seit Tagen nicht gelaufen
             $update = Analytics::updateStatus();
             if ($update === null || $update['checked_at'] < time() - 3 * 86400) {
-                return $this->result('analytics', 'Statistik', self::WARN, $text . ', Aktualisierung läuft nicht',
-                    'Täglich per /etc/cron.d/sernuvio-analytics. Von Hand: sudo sernuvio-analytics-update; Protokoll: /var/log/sernuvio-analytics-update.log');
+                return $this->result('analytics', t('msg.statistik'), self::WARN, t('msg.aktualisierung_laeuft_nicht', ['v1' => $text]),
+                    t('msg.taeglich_per_etc_cron_d_sernuvio_analytics'));
             }
             if ($update['result'] !== 'ok') {
-                return $this->result('analytics', 'Statistik', self::WARN, $text . ', Aktualisierung fehlgeschlagen', $update['message']);
+                return $this->result('analytics', t('msg.statistik'), self::WARN, t('msg.aktualisierung_fehlgeschlagen', ['v1' => $text]), $update['message']);
             }
 
-            return $this->result('analytics', 'Statistik', self::OK, $text, '');
+            return $this->result('analytics', t('msg.statistik'), self::OK, $text, '');
         } catch (\Throwable $fehler) {
-            return $this->result('analytics', 'Statistik', self::WARN, 'Matomo antwortet nicht', $fehler->getMessage());
+            return $this->result('analytics', t('msg.statistik'), self::WARN, t('msg.matomo_antwortet_nicht'), $fehler->getMessage());
         }
     }
 
@@ -580,16 +576,16 @@ final class SystemCheck
     private function checkWebmail(): array
     {
         if (!is_file('/opt/sernuvio-webmail/current/public_html/index.php')) {
-            return $this->result('webmail', 'Webmail', self::WARN, 'nicht eingerichtet',
-                'install.sh richtet Roundcube unter /webmail/ ein (abschaltbar mit --without-webmail).');
+            return $this->result('webmail', 'Webmail', self::WARN, t('msg.nicht_eingerichtet'),
+                t('msg.install_sh_richtet_roundcube_unter_webmail'));
         }
         $version = basename((string) realpath('/opt/sernuvio-webmail/current'));
         if (!file_exists('/run/php/sernuvio-webmail.sock')) {
-            return $this->result('webmail', 'Webmail', self::WARN, 'Roundcube ' . $version . ', PHP-FPM-Pool läuft nicht',
-                'Prüfen: systemctl status php*-fpm und /etc/php/*/fpm/pool.d/sernuvio-webmail.conf');
+            return $this->result('webmail', 'Webmail', self::WARN, t('msg.roundcube_php_fpm_pool_laeuft_nicht', ['v1' => $version]),
+                t('msg.pruefen_systemctl_status_php_fpm_und_etc_p'));
         }
 
-        return $this->result('webmail', 'Webmail', self::OK, 'Roundcube ' . $version . ' unter /webmail/', '');
+        return $this->result('webmail', 'Webmail', self::OK, t('msg.roundcube_unter', ['v1' => $version]), '');
     }
 
     // --- Werkzeug ----------------------------------------------------------
@@ -701,12 +697,12 @@ final class SystemCheck
      */
     private function checkVhostRoot(): array
     {
-        $label = 'Verzeichnis der Webseiten';
+        $label = t('msg.verzeichnis_der_webseiten');
         $wurzel = rtrim((string) App::config('hosting.vhost_root', '/var/www/vhosts'), '/');
 
         if ($wurzel === '') {
-            return $this->result('vhost_root', $label, self::WARN, 'hosting.vhost_root ist leer.',
-                'Ohne Basisverzeichnis lassen sich keine Webseiten anlegen.');
+            return $this->result('vhost_root', $label, self::WARN, t('msg.hosting_vhost_root_ist_leer'),
+                t('msg.ohne_basisverzeichnis_lassen_sich_keine_we'));
         }
 
         if (!is_dir($wurzel)) {
@@ -717,36 +713,30 @@ final class SystemCheck
 
             if (!is_readable($darueber)) {
                 return $this->result('vhost_root', $label, self::FAIL,
-                    'nicht erreichbar: ' . $wurzel,
-                    $darueber . ' lässt den Benutzer der Oberfläche nicht hinein. Das Basisverzeichnis '
-                    . 'gehört an eine Stelle wie /var/www/vhosts, nicht unter ein Verzeichnis, '
-                    . 'das nur root betreten darf.');
+                    t('msg.nicht_erreichbar', ['v1' => $wurzel]),
+                    t('msg.laesst_den_benutzer_der_oberflaeche_nicht', ['v1' => $darueber]));
             }
 
-            return $this->result('vhost_root', $label, self::WARN, 'fehlt: ' . $wurzel,
-                'Anlegen mit: sudo install -d -o ' . (string) App::config('hosting.web_user', 'www-data')
-                . ' -g ' . Hosting::webGroup() . ' -m 2775 ' . $wurzel);
+            return $this->result('vhost_root', $label, self::WARN, t('msg.fehlt', ['v1' => $wurzel]),
+                t('msg.anlegen_mit_sudo_install_d_o_g_m_2775', ['v1' => (string) App::config('hosting.web_user', 'www-data'), 'v2' => Hosting::webGroup(), 'v3' => $wurzel]));
         }
 
         if (!is_readable($wurzel)) {
-            return $this->result('vhost_root', $label, self::FAIL, 'nicht lesbar: ' . $wurzel,
-                'Ein übergeordnetes Verzeichnis lässt den Benutzer der Oberfläche nicht hinein. '
-                . 'Das Basisverzeichnis gehört an eine Stelle wie /var/www/vhosts, nicht unter /root.');
+            return $this->result('vhost_root', $label, self::FAIL, t('msg.nicht_lesbar', ['v1' => $wurzel]),
+                t('msg.ein_uebergeordnetes_verzeichnis_laesst_den'));
         }
 
         if (!is_writable($wurzel)) {
-            return $this->result('vhost_root', $label, self::WARN, 'nicht beschreibbar: ' . $wurzel,
-                'Die Gruppe braucht Schreibrecht: sudo chgrp ' . Hosting::webGroup() . ' ' . $wurzel
-                . ' && sudo chmod 2775 ' . $wurzel . ' — danach sudo php ' . App::root()
-                . '/bin/share-files.php für die vorhandenen Webseiten.');
+            return $this->result('vhost_root', $label, self::WARN, t('msg.nicht_beschreibbar', ['v1' => $wurzel]),
+                t('msg.die_gruppe_braucht_schreibrecht_sudo_chgrp', ['v1' => Hosting::webGroup(), 'v2' => $wurzel, 'v3' => $wurzel, 'v4' => App::root()]));
         }
 
         $rechte = @fileperms($wurzel);
         $setgid = $rechte !== false && ($rechte & 02000) !== 0;
 
         return $this->result('vhost_root', $label, self::OK,
-            self::tidyPath($wurzel) . ($setgid ? ' (2775)' : ' (ohne setgid)'),
-            $setgid ? '' : 'Ohne setgid erben neue Verzeichnisse die Gruppe nicht: sudo chmod 2775 ' . $wurzel);
+            self::tidyPath($wurzel) . ($setgid ? ' (2775)' : t('msg.ohne_setgid')),
+            $setgid ? '' : t('msg.ohne_setgid_erben_neue_verzeichnisse_die_g', ['v1' => $wurzel]));
     }
 
     /**
@@ -764,13 +754,13 @@ final class SystemCheck
      */
     private function checkPanelUser(): array
     {
-        $label = 'Eigener Benutzer';
+        $label = t('msg.eigener_benutzer');
         $webBenutzer = (string) App::config('hosting.web_user', 'www-data');
         $webGruppe = Hosting::webGroup();
 
         if (!function_exists('posix_geteuid') || !function_exists('posix_getpwuid')) {
-            return $this->result('panel_user', $label, self::WARN, 'posix-Funktionen fehlen.',
-                'Ohne php-posix lässt sich der eigene Benutzer nicht feststellen.');
+            return $this->result('panel_user', $label, self::WARN, t('msg.posix_funktionen_fehlen'),
+                t('msg.ohne_php_posix_laesst_sich_der_eigene_benu'));
         }
 
         $eigen = @posix_getpwuid(posix_geteuid());
@@ -778,9 +768,8 @@ final class SystemCheck
 
         if ($name === $webBenutzer) {
             return $this->result('panel_user', $label, self::WARN,
-                'Oberfläche und Webseiten laufen beide als ' . $name . '.',
-                'Der Code einer gehosteten Webseite kann damit den Schlüssel und die Datenbank lesen. '
-                . 'Umstellen mit: sudo ./install.sh (legt einen eigenen Benutzer und FPM-Pool an).');
+                t('msg.oberflaeche_und_webseiten_laufen_beide_als', ['v1' => $name]),
+                t('msg.der_code_einer_gehosteten_webseite_kann_da'));
         }
 
         // Kommt die Oberfläche an die Dateien der Webseiten?
@@ -790,10 +779,8 @@ final class SystemCheck
 
         if ($webGruppe !== '' && !$drin) {
             return $this->result('panel_user', $label, self::WARN,
-                $name . ', aber nicht in der Gruppe ' . $webGruppe . '.',
-                'Ohne diese Gruppe kann die Oberfläche Dateien der Webseiten nur lesen. '
-                . 'Nachholen mit: sudo usermod -aG ' . $webGruppe . ' ' . $name
-                . ' und danach den FPM-Pool neu starten.');
+                t('msg.aber_nicht_in_der_gruppe', ['v1' => $name, 'v2' => $webGruppe]),
+                t('msg.ohne_diese_gruppe_kann_die_oberflaeche_dat', ['v1' => $webGruppe, 'v2' => $name]));
         }
 
         // Der Schlüssel darf dem Webserver gerade nicht mehr gehören
@@ -805,15 +792,16 @@ final class SystemCheck
             $gruppe = $stat === false ? false : @posix_getgrgid($stat['gid']);
 
             if (is_array($gruppe) && (string) $gruppe['name'] === $webGruppe) {
-                $hinweis = 'Der Schlüssel gehört noch der Gruppe ' . $webGruppe
-                    . ' — eine gehostete Webseite kann ihn lesen. sudo ./install.sh holt das nach.';
+                $hinweis = t('msg.der_schluessel_gehoert_noch_der_gruppe_ein', ['v1' => $webGruppe]);
             }
         }
 
         return $this->result('panel_user', $label,
             $hinweis === '' ? self::OK : self::WARN,
-            $name . ($webGruppe === '' ? '' : ', in der Gruppe ' . $webGruppe)
-                . ' — getrennt von den Webseiten (' . $webBenutzer . ').',
+            t('msg.getrennt_von_den_webseiten', [
+                'v1' => $name . ($webGruppe === '' ? '' : t('msg.in_der_gruppe', ['v1' => $webGruppe])),
+                'v2' => $webBenutzer,
+            ]),
             $hinweis);
     }
 
@@ -831,12 +819,12 @@ final class SystemCheck
      */
     private function checkWebrootBases(): array
     {
-        $label = 'Basis für Zertifikate';
+        $label = t('msg.basis_fuer_zertifikate');
         $basen = AcmeCheck::bases();
 
         if ($basen === []) {
-            return $this->result('webroot_base', $label, self::WARN, 'webroot_base ist leer',
-                'In /etc/sernuvio/cert.conf eintragen, mehrere Pfade durch Komma getrennt.');
+            return $this->result('webroot_base', $label, self::WARN, t('msg.webroot_base_ist_leer'),
+                t('msg.in_cert_conf_eintragen'));
         }
 
         try {
@@ -881,10 +869,8 @@ final class SystemCheck
         $fehlend = array_slice(array_keys($draussen), 0, 3);
 
         return $this->result('webroot_base', $label, self::WARN,
-            count($draussen) . ' Verzeichnis(se) außerhalb: ' . implode(', ', $fehlend),
-            'Für diese Webseiten lässt sich kein Zertifikat anfordern. In /etc/sernuvio/cert.conf '
-            . 'bei webroot_base ergänzen, mehrere Pfade durch Komma getrennt — derzeit: '
-            . implode(', ', $basen));
+            t('msg.verzeichnis_se_ausserhalb', ['v1' => count($draussen), 'v2' => implode(', ', $fehlend)]),
+            t('msg.fuer_diese_webseiten_laesst_sich_kein_zert', ['v1' => implode(', ', $basen)]));
     }
 
     /**
@@ -945,7 +931,7 @@ final class SystemCheck
         $ergebnis = $this->run([$pfad, '-c', 'import venv, ensurepip; print(1)'], 10);
 
         if ($ergebnis['code'] !== 0) {
-            return $this->result('python', $label, self::WARN, $pfad . ' — venv fehlt',
+            return $this->result('python', $label, self::WARN, t('msg.venv_fehlt', ['v1' => $pfad]),
                 'apt-get install python3-venv');
         }
 

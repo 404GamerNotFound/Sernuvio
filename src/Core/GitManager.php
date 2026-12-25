@@ -243,11 +243,11 @@ final class GitManager
     {
         $dir = rtrim((string) App::config('git.run_dir', ''), '/');
         if ($dir === '') {
-            throw new RuntimeException('Kein Arbeitsverzeichnis konfiguriert (git.run_dir).');
+            throw new RuntimeException(t('msg.kein_arbeitsverzeichnis_konfiguriert_git_r'));
         }
 
         if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
-            throw new RuntimeException('Arbeitsverzeichnis konnte nicht angelegt werden: ' . $dir);
+            throw new RuntimeException(t('msg.arbeitsverzeichnis_konnte_nicht_angelegt_w', ['v1' => $dir]));
         }
 
         return $dir;
@@ -296,8 +296,7 @@ final class GitManager
         try {
             if ($result['code'] !== 0 || !is_file($file) || !is_file($file . '.pub')) {
                 throw new RuntimeException(
-                    'Schlüssel konnte nicht erzeugt werden. Ist ssh-keygen installiert? '
-                    . trim($result['output'])
+                    t('msg.schluessel_konnte_nicht_erzeugt_werden_ist', ['v1' => trim($result['output'])])
                 );
             }
 
@@ -305,7 +304,7 @@ final class GitManager
             $public = trim((string) file_get_contents($file . '.pub'));
 
             if ($private === '' || $public === '') {
-                throw new RuntimeException('Schlüssel konnte nicht gelesen werden.');
+                throw new RuntimeException(t('msg.schluessel_konnte_nicht_gelesen_werden'));
             }
 
             return ['private' => $private, 'public' => $public];
@@ -365,7 +364,7 @@ final class GitManager
 
         $process = @proc_open($args, $descriptors, $pipes, $cwd, $environment);
         if (!is_resource($process)) {
-            return ['code' => -1, 'output' => 'Programm konnte nicht gestartet werden: ' . ($args[0] ?? '')];
+            return ['code' => -1, 'output' => t('msg.programm_konnte_nicht_gestartet_werden', ['v1' => ($args[0] ?? '')])];
         }
 
         stream_set_blocking($pipes[1], false);
@@ -421,7 +420,7 @@ final class GitManager
         if ($killed) {
             return [
                 'code' => 124,
-                'output' => rtrim($output) . "\nAbgebrochen: länger als " . $timeout . " Sekunden.",
+                'output' => t('msg.abgebrochen_laenger_als_sekunden', ['v1' => rtrim($output), 'v2' => $timeout]),
             ];
         }
 
@@ -450,7 +449,7 @@ final class GitManager
             if ($mode === 'token') {
                 $secret = (string) ($repository['secret_encrypted'] ?? '');
                 if ($secret === '') {
-                    throw new RuntimeException('Für diesen Zugang ist kein Token gespeichert.');
+                    throw new RuntimeException(t('msg.fuer_diesen_zugang_ist_kein_token_gespeich'));
                 }
 
                 $askpass = $this->runDir() . '/askpass-' . bin2hex(random_bytes(6)) . '.sh';
@@ -461,7 +460,7 @@ final class GitManager
                     . "esac\n";
 
                 if (file_put_contents($askpass, $script, LOCK_EX) === false) {
-                    throw new RuntimeException('Askpass-Skript konnte nicht angelegt werden.');
+                    throw new RuntimeException(t('msg.askpass_skript_konnte_nicht_angelegt_werde'));
                 }
 
                 chmod($askpass, 0700);
@@ -477,7 +476,7 @@ final class GitManager
             if ($mode === 'key') {
                 $secret = (string) ($repository['secret_encrypted'] ?? '');
                 if ($secret === '') {
-                    throw new RuntimeException('Für diesen Zugang ist kein Schlüssel gespeichert.');
+                    throw new RuntimeException(t('msg.fuer_diesen_zugang_ist_kein_schluessel_ges'));
                 }
 
                 $keyFile = $this->runDir() . '/key-' . bin2hex(random_bytes(6));
@@ -489,7 +488,7 @@ final class GitManager
                 // Erst anlegen, dann füllen: die Datei darf nie kurz lesbar sein
                 $handle = fopen($keyFile, 'wb');
                 if ($handle === false) {
-                    throw new RuntimeException('Schlüsseldatei konnte nicht angelegt werden.');
+                    throw new RuntimeException(t('msg.schluesseldatei_konnte_nicht_angelegt_werd'));
                 }
 
                 chmod($keyFile, 0600);
@@ -555,7 +554,7 @@ final class GitManager
     {
         $url = (string) $repository['url'];
         if (!self::isValidUrl($url)) {
-            return ['ok' => false, 'output' => 'Ungültige Adresse.', 'branches' => []];
+            return ['ok' => false, 'output' => t('msg.ungueltige_adresse'), 'branches' => []];
         }
 
         $timeout = max(5, (int) App::config('git.probe_timeout', 25));
@@ -602,17 +601,17 @@ final class GitManager
         $branch = (string) $repository['branch'];
 
         if (!self::isValidUrl($url) || !self::isValidBranch($branch)) {
-            return ['code' => 1, 'output' => 'Adresse oder Branch ungültig.'];
+            return ['code' => 1, 'output' => t('msg.adresse_oder_branch_ungueltig')];
         }
 
         $target = $this->repoDir($website);
         if (is_dir($target . '/objects')) {
-            return ['code' => 0, 'output' => 'Der Klon liegt bereits vor.'];
+            return ['code' => 0, 'output' => t('msg.der_klon_liegt_bereits_vor')];
         }
 
         $parent = dirname($target);
         if (!is_dir($parent) && !mkdir($parent, 0750, true) && !is_dir($parent)) {
-            return ['code' => 1, 'output' => 'Verzeichnis konnte nicht angelegt werden: ' . $parent];
+            return ['code' => 1, 'output' => t('msg.verzeichnis_konnte_nicht_angelegt_werden', ['v1' => $parent])];
         }
 
         // Ein halb angelegter Ordner aus einem früheren Fehlversuch stört
@@ -661,7 +660,7 @@ final class GitManager
 
         $url = (string) $repository['url'];
         if (!self::isValidUrl($url)) {
-            return ['code' => 1, 'output' => 'Ungültige Adresse.'];
+            return ['code' => 1, 'output' => t('msg.ungueltige_adresse')];
         }
 
         $timeout = max(30, (int) App::config('git.job_timeout', 600));
@@ -704,27 +703,27 @@ final class GitManager
 
         $branch = (string) $repository['branch'];
         if (!self::isValidBranch($branch)) {
-            return ['code' => 1, 'output' => 'Ungültiger Branch.', 'commit' => ''];
+            return ['code' => 1, 'output' => t('msg.ungueltiger_branch'), 'commit' => ''];
         }
 
         $target = $this->targetPath($repository, $website);
         if (!$this->isAllowedTarget($target, $website)) {
             return [
                 'code' => 1,
-                'output' => 'Das Zielverzeichnis liegt außerhalb des Ordners der Webseite: ' . $target,
+                'output' => t('msg.das_zielverzeichnis_liegt_ausserhalb_des_o', ['v1' => $target]),
                 'commit' => '',
             ];
         }
 
         if (!is_dir($target) && !mkdir($target, 0755, true) && !is_dir($target)) {
-            return ['code' => 1, 'output' => 'Zielverzeichnis konnte nicht angelegt werden: ' . $target, 'commit' => ''];
+            return ['code' => 1, 'output' => t('msg.zielverzeichnis_konnte_nicht_angelegt_werd', ['v1' => $target]), 'commit' => ''];
         }
 
         $commit = $this->resolve($dir, 'refs/heads/' . $branch);
         if ($commit === null) {
             return [
                 'code' => 1,
-                'output' => 'Den Branch "' . $branch . '" gibt es im Klon nicht. Bitte neu holen.',
+                'output' => t('msg.den_branch_gibt_es_im_klon_nicht_bitte_neu', ['v1' => $branch]),
                 'commit' => '',
             ];
         }
@@ -737,7 +736,7 @@ final class GitManager
             $removed = $this->removedPaths($dir, $previous, $commit);
             $count = $this->removeFromTarget($target, $removed);
             if ($count > 0) {
-                $log .= $count . ' im Repository gelöschte Datei(en) im Ziel entfernt.' . "\n";
+                $log .= t('msg.im_repository_geloeschte_datei_en_im_ziel', ['v1' => $count]);
             }
         }
 
@@ -759,13 +758,12 @@ final class GitManager
             // als der Benutzer der Anwendung. Damit der Webserver sie danach
             // ausliefern und ändern kann, bekommen sie die gemeinsame Gruppe.
             if (!Hosting::shareTree($target)) {
-                $output = rtrim($output) . "\n"
-                    . 'Hinweis: Nicht alle Dateien ließen sich der Gruppe des Webservers übergeben.';
+                $output = t('msg.hinweis_nicht_alle_dateien_liessen_sich_d', ['v1' => rtrim($output)]);
             }
 
             $output = rtrim($output) === ''
-                ? 'Veröffentlicht: ' . substr($commit, 0, 8) . ' nach ' . $target
-                : rtrim($output) . "\n" . 'Veröffentlicht: ' . substr($commit, 0, 8) . ' nach ' . $target;
+                ? t('msg.veroeffentlicht_nach', ['v1' => substr($commit, 0, 8), 'v2' => $target])
+                : t('msg.veroeffentlicht_nach_2', ['v1' => rtrim($output), 'v2' => substr($commit, 0, 8), 'v3' => $target]);
         }
 
         return ['code' => $result['code'], 'output' => $output, 'commit' => $result['code'] === 0 ? $commit : ''];
@@ -782,11 +780,11 @@ final class GitManager
         $wurzel = realpath((string) ($website['document_root'] ?? ''));
 
         if ($ziel === false || $wurzel === false || $ziel !== $wurzel) {
-            return 'Composer übersprungen: das Ziel ist nicht das Dokumentenverzeichnis.';
+            return t('msg.composer_uebersprungen_das_ziel_ist_nicht');
         }
 
         if (!is_file($ziel . '/composer.json')) {
-            return 'Composer übersprungen: im Ziel liegt keine composer.json.';
+            return t('msg.composer_uebersprungen_im_ziel_liegt_keine');
         }
 
         try {
@@ -795,7 +793,7 @@ final class GitManager
 
             return 'Composer install eingereiht.';
         } catch (RuntimeException $fehler) {
-            return 'Composer install nicht eingereiht: ' . $fehler->getMessage();
+            return t('msg.composer_install_nicht_eingereiht', ['v1' => $fehler->getMessage()]);
         }
     }
 
@@ -1144,7 +1142,7 @@ final class GitManager
     {
         $dir = rtrim((string) App::config('git.jobs_dir', ''), '/');
         if ($dir === '') {
-            throw new RuntimeException('Kein Auftragsordner konfiguriert (git.jobs_dir).');
+            throw new RuntimeException(t('msg.kein_auftragsordner_konfiguriert_git_jobs'));
         }
 
         return $dir;
@@ -1158,11 +1156,11 @@ final class GitManager
     public function createJob(string $action, int $repositoryId): string
     {
         if (!in_array($action, self::ACTIONS, true)) {
-            throw new RuntimeException('Unbekannte Aktion: ' . $action);
+            throw new RuntimeException(t('msg.unbekannte_aktion', ['v1' => $action]));
         }
 
         if ($repositoryId <= 0) {
-            throw new RuntimeException('Ungültiges Repository.');
+            throw new RuntimeException(t('msg.ungueltiges_repository'));
         }
 
         return $this->writeJob(['action' => $action, 'repository_id' => $repositoryId]);
@@ -1173,7 +1171,7 @@ final class GitManager
     {
         $command = trim((string) App::config('git.worker_command', ''));
         if ($command === '') {
-            throw new RuntimeException('Kein Arbeiter konfiguriert (git.worker_command).');
+            throw new RuntimeException(t('msg.kein_arbeiter_konfiguriert_git_worker_comm'));
         }
 
         $handle = popen($command . ' > /dev/null 2>&1 &', 'r');

@@ -23,7 +23,7 @@ final class FileManager
     {
         $real = realpath($documentRoot);
         if ($real === false || !is_dir($real)) {
-            throw new RuntimeException('Das Dokumentenverzeichnis gibt es nicht: ' . $documentRoot);
+            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_gibt_es_nicht', ['v1' => $documentRoot]));
         }
 
         $this->root = rtrim($real, '/');
@@ -48,7 +48,7 @@ final class FileManager
     public function segments(string $relative): array
     {
         if (str_contains($relative, "\0")) {
-            throw new RuntimeException('Ungültiger Pfad.');
+            throw new RuntimeException(t('msg.ungueltiger_pfad'));
         }
 
         $segments = [];
@@ -60,7 +60,7 @@ final class FileManager
             // ".." wird gar nicht erst zugelassen; nach oben führt die Oberfläche
             // über den fertigen Pfad des übergeordneten Verzeichnisses.
             if ($segment === '..') {
-                throw new RuntimeException('Ungültiger Pfad.');
+                throw new RuntimeException(t('msg.ungueltiger_pfad'));
             }
 
             $segments[] = $segment;
@@ -104,7 +104,7 @@ final class FileManager
         $parent = $this->resolve($parentRelative);
 
         if (!is_dir($parent)) {
-            throw new RuntimeException('Kein Verzeichnis: ' . $parentRelative);
+            throw new RuntimeException(t('msg.kein_verzeichnis', ['v1' => $parentRelative]));
         }
 
         $ziel = $parent . '/' . $name;
@@ -116,23 +116,23 @@ final class FileManager
     private function assertInside(string $path): void
     {
         if ($path !== $this->root && !str_starts_with($path, $this->root . '/')) {
-            throw new RuntimeException('Dieser Pfad liegt außerhalb des Dokumentenverzeichnisses.');
+            throw new RuntimeException(t('msg.dieser_pfad_liegt_ausserhalb_des_dokumente'));
         }
     }
 
     public function assertValidName(string $name): void
     {
         if ($name === '' || $name === '.' || $name === '..') {
-            throw new RuntimeException('Ungültiger Name.');
+            throw new RuntimeException(t('msg.ungueltiger_name'));
         }
 
         if (strlen($name) > 255) {
-            throw new RuntimeException('Der Name ist zu lang.');
+            throw new RuntimeException(t('msg.der_name_ist_zu_lang'));
         }
 
         // Keine Pfadtrenner und keine Steuerzeichen
         if (preg_match('#[/\\\\]#', $name) === 1 || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) {
-            throw new RuntimeException('Ungültiger Name.');
+            throw new RuntimeException(t('msg.ungueltiger_name'));
         }
     }
 
@@ -165,8 +165,7 @@ final class FileManager
 
         if (in_array(basename($absolute), self::managedNames(), true)) {
             throw new RuntimeException(
-                'Diese Datei verwaltet Sernuvio über die PHP-Einstellungen der Webseite: '
-                . basename($absolute)
+                t('msg.diese_datei_verwaltet_sernuvio_ueber_die_p', ['v1' => basename($absolute)])
             );
         }
     }
@@ -179,7 +178,7 @@ final class FileManager
     {
         $path = $this->resolve($relative);
         if (!is_dir($path)) {
-            throw new RuntimeException('Kein Verzeichnis.');
+            throw new RuntimeException(t('msg.kein_verzeichnis_2'));
         }
 
         $prefix = $this->normalize($relative);
@@ -272,7 +271,7 @@ final class FileManager
         $this->assertNotManaged($path);
 
         if (!$this->isEditable($path)) {
-            throw new RuntimeException('Diese Datei lässt sich hier nicht bearbeiten.');
+            throw new RuntimeException(t('msg.diese_datei_laesst_sich_hier_nicht_bearbei'));
         }
 
         return (string) file_get_contents($path);
@@ -284,11 +283,11 @@ final class FileManager
         $this->assertNotManaged($path);
 
         if (!is_file($path)) {
-            throw new RuntimeException('Keine Datei.');
+            throw new RuntimeException(t('msg.keine_datei'));
         }
 
         if (file_put_contents($path, $content, LOCK_EX) === false) {
-            throw new RuntimeException('Schreiben nicht möglich. Fehlen die Rechte?');
+            throw new RuntimeException(t('msg.schreiben_nicht_moeglich_fehlen_die_rechte'));
         }
     }
 
@@ -300,7 +299,7 @@ final class FileManager
         }
 
         if (!mkdir($path, Hosting::dirMode())) {
-            throw new RuntimeException('Anlegen nicht möglich. Fehlen die Rechte?');
+            throw new RuntimeException(t('msg.anlegen_nicht_moeglich_fehlen_die_rechte'));
         }
 
         Hosting::share($path);
@@ -314,7 +313,7 @@ final class FileManager
         }
 
         if (file_put_contents($path, '') === false) {
-            throw new RuntimeException('Anlegen nicht möglich. Fehlen die Rechte?');
+            throw new RuntimeException(t('msg.anlegen_nicht_moeglich_fehlen_die_rechte'));
         }
 
         Hosting::share($path);
@@ -325,18 +324,18 @@ final class FileManager
     {
         $error = (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE);
         if ($error !== UPLOAD_ERR_OK) {
-            throw new RuntimeException('Das Hochladen ist fehlgeschlagen (Code ' . $error . ').');
+            throw new RuntimeException(t('msg.das_hochladen_ist_fehlgeschlagen_code', ['v1' => $error]));
         }
 
         $size = (int) ($upload['size'] ?? 0);
         $limit = (int) App::config('files.max_upload_bytes', 33554432);
         if ($size > $limit) {
-            throw new RuntimeException('Die Datei ist zu groß.');
+            throw new RuntimeException(t('msg.die_datei_ist_zu_gross'));
         }
 
         $temporary = (string) ($upload['tmp_name'] ?? '');
         if ($temporary === '' || !is_uploaded_file($temporary)) {
-            throw new RuntimeException('Keine hochgeladene Datei.');
+            throw new RuntimeException(t('msg.keine_hochgeladene_datei'));
         }
 
         // Nur den Dateinamen übernehmen, nie einen mitgeschickten Pfad
@@ -345,7 +344,7 @@ final class FileManager
 
         $target = $this->resolveNew($parentRelative, $name);
         if (!move_uploaded_file($temporary, $target)) {
-            throw new RuntimeException('Speichern nicht möglich. Fehlen die Rechte?');
+            throw new RuntimeException(t('msg.speichern_nicht_moeglich_fehlen_die_rechte'));
         }
 
         // Eine hochgeladene Datei trägt die Rechte der Zwischenablage, oft nur
@@ -363,7 +362,7 @@ final class FileManager
         $path = $this->resolve($relative);
 
         if ($path === $this->root) {
-            throw new RuntimeException('Das Dokumentenverzeichnis selbst lässt sich nicht umbenennen.');
+            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_selbst_laesst_si'));
         }
 
         $this->assertNotManaged($path);
@@ -377,7 +376,7 @@ final class FileManager
         }
 
         if (!rename($path, $target)) {
-            throw new RuntimeException('Umbenennen nicht möglich. Fehlen die Rechte?');
+            throw new RuntimeException(t('msg.umbenennen_nicht_moeglich_fehlen_die_recht'));
         }
     }
 
@@ -386,7 +385,7 @@ final class FileManager
         $path = $this->resolve($relative);
 
         if ($path === $this->root) {
-            throw new RuntimeException('Das Dokumentenverzeichnis selbst lässt sich nicht löschen.');
+            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_selbst_laesst_si_2'));
         }
 
         $this->assertNotManaged($path);
@@ -394,7 +393,7 @@ final class FileManager
         // Symlinks werden entfernt, nicht verfolgt
         if (is_link($path)) {
             if (!unlink($path)) {
-                throw new RuntimeException('Löschen nicht möglich.');
+                throw new RuntimeException(t('msg.loeschen_nicht_moeglich'));
             }
 
             return;
@@ -402,14 +401,14 @@ final class FileManager
 
         if (is_dir($path)) {
             if (!$this->deleteDirectory($path)) {
-                throw new RuntimeException('Löschen nicht möglich. Ist das Verzeichnis beschreibbar?');
+                throw new RuntimeException(t('msg.loeschen_nicht_moeglich_ist_das_verzeichni'));
             }
 
             return;
         }
 
         if (!unlink($path)) {
-            throw new RuntimeException('Löschen nicht möglich. Fehlen die Rechte?');
+            throw new RuntimeException(t('msg.loeschen_nicht_moeglich_fehlen_die_rechte'));
         }
     }
 
