@@ -23,7 +23,8 @@ preg_match('/^Webserver: (apache|nginx),/m', $installation, $installedWebserver)
 
 return [
     'name' => 'Sernuvio',
-    'version' => '0.13.0',
+    // Lizenzprüfung. Eine andere Adresse nützt nur zum Testen: Geprüft wird die Unterschrift.
+    'license' => ['server' => getenv('SERNUVIO_LICENSE_SERVER') ?: 'https://sernuvio.de'],
     'timezone' => 'Europe/Berlin',
 
     // Die Adresse, unter der dieses Panel von außen erreichbar ist, mit

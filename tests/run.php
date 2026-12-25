@@ -394,6 +394,92 @@ pruefe('dns: Wert ersetzen', static function (): void {
     gleich(null, $neu(['192.0.2.1'], '192.0.2.7', '192.0.2.9'), 'inzwischen gelöscht');
 });
 
+pruefe('Server des Verbunds: jede Quelle zählt, unvollständige Server bleiben sichtbar', function (): void {
+    $stand = ['name' => 'x', 'taken_at' => 1000, 'values' => [], 'services' => []];
+    $login = ['mode' => 'issuer', 'origin' => 'https://a.test:8443', 'targets' => ['https://b.test:8443']];
+    $peers = [
+        ['name' => 'Fertig', 'address' => '10.0.0.2', 'role' => 'target', 'status' => $stand],
+        ['name' => 'Ohne Hosting', 'address' => '10.0.0.3', 'role' => 'target', 'status' => null],
+    ];
+    $sync = [['id' => 7, 'address' => '10.0.0.2'], ['id' => 8, 'address' => '10.0.0.3']];
+    $hosting = [
+        '10.0.0.2' => ['origin' => 'https://b.test:8443', 'public_ip' => '203.0.113.2'],
+        '10.0.0.4' => ['origin' => 'https://c.test:8443', 'public_ip' => '203.0.113.4'],
+    ];
+    $alle = \Sernuvio\Core\ClusterOverview::merge($peers, $sync, $hosting, [7],
+        ['10.0.0.1' => 'Ich selbst', '10.0.0.5' => 'HA zwei'], $login, ['10.0.0.1']);
+    $nach = array_column($alle, null, 'address');
+    gleich(array_keys($nach) === ['10.0.0.4', '10.0.0.2', '10.0.0.5', '10.0.0.3'], true);
+    gleich($nach['10.0.0.2']['problems'], []);
+    gleich($nach['10.0.0.2']['public_ip'], '203.0.113.2');
+    gleich($nach['10.0.0.3']['problems'], ['hosting']);
+    gleich($nach['10.0.0.4']['problems'], ['sync']);
+    gleich($nach['10.0.0.5']['role'], 'ha');
+    gleich(\Sernuvio\Core\ClusterOverview::state($nach['10.0.0.2'], 1100), 'current');
+    gleich(\Sernuvio\Core\ClusterOverview::state($nach['10.0.0.2'], 2000), 'stale');
+    // Ohne Verbund-Anmeldung war bisher gar kein Knoten zu sehen
+    $ohne = \Sernuvio\Core\ClusterOverview::merge($peers, $sync, [], [], [], null, []);
+    gleich(array_column($ohne, 'problems'), [['login'], ['login']]);
+    // Auf einem Zielserver ist nichts nachzuholen
+    gleich(array_column(\Sernuvio\Core\ClusterOverview::merge($peers, $sync, [], [], [], ['mode' => 'target'], []), 'problems'), [[], []]);
+});
+
+pruefe('Rollen: Verbund-Admins dürfen alles, was Admins dürfen', static function (): void {
+    wahr(\Sernuvio\Core\Role::isAdmin('admin') && \Sernuvio\Core\Role::isAdmin('cluster_admin') && !\Sernuvio\Core\Role::isAdmin('user'), 'isAdmin');
+    // Ein Vergleich nur mit der Rolle admin schlösse Verbund-Admins aus: immer Role::isAdmin()
+    $ordner = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__ . '/../src', FilesystemIterator::SKIP_DOTS));
+    foreach ($ordner as $datei) {
+        if ($datei->getExtension() === 'php' && $datei->getFilename() !== 'Role.php') {
+            $text = (string) file_get_contents($datei->getPathname());
+            gleich(0, preg_match("/[!=]==? *(Role::ADMIN\\b)|\\['role'\\][^\\n]{0,8} *[!=]==? *'admin'|role *(=|<>|!=) *'admin'/", $text), $datei->getFilename());
+        }
+    }
+});
+
+pruefe('vpn: Helfer, Konfiguration und verwaiste Geräte', static function (): void {
+    $vpn = \Sernuvio\Core\AdminVpn::class;
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-vpn');
+    preg_match_all("/fail\('([a-z_]+)'\)/", $helfer, $m);
+    gleich([], array_values(array_diff($m[1], $vpn::ERRORS)), 'Fehlerkennungen');
+    $texte = require __DIR__ . '/../lang/de.php';
+    foreach ([...$vpn::ERRORS, 'missing', 'unknown'] as $kennung) {
+        wahr(isset($texte['vpn.error.' . $kennung]), 'Text ' . $kennung);
+    }
+    $sudo = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio.sudoers');
+    wahr(str_contains($sudo, '/usr/local/sbin/sernuvio-vpn ""') && str_contains($sudo, 'env_keep += "SERNUVIO_VPN"'), 'sudoers');
+    foreach (['release-paths.sh', 'apply-release.sh', '../install.sh'] as $datei) {
+        wahr(str_contains((string) file_get_contents(__DIR__ . '/../deploy/' . $datei), 'sernuvio-vpn'), $datei);
+    }
+
+    $neu = ['ip' => '10.213.77.2', 'server_key' => 'S=', 'server_ip' => '10.213.77.1', 'port' => 51871, 'nets' => ['10.10.0.0/24']];
+    $text = $vpn::config('P=', $neu, '2001:db8::1');
+    foreach (['PrivateKey = P=', 'Address = 10.213.77.2/32', 'AllowedIPs = 10.213.77.1/32, 10.10.0.0/24', 'Endpoint = [2001:db8::1]:51871'] as $zeile) {
+        wahr(str_contains($text, $zeile . "\n"), $zeile);
+    }
+    wahr(!str_contains($text, '0.0.0.0/0'), 'nie der ganze Verkehr');
+    wahr(!$vpn::validEndpoint("a.de\nPostUp = x") && $vpn::validEndpoint('vpn.example.com'), 'Endpunkt');
+
+    $konten = [['id' => 1, 'role' => 'admin'], ['id' => 2, 'role' => 'user'], ['id' => 3, 'role' => 'cluster_admin']];
+    $weg = $vpn::orphans([['id' => 'a', 'owner' => 1], ['id' => 'b', 'owner' => 2], ['id' => 'c', 'owner' => 3], ['id' => 'd', 'owner' => 9]], $konten);
+    gleich(['b', 'd'], array_column($weg, 'id'), 'kein Administrator mehr');
+});
+
+pruefe('qr: Aufbau und Größen', static function (): void {
+    $qr = \Sernuvio\Core\QrCode::class;
+    foreach ([[17, 21], [18, 25], [230, 53], [231, 57], [858, 97]] as [$laenge, $breite]) {
+        $felder = $qr::matrix(str_repeat('a', $laenge));
+        gleich($breite, count($felder), $laenge . ' Zeichen');
+        gleich($breite, count($felder[0]), 'quadratisch');
+    }
+    $zu = false;
+    try {
+        $qr::matrix(str_repeat('a', 859));
+    } catch (InvalidArgumentException) {
+        $zu = true;
+    }
+    wahr($zu, 'zu lang');
+});
+
 pruefe('dns: nur lokale API-Adresse', static function (): void {
     wahr(\Sernuvio\Core\PowerDns::validUrl('http://127.0.0.1:8081'), 'Loopback erlaubt');
     wahr(\Sernuvio\Core\PowerDns::validUrl('http://localhost:8081'), 'localhost erlaubt');
@@ -2420,6 +2506,30 @@ pruefe('App-Bildschirme: Statistik mit Verlauf und Balken, SQLite blättern und 
     gleich([1.0, 2.0], $bild['sections'][1]['rows'][0]['series'][0]['values']);
     gleich([1.0, 0.25], array_column($bild['sections'][2]['rows'], 'share'));
 });
+pruefe('Hochladen auf Knoten: Vorhandenes bleibt, außer Ersetzen ist verlangt', static function (): void {
+    $ordner = sys_get_temp_dir() . '/sv-' . bin2hex(random_bytes(6));
+    mkdir($ordner . '/sub', 0700, true);
+    file_put_contents($ordner . '/sub/a.txt', 'alt');
+    file_put_contents($ordner . '/aussen.txt', 'bleibt');
+    symlink($ordner . '/aussen.txt', $ordner . '/sub/link.txt');
+    $laden = static function (string $name, string $ersetzen) use ($ordner): bool {
+        try {
+            \Sernuvio\Core\HostedFiles::apply(new \Sernuvio\Core\FileManager($ordner), 'upload',
+                ['path' => 'sub', 'name' => $name, 'contents' => base64_encode('neu'), 'replace' => $ersetzen]);
+            return true;
+        } catch (\RuntimeException) {
+            return false;
+        }
+    };
+    gleich([false, 'alt'], [$laden('a.txt', ''), file_get_contents($ordner . '/sub/a.txt')]);
+    gleich([true, 'neu'], [$laden('a.txt', '1'), file_get_contents($ordner . '/sub/a.txt')]);
+    gleich([false, 'bleibt'], [$laden('link.txt', '1'), file_get_contents($ordner . '/aussen.txt')], 'Verknüpfungen nie überschreiben');
+    foreach (['sub/link.txt', 'sub/a.txt', 'aussen.txt'] as $datei) {
+        unlink($ordner . '/' . $datei);
+    }
+    rmdir($ordner . '/sub');
+    rmdir($ordner);
+});
 pruefe('Push: Verschlüsselung, neue Hinweise, kurze Texte', static function (): void {
     $sender = \Sernuvio\Core\PushSender::class;
     $schluessel = str_repeat('k', 32);
@@ -2459,6 +2569,151 @@ pruefe('Terminal der App: gesperrt, bis das Gerät freigegeben ist', static func
     // Die App-Brücke darf die Freigabe nicht erreichen, sonst gäbe die App sie sich selbst
     $quelle = (string) file_get_contents(__DIR__ . '/../src/Core/AppBridge.php') . file_get_contents(__DIR__ . '/../src/Core/AppAccountScreens.php');
     wahr(!str_contains($quelle, 'api-tokens'), 'Freigabe nur im Browser');
+});
+pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static function (): void {
+    $fakten = ['hostname' => 'server1.example.de', 'apt' => true, 'public_ips' => ['203.0.113.10'], 'ports' => [22, 9000], 'setup_port' => 8444];
+    $dns = static fn (string $name): array => ['spiele.example.de' => ['203.0.113.10'], 'wings.example.de' => ['198.51.100.9']][$name] ?? [];
+    $a = \Sernuvio\Core\WebSetup::defaults($fakten);
+    gleich('spiele.example.de', $a['game_host'], 'Vorschlag aus dem Servernamen');
+    gleich('', \Sernuvio\Core\WebSetup::defaults(['hostname' => 'debian'])['game_host'], 'ohne Domain kein Vorschlag');
+    $schritt = static function (string $name, array $eingabe) use (&$a, $fakten, $dns): array {
+        [$neu, $fehler] = \Sernuvio\Core\WebSetup::apply($name, $a, $eingabe, $fakten, $dns);
+        if ($fehler === []) {
+            $a = $neu;
+        }
+        ksort($fehler);
+
+        return $fehler;
+    };
+    $konto = ['admin_name' => 'Test', 'admin_email' => 'test@example.test', 'admin_password' => 'geheim-1234567', 'admin_password_repeat' => 'geheim-1234567'];
+    gleich(['admin_password_repeat' => 'setup.error_password_repeat'], $schritt('account', ['admin_password_repeat' => 'x'] + $konto));
+    gleich(['admin_email' => 'setup.error_email'], $schritt('account', ['admin_email' => "a@b.de\n--x"] + $konto));
+    gleich([], $schritt('account', $konto));
+    foreach (['8444', '9000', '80', '8443;x'] as $port) {
+        wahr(isset($schritt('server', ['panel_port' => $port])['panel_port']), 'Port ' . $port);
+    }
+    foreach (['203.0.113.10', 'server', 'a..de', '-x.de', 'a.de; reboot', '$(id).de'] as $name) {
+        wahr(isset($schritt('server', ['panel_port' => '8443', 'server_name' => $name])['server_name']), 'Name ' . $name);
+    }
+    gleich([], $schritt('server', ['panel_mode' => 'host', 'panel_host' => 'Panel.example.de', 'webserver' => 'apache']));
+    gleich(['ignore' => 'setup.error_ignore'], $schritt('services', ['ignore' => '10.0.0.0/33']));
+    $db = ['database' => 'external', 'db_host' => 'db.example.de', 'db_port' => '3306', 'db_user' => 'sernuvio', 'db_password' => "a'b"];
+    gleich(['db_user' => 'setup.error_db_user'], $schritt('services', ['db_user' => 'root'] + $db));
+    gleich([], $schritt('services', $db + ['webmail' => '1', 'auto_updates' => '1']));
+    wahr(!$a['webmail'] && !$a['auto_updates'], 'abhängige Dienste fallen mit weg');
+    $spiele = ['game_panel' => '1', 'game_node' => '1'];
+    gleich(['node_host' => 'setup.error_dns'], $schritt('games', $spiele), 'Wings zeigt woandershin');
+    gleich(['game_host' => 'setup.error_hostname_used'], $schritt('games', ['game_panel' => '1', 'game_host' => 'panel.example.de']));
+    gleich([], $schritt('games', $spiele + ['dns_anyway' => '1']));
+
+    $schalter = \Sernuvio\Core\WebSetup::flags($a);
+    foreach (['--webserver=apache', '--panel-host=panel.example.de', '--without-webmail', '--without-hardening', '--with-game-panel',
+        '--game-connect', '--with-game-node', '--game-node-host=wings.example.de', '--game-panel-email=test@example.test'] as $erwartet) {
+        wahr(in_array($erwartet, $schalter, true), $erwartet);
+    }
+    wahr(!str_contains(implode(' ', $schalter), "a'b") && !str_contains(implode(' ', $schalter), 'geheim'), 'Passwörter nie auf der Befehlszeile');
+    gleich("a'b", \Sernuvio\Core\WebSetup::secrets($a)['SERNUVIO_SETUP_MYSQL_PASSWORD']);
+    // Jeder Schalter muss in install.sh ankommen, sonst bricht der Lauf ab
+    $installer = (string) file_get_contents(__DIR__ . '/../install.sh');
+    $alle = array_merge($schalter, \Sernuvio\Core\WebSetup::flags(['admin_email' => '', 'server_name' => 'a.example.de', 'panel_mode' => 'port', 'database' => 'none',
+        'hardening' => true, 'ignore' => '10.0.0.1', 'import' => false] + $a), \Sernuvio\Core\WebSetup::flags(['database' => 'local'] + $a));
+    foreach ($alle as $eintrag) {
+        wahr(preg_match('/^ {8}(--[a-z-]+\|)*' . preg_quote(preg_replace('/=.*/s', '=', $eintrag), '/') . '[*|)]/m', $installer) === 1, 'install.sh kennt ' . $eintrag);
+    }
+    [$ohne] = \Sernuvio\Core\WebSetup::apply('games', $a, ['skip' => '1'] + $spiele, $fakten, $dns);
+    wahr(!str_contains(implode(' ', \Sernuvio\Core\WebSetup::flags($ohne)), 'game'), 'Überspringen');
+
+    $log = "\n==> Pakete\n    ✓ nginx\n\n==> Mail\n    ✗ Postfix startet nicht\n    • Hinweis\n";
+    gleich(['steps' => [['title' => 'Pakete', 'errors' => 0], ['title' => 'Mail', 'errors' => 1]], 'errors' => ['Postfix startet nicht'], 'notes' => ['Hinweis']],
+        \Sernuvio\Core\WebSetup::progress($log));
+});
+pruefe('Web-Einrichtung: eingerichteter Server wird zuerst geprüft', static function (): void {
+    foreach (["server {\n    listen 8443 ssl;\n    listen [::]:8443 ssl;\n    server_name _;" => ['panel_mode' => 'port', 'panel_port' => '8443'],
+        "Listen 443\n<VirtualHost *:443>\n    ServerName panel.example.de" => ['panel_mode' => 'host', 'panel_host' => 'panel.example.de'], '# leer' => []] as $vhost => $soll) {
+        gleich($soll, \Sernuvio\Core\WebSetup::panelAddress($vhost));
+    }
+    // Was fehlt, wird nicht ungefragt vorgewählt, und die Adresse der Oberfläche bleibt
+    $fakten = ['installed' => true, 'current' => ['mail' => false, 'panel_mode' => 'keep', 'webserver' => 'apache', 'import' => false]];
+    $a = \Sernuvio\Core\WebSetup::defaults($fakten);
+    [$a, $fehler] = \Sernuvio\Core\WebSetup::apply('server', $a, ['webserver' => 'nginx', 'panel_mode' => 'host', 'panel_host' => 'x'], $fakten, static fn (): array => []);
+    gleich([], $fehler);
+    $schalter = \Sernuvio\Core\WebSetup::flags($a);
+    foreach (['--no-panel', '--webserver=apache', '--without-mail', '--no-admin', '--no-import-websites'] as $s) {
+        wahr(in_array($s, $schalter, true), $s);
+    }
+});
+pruefe('Lizenz: was eine Bescheinigung wert ist', static function (): void {
+    $t = 1_800_000_000;
+    $tag = 86400;
+    $b = ['type' => 'licensed', 'install_id' => 'i', 'fingerprint' => 'f', 'nonce' => 'n', 'issued_at' => $t, 'valid_until' => $t + 30 * $tag, 'lease_until' => $t + 14 * $tag];
+    $wert = static function (?array $b, int $jetzt, string $id = 'i', string $server = 'f', int $seit = 0, int $fremd = 0): string {
+        $s = \Sernuvio\Core\License::evaluate($b, $id, $server, $seit, $fremd, $jetzt);
+
+        return $s['type'] . ($s['usable'] ? ' ja' : ' nein');
+    };
+    gleich('licensed ja', $wert($b, $t + $tag));
+    gleich('unreachable nein', $wert($b, $t + 15 * $tag));
+    gleich('expired nein', $wert(['valid_until' => $t + 5 * $tag, 'lease_until' => $t + 5 * $tag] + $b, $t + 6 * $tag));
+    gleich('trial_expired nein', $wert(['type' => 'trial', 'valid_until' => $t + $tag, 'lease_until' => $t + $tag] + $b, $t + $tag));
+    gleich('moved nein', $wert(['type' => 'moved'] + $b, $t));
+    gleich('clock nein', $wert($b, $t - $tag));
+    gleich('pending ja', $wert(null, $t, seit: $t - $tag));
+    gleich('unreachable nein', $wert(null, $t, seit: $t - 8 * $tag));
+    gleich('unreachable nein', $wert(null, $t, seit: $t + 8 * $tag), 'Beginn in der Zukunft');
+    gleich('pending ja', $wert($b, $t, id: 'andere', seit: $t));
+    // Kopierte Datei auf fremdem Server: eine Stunde für die Übernahme im Verbund, dann Schluss
+    gleich('licensed ja', $wert($b, $t, server: 'g'));
+    gleich('unreachable nein', $wert($b, $t + 7200, server: 'g', fremd: $t));
+});
+pruefe('Lizenz: Unterschrift', static function (): void {
+    $paar = sodium_crypto_sign_keypair();
+    $offen = base64_encode(sodium_crypto_sign_publickey($paar));
+    $text = json_encode(['type' => 'licensed', 'install_id' => 'i', 'fingerprint' => 'f', 'nonce' => 'n', 'issued_at' => 1, 'valid_until' => 0, 'lease_until' => 2]);
+    $sig = base64_encode(sodium_crypto_sign_detached(\Sernuvio\Core\License::CONTEXT . $text, sodium_crypto_sign_secretkey($paar)));
+    gleich('licensed', \Sernuvio\Core\License::verify(base64_encode($text), $sig, $offen)['type'] ?? null);
+    gleich(null, \Sernuvio\Core\License::verify(base64_encode($text . ' '), $sig, $offen));
+    gleich(null, \Sernuvio\Core\License::verify(base64_encode($text), $sig));
+    gleich(null, \Sernuvio\Core\License::verify('', '', $offen));
+});
+pruefe('Lizenz: gleiche Schlüssel und Texte an allen Stellen', static function (): void {
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-apply');
+    wahr(str_contains($helfer, "'" . \Sernuvio\Core\License::PUBLIC_KEY . "'"), 'öffentlicher Schlüssel im Helfer');
+    wahr(str_contains($helfer, '"' . trim(\Sernuvio\Core\License::CONTEXT)), 'Vorsatz im Helfer');
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (['node', 'trial', 'licensed', 'pending', 'trial_expired', 'expired', 'unreachable', 'moved', 'revoked', 'unknown_key', 'too_many_moves', 'clock'] as $typ) {
+        wahr(isset($de['license.type.' . $typ], $de['license.text.' . $typ]), $typ);
+    }
+    foreach (['trial', 'trial_expired', 'expired', 'moved', 'revoked', 'unknown_key', 'too_many_moves'] as $typ) {
+        wahr(isset($de['license.error.' . $typ]), $typ);
+    }
+});
+pruefe('Lizenz: was ohne gültige Lizenz offen bleibt', static function (): void {
+    $muster = (new ReflectionClass(\Sernuvio\Core\License::class))->getConstant('ALLOWED');
+    foreach (['/logout', '/account/password', '/settings/license', '/settings/license/check', '/settings/update/upgrade', '/settings/system/ssh', '/websites/4/backups', '/users/3/password'] as $p) {
+        gleich(1, preg_match($muster, $p), $p);
+    }
+    foreach (['/websites', '/websites/4/settings', '/websites/4/backups/3/restore', '/users', '/users/3/plan', '/settings/options', '/accounts', '/settings/licensex'] as $p) {
+        gleich(0, preg_match($muster, $p), $p);
+    }
+});
+pruefe('Panel-Update: nur unterschriebene Angaben zählen', static function (): void {
+    $paar = sodium_crypto_sign_keypair();
+    $offen = base64_encode(sodium_crypto_sign_publickey($paar));
+    $m = json_encode(['version' => '1.2.3']);
+    $huelle = static fn (string $text, string $unterschrieben): string => (string) json_encode(['manifest' => base64_encode($text),
+        'signature' => base64_encode(sodium_crypto_sign_detached(\Sernuvio\Core\PanelUpdate::CONTEXT . $unterschrieben, sodium_crypto_sign_secretkey($paar)))]);
+    gleich('1.2.3', \Sernuvio\Core\PanelUpdate::verify($huelle($m, $m), $offen)['version'] ?? null);
+    gleich(null, \Sernuvio\Core\PanelUpdate::verify($huelle(str_replace('1.2.3', '9.9.9', $m), $m), $offen));
+    gleich(null, \Sernuvio\Core\PanelUpdate::verify($huelle($m, $m)), 'fremder Schlüssel');
+    gleich(null, \Sernuvio\Core\PanelUpdate::verify('kein json', $offen));
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-update');
+    wahr(str_contains($helfer, "RELEASE_KEY = '" . \Sernuvio\Core\PanelUpdate::PUBLIC_KEY . "'"), 'gleicher Schlüssel im Helfer');
+    wahr(preg_match('/^\d+\.\d+\.\d+$/D', \Sernuvio\Core\Version::NUMBER) === 1, 'Form der Version');
+});
+pruefe('Paket tauscht jeden installierten Helfer aus', static function (): void {
+    preg_match('/^HELFER=\(([^)]+)\)/m', (string) file_get_contents(__DIR__ . '/../install.sh'), $soll);
+    preg_match('/^for helper in (.+); do/m', (string) file_get_contents(__DIR__ . '/../deploy/apply-release.sh'), $ist);
+    gleich([], array_values(array_diff(explode(' ', $soll[1]), explode(' ', $ist[1]))));
 });
 pruefe('lang: alle Sprachen haben dieselben Schlüssel', static function (): void {
     $de = array_keys(require __DIR__ . '/../lang/de.php');

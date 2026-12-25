@@ -6,6 +6,7 @@
  */
 $bereiche = [
     'settings.hub_panel' => [
+        ['/settings/license', 'ok', 'license.title', 'license.hub'],
         ['/settings/options', 'settings', 'options.title', 'settings.hub_options'],
         ['/settings/system/security', 'security', 'security.title', 'settings.hub_security'],
         ['/settings/system/notifications', 'info', 'notifications.title', 'notifications.subtitle'],
@@ -15,6 +16,7 @@ $bereiche = [
     'settings.hub_protection' => [
         ['/settings/protection', 'shield', 'protect.title', 'protect.intro'],
         ['/settings/system/ssh', 'ssh', 'ssh.title', 'settings.hub_ssh'],
+        ['/settings/system/vpn', 'link', 'vpn.title', 'settings.hub_vpn'],
         ['/settings/system/firewall', 'protected', 'firewall.title', 'settings.hub_firewall'],
         ['/settings/system/ports', 'external', 'ports.title', 'ports.intro'],
     ],

@@ -30,6 +30,11 @@ cd /opt/sernuvio
 sudo ./install.sh
 ```
 
+Lieber im Browser? `sudo ./install.sh --web` zeigt eine Adresse und einen Code. Dort klickst du dich durch und wählst
+aus, was eingerichtet wird: Datenbank, DNS, Mail, Statistik, Schutz und Spieleserver. Port 8444 muss dafür
+erreichbar sein und ist danach wieder zu. Auf einem eingerichteten Server zeigt derselbe Befehl zuerst eine Prüfung,
+von dort aus lässt sich reparieren oder ergänzen. Der Link gilt 60 Minuten ohne Benutzung (`--web-minutes=30` ändert das).
+
 Der Code gehört in einen **eigenen Ordner**, üblicherweise `/opt/sernuvio` — nicht nach `/root`
 (dort kommt der Webserver nicht hinein) und nicht direkt nach `/var/www` (dort läge das
 Basisverzeichnis der Webseiten im Projekt). Liegt er falsch, bietet das Skript an, ihn selbst zu
@@ -66,6 +71,7 @@ Das Skript erledigt:
 Die wichtigsten Schalter:
 
 ```bash
+sudo ./install.sh --web                      # im Browser zum Durchklicken, mit Mail, Spieleservern usw.
 sudo ./install.sh --yes                      # ohne Rückfragen
 sudo ./install.sh --no-packages              # fehlende Pakete nur benennen
 sudo ./install.sh --panel-host=panel.meine.de  # Oberfläche über einen Hostnamen statt über einen Port
@@ -125,6 +131,18 @@ aussperrst:
 ```bash
 php bin/set-role.php deine@email.de admin
 ```
+
+## Lizenz
+
+Nach der Installation läuft Sernuvio 14 Tage kostenlos. Danach brauchst du einen Lizenzschlüssel von
+[sernuvio.de](https://sernuvio.de), einzutragen unter **Einstellungen → Lizenz** oder auf dem Server:
+
+```bash
+sudo -u sernuvio php bin/license.php --activate SVO-…
+```
+
+Ohne Lizenz lässt sich im Panel nichts mehr ändern. Webseiten, Mail, Datenbanken, Zertifikate und Sicherungen
+laufen weiter. Der Server muss sernuvio.de über HTTPS erreichen können, mindestens einmal in 14 Tagen.
 
 ## Webserver-Verwaltung einrichten
 

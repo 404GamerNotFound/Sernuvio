@@ -6,6 +6,7 @@ declare(strict_types=1);
  *
  *   php bin/doctor.php          alle Punkte mit Zustand
  *   php bin/doctor.php --quiet  nur das, was nicht passt
+ *   php bin/doctor.php --json [--lang=de]   für Programme (Web-Einrichtung)
  *
  * Rückgabewert: 0 wenn nichts fehlt, 1 wenn ein Punkt zwingend fehlt.
  * Dieselben Punkte zeigt die Oberfläche unter Einstellungen → System.
@@ -15,6 +16,7 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 use Sernuvio\Core\App;
 use Sernuvio\Core\SystemCheck;
+use Sernuvio\Core\Translator;
 
 // Root diagnostics would otherwise report root's permissions, not the panel's.
 $marker = SystemCheck::MARKER;
@@ -40,7 +42,18 @@ App::init(dirname(__DIR__));
 
 $leise = in_array('--quiet', $argv, true);
 $pruefung = new SystemCheck();
+foreach ($argv as $arg) {
+    if (str_starts_with($arg, '--lang=')) {
+        Translator::use(substr($arg, 7));
+    }
+}
 $punkte = $pruefung->all();
+
+if (in_array('--json', $argv, true)) {
+    echo json_encode(array_map(static fn (array $p): array => array_intersect_key($p,
+        ['id' => 1, 'label' => 1, 'state' => 1, 'detail' => 1, 'hint' => 1]), $punkte), JSON_INVALID_UTF8_SUBSTITUTE), "\n";
+    exit(0);
+}
 
 $zeichen = [
     SystemCheck::OK => '  ok  ',

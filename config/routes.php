@@ -33,6 +33,7 @@ use Sernuvio\Controllers\HostedRulesController;
 use Sernuvio\Controllers\HostedWebsiteController;
 use Sernuvio\Controllers\PleskImportController;
 use Sernuvio\Controllers\DashboardController;
+use Sernuvio\Controllers\LicenseController;
 use Sernuvio\Controllers\LanguageController;
 use Sernuvio\Controllers\LogController;
 use Sernuvio\Controllers\MonitorController;
@@ -43,6 +44,7 @@ use Sernuvio\Controllers\PaymentWebhookController;
 use Sernuvio\Controllers\PlanController;
 use Sernuvio\Controllers\PhpSettingController;
 use Sernuvio\Controllers\ProtectController;
+use Sernuvio\Controllers\VpnController;
 use Sernuvio\Controllers\ProtectionController;
 use Sernuvio\Controllers\RoutingController;
 use Sernuvio\Controllers\QuotaController;
@@ -55,6 +57,7 @@ use Sernuvio\Controllers\PhpAppController;
 use Sernuvio\Controllers\DockerController;
 use Sernuvio\Controllers\NotificationController;
 use Sernuvio\Controllers\SecurityController;
+use Sernuvio\Controllers\ServerController;
 use Sernuvio\Controllers\SecurityAuditController;
 use Sernuvio\Controllers\SubdomainController;
 use Sernuvio\Controllers\HostingExtrasController;
@@ -80,7 +83,7 @@ use Sernuvio\Controllers\WebsiteSyncController;
 /**
  * Alle Routen der Anwendung.
  * auth: false  = ohne Anmeldung erreichbar
- * admin: true  = nur für die Rolle "admin"
+ * admin: true  = nur für Administratoren, auch die des Verbunds (Role::isAdmin)
  *
  * @var Sernuvio\Core\Router $router
  */
@@ -346,6 +349,7 @@ $router->post('/credentials/{id}/update', [CredentialController::class, 'update'
 $router->post('/credentials/{id}/delete', [CredentialController::class, 'destroy'], admin: true);
 
 // Leistung des Servers
+$router->get('/servers', [ServerController::class, 'index'], admin: true);
 $router->get('/monitor', [MonitorController::class, 'index'], admin: true);
 $router->post('/monitor/sample', [MonitorController::class, 'sample'], admin: true);
 
@@ -356,6 +360,9 @@ $router->post('/settings/options', [OptionsController::class, 'save'], admin: tr
 $router->get('/settings/protection', [ProtectController::class, 'show'], admin: true);
 $router->post('/settings/protection/fail2ban', [ProtectController::class, 'saveBans'], admin: true);
 $router->post('/settings/protection/unban', [ProtectController::class, 'unban'], admin: true);
+$router->get('/settings/license', [LicenseController::class, 'show'], admin: true);
+$router->post('/settings/license', [LicenseController::class, 'activate'], admin: true);
+$router->post('/settings/license/check', [LicenseController::class, 'check'], admin: true);
 $router->post('/settings/protection/updates', [ProtectController::class, 'updates'], admin: true);
 $router->get('/settings/system', [SettingsController::class, 'system'], admin: true);
 $router->get('/settings/system/cluster', [ClusterSetupController::class, 'show'], admin: true);
@@ -384,6 +391,9 @@ $router->get('/settings/system/security', [SecurityController::class, 'show'], a
 $router->get('/settings/system/ports', [FirewallController::class, 'ports'], admin: true);
 $router->post('/settings/system/ports', [FirewallController::class, 'close'], admin: true);
 $router->post('/settings/system/ssh/keys', [SshController::class, 'removeKey'], admin: true);
+$router->get('/settings/system/vpn', [VpnController::class, 'show'], admin: true);
+$router->post('/settings/system/vpn', [VpnController::class, 'add'], admin: true);
+$router->post('/settings/system/vpn/{device}/delete', [VpnController::class, 'remove'], admin: true);
 $router->get('/settings/system/ssh', [SshController::class, 'show'], admin: true);
 $router->post('/settings/system/ssh', [SshController::class, 'update'], admin: true);
 $router->get('/settings/system/firewall', [FirewallController::class, 'show'], admin: true);
@@ -401,6 +411,8 @@ $router->post('/settings/system/sync', [WebsiteSyncController::class, 'addServer
 $router->post('/settings/system/composer', [SettingsController::class, 'provisionComposer'], admin: true);
 
 $router->get('/settings/update', [UpdateController::class, 'show'], admin: true);
+$router->post('/settings/update/panel', [UpdateController::class, 'panelUpgrade'], admin: true);
+$router->post('/settings/update/panel/check', [UpdateController::class, 'panelCheck'], admin: true);
 $router->post('/settings/update/check', [UpdateController::class, 'check'], admin: true);
 $router->post('/settings/update/upgrade', [UpdateController::class, 'upgrade'], admin: true);
 

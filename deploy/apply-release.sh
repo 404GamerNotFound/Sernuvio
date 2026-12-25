@@ -4,19 +4,21 @@ umask 077
 
 fail() { printf 'Rollout: %s\n' "$*" >&2; exit 1; }
 if [ "${1:-}" = --help ]; then
-    printf '%s\n' 'bash sernuvio-update.run [--dry-run] [--health-url http(s)://...]'
+    printf '%s\n' 'bash sernuvio-update.run [--dry-run] [--migrate] [--health-url=http(s)://...]' '--migrate: Datenbank sichern und offene Migrationen vor dem Austausch anwenden'
     exit 0
 fi
 dry_run=false
-health_url=https://127.0.0.1:8443/login
+migrate=false
+health_url=
 for option in "$@"; do
     case "$option" in
         --dry-run) dry_run=true ;;
+        --migrate) migrate=true ;;
         --health-url=*) health_url="${option#*=}" ;;
         *) fail "Unbekannte Option $option" ;;
     esac
 done
-[[ "$health_url" =~ ^https?://[^[:space:]]+$ ]] || fail 'Ungültige Prüf-URL.'
+[ -z "$health_url" ] || [[ "$health_url" =~ ^https?://[^[:space:]]+$ ]] || fail 'Ungültige Prüf-URL.'
 [ "$(id -u)" -eq 0 ] || fail 'Auf dem Zielserver als root ausführen.'
 [[ "${release_sha256:-}" =~ ^[a-f0-9]{64}$ ]] || fail 'Das Paket mit rollout.sh build erstellen.'
 type release_path >/dev/null 2>&1 || fail 'Ungültiges Paket.'
@@ -60,6 +62,11 @@ while IFS= read -r file; do
 done < "$work/manifest"
 
 probe() {
+    if [ "$health_url" = cli ]; then
+        # Der Panel-Code startet unter seinem Konto, liest Datenbank und alle Routen
+        sudo -u "$panel" -- "$php_bin" -r 'require $argv[1] . "/vendor/autoload.php"; Sernuvio\Core\App::init($argv[1]); Sernuvio\Core\App::router(); echo 200;' "$app" 2>/dev/null || true
+        return
+    fi
     "$php_bin" -r '
 $context = stream_context_create([
     "http" => ["timeout" => 5, "ignore_errors" => true, "follow_location" => false],
@@ -70,13 +77,19 @@ echo substr($http_response_header[0] ?? "", 9, 3);
 ' "$health_url"
 }
 
+if [ -z "$health_url" ]; then
+    # Läuft die Oberfläche unter einer eigenen Domain, antwortet 8443 nicht: dann ohne HTTP prüfen
+    health_url=https://127.0.0.1:8443/login
+    case "$(probe)" in 200|301|302|303) ;; *) health_url=cli ;; esac
+fi
 before="$(probe)"
 case "$before" in 200|301|302|303) ;; *) fail "Panel vor dem Rollout nicht erreichbar (HTTP $before)." ;; esac
 mapfile -t php_units < <("$systemctl_path" list-units --type=service --state=running --no-legend --plain | awk '$1 ~ /^php([0-9.]+)?-fpm\.service$/ {print $1}')
 [ "${#php_units[@]}" -gt 0 ] || fail 'Kein laufender PHP-FPM-Hauptdienst.'
+migrations_pending=false
 mapfile -t migrations < <(find "$work/release/database/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | LC_ALL=C sort)
 # Read-only check. A code rollback must never require restoring a live database.
-sudo -u "$panel" -- "$php_bin" -r '
+if ! sudo -u "$panel" -- "$php_bin" -r '
 $config = (require $argv[1])["database"];
 $dsn = $config["dsn"];
 $options = str_starts_with($dsn, "sqlite:")
@@ -89,7 +102,10 @@ if ($pending !== []) {
     fwrite(STDERR, "Offene Datenbankmigrationen: " . implode(", ", $pending) . PHP_EOL);
     exit(1);
 }
-' "$app/config/app.php" "${migrations[@]}" || fail 'Dateien noch nicht geändert. Datenbankschema vor dem Code-Wechsel mit Sicherung migrieren.'
+' "$app/config/app.php" "${migrations[@]}"; then
+    "$migrate" || fail 'Dateien noch nicht geändert. Datenbankschema vor dem Code-Wechsel mit Sicherung migrieren (oder --migrate angeben).'
+    migrations_pending=true
+fi
 
 key="$(printf %s "$app" | sha256sum | cut -c1-20)"
 rollouts="/var/lib/sernuvio-rollouts"
@@ -119,7 +135,7 @@ while IFS= read -r file; do check_target "$app/$file"; done < "$work/touched"
 
 # Binaries copied out of the repository during installation also need updating.
 declare -A system_sources=()
-for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
+for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
     target="/usr/local/sbin/$helper"
     if [ -f "$target" ]; then
         [ -f "$work/release/deploy/$helper" ] || fail "Im Paket fehlt der installierte Helfer $helper"
@@ -134,6 +150,28 @@ for target in "${!system_sources[@]}"; do check_target "$target"; done
 printf '%s\n' "Vorprüfung OK $(hostname) $app"     "Programmdateien im Paket: $(wc -l < "$work/manifest")"     'Geschützt: storage/, config/app.php, lokale Konfiguration und alle Serverdaten außerhalb des Programmcodes.'
 if "$dry_run"; then
     exit 0
+fi
+
+if "$migrations_pending"; then
+    # Migrationen ergänzen nur, der bisherige Code läuft damit weiter. Zurückgerollt wird die Datenbank nie.
+    chmod -R a+rX "$work"
+    sudo -u "$panel" -- "$php_bin" -r '
+[, $app, $release, $sicherung] = $argv;
+require $release . "/vendor/autoload.php";
+$config = (require $app . "/config/app.php")["database"];
+if (!str_starts_with($config["dsn"], "sqlite:")) {
+    fwrite(STDERR, "Nur SQLite wird von selbst gesichert. Bitte die Datenbank sichern und php bin/migrate.php aufrufen." . PHP_EOL);
+    exit(1);
+}
+umask(0077);
+$db = new PDO($config["dsn"], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$db->exec("VACUUM INTO " . $db->quote($sicherung));
+$db = null;
+Sernuvio\Core\App::init($app);
+foreach ((new Sernuvio\Core\Migrator($release . "/database/migrations"))->run() as $name) {
+    echo "Migration $name", PHP_EOL;
+}
+' "$app" "$work/release" "$app/storage/vor-update-$(date +%Y%m%d-%H%M%S).sqlite" || fail 'Migration fehlgeschlagen. Programmdateien unverändert.'
 fi
 
 state="$rollouts/$key"

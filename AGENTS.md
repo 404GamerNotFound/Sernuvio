@@ -40,14 +40,14 @@ Konfiguration eine Vorschau zum Kopieren.
 ## Struktur
 
 ```
-install.sh                Einrichtung des Servers, wiederholbar
+install.sh                Einrichtung des Servers, wiederholbar (--web: im Browser)
 rollout.sh                Vollständiges Updatepaket bauen und über SSH verteilen
 bin/                      CLI: migrate.php, create-user.php, set-role.php, doctor.php,
                           check-translations.php, git-worker.php, scheduler.php,
                           screenshot.php, backup.php, monitor.php, import-websites.php,
                           share-files.php, cms-install.php, website-sync.php,
                           website-mirror.php, website-sqlite.php, sync-status.php,
-                          settings.php (Betriebseinstellungen), cluster.php, cluster-setup.php, cluster-login.php, cluster-hosting.php,
+                          settings.php (Betriebseinstellungen), license.php (Lizenz), cluster.php, cluster-setup.php, cluster-login.php, cluster-hosting.php,
                           package-worker.php (composer|python|nodejs|wordpress|malware|phpapp),
                           plesk-import.php, vulndb.php (Schwachstellen-Feed holen),
                           sernuvio-mcp.php (MCP-Server, läuft beim Nutzer)
@@ -58,7 +58,7 @@ lang/                     Übersetzungen: de.php, en.php, es.php
 public/                   Webroot: index.php, .htaccess, assets/ (app.css, app.js, vendor/)
 deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           sernuvio-update, sernuvio-panel-cert (Zertifikat der Oberfläche,
-                          täglich über /etc/cron.daily), sernuvio-ssh (SSH absichern),
+                          täglich über /etc/cron.daily), sernuvio-ssh (SSH absichern), sernuvio-vpn (Admin-Geräte im VPN),
                           sernuvio-discover und sernuvio-sync, dazu sernuvio-cert-hook,
                           apply.conf.example, php.conf.example, cert.conf.example,
                           discover.conf.example, sernuvio.sudoers, sernuvio.logrotate,
@@ -94,6 +94,7 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           Hosting-Knoten: ClusterHosting, HostedSite, HostedFiles,
                           HostedDatabases, HostedCertificates, HostedBackups, HostedCron,
                           HostedLogs, HostedProtection, HostedRouting, HostedGit
+                          Übersicht aller Server: ClusterOverview · Web-Einrichtung: WebSetup, SetupServer
                           Hinweise: Alerts, PushSender (Push an die App) · LogSearch
                           Git: GitManager, GitActions, GitWebhook
                           Oberfläche: WebsiteNav (Bereiche der Webseite in der Hauptleiste)
@@ -104,7 +105,7 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           FirewallManager · robots.txt: RobotsTxt · Wartungsmodus: MaintenanceMode
                           WordPress: WordPress (auf PackageJobs) · Schadcode: MalwareScan
                           Prüfung: SecurityAudit · Unterdomains: Subdomains
-                          App-Brücke: AppBridge, AppScreens, AppWebsiteScreens, AppToolScreens,
+                          App-Brücke: AppBridge, AppScreens, AppDataScreens, AppWebsiteScreens, AppToolScreens,
                           AppServerScreens, AppAccountScreens
 src/Controllers/          Auth, Account, Dashboard, Website, Credential, Database, File, Cert,
                           Git, Cron, Screenshot, Log, Backup, Monitor, Quota,
@@ -223,7 +224,7 @@ composer dump-autoload                              # Autoloader erzeugen
 export SERNUVIO_SECRET="…"                          # mind. 32 Zeichen, Pflicht
 php bin/migrate.php                                 # offene Migrationen anwenden (idempotent)
 php bin/migrate.php --status                        # offene Migrationen anzeigen, ohne sie anzuwenden
-php bin/create-user.php <email> <name> <passwort> [admin|user]   # ohne Angabe: admin
+php bin/create-user.php <email> <name> <passwort|-> [admin|user]   # ohne Angabe: admin; - liest das Passwort von stdin
 php bin/set-role.php <email> <admin|user>           # Rettungsanker ohne Administrator
 php bin/check-translations.php                      # Sprachdateien gegen den Code prüfen
 php bin/git-worker.php                              # offene Git-Aufträge abarbeiten
@@ -240,10 +241,11 @@ php bin/monitor.php --now                           # aktuelle Werte zeigen
 php bin/monitor.php --traffic|--prune               # nur zählen / alte Messwerte löschen
 sudo sernuvio-ssh --keys-only|--close|--open|--confirm|--undo|--status   # SSH absichern (auf dem Server)
 bash tests/ssh.sh                                    # Helfer für SSH prüfen (ändert nichts)
+bash tests/vpn.sh                                    # Helfer für das Admin-VPN prüfen (ändert nichts)
 bash tests/protect.sh                                # Helfer für Fail2ban und Updates prüfen (ändert nichts)
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
-php bin/doctor.php [--quiet]                        # ist der Server eingerichtet?
+php bin/doctor.php [--quiet|--json]                        # ist der Server eingerichtet?
 php bin/share-files.php [--dry-run]                 # Dateien der Webseiten der Webserver-Gruppe geben
 php bin/cms-install.php                             # offene CMS-Installationen abarbeiten
 php bin/website-sync.php <id>                       # eine Webseite zu ihren Zielen übertragen
@@ -254,7 +256,10 @@ php bin/cluster.php --routes|--haproxy|--vhosts=<server>  # Plan des Verbunds au
 php bin/cluster-setup.php                           # Verbund einrichten (ohne Angabe: Hilfe)
 php bin/cluster-login.php init <quelle> <ziel>…     # Anmeldung über Panels hinweg einrichten
 php bin/cluster-login.php trust <ziel> <quelle> <key>     # Vertrauen auf dem Zielpanel setzen
+sudo ./install.sh --web [--web-port=8444] [--web-minutes=60]  # im Browser einrichten, später prüfen und reparieren
 sudo ./install.sh [--yes] [--no-packages]           # Server einrichten (wiederholbar)
+bash tests/web-setup.sh                              # Web-Einrichtung mit nachgebautem install.sh (ändert nichts)
+php bin/games-connect.php --check|<https-Adresse>    # Spieleserver-Panel verbinden (Schlüssel über stdin, von install.sh)
 sudo ./install.sh --panel-user=sernuvio             # eigener Benutzer samt FPM-Pool für die Oberfläche
 sudo ./install.sh --keep-web-user                   # alter Aufbau: Oberfläche als Webserver-Benutzer
 sudo ./install.sh --move-to=/opt/sernuvio           # Projekt dorthin verschieben und von dort weiterlaufen
@@ -309,6 +314,82 @@ Konfiguration. Der erzeugte vHost für die Oberfläche bekommt die Zeile deshalb
 Der Schlüssel kommt aus `SERNUVIO_SECRET` oder, wenn das leer ist, aus `/etc/sernuvio/secret`
 (Pfad über `SERNUVIO_SECRET_FILE`). Eine Datei mit 0640 und `root:www-data` ist überall gleich
 einzurichten; eine Umgebungsvariable für den FPM-Pool ist es nicht.
+
+## Einrichtung im Browser
+
+`sudo ./install.sh --web` zeigt im Terminal eine Adresse und einen Code. Im Browser klickt man sich durch Server, Konto,
+Adresse, Dienste, Spieleserver und Übersicht; Datenbank, DNS, Mail, Webmail, Statistik, Schutz und Pterodactyl sind
+angewählt und lassen sich abwählen oder überspringen. **Eingerichtet wird weiterhin nur von `install.sh`:** Die Seite
+baut dessen Aufruf. Eine neue Frage heißt also: Schalter in `install.sh`, Feld in `WebSetup::apply()`/`flags()`, Vorlage
+in `templates/setup/`, Texte `setup.*`. Ein Test prüft, dass `install.sh` jeden Schalter kennt.
+
+- `Core\WebSetup` (Regeln, rein, getestet), `Core\SetupServer` (kleiner HTTPS-Server, läuft als root), `bin/web-setup.php`,
+  `deploy/web-setup.sh` (Zertifikat, Code, Firewall, Aufräumen), `public/assets/setup.js`.
+- **Ohne Datenbank und ohne Sitzung:** `App::boot()` statt `App::init()`. Eine von root geöffnete SQLite-Datei ließe
+  `-wal`/`-shm` zurück, die die Oberfläche nicht mehr schreiben kann.
+- **Schutz:** nur TLS, 80-Bit-Code (reist hinter der Raute, steht also in keinem Protokoll), eigenes Formularmerkmal,
+  ausgeliefert werden nur CSS und JS aus `public/assets`. Stand und Protokoll liegen in `/run/sernuvio-setup.*` (0700) und
+  werden am Ende gelöscht. Passwörter gehen über die Umgebung an `install.sh`, das sie sofort entfernt, nie über Argumente.
+- **Auf einem eingerichteten Server** (`/etc/sernuvio/installed`) kommt zuerst die Systemprüfung (`bin/doctor.php --json`, im
+  Hintergrund, `templates/setup/health.php`). „Reparieren oder ergänzen“ führt in die Fragen; vorgewählt ist dann, was schon
+  läuft (`SetupServer::current()`), nicht alles. Webserver und Adresse der Oberfläche bleiben fest (`WebSetup::panelAddress()`);
+  steht dort ein selbst geschriebener vHost, geht `--no-panel` mit. Neue Dienste auch in `current()` eintragen.
+- **Der Link gilt begrenzt** (`--web-minutes`, Vorgabe 60): ab Start, letztem Klick eines Angemeldeten oder Ende der
+  Installation. Aufrufe ohne Code verlängern nichts. Das Protokoll liegt danach in `/var/log/sernuvio-setup.log` (0600).
+- Der Port ist nur währenddessen offen. `hd_firewall` lässt ihn bei den dauerhaften Freigaben aus (`SERNUVIO_SETUP_PORT`).
+- Die Einrichtung läuft in eigener Sitzung (`setsid`) weiter, wenn Browser oder Terminal geschlossen werden. **Falle:** Der
+  Server hat `umask 077`; vor dem Start von `install.sh` wird sie auf 022 gesetzt, sonst wären alle Dateien unlesbar.
+- `--mysql-local` legt das Konto `sernuvio` über den lokalen root-Zugang an. `--server-name` setzt den Hostnamen (Postfix).
+- `--game-connect` (`deploy/game-connect.sh`, `deploy/pterodactyl-connect.php`, `bin/games-connect.php`) legt im
+  Pterodactyl-Panel Standort, zwei API-Schlüssel und mit `--with-game-node` den Knoten samt Ports 25565–25665 an und
+  schreibt die Wings-Konfiguration mit `allowed_origins`. Scheitern die Spieleserver, läuft der Rest der Einrichtung weiter.
+- Geprüft: Ablauf mit nachgebautem `install.sh` (`tests/web-setup.sh`) und im Browser. **Nicht geprüft:** ein echter Lauf auf
+  einem frischen Debian/Ubuntu, das Verbinden mit einem echten Pterodactyl (nach dessen Quelltext geschrieben), firewalld.
+
+## Lizenz
+
+14 Tage Testzeit ab der ersten Antwort von sernuvio.de, danach ein Schlüssel. Server, Verkauf und Webseite liegen im eigenen Repository
+`Sernuvio-Website`. Seite `/settings/license` (`LicenseController`), `Core\License`, `bin/license.php`, Stand in `storage/license/state.json`.
+
+- **Bescheinigung:** Der Planer fragt zweimal am Tag `POST /api/v1/license`. Die Antwort ist mit Ed25519 unterschrieben und an Kennung,
+  Prüfsumme der `machine-id` und Nonce gebunden; sie gilt höchstens 14 Tage. Der öffentliche Schlüssel steht in `License::PUBLIC_KEY` **und** in
+  `deploy/sernuvio-apply` (ein Test vergleicht). `license.server` ist frei wählbar, weil nur die Unterschrift zählt.
+- **Ohne gültige Lizenz** ist die Oberfläche schreibgeschützt. **Nie** angehalten werden Webseiten, Mail, Datenbanken, Zertifikate, geplante
+  Aufgaben und Sicherungen. Offen bleiben auch Konto, Passwörter, Updates, Sicherheit und Sichern (`License::ALLOWED`).
+- **Vier Stellen, unabhängig voneinander:** `Router::dispatch` (jeder POST mit Anmeldung), `ApiController` (402 `license_required`; die App-Brücke
+  geht durch den Router), `License::guard()` in den Repositories beim Anlegen von Webseite, Datenbank und Mail-Domain, und der root-Helfer
+  `sernuvio-apply`, der **neue** Webseiten ohne gültige Bescheinigung ablehnt. Bestehende übernimmt er immer.
+- **Hosting-Knoten** brauchen keine Lizenz (`ClusterHosting::isWorker()`). Nach einer Übernahme im HA-Verbund passt der Server nicht zur
+  Bescheinigung: eine Stunde lang gilt sie weiter, der Planer fragt alle fünf Minuten neu.
+- **Noch nie eine Antwort bekommen:** sieben Tage läuft alles (`pending`), damit ein Update niemanden aussperrt.
+- **Grenze:** Es ist PHP auf einem Server, auf dem der Kunde root ist. Wer den Code ändert, kommt daran vorbei; nur Kopieren von Dateien,
+  Zurückstellen der Uhr, ein eigener Lizenzserver oder eine Neuinstallation reichen nicht.
+- In der App gibt es keinen Verweis auf den Kauf (Regel des App Store), nur die Meldung.
+- Geprüft: ganzer Ablauf gegen einen lokalen Lizenzserver, get.sh bis zum Start von `install.sh`, die Migration für sich. **Nicht geprüft:**
+  Installation und Update auf einem echten Server, `sernuvio-apply` als root.
+
+## Neue Versionen des Panels
+
+GitHub (privat) → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hinweis auf der Startseite (`Alerts`).
+
+1. **Release auf GitHub veröffentlichen**, Tag `v1.2.3`. `.github/workflows/release.yml` setzt die Zahl in `Core\Version` ein, lässt die Tests
+   laufen und ruft `./rollout.sh package`. Angehängt werden Paket für neue Server, Updatepaket (`.run`) und `latest.json`, beide Pakete ohne
+   `AGENTS.md` und `rollout.sh` (beschreiben die eigenen Server). Die Version steht in `Core\Version`, **nicht** in `config/app.php`: Die fasst
+   ein Update nie an.
+2. **sernuvio.de** holt das neueste Release mit einem nur lesenden Token (`Releases` im Repository `Sernuvio-Website`). Panels sprechen nie mit GitHub.
+3. **Panel:** `Core\PanelUpdate` fragt viermal am Tag nach und zeigt an. Der Knopf legt den Auftrag `panel` an; Hosting-Server bekommen ihn über
+   `ClusterUpdates` zuerst. Der root-Helfer `sernuvio-update` lädt selbst von der fest eingetragenen Adresse, prüft Unterschrift und
+   Prüfsumme, lehnt gleiche und ältere Versionen ab und startet das Paket mit `--migrate`.
+
+- **Unterschrift:** `latest.json` ist mit Ed25519 unterschrieben. Der geheime Schlüssel liegt nur als GitHub-Secret `SERNUVIO_RELEASE_KEY` und beim
+  Betreiber (`~/.config/sernuvio/release.key`), **nicht** auf sernuvio.de. Eine übernommene Webseite kann so keinem Panel Code unterschieben. Es
+  ist ein anderer Schlüssel als der für Lizenzen. Öffentlicher Teil in `PanelUpdate::PUBLIC_KEY`, im Helfer und in `config/config.php` der Webseite.
+- `apply-release.sh --migrate` sichert die Datenbank (`storage/vor-update-*.sqlite`), wendet Migrationen an und tauscht dann aus; bei einem Fehler
+  kommt der alte Code zurück, die Datenbank nie. Antwortet das Panel nicht auf 8443, prüft es ohne HTTP (`cli`).
+- **Grenze:** Ausgetauscht werden nur Helfer, die schon installiert sind. Neue Helfer, sudo-Regeln und Pakete bringt erst `sudo ./install.sh --web`.
+  Neue Helfer in `HELFER` (install.sh) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
+- Abschalten: `allow_panel_update = 0` in `/etc/sernuvio/update.conf`.
+- Geprüft: Paketbau, Abruf, Unterschrift, falsches Paket, ältere Version, Anzeige. **Nicht geprüft:** der Lauf auf GitHub und das Einspielen als root.
 
 ## Eigener Benutzer für die Oberfläche
 
@@ -653,6 +734,15 @@ oder Passwortänderung an der Quelle greift bei neuen Anmeldungen sofort. Bereit
 Zielsitzungen enden spätestens nach Ablauf der 15 Minuten. Seit der zentralen Hosting-Verwaltung
 läuft die Anmeldung im Browser ausschließlich am Hauptpanel. Die Zielserver bleiben über ihre
 Kommandozeile administrierbar.
+
+### Alle Server auf einen Blick
+
+`/servers` (Administratoren und Cluster-Admins, `ServerController`, `templates/servers/index.php`), API `GET /servers`, MCP
+`list_servers`, App unter „Server“. `Core\ClusterOverview::servers()` führt zusammen, was bisher getrennt stand: Sync-Gegenstellen,
+`sync_servers`, `/etc/sernuvio/cluster-hosting.json` und die Server des HA-Verbunds. Ein Server, dem noch etwas fehlt (Sync,
+Anmeldung, Hosting-Eintrag), erscheint mit dem Grund statt gar nicht. `Leistung` und die Startseite benutzen dieselbe Liste
+(`peers()`). Mit `live` fragt sie Hosting-Knoten über den signierten Auftrag `server-status` ab, 60 Sekunden zwischengespeichert
+in `storage/cluster-servers.json`. Neue Quellen in `merge()` ergänzen (rein, getestet). Nicht gegen einen echten Knoten geprüft.
 
 ### Sync-Ziele einer Webseite
 
@@ -3445,6 +3535,27 @@ schaltet ab.
   - Neue Fehlerkennung im Helfer: auch in `SshGuard::ERRORS` und den drei Sprachdateien (ein Test prüft das).
   - Test: `bash tests/ssh.sh` (nachgebaute Befehle, die sshd-Regeln zusätzlich mit dem echten sshd). Auf einem echten Server ungetestet.
 
+## VPN für Administratoren
+
+`/settings/system/vpn` (`VpnController`, `Core\AdminVpn`, root-Helfer `deploy/sernuvio-vpn`, Auftrag in `SERNUVIO_VPN`):
+nimmt Geräte eines Administrators in das WireGuard-Netz des Verbunds auf. Nur vom Hauptserver aus, die anderen
+Server brauchen keine Änderung.
+
+- **Eigene Schnittstelle `wg-admin`** (UDP 51871, Dienst `wg-quick@wg-admin`, läuft nur mit mindestens einem Gerät). Das Netz der Server
+  wird gelesen, nie geändert: Der Helfer sucht die WireGuard-Schnittstelle, über die ein Eintrag aus `sync_servers`
+  erreichbar ist. Zu den anderen Servern geht es per NAT; dort erscheinen Geräte mit der VPN-Adresse des Hauptservers.
+- **Weitergeleitet wird nur** von `wg-admin` in dieses Netz (iptables-Kette `SERNUVIO-VPN`), nie ins Internet, nie zwischen Geräten.
+  War die Weiterleitung der Server-Schnittstelle vorher aus, bleibt sie für die übrigen Server durch eine eigene Regel zu.
+- **Privater Schlüssel:** entsteht im Panel (sodium), steht einmal in der Antwort (Datei und QR-Code), wird nirgends abgelegt.
+  Mit eigenem öffentlichen Schlüssel sieht ihn das Panel nie. Deshalb nach dem Anlegen keine Weiterleitung mit Flash.
+- Aufnehmen verlangt das eigene Passwort. `AdminVpn::prune()` (Planer, jede Minute) entfernt Geräte gelöschter Konten und von
+  Konten ohne Administratorrolle.
+- `sernuvio-ssh` zählt `wg-admin` nicht als VPN, gibt SSH darüber aber frei, wenn SSH auf das VPN beschränkt ist.
+- Grenzen: nur IPv4, nicht mit firewalld, höchstens 50 Geräte. Im HA-Verbund gilt es nur auf dem Knoten, auf dem es eingerichtet wurde.
+  Nicht in der App: Ein App-Schlüssel soll keinen Zugang zum Servernetz ausstellen.
+- `Core\QrCode`: QR-Code als SVG ohne Fremdbibliothek (Bytes, Stufe L, bis Version 20), gegengelesen mit dem Leser von macOS.
+- Test: `bash tests/vpn.sh` (nachgebaute Befehle). **Auf einem echten Server mit WireGuard ungetestet.**
+
 ## Einstellungen in der Oberfläche
 
 `/settings` ist der Einstieg und verlinkt alle Einstellungsseiten (`templates/settings/index.php`; neue Seiten
@@ -3812,7 +3923,7 @@ Dienste und volle Platte. Nur gespeicherte Stände, keine Messung und kein Netz,
 Fünfte Runde (Dezember 2026), **App-Brücke** (`GET`/`POST /panel/<Pfad der Oberfläche>`, `Core\AppBridge`): Statt
 jede Aktion für die App ein zweites Mal zu bauen, läuft der echte Router mit dem echten Controller. Nur das Ende
 ist anders: `Response` macht aus einer Weiterleitung die Flash-Meldungen als JSON, `View::render` übergibt die Daten
-der Seite an `Core\AppScreens` (Traits `AppWebsiteScreens`, `AppToolScreens`, `AppServerScreens`, `AppAccountScreens`),
+der Seite an `Core\AppScreens` (Traits `AppDataScreens`, `AppWebsiteScreens`, `AppToolScreens`, `AppServerScreens`, `AppAccountScreens`),
 das daraus Abschnitte, Zeilen, Formulare und Aktionen macht. Die App zeigt sie mit einem einzigen Baustein. Eine
 neue Funktion braucht deshalb **kein App-Update**, nur einen Bildschirm hier. Format: `docs/api.md`.
 
@@ -3848,6 +3959,14 @@ Siebte Runde (25. Dezember 2026), Bearbeiten in der App: `POST /dns/zones/{zone}
 MCP `update_dns_record`) ersetzt einen Wert in **einem** Schritt; Löschen und Anlegen ließe bei einem Fehler nichts zurück.
 Die TTL gilt für den ganzen Satz aus Name und Typ. TXT darf bis 2000 Zeichen lang sein (`DnsRecords::TXT_MAX`) und wird in
 Stücke zu 255 geteilt. `/security-audit` nennt je Punkt den `path` in der App-Brücke, `/mail/domains` `forward_keep` und `can_set_quota`.
+
+Achte Runde (25. Dezember 2026): Besucherstatistik und SQLite-Dateien in der App (`Core\AppDataScreens`, gleiche Rechte wie im
+Browser). Neue Bausteine der App-Brücke: `chart` (Verlauf), `share` am Fakt (Balken), `tabs` am Bildschirm. SQL mit Ergebnis kommt als
+Bildschirm aus einem POST zurück. Beim Bearbeiten einer Zeile fehlen Binärdaten und Spalten mit `[` im Namen. Hochladen auf
+Hosting-Knoten überschreibt nur mit `replace` (die App fragt vorher), lokal überschreibt es wie bisher immer.
+
+Vorschaubilder in der App: `GET /websites/{id}/screenshot` liefert das PNG (einzige Antwort ohne JSON, kein MCP-Werkzeug),
+`screenshot` in den Webseiten-Daten ist die Aufnahmezeit. Neu aufnehmen läuft über die App-Brücke.
 
 Die App vertraut dem selbst ausgestellten Panel-Zertifikat erst nach Bestätigung des
 SHA-256-Fingerabdrucks (Leaf-Zertifikat) und heftet ihn dann an. Damit iOS das annimmt, muss das
@@ -4539,7 +4658,8 @@ schreiben.**
   ausschließlich auf der Seite „Verbindungsdaten", die per POST aufgerufen wird und
   `Cache-Control: no-store` setzt.
 - `SERNUVIO_SECRET` (mind. 32 Zeichen) muss gesetzt sein, sonst bricht die Verschlüsselung ab.
-- Rollen: `admin` sieht und verwaltet alles. `user` sieht nur Zugänge, die ihm zugewiesen sind,
+- Rollen: `admin` sieht und verwaltet alles, `cluster_admin` genauso (dazu die Anmeldung auf anderen Panels). Deshalb immer
+  `Role::isAdmin()` fragen, nie mit `'admin'` vergleichen; ein Test prüft das, die App macht es in `Me.isAdmin` ebenso. `user` sieht nur Zugänge, die ihm zugewiesen sind,
   und nur die Webseiten dazu. Die Einschränkung wird in den Repositories über die Abfrage
   durchgesetzt, nicht erst in der Ansicht.
 - Der letzte Administrator und das eigene Konto lassen sich nicht löschen. Bleibt dennoch kein

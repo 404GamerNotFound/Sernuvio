@@ -115,6 +115,8 @@ hd_firewall() {
     done
     for p in $listen; do
         case " $geschlossen " in *" $p "*) continue ;; esac
+        # Der Port der Web-Einrichtung ist nur währenddessen offen; web-setup.sh schließt ihn wieder
+        [ "$p" = "${SERNUVIO_SETUP_PORT:-}" ] && continue
         ports="$ports $p/tcp"
     done
     ports="$ports $(hd_spiel_ports)"
@@ -125,10 +127,22 @@ hd_firewall() {
 
     ports="$(printf '%s' "$ports" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
 
+    # Nur, solange dort noch jemand lauscht: nach einem Abbruch räumt niemand mehr auf.
+    local setup=""
+    if [ -n "${SERNUVIO_SETUP_PORT:-}" ] && printf '%s\n' "$listen" | grep -qx "$SERNUVIO_SETUP_PORT"; then
+        setup="$SERNUVIO_SETUP_PORT"
+    fi
+    # Vor dem Aktivieren, sonst steht der Browser mitten in der Einrichtung vor verschlossener Tür
+    if [ -n "$setup" ] && [ "$PM" = apt ]; then
+        pakete_installieren ufw
+        ufw allow "$setup/tcp" comment sernuvio-setup >/dev/null || true
+    fi
     if [ "$PM" = apt ]; then
         hd_firewall_ufw "$ports"
     else
         hd_firewall_firewalld "$ports"
+        # Ohne --permanent: beim nächsten Laden der Regeln ist der Port wieder zu
+        [ -z "$setup" ] || firewall-cmd --add-port="$setup/tcp" >/dev/null 2>&1 || true
     fi
 
     if [ -f "$HD_SSH_VPN_MARKE" ]; then

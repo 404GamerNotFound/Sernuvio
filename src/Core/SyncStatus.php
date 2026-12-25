@@ -152,6 +152,18 @@ final class SyncStatus
         }
     }
 
+    /** Dieser Server, jetzt gemessen, in der Form des Austauschs. */
+    public static function reading(): array
+    {
+        return self::measure(new MonitorManager());
+    }
+
+    /** Eine fremde Messung prüfen; null, wenn sie nicht stimmt. */
+    public static function node(mixed $data): ?array
+    {
+        return self::readNode($data);
+    }
+
     private static function measure(MonitorManager $monitor): array
     {
         $metrics = MonitorManager::isEnabled() ? $monitor->current() : [];

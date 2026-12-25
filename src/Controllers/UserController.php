@@ -190,7 +190,7 @@ final class UserController
         }
 
         // Es muss immer mindestens ein Administrator übrig bleiben
-        if ($user['role'] === Role::ADMIN && $repository->countAdmins() <= 1) {
+        if (Role::isAdmin((string) $user['role']) && $repository->countAdmins() <= 1) {
             Flash::set('error', t('flash.user_last_admin'));
             Response::redirect('/users');
         }

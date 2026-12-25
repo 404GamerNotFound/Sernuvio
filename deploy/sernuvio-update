@@ -10,7 +10,7 @@ declare(strict_types=1);
  * Auftragsordner und seine Vorgaben aus /etc/sernuvio/update.conf, einer
  * Datei, die root gehört.
  *
- * Ein Auftrag enthält genau eine Angabe: 'check' oder 'upgrade'. Paketnamen
+ * Ein Auftrag enthält genau eine Angabe: 'check', 'upgrade' oder 'panel'. Paketnamen
  * stehen nie darin. Selbst eine manipulierte Auftragsdatei kann damit nichts
  * Bestimmtes installieren — sie kann nur auslösen, was der Server ohnehin
  * als Aktualisierung anstehen hat.
@@ -28,6 +28,11 @@ declare(strict_types=1);
 const CONFIG_FILE = '/etc/sernuvio/update.conf';
 const LOCK_FILE = '/run/sernuvio-update.lock';
 const MAX_LOG = 256 * 1024;
+
+// Das Panel selbst ('panel'): Adresse und Schlüssel stehen fest hier, nie im Auftrag.
+const RELEASE_SERVER = 'https://sernuvio.de';
+const RELEASE_KEY = 'u1kDBo0bS52iQiKnRnoVuqk9MJrSXvtlwSLv8sVgcC8=';
+const RELEASE_MAX = 200 * 1048576;
 
 /** Fest eingebaute Profile. Bewusst nicht aus der Anwendung gelesen. */
 const PROFILES = [
@@ -105,6 +110,8 @@ function readConfig(): array
         'profile' => $profile,
         'timeout' => max(60, (int) ($values['timeout'] ?? 3600)),
         'allow_upgrade' => (bool) ($values['allow_upgrade'] ?? true),
+        'allow_panel_update' => (bool) ($values['allow_panel_update'] ?? true),
+        'release_server' => rtrim((string) ($values['release_server'] ?? RELEASE_SERVER), '/'),
     ];
 }
 
@@ -216,6 +223,100 @@ function pending(array $profile, int $timeout): array
     return $pakete;
 }
 
+/** Eine Datei von sernuvio.de laden, höchstens $max Bytes, ohne Umleitungen. */
+function fetchFile(string $url, string $target, int $max): void
+{
+    if (!str_starts_with($url, 'https://') && preg_match('#^http://127\.0\.0\.1(:\d+)?/#', $url) !== 1) {
+        throw new RuntimeException('Nur https ist erlaubt.');
+    }
+    $quelle = @fopen($url, 'rb', false, stream_context_create(['http' => ['timeout' => 30, 'follow_location' => 0, 'user_agent' => 'Sernuvio'],
+        'ssl' => ['verify_peer' => true, 'verify_peer_name' => true]]));
+    $ziel = @fopen($target, 'xb');
+    if ($quelle === false || $ziel === false) {
+        throw new RuntimeException('Der Download ist fehlgeschlagen: ' . $url);
+    }
+    $bytes = stream_copy_to_stream($quelle, $ziel, $max + 1);
+    fclose($quelle);
+    fclose($ziel);
+    if ($bytes === false || $bytes > $max) {
+        throw new RuntimeException('Die Datei ist größer als erlaubt: ' . $url);
+    }
+}
+
+/** @return array{version: string, file: string, sha256: string} Angaben aus dem unterschriebenen Verzeichnis */
+function readRelease(string $json, string $key = RELEASE_KEY): array
+{
+    $huelle = json_decode($json, true);
+    $text = base64_decode((string) ($huelle['manifest'] ?? ''), true);
+    $unterschrift = base64_decode((string) ($huelle['signature'] ?? ''), true);
+    if (!is_string($text) || !is_string($unterschrift) || strlen($unterschrift) !== 64
+        || !sodium_crypto_sign_verify_detached($unterschrift, "sernuvio-release-v1\n" . $text, (string) base64_decode($key, true))) {
+        throw new RuntimeException('Die Unterschrift stimmt nicht. Es wurde nichts verändert.');
+    }
+    $r = json_decode($text, true);
+    $v = (string) ($r['version'] ?? '');
+    if (preg_match('/^\d{1,4}\.\d{1,4}\.\d{1,4}$/D', $v) !== 1 || ($r['update_file'] ?? '') !== "sernuvio-$v.run"
+        || preg_match('/^[0-9a-f]{64}$/D', (string) ($r['update_sha256'] ?? '')) !== 1) {
+        throw new RuntimeException('Die Angaben zur neuen Version sind unvollständig.');
+    }
+
+    return ['version' => $v, 'file' => $r['update_file'], 'sha256' => $r['update_sha256']];
+}
+
+/** Welche Version ist eingerichtet? Gelesen, nicht ausgeführt. */
+function installedVersion(string $marker = '/etc/sernuvio/installed'): string
+{
+    requireRootOwned($marker, 'Die Installationsmarke');
+    preg_match('/^Projekt: (\/\S+)$/m', (string) file_get_contents($marker), $projekt);
+    preg_match("/NUMBER = '([0-9.]+)'/", (string) @file_get_contents(($projekt[1] ?? '') . '/src/Core/Version.php'), $version);
+
+    return $version[1] ?? throw new RuntimeException('Die eingerichtete Version ließ sich nicht bestimmen.');
+}
+
+/**
+ * Das Panel aktualisieren. Prüfen, sichern, austauschen und bei einem Fehler zurückrollen
+ * macht das Paket selbst (deploy/apply-release.sh).
+ *
+ * @param callable(string): void $log
+ */
+function updatePanel(string $server, int $timeout, callable $log): bool
+{
+    $ordner = '/var/tmp/sernuvio-update-' . bin2hex(random_bytes(8));
+    if (!mkdir($ordner, 0700)) {
+        $log('Der Arbeitsordner ließ sich nicht anlegen.');
+
+        return false;
+    }
+    try {
+        fetchFile($server . '/releases/latest.json', $ordner . '/latest.json', 1048576);
+        $neu = readRelease((string) file_get_contents($ordner . '/latest.json'));
+        $alt = installedVersion();
+        // Auch ein unterschriebenes altes Paket darf nicht zurückführen
+        if (version_compare($neu['version'], $alt, '<=')) {
+            $log('Version ' . $alt . ' ist aktuell.');
+
+            return true;
+        }
+        $log('Von Version ' . $alt . ' auf ' . $neu['version'] . '.');
+        fetchFile($server . '/releases/' . $neu['file'], $ordner . '/paket.run', RELEASE_MAX);
+        if (!hash_equals($neu['sha256'], (string) hash_file('sha256', $ordner . '/paket.run'))) {
+            throw new RuntimeException('Die Prüfsumme stimmt nicht. Es wurde nichts verändert.');
+        }
+        $log('Unterschrift und Prüfsumme stimmen.');
+        $ergebnis = run('bash ' . escapeshellarg($ordner . '/paket.run') . ' --migrate', $timeout);
+        $log($ergebnis['output']);
+
+        return $ergebnis['code'] === 0;
+    } catch (RuntimeException $fehler) {
+        $log($fehler->getMessage());
+
+        return false;
+    } finally {
+        array_map('unlink', glob($ordner . '/*') ?: []);
+        @rmdir($ordner);
+    }
+}
+
 // --- Lauf ------------------------------------------------------------------
 
 if (posix_geteuid() !== 0) {
@@ -268,13 +369,13 @@ foreach ($auftraege as $datei) {
     }
 
     $aktion = (string) ($auftrag['action'] ?? '');
-    if (!in_array($aktion, ['check', 'upgrade'], true)) {
+    if (!in_array($aktion, ['check', 'upgrade', 'panel'], true)) {
         @file_put_contents($basis . '.log', 'Unbekannte Aktion: ' . $aktion . "\n");
         touch($basis . '.failed');
         continue;
     }
 
-    if ($aktion === 'upgrade' && !$config['allow_upgrade']) {
+    if (($aktion === 'upgrade' && !$config['allow_upgrade']) || ($aktion === 'panel' && !$config['allow_panel_update'])) {
         @file_put_contents($basis . '.log', "Aktualisieren ist in update.conf abgeschaltet.\n");
         touch($basis . '.failed');
         continue;
@@ -288,6 +389,14 @@ foreach ($auftraege as $datei) {
     };
 
     $log('Auftrag ' . $id . ' (' . $aktion . ') gestartet um ' . gmdate('c'));
+
+    if ($aktion === 'panel') {
+        $gut = updatePanel((string) $config['release_server'], (int) $config['timeout'], $log);
+        $log('Beendet um ' . gmdate('c'));
+        @unlink($basis . '.running');
+        touch($basis . ($gut ? '.done' : '.failed'));
+        continue;
+    }
 
     // Die Paketliste zuerst: ohne sie weiß apt nicht, was es überhaupt gibt.
     $log('> ' . $profile['refresh']);

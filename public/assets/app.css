@@ -946,3 +946,14 @@ details[open] > .sv-row .sv-row-arrow {
     box-shadow: 0 0 0 2px var(--bs-body-bg), 0 0 0 3px var(--bs-border-color);
 }
 .sv-light-red, .sv-light-yellow, .sv-light-green { width: 1.4rem; height: 1.4rem; }
+
+/* Web-Einrichtung (install.sh --web) */
+.sv-setup { max-width: 46rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
+.sv-setup-steps { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; padding: 0; margin: 0; list-style: none; font-size: .875rem; color: var(--bs-secondary-color); }
+.sv-setup-steps a { color: inherit; }
+.sv-setup-steps .is-current { color: var(--bs-body-color); font-weight: 600; box-shadow: 0 2px 0 var(--bs-primary); }
+.sv-setup-toggle { padding-top: .625rem; padding-bottom: .625rem; }
+.sv-setup-list > div { display: flex; justify-content: space-between; gap: 1rem; padding: .5rem 0; border-bottom: 1px solid var(--bs-border-color); }
+.sv-setup-list dt { font-weight: 400; color: var(--bs-secondary-color); }
+.sv-setup-list dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.sv-setup-log { max-height: 24rem; overflow: auto; }

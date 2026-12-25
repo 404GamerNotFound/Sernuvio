@@ -11,6 +11,7 @@
 # vorhandene Konfiguration wird überschrieben, kein Schlüssel neu erzeugt.
 #
 #   sudo ./install.sh                     mit einer Rückfrage vor der Paketinstallation
+#   sudo ./install.sh --web               zum Durchklicken im Browser
 #   sudo ./install.sh --yes               ohne Rückfragen
 #   sudo ./install.sh --no-packages       Pakete nur benennen, nicht installieren
 #   sudo ./install.sh --help              alle Schalter
@@ -74,14 +75,38 @@ HD_SSH_VPN_ONLY=0
 HD_SSH_SFTP=0
 GN_HOST=""
 GN_EMAIL=""
+MIT_GAMECONNECT=0
+MYSQL_LOKAL=0
+SERVERNAME_NEU=""
+WEB=0
+WEB_PORT=8444
+WEB_MINUTEN=60
+
+# Geheimnisse der Web-Einrichtung kommen über die Umgebung, nicht über die Befehlszeile,
+# und sollen nicht an jedes Programm weitergereicht werden, das von hier aus startet.
+ADMIN_PASSWORT="${SERNUVIO_SETUP_ADMIN_PASSWORD:-}"
+MYSQL_VORGABE_HOST="${SERNUVIO_SETUP_MYSQL_HOST:-}"
+MYSQL_VORGABE_PORT="${SERNUVIO_SETUP_MYSQL_PORT:-}"
+MYSQL_VORGABE_USER="${SERNUVIO_SETUP_MYSQL_USER:-}"
+MYSQL_VORGABE_PASSWORT="${SERNUVIO_SETUP_MYSQL_PASSWORD:-}"
+unset SERNUVIO_SETUP_ADMIN_PASSWORD SERNUVIO_SETUP_MYSQL_HOST SERNUVIO_SETUP_MYSQL_PORT \
+    SERNUVIO_SETUP_MYSQL_USER SERNUVIO_SETUP_MYSQL_PASSWORD
 
 hilfe() {
     cat <<'HILFE'
 Sernuvio — Einrichtung
 
+  --web                    Einrichtung im Browser: zeigt einen Link mit Code, alles Weitere
+                           wird dort angeklickt, an- und abgewählt. Ist der Server schon
+                           eingerichtet, zeigt die Seite zuerst eine Prüfung.
+  --web-port=8444          Port der Web-Einrichtung (nur währenddessen offen)
+  --web-minutes=60         so lange gilt der Link ohne Benutzung (5 bis 1440)
   --yes                    keine Rückfragen stellen
   --no-packages            fehlende Pakete nur benennen, nicht installieren
   --no-mysql-setup         MySQL-Einrichtung überspringen
+  --mysql-local            Zugang zum MariaDB-Server auf diesem Server selbst anlegen
+  --server-name=…          vollständiger Name dieses Servers, z. B. server1.example.de
+                           (wichtig für Mail; setzt den Hostnamen)
   --no-import-websites     keine bestehenden Webseiten importieren
   --webserver=nginx|apache Webserver, für den eingerichtet wird (sonst: erkannt)
   --panel-port=8443        Port, auf dem die Oberfläche erreichbar wird
@@ -114,6 +139,8 @@ Sernuvio — Einrichtung
   --game-panel-host=…      Hostname des Panels (eigene Domain, DNS vorher setzen)
   --game-panel-email=…     E-Mail für das Panel-Konto und das Zertifikat
   --with-game-node         Spielhost einrichten: Docker und Wings
+  --game-connect           Pterodactyl selbst mit Sernuvio verbinden: Standort, Schlüssel und,
+                           mit --with-game-node, dieser Server als Spielhost samt Ports
   --game-node-host=…       Eigener Wings-Hostname für das TLS-Zertifikat
   --game-node-email=…      E-Mail für das Wings-Zertifikat
   --game-node-panel=…      Adresse des Panels, mit dem Wings sich verbindet
@@ -152,6 +179,12 @@ URSPRUNGS_ARGUMENTE=("$@")
 for arg in "$@"; do
     case "$arg" in
         --yes|-y)            JA=1 ;;
+        --web)               WEB=1; JA=1 ;;
+        --web-port=*)        WEB_PORT="${arg#*=}" ;;
+        --web-minutes=*)     WEB_MINUTEN="${arg#*=}" ;;
+        --server-name=*)     SERVERNAME_NEU="${arg#*=}" ;;
+        --mysql-local)       MYSQL_LOKAL=1 ;;
+        --game-connect)      MIT_GAMECONNECT=1 ;;
         --no-packages)       OHNE_PAKETE=1 ;;
         --no-mysql-setup)    OHNE_MYSQL=1 ;;
         --no-import-websites) OHNE_IMPORT=1 ;;
@@ -222,6 +255,17 @@ spiel_hostname() {
     [ "${#1}" -le 253 ] && [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]
 }
 spiel_email() { [[ "$1" =~ ^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; }
+
+[[ "$WEB_PORT" =~ ^[0-9]{4,5}$ ]] && [ "$WEB_PORT" -ge 1024 ] && [ "$WEB_PORT" -le 65535 ] \
+    || abbruch "--web-port: bitte einen Port zwischen 1024 und 65535 angeben."
+[[ "$WEB_MINUTEN" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$WEB_MINUTEN" -ge 5 ] && [ "$WEB_MINUTEN" -le 1440 ] \
+    || abbruch "--web-minutes: bitte 5 bis 1440 Minuten angeben."
+if [ -n "$SERVERNAME_NEU" ] && ! spiel_hostname "$SERVERNAME_NEU"; then
+    abbruch "--server-name braucht einen vollständigen Namen, z. B. server1.example.de"
+fi
+if [ "$MIT_GAMECONNECT" -eq 1 ] && [ "$MIT_GAMEPANEL" -eq 0 ]; then
+    abbruch "--game-connect gehört zu --with-game-panel."
+fi
 
 if [ "$MIT_GAMEPANEL" -eq 1 ]; then
     if ! spiel_hostname "$GP_HOST"; then
@@ -441,6 +485,11 @@ spiele_installieren() {
     if [ "$MIT_GAMEPANEL" -eq 1 ]; then
         gp_installieren
     fi
+    if [ "$MIT_GAMECONNECT" -eq 1 ]; then
+        # shellcheck source=deploy/game-connect.sh
+        . "$PROJEKT/deploy/game-connect.sh"
+        gc_verbinden
+    fi
     if [ "$MIT_GAMENODE" -eq 1 ]; then
         # shellcheck source=deploy/game-node.sh
         . "$PROJEKT/deploy/game-node.sh"
@@ -461,6 +510,30 @@ if [ "$NUR_SPIELE" -eq 1 ]; then
     fi
     spiele_installieren
     exit 0
+fi
+
+# --- Einrichtung im Browser ------------------------------------------------
+
+if [ "$WEB" -eq 1 ]; then
+    # shellcheck source=deploy/web-setup.sh
+    . "$PROJEKT/deploy/web-setup.sh"
+    ws_starten
+    exit 0
+fi
+
+# Vollständiger Name des Servers: Postfix, MX-Vorlagen und Zertifikate richten sich danach
+if [ -n "$SERVERNAME_NEU" ] && [ "$(hostname -f 2>/dev/null || true)" != "$SERVERNAME_NEU" ]; then
+    if hostnamectl set-hostname "$SERVERNAME_NEU" 2>/dev/null || hostname "$SERVERNAME_NEU" 2>/dev/null; then
+        [ -f /etc/hostname ] && printf '%s\n' "$SERVERNAME_NEU" > /etc/hostname
+        if ! grep -qE "^[0-9a-f.:]+[[:space:]].*(^|[[:space:]])$SERVERNAME_NEU([[:space:]]|\$)" /etc/hosts; then
+            printf '127.0.1.1 %s %s\n' "$SERVERNAME_NEU" "${SERVERNAME_NEU%%.*}" >> /etc/hosts
+        fi
+        # cloud-init setzte ihn sonst beim nächsten Start zurück
+        [ -d /etc/cloud/cloud.cfg.d ] && printf 'preserve_hostname: true\n' > /etc/cloud/cloud.cfg.d/99-sernuvio.cfg
+        ok "Name des Servers: $SERVERNAME_NEU"
+    else
+        hinweis "Der Name $SERVERNAME_NEU ließ sich nicht setzen."
+    fi
 fi
 
 # PHP-Profil für die Helfer: Debian-Layout oder Remi
@@ -764,7 +837,8 @@ if [ "$OHNE_MYSQL" -eq 0 ]; then
         "php -r 'exit(extension_loaded(\"pdo_mysql\") ? 0 : 1);'"
     paket_fehlt "command -v mysqldump || command -v mariadb-dump" \
                 "mariadb-client" "mariadb" "mysqldump (Sicherungen der Datenbanken)"
-    if [ "$OHNE_PAKETE" -eq 0 ] && ! command -v mariadbd >/dev/null && ! command -v mysqld >/dev/null; then
+    # Mit einem Zugang aus der Web-Einrichtung steht der Datenbankserver schon woanders
+    if [ "$OHNE_PAKETE" -eq 0 ] && [ -z "$MYSQL_VORGABE_USER" ] && ! command -v mariadbd >/dev/null && ! command -v mysqld >/dev/null; then
         if [ "$JA" -eq 1 ] || { [ -t 0 ] && frage_ja "Lokalen MariaDB-Server installieren?"; }; then
             paket_fehlt "command -v mariadbd || command -v mysqld" "mariadb-server" "mariadb-server" "MariaDB"
         fi
@@ -994,7 +1068,7 @@ if [ -n "$WEBUSER" ]; then
     chmod 0644 /etc/sernuvio/web-user
 fi
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect)
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn)
 for helfer in "${HELFER[@]}"; do
     install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
     ok "/usr/local/sbin/$helfer"
@@ -1476,6 +1550,10 @@ if [ "$(stat -c '%U' "$PROJEKT/public/index.php")" = "$WEBUSER" ]; then
 fi
 
 if [ ! -f "$PROJEKT/vendor/autoload.php" ]; then
+    # Frisch aus Git geholt: der Autoloader ist nicht versioniert
+    if ! command -v composer >/dev/null 2>&1 && [ "$OHNE_PAKETE" -eq 0 ]; then
+        pakete_installieren composer || true
+    fi
     if command -v composer >/dev/null 2>&1; then
         (cd "$PROJEKT" && composer dump-autoload -q) && ok "Autoloader erzeugt."
     else
@@ -1518,6 +1596,14 @@ mysql_einrichten() (
         hinweis "$mysql_datei ist vorhanden. Bitte Zugang prüfen."
         return
     fi
+    if [ -n "$MYSQL_VORGABE_USER" ]; then
+        mysql_speichern "$MYSQL_VORGABE_HOST" "$MYSQL_VORGABE_PORT" "$MYSQL_VORGABE_USER" "$MYSQL_VORGABE_PASSWORT"
+        return
+    fi
+    if [ "$MYSQL_LOKAL" -eq 1 ]; then
+        mysql_lokal
+        return
+    fi
     if [ "$JA" -eq 1 ] || [ ! -t 0 ]; then
         hinweis "Kein MySQL-Zugang eingerichtet. Für die Eingabe sudo ./install.sh ohne --yes starten."
         return
@@ -1537,6 +1623,46 @@ mysql_einrichten() (
     mysql_port="${mysql_port:-3306}"
     mysql_user="${mysql_user:-sernuvio}"
 
+    printf '    MySQL-Passwort (bleibt unsichtbar): '
+    IFS= read -rs mysql_passwort </dev/tty || return 1
+    printf '\n'
+    mysql_speichern "$mysql_host" "$mysql_port" "$mysql_user" "$mysql_passwort"
+)
+
+# Eigenes Verwaltungskonto auf dem MariaDB-Server hier anlegen. root kommt dort über
+# den lokalen Socket hinein, ohne Passwort; nur deshalb geht das ohne Rückfrage.
+mysql_lokal() {
+    local dienst passwort belegt
+    for dienst in mariadb mysql mysqld; do
+        systemctl enable --now "$dienst" >/dev/null 2>&1 && break
+    done
+    if ! belegt="$(mysql -u root -NBe "SELECT COUNT(*) FROM mysql.user WHERE User = 'sernuvio'" 2>/dev/null)"; then
+        fehler "Der Datenbankserver lässt root nicht über den lokalen Zugang herein. Zugang bitte selbst eintragen: sudo ./install.sh"
+        return 1
+    fi
+    if [ "$belegt" != 0 ]; then
+        fehler "Im Datenbankserver gibt es schon ein Konto sernuvio, dessen Passwort hier nicht bekannt ist. Zugang bitte selbst eintragen: sudo ./install.sh"
+        return 1
+    fi
+    passwort="$("$PHPBIN" -r 'echo bin2hex(random_bytes(24));')"
+    if ! mysql -u root <<SQL
+CREATE USER 'sernuvio'@'localhost' IDENTIFIED BY '$passwort';
+CREATE USER 'sernuvio'@'127.0.0.1' IDENTIFIED BY '$passwort';
+GRANT ALL PRIVILEGES ON *.* TO 'sernuvio'@'localhost' WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON *.* TO 'sernuvio'@'127.0.0.1' WITH GRANT OPTION;
+SQL
+    then
+        fehler "Das Datenbankkonto für Sernuvio ließ sich nicht anlegen."
+        return 1
+    fi
+    mysql_speichern 127.0.0.1 3306 sernuvio "$passwort"
+}
+
+# $1 Host, $2 Port, $3 Konto, $4 Passwort. Prüft den Zugang, bevor er gespeichert wird.
+mysql_speichern() (
+    mysql_datei=/etc/sernuvio/mysql.json
+    mysql_host="$1" mysql_port="$2" mysql_user="$3" mysql_passwort="$4"
+
     if [[ ! "$mysql_host" =~ ^[a-zA-Z0-9.:-]+$ || ! "$mysql_port" =~ ^[0-9]{1,5}$ ||
         ! "$mysql_user" =~ ^[a-zA-Z0-9_.-]{1,32}$ || "$mysql_user" = root ]] ||
         (( 10#$mysql_port < 1 || 10#$mysql_port > 65535 )); then
@@ -1544,9 +1670,6 @@ mysql_einrichten() (
         return 1
     fi
 
-    printf '    MySQL-Passwort (bleibt unsichtbar): '
-    IFS= read -rs mysql_passwort </dev/tty || return 1
-    printf '\n'
     if [ -z "$mysql_passwort" ]; then
         fehler "Für das MySQL-Konto fehlt ein Passwort."
         return 1
@@ -2281,7 +2404,7 @@ else
         fi
 
         if sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/create-user.php" \
-                "$ADMIN_MAIL" "$ADMIN_NAME" "$ADMIN_PASSWORT" admin >/dev/null; then
+                "$ADMIN_MAIL" "$ADMIN_NAME" - admin >/dev/null <<<"$ADMIN_PASSWORT"; then
             ok "Konto angelegt: $ADMIN_MAIL"
             [ "$ERZEUGT" -eq 1 ] && printf '    %sPasswort: %s%s  (bitte notieren, es wird nicht wieder angezeigt)\n' \
                 "$F_FETT" "$ADMIN_PASSWORT" "$F_AUS"
@@ -2293,7 +2416,16 @@ fi
 
 # --- Spieleserver (optional) -----------------------------------------------
 
-spiele_installieren
+# In einer Untershell: Fehlt etwa der DNS-Eintrag des Spiele-Panels, sollen DNS, Mail und
+# Serverschutz trotzdem eingerichtet werden. Nicht mit ||, das schaltete set -e darin ab.
+set +e
+( set -e; spiele_installieren )
+SPIELE_ERGEBNIS=$?
+set -e
+if [ "$SPIELE_ERGEBNIS" -ne 0 ]; then
+    PROBLEME=$((PROBLEME + 1))
+    hinweis "Die Spieleserver sind nicht fertig eingerichtet. Nach dem Beheben einfach noch einmal starten."
+fi
 
 # DNS und Mail vor dem Serverschutz: die Firewall gibt frei, was dann schon lauscht.
 # Ein Fehler hier bricht die Einrichtung nicht ab; er steht in der Ausgabe und zählt als Problem.
@@ -2331,7 +2463,7 @@ schritt "Einrichtung festhalten"
 
 {
     echo "Sernuvio eingerichtet am $(date '+%Y-%m-%d %H:%M:%S %Z')"
-    echo "Version: $("$PHPBIN" -r '$c = require "'"$PROJEKT"'/config/app.php"; echo $c["version"];' 2>/dev/null || echo '?')"
+    echo "Version: $("$PHPBIN" -r 'require $argv[1]; echo Sernuvio\Core\Version::NUMBER;' "$PROJEKT/src/Core/Version.php" 2>/dev/null || echo '?')"
     echo "Projekt: $PROJEKT"
     echo "Webserver: $WEBSERVER, Benutzer: $WEBUSER"
     echo "Oberflaeche: $PANELUSER:$PANELGRUPPE"

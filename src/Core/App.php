@@ -13,11 +13,24 @@ final class App
     /** @var array<string, mixed> Nur config/app.php, ohne die Einstellungen aus der Oberfläche */
     private static array $file = [];
 
+    /**
+     * Nur Dateikonfiguration und Vorlagen, ohne Datenbank. Für die Web-Einrichtung:
+     * Sie läuft als root, und eine von root geöffnete SQLite-Datei ließe
+     * Begleitdateien zurück, die die Oberfläche nicht mehr beschreiben kann.
+     */
+    public static function boot(string $root): void
+    {
+        self::$root = rtrim($root, '/');
+        self::$file = require self::$root . '/config/app.php';
+        self::$file['version'] = Version::NUMBER;
+        self::$config = self::$file;
+        View::configure(self::$root);
+    }
+
     /** Lädt Konfiguration, Zeitzone, Datenbank und Views. Wird von Web und CLI genutzt. */
     public static function init(string $root): void
     {
-        self::$root = rtrim($root, '/');
-        self::$file = self::$config = require self::$root . '/config/app.php';
+        self::boot($root);
 
         // Vor allem, was Dateien anlegt: Sernuvio und der Webserver laufen
         // unter verschiedenen Benutzern und teilen sich dieselben Dateien.
@@ -25,7 +38,6 @@ final class App
         // nichts heran, was die Anwendung geschrieben hat, und umgekehrt.
         umask((int) self::config('hosting.umask', 0002));
 
-        View::configure(self::$root);
         Database::configure((array) self::config('database', []));
         self::reloadOptions();
     }

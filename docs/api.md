@@ -65,7 +65,8 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | DELETE | `/auth/token` | | Den eigenen Schlüssel löschen (auch mit „Nur lesen“) |
 | GET | `/me` | | Konto, Rolle, Rechte des Schlüssels |
 | GET | `/websites` | | Webseiten des Kontos |
-| GET | `/websites/{id}` | | Eine Webseite |
+| GET | `/websites/{id}` | | Eine Webseite; `screenshot` ist die Aufnahmezeit des Vorschaubilds (Unixzeit) oder `null` |
+| GET | `/websites/{id}/screenshot` | `size=klein` für die kleine Fassung | Das Vorschaubild als PNG, kein JSON. Kein MCP-Werkzeug |
 | GET | `/websites/{id}/databases` | | Datenbanken (lokale Webseiten: nur Administratoren) |
 | GET | `/websites/{id}/files?path=ordner` | | Inhalt eines Ordners im Dokumentenverzeichnis |
 | POST | `/websites/{id}/files` | ja | Anlegen, umbenennen, löschen: `{"action": "create-file"\|"create-directory"\|"rename"\|"delete", "path": "…", "name": "…"}`; beim Anlegen ist `path` der übergeordnete Ordner |
@@ -114,6 +115,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | POST | `/mail/domains/{id}/aliases` | ja | Alias anlegen: `{"local_part": "vertrieb", "destination": "info@example.com"}` |
 | POST | `/mail/aliases/{id}/delete` | ja | Alias löschen |
 | GET | `/server` | | Last, Speicher, Platte, Dienste (nur Administratoren) |
+| GET | `/servers` | | Alle Server des Verbunds, dieser zuerst: Rolle, Messwerte, Dienste und was an der Einrichtung fehlt (nur Administratoren) |
 | GET | `/server/history?hours=24` | | Verlauf (Last, CPU, Speicher, Platte, Netz), höchstens 240 Punkte (nur Administratoren) |
 | GET | `/server/updates` | | Anstehende Pakete, Neustart nötig, letzter Auftrag (nur Administratoren) |
 | POST | `/server/updates/{check\|upgrade}` | ja | Nachsehen oder alles einspielen, im Hintergrund (nur Administratoren) |
@@ -196,7 +198,7 @@ auf dem Server unter `/etc/sernuvio/panel/cert.pem`), oder — nur im eigenen Ne
 Werkzeuge: `whoami`, `list_websites`, `get_website`, `list_databases`, `list_files`, `read_file`, `write_file`, `change_files`, `get_page_cache`, `set_page_cache`, `purge_page_cache`, `list_backups`,
 `create_backup`, `restore_backup`, `get_certificate`, `renew_certificate`, `request_certificate`, `activate_https`, `get_website_stats`, `set_uptime_monitoring`, `server_history`, `list_events`, `search_logs`, `list_alerts`, `list_cron_tasks`, `run_cron_task`, `toggle_cron_task`, `get_git_status`,
 `git_pull`, `get_nodejs_app`, `control_nodejs_app`, `get_robots_txt`, `set_robots_txt`, `get_maintenance_mode`, `set_maintenance_mode`, `list_wordpress`, `get_wordpress`, `run_wordpress_task`,
-`get_malware_scan`, `start_malware_scan`, `security_audit`, `read_log`, `list_dns_zones`, `get_dns_zone`, `diagnose_dns`, `add_dns_record`, `update_dns_record`, `delete_dns_record`, `list_mail_domains`, `add_mail_alias`, `delete_mail_alias`, `delete_mailbox`, `set_vacation_reply`, `server_status`, `get_server_updates`, `run_server_update`, `get_server_protection`, `unban_address`, `list_open_ports`.
+`get_malware_scan`, `start_malware_scan`, `security_audit`, `read_log`, `list_dns_zones`, `get_dns_zone`, `diagnose_dns`, `add_dns_record`, `update_dns_record`, `delete_dns_record`, `list_mail_domains`, `add_mail_alias`, `delete_mail_alias`, `delete_mailbox`, `set_vacation_reply`, `server_status`, `list_servers`, `get_server_updates`, `run_server_update`, `get_server_protection`, `unban_address`, `list_open_ports`.
 Postfächer legt der MCP-Server nicht an, damit kein Passwort durch den Assistenten läuft.
 Schreibende Werkzeuge sind als solche gekennzeichnet (`readOnlyHint: false`); mit einem Schlüssel
 „Nur lesen" lehnt die API sie ab. Für einen Assistenten ist ein Schlüssel „Nur lesen" der

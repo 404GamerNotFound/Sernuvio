@@ -4,3 +4,4 @@
 /config/*.local.php
 .env
 .mac.md5.tmp
+/dist/

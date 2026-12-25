@@ -25,6 +25,7 @@ Defaults!/usr/local/sbin/sernuvio-phpapp   !requiretty
 Defaults!/usr/local/sbin/sernuvio-docker   !requiretty
 Defaults!/usr/local/sbin/sernuvio-ssh      !requiretty
 Defaults!/usr/local/sbin/sernuvio-protect  !requiretty
+Defaults!/usr/local/sbin/sernuvio-vpn      !requiretty
 
 # Der Terminal-Helfer bekommt seinen Auftrag über diese eine Variable. Sie
 # enthält Kennung, Domain und Fenstergröße der Sitzung — nichts Geheimes, und
@@ -62,6 +63,9 @@ Defaults!/usr/local/sbin/sernuvio-ssh env_keep += "SERNUVIO_SSH"
 # Fail2ban und Sicherheitsupdates: feste Zeiten, begrenzte Zahlen, Adressen.
 Defaults!/usr/local/sbin/sernuvio-protect env_keep += "SERNUVIO_PROTECT"
 
+# Admin-Geräte im VPN: Name, öffentlicher Schlüssel, Adressen der Server.
+Defaults!/usr/local/sbin/sernuvio-vpn env_keep += "SERNUVIO_VPN"
+
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-apply ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-php ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-cert ""
@@ -80,3 +84,4 @@ Defaults!/usr/local/sbin/sernuvio-protect env_keep += "SERNUVIO_PROTECT"
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-docker ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-ssh ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-protect ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-vpn ""

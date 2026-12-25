@@ -1,0 +1,471 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * VPN-Zugang für Administratoren in das WireGuard-Netz des Verbunds.
+ *
+ * Aufträge (JSON in SERNUVIO_VPN, höchstens 16 KB):
+ *   {"action":"status","servers":["10.10.0.2"]}
+ *   {"action":"add","servers":["10.10.0.2"],"name":"Laptop","owner":3,"owner_name":"Alex","key":"<öffentlicher Schlüssel>"}
+ *   {"action":"remove","id":"0123456789ab"}
+ *
+ * AUFBAU: eine eigene Schnittstelle wg-admin auf diesem Server. Das Netz der Server
+ * (wg0 oder wie es heißt) wird gelesen, nie geändert; auf den anderen Servern ist
+ * nichts einzurichten. Deren Verkehr von Admin-Geräten kommt per NAT von der
+ * VPN-Adresse dieses Servers.
+ *
+ * WAS ER NICHT KANN: beliebige Netze freigeben oder Verkehr ins Internet leiten.
+ * Weitergeleitet wird nur von wg-admin in das Netz, in dem die genannten Server
+ * liegen, und Geräte sehen einander nicht. Den privaten Schlüssel eines Geräts
+ * bekommt er nie zu sehen.
+ *
+ * Über sudo sind keine Argumente erlaubt. --up und --down ruft wg-quick auf.
+ */
+
+const REQUEST = 'SERNUVIO_VPN';
+const DEV = 'wg-admin';
+const MARK = 'sernuvio-vpn';
+const CHAIN = 'SERNUVIO-VPN';
+const PORT = 51871;
+const MAX_DEVICES = 50;
+/** Das erste Netz, das sich mit keiner Route dieses Servers überschneidet. */
+const SUBNETS = ['10.213.77.0/24', '172.29.213.0/24', '192.168.213.0/24', '10.87.213.0/24'];
+
+$basis = getenv('SERNUVIO_VPN_TEST') ?: '';
+define('ROOT', function_exists('posix_geteuid') && posix_geteuid() === 0 ? '' : $basis);
+const STATE = '/etc/sernuvio/admin-vpn.json';
+const KEY = '/etc/wireguard/wg-admin.key';
+const CONF = '/etc/wireguard/wg-admin.conf';
+const UNIT = '/etc/systemd/system/wg-quick@wg-admin.service.d';
+
+/** Fehler als Kennung; die Oberfläche übersetzt sie (vpn.error.*). */
+function fail(string $kennung): never
+{
+    fwrite(STDOUT, json_encode(['error' => $kennung]) . "\n");
+    exit(1);
+}
+
+/** @param list<string> $args @return array{0: int, 1: string} */
+function run(array $args, string $eingabe = ''): array
+{
+    // Immer mit vollem Pfad: proc_open sucht sonst im Pfad des Aufrufers
+    foreach (ROOT !== '' ? [ROOT . '/bin/'] : ['/usr/sbin/', '/usr/bin/', '/sbin/', '/bin/'] as $ordner) {
+        if (is_executable($ordner . $args[0])) {
+            $args[0] = $ordner . $args[0];
+            break;
+        }
+    }
+    if ($args[0][0] !== '/') {
+        return [127, ''];
+    }
+    $prozess = @proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null,
+        ['PATH' => (ROOT !== '' ? ROOT . '/bin:' : '') . '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root']);
+    if (!is_resource($prozess)) {
+        return [127, ''];
+    }
+    fwrite($pipes[0], $eingabe);
+    fclose($pipes[0]);
+    $ausgabe = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($prozess), $ausgabe];
+}
+
+function ok(string ...$args): bool
+{
+    return run(array_values($args))[0] === 0;
+}
+
+function put(string $datei, string $inhalt, int $rechte): void
+{
+    $neu = $datei . '.neu';
+    @unlink($neu);
+    // Rechte vor dem Inhalt: der Schlüssel darf nie kurz lesbar sein
+    if (!@touch($neu) || !chmod($neu, $rechte) || @file_put_contents($neu, $inhalt) !== strlen($inhalt) || !rename($neu, $datei)) {
+        @unlink($neu);
+        fail('write');
+    }
+}
+
+/** @return ?array{0: int, 1: int} erste und letzte Adresse */
+function range4(string $netz): ?array
+{
+    if (preg_match('#^(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,2}))?$#D', $netz, $m) !== 1 || ($ip = ip2long($m[1])) === false) {
+        return null;
+    }
+    $bits = isset($m[2]) ? (int) $m[2] : 32;
+    if ($bits > 32) {
+        return null;
+    }
+    $groesse = 2 ** (32 - $bits);
+    $erste = intdiv($ip, $groesse) * $groesse;
+
+    return [$erste, $erste + $groesse - 1];
+}
+
+function cidr(string $netz): string
+{
+    return long2ip((range4($netz) ?? [0])[0]) . '/' . (str_contains($netz, '/') ? explode('/', $netz)[1] : '32');
+}
+
+function overlaps(string $a, string $b): bool
+{
+    [$x, $y] = [range4($a), range4($b)];
+
+    return $x !== null && $y !== null && $x[0] <= $y[1] && $y[0] <= $x[1];
+}
+
+/** Privat und nicht größer als /16: nie das Internet oder ein halber Adressraum. */
+function usable(string $netz): bool
+{
+    $bereich = range4($netz);
+    if ($bereich === null || $bereich[1] - $bereich[0] >= 65536) {
+        return false;
+    }
+    foreach (['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10'] as $privat) {
+        $p = range4($privat);
+        if ($bereich[0] >= $p[0] && $bereich[1] <= $p[1]) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Die WireGuard-Schnittstelle, über die die bekannten Server erreichbar sind.
+ *
+ * @param list<string> $server
+ * @return ?array{dev: string, nets: list<string>}
+ */
+function cluster(array $server): ?array
+{
+    $wg = preg_split('/\s+/', trim(run(['wg', 'show', 'interfaces'])[1]), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    foreach ($server as $ip) {
+        if (preg_match('/\bdev ([A-Za-z0-9_.-]{1,15})\b/', run(['ip', '-o', 'route', 'get', $ip])[1], $m) !== 1
+            || $m[1] === DEV || !in_array($m[1], $wg, true)) {
+            continue;
+        }
+        $dev = $m[1];
+        $netze = [];
+        foreach (explode("\n", run(['ip', '-o', '-4', 'addr', 'show', 'dev', $dev])[1]) as $zeile) {
+            if (preg_match('#\binet (\S+)#', $zeile, $a) === 1) {
+                $netze[] = $a[1];
+            }
+        }
+        foreach (preg_split('/\s+/', run(['wg', 'show', $dev, 'allowed-ips'])[1]) ?: [] as $wort) {
+            if (preg_match('#^[\d.]+/\d+$#D', $wort) === 1) {
+                $netze[] = $wort;
+            }
+        }
+        $netze = array_values(array_unique(array_map(cidr(...), array_filter($netze, usable(...)))));
+        // Weite Netze zuerst, was darin liegt, entfällt
+        usort($netze, static fn (string $a, string $b): int => (int) explode('/', $a)[1] <=> (int) explode('/', $b)[1]);
+        $eng = [];
+        foreach ($netze as $netz) {
+            if (!array_filter($eng, static fn (string $weit): bool => overlaps($weit, $netz))) {
+                $eng[] = $netz;
+            }
+        }
+
+        return $eng === [] ? null : ['dev' => $dev, 'nets' => $eng];
+    }
+
+    return null;
+}
+
+/** @return array{subnet: string, port: int, dev: string, nets: list<string>, devices: list<array<string, mixed>>} */
+function state(): array
+{
+    $daten = is_file(ROOT . STATE) ? json_decode((string) file_get_contents(ROOT . STATE), true) : [];
+    if (!is_array($daten)) {
+        fail('state');
+    }
+
+    return ['subnet' => (string) ($daten['subnet'] ?? ''), 'port' => PORT, 'dev' => (string) ($daten['dev'] ?? ''),
+        'nets' => array_values(array_filter((array) ($daten['nets'] ?? []), static fn (mixed $n): bool => is_string($n) && usable($n))),
+        'devices' => array_values(array_filter((array) ($daten['devices'] ?? []), 'is_array'))];
+}
+
+function validKey(mixed $wert): bool
+{
+    return is_string($wert) && preg_match('~^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$~D', $wert) === 1;
+}
+
+function serverIp(string $netz): string
+{
+    return long2ip((range4($netz) ?? [0])[0] + 1);
+}
+
+/** @return array{0: string, 1: string} privater und öffentlicher Schlüssel dieses Servers */
+function keys(): array
+{
+    if (!is_file(ROOT . KEY)) {
+        $neu = trim(run(['wg', 'genkey'])[1]);
+        if (!validKey($neu)) {
+            fail('no_tools');
+        }
+        put(ROOT . KEY, $neu . "\n", 0600);
+    }
+    $privat = trim((string) file_get_contents(ROOT . KEY));
+    $offen = trim(run(['wg', 'pubkey'], $privat . "\n")[1]);
+    if (!validKey($offen)) {
+        fail('state');
+    }
+
+    return [$privat, $offen];
+}
+
+/** @param array<string, mixed> $stand */
+function apply(array $stand): bool
+{
+    $dienst = 'wg-quick@' . DEV;
+    put(ROOT . STATE, json_encode($stand, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . "\n", 0644);
+    if ($stand['devices'] === []) {
+        ok('systemctl', 'disable', '--now', $dienst);
+        @unlink(ROOT . CONF);
+        firewall(false);
+
+        return true;
+    }
+    $text = "# Von Sernuvio geschrieben (sernuvio-vpn). Änderungen von Hand gehen verloren.\n[Interface]\n"
+        . 'Address = ' . serverIp($stand['subnet']) . '/24' . "\nListenPort = " . $stand['port'] . "\nPrivateKey = " . keys()[0]
+        . "\nPostUp = /usr/local/sbin/sernuvio-vpn --up\nPreDown = /usr/local/sbin/sernuvio-vpn --down\n";
+    foreach ($stand['devices'] as $geraet) {
+        $text .= "\n[Peer]\nPublicKey = " . $geraet['key'] . "\nAllowedIPs = " . $geraet['ip'] . "/32\n";
+    }
+    put(ROOT . CONF, $text, 0600);
+    if (!is_dir(ROOT . UNIT) && !mkdir(ROOT . UNIT, 0755, true)) {
+        fail('write');
+    }
+    // Startet das Netz der Server neu, sind dessen Weiterleitungsrechte weg: dann auch dieses neu starten
+    $einheit = "[Unit]\nAfter=wg-quick@{$stand['dev']}.service\nPartOf=wg-quick@{$stand['dev']}.service\n";
+    if (@file_get_contents(ROOT . UNIT . '/sernuvio.conf') !== $einheit) {
+        put(ROOT . UNIT . '/sernuvio.conf', $einheit, 0644);
+        ok('systemctl', 'daemon-reload');
+    }
+    if (!firewall(true)) {
+        return false;
+    }
+    if (ok('systemctl', 'is-active', '--quiet', $dienst)) {
+        // Ohne Neustart: verbundene Geräte bleiben verbunden
+        [$code, $kurz] = run(['wg-quick', 'strip', DEV]);
+        if ($code === 0 && run(['wg', 'syncconf', DEV, '/dev/stdin'], $kurz)[0] === 0) {
+            return up($stand);
+        }
+    }
+
+    return ok('systemctl', 'enable', $dienst) && ok('systemctl', 'restart', $dienst);
+}
+
+/** ufw: Port von außen, dazu Zugriff der Geräte auf diesen Server. Ohne ufw ist nichts zu tun. */
+function firewall(bool $an): bool
+{
+    $stand = run(['ufw', 'status', 'numbered'])[1];
+    if (!str_contains($stand, 'Status: active')) {
+        return true;
+    }
+    preg_match_all('/^\[ *(\d+)\].*# ' . MARK . ' *$/m', $stand, $m);
+    foreach (array_reverse($m[1]) as $nummer) {
+        ok('ufw', '--force', 'delete', $nummer);
+    }
+    if (!$an) {
+        return true;
+    }
+
+    // Vorn: Ist SSH auf das VPN beschränkt, steht davor eine Sperre für andere Schnittstellen
+    return ok('ufw', 'allow', PORT . '/udp', 'comment', MARK)
+        && ok('ufw', 'prepend', 'allow', 'in', 'on', DEV, 'comment', MARK);
+}
+
+/** Die Regel, an der man erkennt, dass die Weiterleitung von hier stammt. @return list<string> */
+function ownForward(string $dev): array
+{
+    return ['-i', $dev, '-m', 'conntrack', '--ctstate', 'NEW', '-j', 'DROP'];
+}
+
+/** @return list<list<string>> */
+function chains(array $stand, bool $eigene): array
+{
+    $regeln = [];
+    if ($eigene) {
+        // Weitergeleitet wurde hier bisher nichts: Für die übrigen Server bleibt es dabei
+        $regeln[] = ['-i', $stand['dev'], '-m', 'conntrack', '--ctstate', 'DNAT', '-j', 'RETURN'];
+        $regeln[] = ownForward($stand['dev']);
+    }
+    foreach ($stand['nets'] as $netz) {
+        $regeln[] = ['-i', DEV, '-o', $stand['dev'], '-s', $stand['subnet'], '-d', $netz, '-j', 'ACCEPT'];
+    }
+    $regeln[] = ['-i', $stand['dev'], '-o', DEV, '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED', '-j', 'ACCEPT'];
+    $regeln[] = ['-i', DEV, '-j', 'DROP'];
+    $regeln[] = ['-o', DEV, '-j', 'DROP'];
+
+    return $regeln;
+}
+
+function down(string $dev): bool
+{
+    // War die Weiterleitung vorher aus, wird sie es wieder
+    $eigene = $dev !== '' && ok('iptables', '-w', '-t', 'filter', '-C', CHAIN, ...ownForward($dev));
+    if ($eigene) {
+        ok('sysctl', '-q', '-w', 'net/ipv4/conf/' . $dev . '/forwarding=0');
+    }
+    foreach ([['filter', 'FORWARD'], ['nat', 'POSTROUTING']] as [$tabelle, $kette]) {
+        while (ok('iptables', '-w', '-t', $tabelle, '-D', $kette, '-j', CHAIN)) {
+        }
+        ok('iptables', '-w', '-t', $tabelle, '-F', CHAIN);
+        ok('iptables', '-w', '-t', $tabelle, '-X', CHAIN);
+    }
+
+    return $eigene;
+}
+
+/** @param array<string, mixed> $stand */
+function up(array $stand): bool
+{
+    $eigene = down($stand['dev']) || trim(run(['sysctl', '-n', 'net/ipv4/conf/' . $stand['dev'] . '/forwarding'])[1]) === '0';
+    $gut = ok('iptables', '-w', '-t', 'filter', '-N', CHAIN) && ok('iptables', '-w', '-t', 'nat', '-N', CHAIN);
+    foreach (chains($stand, $eigene) as $regel) {
+        $gut = $gut && ok('iptables', '-w', '-t', 'filter', '-A', CHAIN, ...$regel);
+    }
+    $gut = $gut && ok('iptables', '-w', '-t', 'nat', '-A', CHAIN, '-s', $stand['subnet'], '-o', $stand['dev'], '-j', 'MASQUERADE')
+        && ok('iptables', '-w', '-t', 'filter', '-I', 'FORWARD', '1', '-j', CHAIN)
+        && ok('iptables', '-w', '-t', 'nat', '-I', 'POSTROUTING', '1', '-j', CHAIN);
+    // Weiterleiten nur zwischen diesen beiden Schnittstellen, und erst wenn die Sperren stehen
+    foreach ([DEV, $stand['dev']] as $dev) {
+        $gut = $gut && ok('sysctl', '-q', '-w', 'net/ipv4/conf/' . $dev . '/forwarding=1');
+    }
+    if (!$gut) {
+        down($stand['dev']);
+    }
+
+    return $gut;
+}
+
+/** @param array<string, mixed> $stand @param list<string> $server @return array<string, mixed> */
+function status(array $stand, array $server): array
+{
+    $verbund = $server === [] ? null : cluster($server);
+    $aktiv = ok('systemctl', 'is-active', '--quiet', 'wg-quick@' . DEV);
+    $peers = [];
+    foreach (explode("\n", $aktiv ? run(['wg', 'show', DEV, 'dump'])[1] : '') as $zeile) {
+        $f = explode("\t", $zeile);
+        if (count($f) >= 8) {
+            $peers[$f[0]] = (int) $f[4];
+        }
+    }
+
+    return ['tools' => ok('wg', '--version') && ok('iptables', '--version'), 'cluster' => $verbund, 'active' => $aktiv,
+        'firewalld' => ok('systemctl', 'is-active', '--quiet', 'firewalld'),
+        'port' => PORT, 'subnet' => $stand['subnet'], 'nets' => $stand['nets'],
+        // Kam ein Server in einem anderen Netz dazu, kennen ihn die Geräte noch nicht
+        'outdated' => $stand['devices'] !== [] && $verbund !== null && ($verbund['dev'] !== $stand['dev'] || $verbund['nets'] !== $stand['nets']),
+        'devices' => array_map(static fn (array $g): array => ['id' => $g['id'], 'name' => $g['name'], 'owner' => $g['owner'],
+            'owner_name' => $g['owner_name'], 'ip' => $g['ip'], 'created' => $g['created'], 'seen' => $peers[$g['key']] ?? 0], $stand['devices'])];
+}
+
+if (ROOT === '' && (!function_exists('posix_geteuid') || posix_geteuid() !== 0)) {
+    fail('root');
+}
+if (in_array($argv[1] ?? '', ['--up', '--down'], true) && $argc === 2) {
+    $stand = state();
+    if ($argv[1] === '--down') {
+        down($stand['dev']);
+        exit(0);
+    }
+    exit($stand['dev'] !== '' && $stand['nets'] !== [] && range4($stand['subnet']) !== null && up($stand) ? 0 : 1);
+}
+
+$roh = (string) getenv(REQUEST);
+putenv(REQUEST);
+$auftrag = strlen($roh) <= 16384 ? json_decode($roh, true) : null;
+if (!is_array($auftrag) || $argc > 1) {
+    fail('request');
+}
+$server = [];
+foreach (array_slice((array) ($auftrag['servers'] ?? []), 0, 50) as $ip) {
+    if (!is_string($ip) || !usable($ip) || str_contains($ip, '/')) {
+        continue;
+    }
+    $server[] = $ip;
+}
+
+// Zwei Aufträge gleichzeitig vergäben dieselbe Adresse
+$sperre = @fopen(ROOT . '/run/sernuvio-vpn.lock', 'c');
+if ($sperre === false || !flock($sperre, LOCK_EX)) {
+    fail('write');
+}
+$stand = $vorher = state();
+$antwort = [];
+
+switch ($auftrag['action'] ?? '') {
+    case 'status':
+        break;
+
+    case 'add':
+        $name = $auftrag['name'] ?? null;
+        $wer = $auftrag['owner_name'] ?? null;
+        $sauber = static fn (mixed $t): bool => is_string($t) && preg_match('/^[^\p{C}]{1,60}$/Du', $t) === 1;
+        if (!$sauber($name) || !$sauber($wer) || !is_int($auftrag['owner'] ?? null) || $auftrag['owner'] < 1 || !validKey($auftrag['key'] ?? null)) {
+            fail('request');
+        }
+        if (!ok('wg', '--version') || !ok('iptables', '--version')) {
+            fail('no_tools');
+        }
+        if (ok('systemctl', 'is-active', '--quiet', 'firewalld')) {
+            fail('firewalld');
+        }
+        $verbund = cluster($server) ?? fail('no_cluster');
+        if (count($stand['devices']) >= MAX_DEVICES) {
+            fail('full');
+        }
+        if (in_array($auftrag['key'], array_column($stand['devices'], 'key'), true)) {
+            fail('request');
+        }
+        [$stand['dev'], $stand['nets']] = [$verbund['dev'], $verbund['nets']];
+        if ($stand['devices'] === [] || $stand['subnet'] === '') {
+            preg_match_all('#^(?:\w+ )?([\d.]+(?:/\d+)?)\b#m', run(['ip', '-4', 'route', 'show', 'table', 'all'])[1], $m);
+            $belegt = [...$m[1], ...$verbund['nets']];
+            $stand['subnet'] = '';
+            foreach (SUBNETS as $netz) {
+                if (!array_filter($belegt, static fn (string $b): bool => overlaps($b, $netz))) {
+                    $stand['subnet'] = $netz;
+                    break;
+                }
+            }
+            $stand['subnet'] !== '' || fail('no_subnet');
+        }
+        $vergeben = array_column($stand['devices'], 'ip');
+        $ip = '';
+        for ($i = 2; $i < 255 && $ip === ''; $i++) {
+            $kandidat = long2ip(range4($stand['subnet'])[0] + $i);
+            $ip = in_array($kandidat, $vergeben, true) ? '' : $kandidat;
+        }
+        $stand['devices'][] = ['id' => bin2hex(random_bytes(6)), 'name' => $name, 'owner' => $auftrag['owner'], 'owner_name' => $wer,
+            'key' => $auftrag['key'], 'ip' => $ip, 'created' => time()];
+        if (!apply($stand)) {
+            apply($vorher);
+            fail('apply');
+        }
+        $antwort['new'] = ['ip' => $ip, 'server_key' => keys()[1], 'server_ip' => serverIp($stand['subnet']), 'port' => PORT, 'nets' => $stand['nets']];
+        break;
+
+    case 'remove':
+        $id = $auftrag['id'] ?? null;
+        $stand['devices'] = array_values(array_filter($stand['devices'], static fn (array $g): bool => $g['id'] !== $id));
+        if (count($stand['devices']) === count($vorher['devices'])) {
+            fail('unknown_device');
+        }
+        // Entfernt bleibt entfernt, auch wenn das Anwenden klemmt
+        if (!apply($stand)) {
+            ok('systemctl', 'stop', 'wg-quick@' . DEV);
+            fail('apply');
+        }
+        break;
+
+    default:
+        fail('request');
+}
+
+fwrite(STDOUT, json_encode(status($stand, $server) + $antwort, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");

@@ -24,7 +24,7 @@ $capacityText = static fn (int|float $value): string => is_int($value) ? bytes_t
             ])) ?></p>
         </div>
         <a class="btn btn-sm sv-chip d-inline-flex align-items-center gap-2"
-           href="/monitor<?= $serverCount > 1 ? '#sync-peer-metrics' : '' ?>">
+           href="/servers">
             <?= e(t('dashboard.server_details')) ?> <?= icon('chevron') ?>
         </a>
     </div>

@@ -18,6 +18,12 @@ Paket per SFTP nach /root/sernuvio-update.run laden und als root ausführen:
   bash /root/sernuvio-update.run --dry-run
   bash /root/sernuvio-update.run
 
+  ./rollout.sh package [ORDNER]
+
+„package“ baut die drei Dateien für den Download auf sernuvio.de: das Paket für
+neue Server, das Paket für bestehende (beide ohne interne Projektunterlagen)
+und latest.json. Sie gehören nach storage/releases/ der Webseite.
+
 „deploy“ baut dasselbe Paket und überträgt es über den vorhandenen OpenSSH-
 Zugang. Die Hostschlüssel müssen bereits hinterlegt sein. Ohne Hostargumente
 findet kein Rollout statt.
@@ -33,7 +39,9 @@ build() {
     (
         cd "$root"
         find bin database deploy lang public resources src templates -type f -print
-        printf '%s\n' install.sh rollout.sh composer.json config/routes.php AGENTS.md README.md
+        printf '%s\n' install.sh composer.json config/routes.php README.md
+        # Beschreibt die eigenen Server; hat in einem öffentlichen Paket nichts zu suchen
+        if [ -z "${oeffentlich:-}" ]; then printf '%s\n' rollout.sh AGENTS.md; fi
         for file in LICENSE composer.lock; do
             if [ -f "$file" ]; then printf '%s\n' "$file"; fi
         done
@@ -75,7 +83,7 @@ build() {
 mode="${1:---help}"
 case "$mode" in
     -h|--help|help) usage; exit 0 ;;
-    build|deploy) shift ;;
+    build|deploy|package) shift ;;
     *) usage >&2; exit 1 ;;
 esac
 work="$(mktemp -d)"
@@ -85,6 +93,49 @@ if [ "$mode" = build ]; then
     output="${1:-/tmp/sernuvio-update.run}"
     build "$output"
     printf 'Rollout-Paket %s\n' "$output"
+    exit 0
+fi
+
+if [ "$mode" = package ]; then
+    [ "$#" -le 1 ] || fail 'Genau ein Ausgabeordner erwartet.'
+    ordner="${1:-/tmp/sernuvio-release}"
+    oeffentlich=1
+    version="$(sed -nE "s/.*NUMBER = '([0-9.]+)'.*/\\1/p" "$root/src/Core/Version.php")"
+    [[ "$version" =~ ^[0-9][0-9.]{0,20}$ ]] || fail "Ungültige Version $version"
+    mkdir -p "$ordner"
+    build "$ordner/sernuvio-$version.run"
+    chmod 0644 "$ordner/sernuvio-$version.run"
+    if grep -rqE '^[A-Za-z0-9+/]{64}$' "$work/package" --include='*' --exclude-dir=vendor; then fail 'Im Paket steht ein privater Schlüssel.'; fi
+    mkdir -p "$work/neu/sernuvio/config" "$work/neu/sernuvio/storage"
+    cp -Rp "$work/package/." "$work/neu/sernuvio/"
+    cp "$root/config/app.php" "$work/neu/sernuvio/config/app.php"
+    : > "$work/neu/sernuvio/storage/.gitkeep"
+    chmod -R u+rwX,go+rX,go-w "$work/neu/sernuvio"
+    COPYFILE_DISABLE=1 tar --format=ustar -czf "$ordner/sernuvio-$version.tar.gz" -C "$work/neu" sernuvio
+    chmod 0644 "$ordner/sernuvio-$version.tar.gz"
+    if [ -z "${SERNUVIO_RELEASE_KEY:-}" ] && [ -r "$HOME/.config/sernuvio/release.key" ]; then
+        SERNUVIO_RELEASE_KEY="$(cat "$HOME/.config/sernuvio/release.key")"
+    fi
+    [ -n "${SERNUVIO_RELEASE_KEY:-}" ] || fail 'Der Schlüssel zum Unterschreiben fehlt (SERNUVIO_RELEASE_KEY oder ~/.config/sernuvio/release.key).'
+    SERNUVIO_RELEASE_KEY="$SERNUVIO_RELEASE_KEY" php -r '
+        [, $ordner, $v, $klasse] = $argv; $d = [];
+        foreach (["" => "tar.gz", "update_" => "run"] as $p => $endung) {
+            $f = "sernuvio-$v.$endung";
+            $d += [$p . "file" => $f, $p . "sha256" => hash_file("sha256", "$ordner/$f"), $p . "size" => filesize("$ordner/$f")];
+        }
+        $text = json_encode(["version" => $v, "date" => date("Y-m-d"), "notes" => mb_strcut(trim((string) getenv("SERNUVIO_NOTES")), 0, 8000)] + $d, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $geheim = base64_decode(trim((string) getenv("SERNUVIO_RELEASE_KEY")), true);
+        // Ein falscher Schlüssel fiele sonst erst auf, wenn jedes Panel das Update ablehnt
+        if (!is_string($geheim) || strlen($geheim) !== 64 || !str_contains((string) file_get_contents($klasse), base64_encode(sodium_crypto_sign_publickey_from_secretkey($geheim)))) {
+            fwrite(STDERR, "Rollout: Der Schlüssel zum Unterschreiben passt nicht zum Panel." . PHP_EOL);
+            exit(1);
+        }
+        file_put_contents("$ordner/latest.json", json_encode(["manifest" => base64_encode($text),
+            "signature" => base64_encode(sodium_crypto_sign_detached("sernuvio-release-v1\n" . $text, $geheim))]) . "\n");
+    ' "$ordner" "$version" "$root/src/Core/PanelUpdate.php"
+    chmod 0644 "$ordner/latest.json"
+    printf 'Pakete für sernuvio.de: %s\n' "$ordner"
+    ls -l "$ordner"
     exit 0
 fi
 

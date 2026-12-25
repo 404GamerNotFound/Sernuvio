@@ -6,6 +6,7 @@ namespace Sernuvio\Repositories;
 use DomainException;
 use Sernuvio\Core\Database;
 use Sernuvio\Core\Repository;
+use Sernuvio\Core\Role;
 
 final class UserRepository extends Repository
 {
@@ -173,8 +174,9 @@ final class UserRepository extends Repository
         return (int) $this->fetchOne('SELECT COUNT(*) AS c FROM users')['c'];
     }
 
+    /** Verbund-Admins zählen mit: Sie verwalten dieses Panel genauso. */
     public function countAdmins(): int
     {
-        return (int) $this->fetchOne('SELECT COUNT(*) AS c FROM users WHERE role = ?', ['admin'])['c'];
+        return (int) $this->fetchOne('SELECT COUNT(*) AS c FROM users WHERE role IN (?, ?)', [Role::ADMIN, Role::CLUSTER_ADMIN])['c'];
     }
 }

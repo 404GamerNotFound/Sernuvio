@@ -1,6 +1,7 @@
 <?php
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\Flash;
+use Sernuvio\Core\License;
 use Sernuvio\Core\Migrator;
 use Sernuvio\Core\SystemCheck;
 use Sernuvio\Core\Translator;
@@ -65,6 +66,16 @@ $sidebar = View::partial('partials/sidebar', ['currentPath' => $currentPath]);
                             · <a href="/settings/system"><?= e(t('setup.show_checks')) ?></a>
                         </div>
                     </div>
+                </div>
+            <?php endif; ?>
+            <?php $lizenz = License::state(); $resttage = (int) ceil(($lizenz['until'] - time()) / 86400); ?>
+            <?php if ($currentPath !== '/settings/license' && (!$lizenz['usable']
+                || (Auth::isAdmin() && ($lizenz['type'] === 'trial' || ($lizenz['type'] === 'licensed' && $lizenz['until'] > 0 && $resttage <= 14))))): ?>
+                <div class="alert alert-<?= $lizenz['usable'] ? 'info' : 'warning' ?> d-flex flex-wrap align-items-center gap-2" role="status">
+                    <span class="flex-grow-1"><?= e($lizenz['usable']
+                        ? t($lizenz['type'] === 'trial' ? 'license.banner_trial' : 'license.banner_ending', ['days' => max(0, $resttage)])
+                        : t(Auth::isAdmin() ? 'license.locked' : 'license.locked_customer')) ?></span>
+                    <?php if (Auth::isAdmin()): ?><a class="btn btn-sm sv-chip" href="/settings/license"><?= e(t('license.title')) ?></a><?php endif; ?>
                 </div>
             <?php endif; ?>
             <?php if ($pendingMigrations !== []): ?>

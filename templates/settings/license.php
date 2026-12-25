@@ -1,0 +1,58 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * @var array{type: string, usable: bool, until: int, key_hint: string, checked_at: int, error: string} $state
+ * @var string $shop
+ */
+$typ = $state['type'];
+$tage = $state['until'] > 0 ? max(0, (int) ceil(($state['until'] - time()) / 86400)) : 0;
+$farbe = !$state['usable'] ? 'danger' : ($typ === 'licensed' || $typ === 'node' ? 'success' : 'warning');
+?>
+<div class="mb-4">
+    <h1 class="h4 mb-1"><?= e(t('license.title')) ?></h1>
+    <p class="text-secondary mb-0"><?= e(t('license.intro')) ?></p>
+</div>
+
+<div class="card mb-4" style="max-width: 44rem">
+    <div class="card-body">
+        <span class="badge text-bg-<?= e($farbe) ?> mb-2"><?= e(t('license.type.' . $typ)) ?></span>
+        <p class="mb-3"><?= e(t('license.text.' . $typ, ['days' => $tage, 'date' => $state['until'] > 0 ? date('d.m.Y', $state['until']) : ''])) ?></p>
+        <?php if (!$state['usable']): ?><p class="mb-3"><?= e(t('license.locked_detail')) ?></p><?php endif; ?>
+        <?php if ($typ === 'licensed' && $state['until'] > 0): ?><p class="mb-3"><?= e(t('license.valid_until', ['date' => date('d.m.Y', $state['until'])])) ?></p><?php endif; ?>
+        <dl class="row small mb-0">
+            <?php if ($state['key_hint'] !== ''): ?>
+                <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('license.key')) ?></dt><dd class="col-sm-8 sv-mono"><?= e($state['key_hint']) ?></dd>
+            <?php endif; ?>
+            <?php if ($state['checked_at'] > 0): ?>
+                <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('license.checked_at')) ?></dt><dd class="col-sm-8"><?= e(date('d.m.Y H:i', $state['checked_at'])) ?></dd>
+            <?php endif; ?>
+            <?php if ($state['error'] !== ''): ?>
+                <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('license.last_error')) ?></dt><dd class="col-sm-8"><?= e($state['error']) ?></dd>
+            <?php endif; ?>
+        </dl>
+    </div>
+</div>
+
+<?php if ($typ !== 'node'): ?>
+<div class="card" style="max-width: 44rem">
+    <div class="card-body">
+        <h2 class="h6"><?= e(t($state['key_hint'] === '' ? 'license.enter' : 'license.replace')) ?></h2>
+        <form method="post" action="/settings/license" class="mb-3">
+            <?= csrf_field() ?>
+            <label class="form-label" for="key"><?= e(t('license.key')) ?></label>
+            <div class="d-flex flex-wrap gap-2">
+                <input class="form-control sv-mono flex-grow-1 w-auto" id="key" name="key" maxlength="60" required autocomplete="off" spellcheck="false"
+                       autocapitalize="characters" placeholder="SVO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX">
+                <button class="btn btn-primary" type="submit"><?= e(t('license.activate')) ?></button>
+            </div>
+            <div class="form-text"><?= e(t('license.move_hint')) ?></div>
+        </form>
+        <div class="d-flex flex-wrap gap-2">
+            <?php if (!($typ === 'licensed' && $state['until'] === 0)): ?><a class="btn sv-chip" href="<?= e($shop) ?>/kaufen" target="_blank" rel="noopener"><?= e(t($state['key_hint'] === '' ? 'license.buy' : 'license.extend')) ?></a><?php endif; ?>
+            <form method="post" action="/settings/license/check"><?= csrf_field() ?><button class="btn sv-chip" type="submit"><?= e(t('license.check_now')) ?></button></form>
+        </div>
+        <p class="small text-secondary mt-3 mb-0"><?= e(t('license.privacy')) ?></p>
+    </div>
+</div>
+<?php endif; ?>

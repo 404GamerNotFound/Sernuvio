@@ -29,6 +29,24 @@ final class ClusterHosting
         return ($settings['mode'] ?? null) === 'target' ? $settings['issuer'] : null;
     }
 
+    /**
+     * Die Einträge aus cluster-hosting.json, wie sie dort stehen. Ob ein Knoten
+     * benutzbar ist, entscheidet nodes(); ClusterOverview zeigt auch die übrigen.
+     *
+     * @return array<string, array<string, mixed>> private Adresse => Eintrag
+     */
+    public static function configured(): array
+    {
+        $stat = @lstat(self::CONFIG);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0100000 || $stat['uid'] !== 0
+            || ($stat['mode'] & 0027) !== 0 || $stat['size'] > 65536) {
+            return [];
+        }
+        $configuration = json_decode((string) @file_get_contents(self::CONFIG), true);
+
+        return array_filter(is_array($configuration['nodes'] ?? null) ? $configuration['nodes'] : [], is_array(...));
+    }
+
     /** @return array<int, array{name: string, address: string, public_ip: string, origin: string, pin: string, port: int}> */
     public static function nodes(): array
     {
@@ -36,21 +54,13 @@ final class ClusterHosting
         if (($issuer['mode'] ?? null) !== 'issuer') {
             return [];
         }
-        $stat = @lstat(self::CONFIG);
-        if ($stat === false || ($stat['mode'] & 0170000) !== 0100000 || $stat['uid'] !== 0
-            || ($stat['mode'] & 0027) !== 0 || $stat['size'] > 65536) {
-            return [];
-        }
-        $configuration = json_decode((string) @file_get_contents(self::CONFIG), true);
-        if (!is_array($configuration)) {
-            return [];
-        }
+        $configured = self::configured();
 
         $nodes = [];
         foreach ((new WebsiteSyncRepository())->servers() as $server) {
             $id = (int) $server['id'];
             $address = WebsiteSync::privateAddress((string) $server['address']);
-            $node = $configuration['nodes'][$address ?? ''] ?? null;
+            $node = $configured[$address ?? ''] ?? null;
             if (!is_array($node) || $address === null) {
                 continue;
             }

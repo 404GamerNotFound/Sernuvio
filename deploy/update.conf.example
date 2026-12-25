@@ -20,3 +20,7 @@ timeout = 3600
 ; Paketpflege woanders hingehört — etwa unter unattended-upgrades oder einer
 ; zentralen Verwaltung.
 allow_upgrade = 1
+
+; Darf der Knopf „Panel aktualisieren“ neue Versionen von sernuvio.de einspielen?
+; Angenommen wird nur, was unsere Unterschrift trägt und neuer ist.
+allow_panel_update = 1

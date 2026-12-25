@@ -108,8 +108,10 @@ nur_schluessel() { [ -z "$(abweichung)" ]; }
 
 # --- VPN ---------------------------------------------------------------------
 
+# Ohne wg-admin: Die Schnittstelle der Admin-Geräte kommt und geht (sernuvio-vpn),
+# deren Verbindungen enden an der Adresse im Netz der Server.
 vpn_schnittstellen() {
-    ip -o link show type wireguard 2>/dev/null | awk -F': ' '{sub(/@.*/, "", $2); print $2}'
+    ip -o link show type wireguard 2>/dev/null | awk -F': ' '{sub(/@.*/, "", $2); if ($2 != "wg-admin") print $2}'
     if ip -o link show dev tailscale0 >/dev/null 2>&1; then echo tailscale0; fi
 }
 
@@ -333,6 +335,8 @@ regeln_entfernen() {
 # regeln_setzen "schnittstelle …" "port …" "gesperrte zieladresse …" (any = alle)
 regeln_setzen() {
     local wg port ziel stand
+    # Admin-Geräte kommen über eine eigene Schnittstelle (sernuvio-vpn)
+    if [ -f /etc/wireguard/wg-admin.conf ] && [[ " $1 " != *" wg-admin "* ]]; then set -- "$1 wg-admin" "$2" "$3"; fi
     regeln_entfernen || return 1
     # Erst die Sperren, dann die Freigaben davor: jede Regel kommt an den Anfang
     for port in $2; do

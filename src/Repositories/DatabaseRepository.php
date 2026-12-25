@@ -41,6 +41,8 @@ final class DatabaseRepository extends Repository
 
     public function create(int $websiteId, string $name): int
     {
+        \Sernuvio\Core\License::guard();
+
         return $this->insert('INSERT INTO site_databases (website_id, name) VALUES (?, ?)', [$websiteId, $name]);
     }
 

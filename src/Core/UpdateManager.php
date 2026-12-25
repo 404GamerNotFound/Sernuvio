@@ -21,6 +21,9 @@ final class UpdateManager
 {
     public const ACTION_CHECK = 'check';
     public const ACTION_UPGRADE = 'upgrade';
+    /** Das Panel selbst auf die neueste Version von sernuvio.de bringen. */
+    public const ACTION_PANEL = 'panel';
+    public const ACTIONS = [self::ACTION_CHECK, self::ACTION_UPGRADE, self::ACTION_PANEL];
 
     public const JOB_PENDING = 'pending';
     public const JOB_RUNNING = 'running';
@@ -256,7 +259,7 @@ final class UpdateManager
     /** Legt einen Auftrag an und liefert seine Kennung. */
     public function createJob(string $action): string
     {
-        if (!in_array($action, [self::ACTION_CHECK, self::ACTION_UPGRADE], true)) {
+        if (!in_array($action, self::ACTIONS, true)) {
             throw new RuntimeException('Unbekannte Aktion: ' . $action);
         }
 

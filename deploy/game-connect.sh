@@ -1,0 +1,52 @@
+# shellcheck shell=bash
+# Pterodactyl ohne Handarbeit mit Sernuvio verbinden. Von install.sh geladen (--game-connect),
+# nach deploy/game-panel.sh. Benutzt GP_DIR, GP_USER, GP_PHP, GP_HOST und GP_ENV von dort.
+#
+# deploy/pterodactyl-connect.php läuft mit den Klassen des Pterodactyl-Panels unter dessen
+# Konto, bin/games-connect.php unter dem Konto der Oberfläche. Schlüssel gehen nur über
+# Rohre von einem zum anderen, nie über Befehlszeile, Datei oder Protokoll.
+
+gc_php() {
+    [ -n "${GP_PHP:-}" ] || gp_php_waehlen || abbruch "PHP 8.2 oder neuer fehlt."
+    ( cd "$GP_DIR" && runuser -u "$GP_USER" -- "$GP_PHP" -- "$@" < "$PROJEKT/deploy/pterodactyl-connect.php" )
+}
+
+gc_oberflaeche() { ( cd / && sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/games-connect.php" "$@" ); }
+
+gc_verbinden() {
+    schritt "Spieleserver mit Sernuvio verbinden"
+    if gc_oberflaeche --check >/dev/null 2>&1; then
+        ok "Sernuvio ist schon mit einem Spieleserver-Panel verbunden."
+        return 0
+    fi
+    local daten
+    daten="$(gc_php keys "$GP_ADMIN_MAIL")" || abbruch "Die Schlüssel für das Spieleserver-Panel ließen sich nicht anlegen."
+    printf '%s' "$daten" | gc_oberflaeche "https://$GP_HOST" \
+        || abbruch "Sernuvio konnte die Verbindung zum Spieleserver-Panel nicht speichern."
+    ok "Sernuvio ist mit https://$GP_HOST verbunden."
+}
+
+# Adresse, an der die Spieler ankommen
+gc_adresse() {
+    ip -o -4 route get 1.1.1.1 2>/dev/null | sed -nE 's/.* src ([0-9.]+).*/\1/p' | head -1
+}
+
+# Diesen Server als Spielhost eintragen und die Konfiguration für Wings schreiben
+gc_knoten() {
+    local speicher platte adresse herkunft tmp
+    # Die Hälfte für Spiele: daneben laufen Datenbank, Mail und Webseiten. Im Pterodactyl-Panel änderbar.
+    speicher="$(awk '/^MemTotal:/ {print int($2 / 1024 / 2)}' /proc/meminfo)"
+    platte="$(df -Pm /var/lib | awk 'NR == 2 {print int($4 / 2)}')"
+    adresse="$(gc_adresse)"
+    [ -n "$adresse" ] || abbruch "Die Adresse dieses Servers ließ sich nicht bestimmen."
+    if [ -n "$PANEL_HOST" ]; then herkunft="https://$PANEL_HOST"; else herkunft="https://$adresse:$PANEL_PORT"; fi
+
+    tmp="$(mktemp "$GN_CONFIG_DIR/.config.XXXXXX")"
+    chmod 0600 "$tmp"
+    if ! gc_php node "$GN_HOST" "$speicher" "$platte" "$adresse" "$herkunft" > "$tmp" || [ ! -s "$tmp" ]; then
+        rm -f -- "$tmp"
+        abbruch "Dieser Server ließ sich nicht als Spielhost eintragen."
+    fi
+    mv -T "$tmp" "$GN_CONFIG_DIR/config.yml"
+    ok "Spielhost $GN_HOST eingetragen: $speicher MB Arbeitsspeicher, $platte MB Platte, Ports 25565 bis 25665."
+}

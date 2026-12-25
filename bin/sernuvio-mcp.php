@@ -176,6 +176,7 @@ function tools(): array
         ], ['ip'], 'POST', '/server/protection/unban', true],
         'list_open_ports' => ['List the ports the server offers to the outside, rated by risk (administrators only).', [], [], 'GET', '/server/ports', false],
         'server_status' => ['Show server load, memory, disk, uptime and whether the core services run (administrators only).', [], [], 'GET', '/server', false],
+        'list_servers' => ['List every server of the cluster with role, load, memory, disk, services and what is missing in its setup (administrators only).', [], [], 'GET', '/servers', false],
         'server_history' => ['Show the server history (load, CPU, memory, disk, network) of the last hours, at most 240 points (administrators only).', [
             'hours' => ['type' => 'integer', 'description' => 'Hours back, 1 to 720 (default 24)'],
         ], [], 'GET', '/server/history', false],

@@ -1,0 +1,41 @@
+# Ein auf GitHub veröffentlichtes Release (Tag v1.2.3) wird gebaut, unterschrieben und
+# bekommt drei Dateien angehängt. sernuvio.de holt sie dort ab.
+name: Release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  paket:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Version aus dem Tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Der Tag muss wie v1.2.3 aussehen."; exit 1; }
+          sed -i -E "s/NUMBER = '[^']*'/NUMBER = '${TAG#v}'/" src/Core/Version.php
+          grep -qF "NUMBER = '${TAG#v}'" src/Core/Version.php
+      - name: Prüfen
+        run: |
+          composer dump-autoload --quiet
+          php bin/check-translations.php | tail -n 1
+          php tests/run.php
+      - name: Paket bauen und unterschreiben
+        env:
+          SERNUVIO_RELEASE_KEY: ${{ secrets.SERNUVIO_RELEASE_KEY }}
+          SERNUVIO_NOTES: ${{ github.event.release.body }}
+        run: ./rollout.sh package dist
+      - name: Anhängen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        # latest.json zuletzt: erst damit gilt das Release als vollständig
+        run: |
+          gh release upload "$TAG" dist/sernuvio-*.tar.gz dist/sernuvio-*.run --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" dist/latest.json --clobber --repo "$GITHUB_REPOSITORY"

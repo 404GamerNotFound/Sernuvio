@@ -96,6 +96,11 @@ final class Router
                 Response::redirect('/account#sv-2fa');
             }
 
+            if ($method === 'POST' && $route['auth'] && !License::permits($path)) {
+                Flash::set('error', t(Auth::isAdmin() ? 'license.locked' : 'license.locked_customer'));
+                Response::redirect(Auth::isAdmin() ? '/settings/license' : '/');
+            }
+
             $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
             [$class, $action] = $route['handler'];
             if (!in_array($class, [HostedWebsiteController::class, HostedCertController::class,

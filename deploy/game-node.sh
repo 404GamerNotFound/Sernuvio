@@ -54,6 +54,10 @@ gn_konfigurieren() (
         ok "Vorhandene Wings-Konfiguration wird verwendet."
         return 0
     fi
+    if [ -z "${GN_TOKEN:-}" ] && [ "${MIT_GAMECONNECT:-0}" -eq 1 ] && [ -f /etc/sernuvio/game-panel.env ]; then
+        gc_knoten
+        return 0
+    fi
     if [ -z "${GN_TOKEN:-}" ]; then
         hinweis "Noch nicht verbunden. Im Panel den Knoten anlegen, dann unter Konfiguration den Befehl kopieren:"
         hinweis "Erneut mit --with-game-node, --game-node-panel, --game-node-token-file und --game-node-id ausführen."

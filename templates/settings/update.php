@@ -6,6 +6,7 @@
  *            reboot_required: bool, last_upgrade_at: string, last_upgrade_ok: bool|null} $status
  * @var bool $busy
  * @var list<array{id: string, action: string, created_at: string, status: string, log: string}> $jobs
+ * @var array{current: string, latest: string, date: string, notes: string, available: bool, checked_at: int, error: string} $panel
  * @var array{ok: bool, reason: string, hint: string} $readiness
  * @var bool $clusterAvailable
  * @var array<int, array<string, mixed>> $clusterNodes
@@ -73,6 +74,32 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
         <div><?= e(t('update.running')) ?></div>
     </div>
 <?php endif; ?>
+
+<section class="card mb-3" id="sv-panel-update">
+    <div class="card-body d-flex flex-wrap align-items-start justify-content-between gap-3">
+        <div class="min-w-0">
+            <h2 class="h6 mb-1"><?= e($panel['available'] ? t('panel_update.available', ['version' => $panel['latest']]) : t('panel_update.title')) ?></h2>
+            <p class="mb-0 text-secondary small">
+                <?= e(t('panel_update.current', ['version' => $panel['current']])) ?>
+                <?php if ($panel['checked_at'] > 0): ?> · <?= e(t('update.checked_at', ['time' => date('d.m.Y H:i', $panel['checked_at'])])) ?><?php endif; ?>
+                <?php if ($panel['error'] !== ''): ?><br><?= e($panel['error']) ?><?php endif; ?>
+            </p>
+            <?php if ($panel['available']): ?>
+                <?php if ($panel['notes'] !== ''): ?><div class="mt-3" style="white-space: pre-line"><?= e($panel['notes']) ?></div><?php endif; ?>
+                <p class="small text-secondary mt-3 mb-0"><?= e(t($clusterAvailable ? 'panel_update.hint_cluster' : 'panel_update.hint')) ?></p>
+            <?php endif; ?>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <form method="post" action="/settings/update/panel/check"><?= csrf_field() ?><button type="submit" class="btn btn-sm sv-chip"><?= e(t('panel_update.check')) ?></button></form>
+            <?php if ($panel['available']): ?>
+                <form method="post" action="/settings/update/panel" data-sv-confirm="<?= e(t('panel_update.confirm', ['version' => $panel['latest']])) ?>">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-2" <?= $busy || !$readiness['ok'] ? 'disabled' : '' ?>><?= icon('download') ?><?= e(t('panel_update.install')) ?></button>
+                </form>
+            <?php endif; ?>
+        </div>
+    </div>
+</section>
 
 <?php if ($status['reboot_required']): ?>
     <div class="alert alert-warning d-flex align-items-start gap-2">

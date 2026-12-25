@@ -27,6 +27,8 @@ final class MailRepository extends Repository
 
     public function addDomain(string $domain, string $selector, string $public, string $private): int
     {
+        \Sernuvio\Core\License::guard();
+
         return $this->insert(
             'INSERT INTO mail_domains (domain, dkim_selector, dkim_public, dkim_private) VALUES (?, ?, ?, ?)',
             [$domain, $selector, $public, $private]

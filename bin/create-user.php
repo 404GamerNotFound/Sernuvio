@@ -9,11 +9,15 @@ use Sernuvio\Core\Role;
 use Sernuvio\Repositories\UserRepository;
 
 if ($argc < 4 || $argc > 5) {
-    fwrite(STDERR, "Verwendung: php bin/create-user.php <email> <name> <passwort> [admin|user|cluster_admin]\n");
+    fwrite(STDERR, "Verwendung: php bin/create-user.php <email> <name> <passwort|-> [admin|user|cluster_admin]\n");
     exit(1);
 }
 
 [, $email, $name, $password] = $argv;
+// Mit „-“ über stdin: Argumente stehen in der Prozessliste, sichtbar für jeden auf dem Server
+if ($password === '-') {
+    $password = rtrim((string) fgets(STDIN), "\r\n");
+}
 $role = $argv[4] ?? Role::ADMIN;
 
 if (!Role::isValid($role)) {

@@ -6,7 +6,7 @@ use Sernuvio\Core\SyncStatus;
 $servers = array_merge([[
     'name' => $topology['name'],
     'address' => $topology['address'],
-    'role' => $topology['source'] && $topology['target'] ? 'both' : ($topology['source'] ? 'source' : 'target'),
+    'role' => $topology['source'] && $topology['target'] ? 'both' : ($topology['target'] ? 'target' : 'source'),
     'local' => true,
     'status' => [
         'taken_at' => strtotime($current['taken_at']),

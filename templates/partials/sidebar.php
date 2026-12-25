@@ -44,6 +44,7 @@ if (!Auth::isAdmin() && \Sernuvio\Core\CustomerAccess::may('mail') && is_file('/
 if (Auth::isAdmin()) {
     $items[] = ['url' => '/dns', 'label' => t('nav.dns'), 'icon' => 'link', 'match' => 'prefix'];
     $items[] = ['url' => '/mail', 'label' => t('nav.mail'), 'icon' => 'key', 'match' => 'prefix'];
+    $items[] = ['url' => '/servers', 'label' => t('nav.servers'), 'icon' => 'database', 'match' => 'prefix'];
     $items[] = ['url' => '/monitor', 'label' => t('nav.monitor'), 'icon' => 'activity', 'match' => 'prefix'];
     $items[] = ['url' => '/security-audit', 'label' => t('nav.security_audit'), 'icon' => 'security', 'match' => 'prefix'];
     $items[] = ['url' => '/games', 'label' => t('nav.games'), 'icon' => 'stack', 'match' => 'prefix'];

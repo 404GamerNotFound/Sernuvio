@@ -22,10 +22,28 @@ trait AppServerScreens
                 self::link(t('ports.title'), '/settings/system/ports', 'server'),
             ]),
             self::section(t('settings.hub_server'), [
+                self::link(t('nav.servers'), '/servers', 'server'),
                 self::link(t('settings.system_title'), '/settings/system', 'ok'),
                 self::link(t('settings.php_title'), '/settings/php', 'code'),
             ]),
         ]);
+    }
+
+    public static function servers(array $d, string $path): array
+    {
+        return self::screen(t('nav.servers'), array_map(static function (array $s): array {
+            $stand = ClusterOverview::state($s);
+            $w = $s['status']['values'] ?? [];
+            $belegung = static fn (string $k): ?string => isset($w[$k . '_used'], $w[$k . '_total'])
+                ? bytes_text((int) $w[$k . '_used']) . ' ' . t('monitor.of_total', ['total' => bytes_text((int) $w[$k . '_total'])]) : null;
+
+            return self::section($s['name'], [
+                self::fact(t('website_sync.role_' . $s['role']), t('monitor.readings_' . $stand), $stand === 'stale' ? 'warning' : ''),
+                self::fact(t('monitor.cpu'), isset($w['cpu_percent']) ? round((float) $w['cpu_percent'], 1) . ' %' : null),
+                self::fact(t('monitor.memory'), $belegung('mem')),
+                self::fact(t('monitor.disk'), $belegung('disk')),
+            ], implode("\n", array_map(static fn (string $p): string => t('servers.problem_' . $p), $s['problems'])));
+        }, $d['servers']));
     }
 
     public static function options(array $d, string $path): array

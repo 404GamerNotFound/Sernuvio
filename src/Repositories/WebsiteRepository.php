@@ -78,6 +78,7 @@ final class WebsiteRepository extends Repository
 
     public function reserveHosted(string $name, string $domain, string $key, ?int $owner, ?int $server, ?string $cms = null): int
     {
+        \Sernuvio\Core\License::guard();
         $local = $server === null;
         return $this->insert(
             "INSERT INTO websites (name, domain, owner_id, hosting_server_id, hosting_key, document_root, status, vhost_managed, hosted_cms)
@@ -121,6 +122,8 @@ final class WebsiteRepository extends Repository
         string $phpVersion = '',
         string $status = 'active'
     ): int {
+        \Sernuvio\Core\License::guard();
+
         return $this->insert(
             'INSERT INTO websites (name, domain, document_root, aliases, vhost_managed, ssl_enabled, php_version, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)',

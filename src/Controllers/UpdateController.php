@@ -5,9 +5,11 @@ namespace Sernuvio\Controllers;
 
 use RuntimeException;
 use Sernuvio\Core\App;
+use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\ClusterUpdates;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
+use Sernuvio\Core\PanelUpdate;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\UpdateManager;
 use Sernuvio\Core\View;
@@ -31,6 +33,7 @@ final class UpdateController
                 ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => t('update.title')],
             ],
+            'panel' => PanelUpdate::status(),
             'readiness' => $manager->readiness(),
             'clusterAvailable' => ClusterUpdates::available(),
             'clusterNodes' => ClusterUpdates::available() ? ClusterUpdates::status() : [],
@@ -53,6 +56,44 @@ final class UpdateController
     public function upgrade(array $params = []): void
     {
         $this->queue(UpdateManager::ACTION_UPGRADE, 'flash.update_started');
+    }
+
+    /** Bei sernuvio.de nach einer neuen Version des Panels fragen. */
+    public function panelCheck(array $params = []): void
+    {
+        $this->open();
+        $fehler = PanelUpdate::check();
+        Flash::set($fehler === '' ? 'success' : 'error', $fehler !== '' ? $fehler
+            : t(PanelUpdate::status()['available'] ? 'panel_update.found' : 'panel_update.up_to_date'));
+        Response::redirect('/settings/update');
+    }
+
+    /**
+     * Das Panel aktualisieren, samt Hosting-Servern: Haupt- und Hosting-Server sprechen
+     * miteinander und sollen denselben Stand haben. Die Hosting-Server zuerst, weil der
+     * eigene Lauf PHP neu lädt.
+     */
+    public function panelUpgrade(array $params = []): void
+    {
+        $manager = $this->open();
+        $fehler = [];
+        try {
+            if (!PanelUpdate::status()['available']) {
+                throw new RuntimeException(t('panel_update.up_to_date'));
+            }
+            $auftrag = $manager->createJob(UpdateManager::ACTION_PANEL);
+            foreach (ClusterUpdates::available() ? ClusterUpdates::dispatch(UpdateManager::ACTION_PANEL) : [] as $knoten) {
+                if (!$knoten['ok']) {
+                    $fehler[] = $knoten['name'] . ': ' . $knoten['message'];
+                }
+            }
+            AuditLog::record('panel_update', PanelUpdate::status()['latest']);
+            $manager->startWorker($auftrag);
+        } catch (RuntimeException $problem) {
+            $fehler[] = $problem->getMessage();
+        }
+        Flash::set($fehler === [] ? 'success' : 'error', $fehler === [] ? t('panel_update.started') : implode(' · ', $fehler));
+        Response::redirect('/settings/update');
     }
 
     /**

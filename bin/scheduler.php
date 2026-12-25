@@ -221,7 +221,23 @@ if (!$dryRun && (int) $now->format('i') % 15 === 0) {
     }
 }
 
+// VPN-Geräte von Konten, die keine Administratoren mehr sind
+if (!$dryRun) {
+    try {
+        foreach (\Sernuvio\Core\AdminVpn::prune() as $geraet) {
+            \Sernuvio\Core\AuditLog::record('vpn_removed', $geraet, 'scheduler');
+        }
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'VPN-Geräte prüfen: ' . $fehler->getMessage() . "\n");
+    }
+}
+
 // Sicherheitsmeldungen: neue Administratoren, gehäufte Fehlversuche. Alle fünf Minuten.
+if (!$dryRun) {
+    \Sernuvio\Core\License::refreshIfDue(time());
+    \Sernuvio\Core\PanelUpdate::checkIfDue(time());
+}
+
 if (!$dryRun && (int) $now->format('i') % 5 === 0) {
     try {
         (new NotificationManager())->checkSecurity();

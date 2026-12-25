@@ -10,6 +10,7 @@ use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\MonitorManager;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\ClusterOverview;
 use Sernuvio\Core\SyncStatus;
 use Sernuvio\Core\SystemMetrics;
 use Sernuvio\Core\View;
@@ -56,7 +57,7 @@ final class MonitorController
             'title' => t('monitor.title'),
             'breadcrumb' => [['label' => t('monitor.title')]],
             'available' => SystemMetrics::available(),
-            'topology' => SyncStatus::overview(),
+            'topology' => ['peers' => ClusterOverview::peers()] + SyncStatus::overview(),
             'current' => $monitor->current(),
             'services' => $monitor->services(),
             'history' => $verlauf,

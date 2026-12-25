@@ -18,6 +18,7 @@ use Sernuvio\Core\Auth;
 use Sernuvio\Core\BackupManager;
 use Sernuvio\Core\CertManager;
 use Sernuvio\Core\ClusterHosting;
+use Sernuvio\Core\ClusterOverview;
 use Sernuvio\Core\CronManager;
 use Sernuvio\Core\CustomerAccess;
 use Sernuvio\Core\DnsActions;
@@ -50,12 +51,14 @@ use Sernuvio\Core\NodeApps;
 use Sernuvio\Core\HostedLogs;
 use Sernuvio\Core\HostedSite;
 use Sernuvio\Core\Hosting;
+use Sernuvio\Core\License;
 use Sernuvio\Core\LogManager;
 use Sernuvio\Core\MonitorManager;
 use Sernuvio\Core\AcmeCheck;
 use Sernuvio\Core\CertActions;
 use Sernuvio\Core\UptimeMonitor;
 use Sernuvio\Core\PowerDns;
+use Sernuvio\Core\ScreenshotManager;
 use Sernuvio\Core\Security;
 use Sernuvio\Core\LoginGuard;
 use Sernuvio\Core\SecondFactor;
@@ -111,6 +114,7 @@ final class ApiController
         ['GET', '/alerts', 'alerts', false],
         ['GET', '/websites', 'websites', false],
         ['GET', '/websites/(?<id>\d+)', 'website', false],
+        ['GET', '/websites/(?<id>\d+)/screenshot', 'screenshot', false],
         ['GET', '/websites/(?<id>\d+)/databases', 'databases', false],
         ['GET', '/websites/(?<id>\d+)/files', 'files', false],
         ['POST', '/websites/(?<id>\d+)/files', 'changeFile', true],
@@ -159,6 +163,7 @@ final class ApiController
         ['POST', '/mail/mailboxes/(?<id>\d+)/vacation', 'saveVacation', true],
         ['POST', '/mail/aliases/(?<id>\d+)/delete', 'deleteMailAlias', true],
         ['GET', '/server', 'server', false],
+        ['GET', '/servers', 'servers', false],
         ['GET', '/server/updates', 'updates', false],
         ['POST', '/server/updates/(?<action>check|upgrade)', 'runUpdate', true],
         ['GET', '/server/protection', 'protection', false],
@@ -222,6 +227,10 @@ final class ApiController
             $this->fail(403, 'read_only_token', 'This token may only read.');
         }
         Auth::actAs($auth['user']);
+        // panelAction prüft der Router der Oberfläche je Adresse
+        if ($route[3] && !in_array($route[2], ['panelAction', 'createBackup', 'runUpdate', 'unban', 'pushRegister', 'pushRemove'], true) && !License::usable()) {
+            $this->fail(402, 'license_required', t(Auth::isAdmin() ? 'license.locked' : 'license.locked_customer'));
+        }
         $this->token = $auth['token'];
 
         try {
@@ -421,6 +430,24 @@ final class ApiController
     private function website(array $params): array
     {
         return $this->websiteData($this->site($params));
+    }
+
+    /** Das Vorschaubild als PNG, die einzige Antwort ohne JSON; ?size=klein für Listen. */
+    private function screenshot(array $params): never
+    {
+        $id = (int) $this->site($params)['id'];
+        $bilder = new ScreenshotManager();
+        $datei = $bilder->file($id, ($_GET['size'] ?? '') === 'klein');
+        if (!is_file($datei)) {
+            $datei = $bilder->file($id);
+        }
+        if (!ScreenshotManager::isEnabled() || !is_file($datei)) {
+            throw new ApiError(404, 'not_found', 'No screenshot yet.');
+        }
+        header('Content-Type: image/png');
+        header('Content-Length: ' . (string) filesize($datei));
+        readfile($datei);
+        exit;
     }
 
     private function databases(array $params): array
@@ -1544,6 +1571,26 @@ final class ApiController
             'services' => (new MonitorManager())->services()];
     }
 
+    /** Alle Server des Verbunds, dieser zuerst (nur Administratoren). */
+    private function servers(): array
+    {
+        $this->admin();
+
+        return array_map(static function (array $s): array {
+            $w = $s['status']['values'] ?? [];
+
+            return ['id' => $s['id'], 'name' => $s['name'], 'local' => $s['local'], 'role' => $s['role'],
+                'role_label' => t('website_sync.role_' . $s['role']), 'address' => $s['address'], 'public_ip' => $s['public_ip'],
+                'state' => ClusterOverview::state($s), 'taken_at' => $s['status']['taken_at'] ?? null,
+                'cpu' => $w['cpu_percent'] ?? null, 'load1' => $w['load1'] ?? null, 'cores' => $w['cores'] ?? null,
+                'mem_used' => $w['mem_used'] ?? null, 'mem_total' => $w['mem_total'] ?? null,
+                'disk_used' => $w['disk_used'] ?? null, 'disk_total' => $w['disk_total'] ?? null, 'uptime' => $w['uptime'] ?? null,
+                'services' => array_map(static fn (array $d): array => ['id' => (string) $d['name'], 'name' => (string) $d['name'],
+                    'running' => (bool) $d['running']], $s['status']['services'] ?? []),
+                'problems' => array_map(static fn (string $p): string => t('servers.problem_' . $p), $s['problems'])];
+        }, ClusterOverview::servers(true));
+    }
+
     /**
      * Verlauf des Servers (nur Administratoren): ?hours=1…720, höchstens 240 Punkte,
      * bei mehr Messwerten jeder n-te.
@@ -1708,6 +1755,8 @@ final class ApiController
             'status' => (string) $site['status'], 'php_version' => (string) $site['php_version'],
             'https' => (bool) $site['ssl_enabled'], 'owner_id' => $site['owner_id'] === null ? null : (int) $site['owner_id'],
             'hosting_server' => $node, 'created_at' => (string) $site['created_at'],
+            // Aufnahmezeit des Vorschaubilds; ändert sie sich, ist das Bild neu
+            'screenshot' => ScreenshotManager::isEnabled() ? (new ScreenshotManager())->capturedAt((int) $site['id']) : null,
         ];
     }
 

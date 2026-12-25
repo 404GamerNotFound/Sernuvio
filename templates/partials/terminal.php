@@ -13,6 +13,7 @@
  * @var array<int|string, string> $servers  Auswahl des Zielservers, leer wenn es nur einen gibt
  */
 $servers ??= [];
+$gewaehlt = \Sernuvio\Core\Input::query('server');
 ?>
 <?php if (!$ready): ?>
     <div class="alert alert-warning mb-0" role="alert"><?= e($notReady) ?></div>
@@ -35,7 +36,7 @@ $servers ??= [];
                             data-sv-terminal-server>
                         <option value="local"><?= e(t('terminal.server_local')) ?></option>
                         <?php foreach ($servers as $kennung => $name): ?>
-                            <option value="<?= e((string) $kennung) ?>"><?= e($name) ?></option>
+                            <option value="<?= e((string) $kennung) ?>"<?= (string) $kennung === $gewaehlt ? ' selected' : '' ?>><?= e($name) ?></option>
                         <?php endforeach; ?>
                     </select>
                 <?php endif; ?>

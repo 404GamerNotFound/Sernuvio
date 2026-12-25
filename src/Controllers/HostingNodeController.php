@@ -83,7 +83,7 @@ final class HostingNodeController
             // Dasselbe gilt für reine Leseabrufe, die im Takt kommen oder lange
             // laufen: Protokolle nachladen und Stücke herunterladen.
             $lock = str_starts_with($operation, 'terminal-')
-                || in_array($operation, ['log-index', 'log-read', 'log-stats', 'log-chunk', 'backup-chunk'], true)
+                || in_array($operation, ['log-index', 'log-read', 'log-stats', 'log-chunk', 'backup-chunk', 'server-status'], true)
                 ? null : ClusterHosting::lock();
             // Berechtigungen hat der Hauptserver geprüft; hier gibt es keine
             // Anmeldung, und Aufträge (Composer, WordPress, …) liefen sonst ins Leere
@@ -118,13 +118,18 @@ final class HostingNodeController
             }
 
             $aktion = $this->text($input, 'action', 10);
-            if (!in_array($aktion, [UpdateManager::ACTION_CHECK, UpdateManager::ACTION_UPGRADE], true)) {
+            if (!in_array($aktion, UpdateManager::ACTIONS, true)) {
                 throw new RuntimeException(t('hosting.invalid_request'));
             }
 
             $updates->startWorker($updates->createJob($aktion));
 
             return $this->updateReport($updates);
+        }
+
+        // Messwerte für die Übersicht des Hauptservers, wenn der Austausch über Sync keine liefert
+        if ($operation === 'server-status') {
+            return SyncStatus::reading();
         }
 
         // Statistik: der Hauptserver gibt den Importschlüssel. Die Adresse baut der Knoten aus

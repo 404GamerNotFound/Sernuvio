@@ -17,7 +17,7 @@ final class ServerOverview
         $local = [];
 
         try {
-            $topology = SyncStatus::overview();
+            $topology = ['peers' => ClusterOverview::peers()] + SyncStatus::overview();
         } catch (RuntimeException) {
             // The dashboard also has to work while the sync schema is being installed.
         }

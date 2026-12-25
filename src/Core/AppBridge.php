@@ -60,6 +60,7 @@ final class AppBridge
         '/plans/{id}' => 'plan',
         '/games' => 'games',
         '/games/{id}' => 'game',
+        '/servers' => 'servers',
         '/settings' => 'settings',
         '/settings/options' => 'options',
         '/settings/protection' => 'protection',

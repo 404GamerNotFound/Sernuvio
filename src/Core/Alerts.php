@@ -30,6 +30,9 @@ final class Alerts
     public static function collect(array $websites, bool $admin, int $userId): array
     {
         $aus = $admin && MonitorManager::isEnabled() ? self::server() : [];
+        if ($admin && ($neu = PanelUpdate::status())['available']) {
+            $aus[] = self::alert('panel-update:' . $neu['latest'], 'low', t('panel_update.alert', ['version' => $neu['latest']]), '', '/settings/update');
+        }
         $eigene = [];
         foreach ($websites as $w) {
             // Ein zugewiesener Zugang macht noch nicht zuständig
