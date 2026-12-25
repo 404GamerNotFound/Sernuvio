@@ -398,6 +398,7 @@ final class HostedWebsiteController
                 }
                 $input['name'] = basename(str_replace('\\', '/', (string) $file['name']));
                 $input['contents'] = base64_encode($contents);
+                $input['replace'] = Input::bool('replace') ? '1' : '';
             }
             SiteFiles::change($site, $operation, $input);
             Flash::set('success', t('hosting.files_saved'));

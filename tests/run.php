@@ -2336,6 +2336,10 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
             'days' => ['2026-01-01' => 3], 'codes' => [200 => 1], 'paths' => ['/' => 3], 'ips' => ['192.0.2.1' => 3], 'errors' => [['code' => 404, 'path' => '/x', 'count' => 1]]]]],
         ['copy', '/websites/3/copy', ['source' => $web, 'hasDatabases' => true]],
         ['discover', '/websites/discover', ['ok' => true, 'error' => '', 'helper' => true, 'sites' => [['domain' => 'x.test', 'document_root' => '/var/www/x', 'root_exists' => false]]]],
+        ['analytics', '/websites/3/statistik', ['range' => 30, 'error' => null, 'import' => null, 'report' => ['summary' => ['nb_visits' => 12, 'nb_actions' => 40,
+            'nb_actions_per_visit' => 3.3, 'bounce_rate' => '40%', 'avg_time_on_site' => 75], 'days' => ['2026-01-01' => ['nb_visits' => 5, 'nb_actions' => 9], '2026-01-02' => []],
+            'pages' => [['label' => '/start', 'nb_hits' => 30], ['label' => '/b', 'nb_hits' => 15]], 'referrers' => []]]],
+        ['analytics', '/websites/3/statistik', ['range' => 7, 'error' => null, 'import' => ['last' => null, 'error' => 'x'], 'report' => ['summary' => [], 'days' => []]]],
         ['billing', '/billing', ['subscription' => ['status' => 'active', 'current_period_end' => '2026-12-31 00:00:00', 'cancel_at_period_end' => 1], 'methods' => [['id' => 'stripe', 'label' => 'Karte']],
             'invoices' => [['id' => 1, 'number' => 'R1', 'status' => 'open', 'gross_cents' => 1190, 'currency' => 'EUR', 'due_at' => '2026-12-31'],
                 ['id' => 2, 'number' => null, 'status' => 'draft', 'gross_cents' => 1, 'currency' => 'EUR']]]],
@@ -2375,6 +2379,46 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
         unlink($protokoll);
         (new \ReflectionProperty(\Sernuvio\Core\Auth::class, 'user'))->setValue(null, null);
     }
+});
+pruefe('App-Bildschirme: Statistik mit Verlauf und Balken, SQLite blättern und bearbeiten', static function (): void {
+    if (!\Sernuvio\Core\SqliteBrowser::available()) {
+        return;
+    }
+    $s = \Sernuvio\Core\AppScreens::class;
+    $datei = (string) tempnam(sys_get_temp_dir(), 'sv');
+    $db = new \SQLite3($datei);
+    $db->exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL, bild BLOB, \"a[b]\" TEXT);
+        INSERT INTO t VALUES (1, 'Anna', x'0001', 'x'), (2, char(10) || 'zwei', NULL, NULL)");
+    $db->close();
+    $browser = new \Sernuvio\Core\SqliteBrowser($datei, true);
+    $info = $browser->table('t');
+    $basis = ['website' => ['id' => 3, 'domain' => 'example.test'], 'datei' => ['key' => 'shop', 'name' => 'shop', 'size' => 5, 'writable' => true], 'error' => null,
+        'meta' => $browser->meta(), 'tables' => $browser->tables(), 'columns' => $browser->columns('t'), 'rowid' => $browser->rowidName($info), 'current' => $info,
+        'indexes' => [], 'rows' => $browser->rows($info, 1, '', false), 'editRow' => null];
+    $stand = ['view' => '', 'row' => '', 'page' => 1, 'sort' => '', 'desc' => false];
+    $pfad = '/websites/3/sqlite/shop';
+
+    $bild = $s::sqlite(['current' => null, 'state' => $stand] + $basis, $pfad);
+    gleich($pfad . '?table=t', $bild['sections'][1]['rows'][0]['path']);
+    $bild = $s::sqlite(['state' => $stand] + $basis, $pfad);
+    $zeile = $bild['sections'][1]['rows'][0];
+    gleich('id: 1', $zeile['title']);
+    gleich($pfad . '?table=t&view=edit&row=1', $zeile['path']);
+    gleich([true, false], array_column($bild['tabs'], 'selected'));
+    $bild = $s::sqlite(['state' => ['view' => 'edit', 'row' => '1'] + $stand, 'editRow' => $browser->row($info, 1)] + $basis, $pfad);
+    $felder = array_column($bild['sections'][0]['form']['fields'], 'type', 'name');
+    gleich(['values[id]' => 'code', 'values[name]' => 'code'], $felder, 'Binärdaten und Klammern im Namen bleiben außen vor');
+    $lesen = ['datei' => ['writable' => false] + $basis['datei'], 'state' => $stand] + $basis;
+    gleich('', $s::sqlite($lesen, $pfad)['sections'][1]['rows'][0]['path'], 'nur lesen: kein Bearbeiten');
+    $erg = $s::sqliteResult(['state' => ['result' => $browser->query('SELECT id, name FROM t')]] + $basis);
+    gleich(2, count($erg['sections'][1]['rows']));
+    unlink($datei);
+
+    $bild = $s::analytics(['website' => $basis['website'], 'range' => 7, 'error' => null, 'import' => null, 'report' => ['summary' => ['nb_visits' => 3],
+        'days' => ['2026-01-01' => ['nb_visits' => 1], '2026-01-02' => ['nb_visits' => 2]], 'pages' => [['label' => '/a', 'nb_hits' => 4], ['label' => '/b', 'nb_hits' => 1]]]],
+        '/websites/3/statistik');
+    gleich([1.0, 2.0], $bild['sections'][1]['rows'][0]['series'][0]['values']);
+    gleich([1.0, 0.25], array_column($bild['sections'][2]['rows'], 'share'));
 });
 pruefe('Push: Verschlüsselung, neue Hinweise, kurze Texte', static function (): void {
     $sender = \Sernuvio\Core\PushSender::class;

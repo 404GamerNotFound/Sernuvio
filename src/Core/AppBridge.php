@@ -41,6 +41,8 @@ final class AppBridge
         '/websites/{id}/hosting/cron/{task}/runs' => 'cronRuns',
         '/websites/{id}/logs/stats' => 'logStats',
         '/websites/{id}/hosting/logs/stats' => 'logStats',
+        '/websites/{id}/statistik' => 'analytics',
+        '/websites/{id}/sqlite/{db}' => 'sqlite',
         '/websites/{id}/composer' => 'composer',
         '/websites/{id}/python' => 'python',
         '/websites/{id}/nodejs' => 'nodejs',
@@ -79,6 +81,7 @@ final class AppBridge
         '/websites/{id}/vhost/write', '/websites/{id}/vhost/apply', '/websites/{id}/vhost/manage',
         '/websites/{id}/subdomains', '/websites/{id}/screenshot/refresh', '/websites/{id}/ssl/wildcard',
         '/websites/{id}/databases', '/websites/{id}/sqlite-databases', '/websites/{id}/sqlite/{db}/delete',
+        '/websites/{id}/sqlite/{db}/query', '/websites/{id}/sqlite/{db}/row', '/websites/{id}/sqlite/{db}/row/delete',
         '/websites/{id}/hosting/databases',
         '/databases/{id}/import', '/databases/{id}/delete', '/databases/{id}/users',
         '/databases/users/{userId}/reveal', '/databases/users/{userId}/password', '/databases/users/{userId}/delete',
@@ -267,6 +270,12 @@ final class AppBridge
             // Zugangsdaten erscheinen nach der Aktion als eigener Bildschirm
             if (in_array($template, ['databases/reveal', 'credentials/reveal'], true)) {
                 self::emit(200, ['data' => ['message' => '', 'screen' => AppScreens::reveal($template, $data)]]);
+            }
+            // SQL antwortet auf derselben Seite: das Ergebnis wird ein eigener Bildschirm
+            if ($template === 'databases/sqlite') {
+                $fehler = (string) ($data['state']['queryError'] ?? $data['error'] ?? '');
+                $fehler === '' ? self::emit(200, ['data' => ['message' => '', 'screen' => AppScreens::sqliteResult($data)]])
+                    : self::emit(409, ['error' => ['code' => 'rejected', 'message' => $fehler]]);
             }
             if ($template === 'settings/options') {
                 self::emit(409, ['error' => ['code' => 'rejected', 'message' => t('options.invalid') . "\n"

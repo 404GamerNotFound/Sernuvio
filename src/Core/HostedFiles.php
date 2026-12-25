@@ -71,6 +71,11 @@ final class HostedFiles
                     throw new RuntimeException(t('hosting.file_too_large'));
                 }
                 $target = $files->resolveNew($path, $name);
+                // Nur auf ausdrücklichen Wunsch (App: „Ersetzen“, Dateien-App); sonst bleibt Vorhandenes stehen
+                if (($input['replace'] ?? '') === '1' && is_file($target) && !is_link($target)) {
+                    $files->write(ltrim($path . '/' . $name, '/'), $contents);
+                    break;
+                }
                 $handle = @fopen($target, 'xb');
                 if ($handle === false) {
                     throw new RuntimeException(t('hosting.file_exists'));

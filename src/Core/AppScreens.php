@@ -24,6 +24,7 @@ final class AppScreens
     use AppToolScreens;
     use AppServerScreens;
     use AppAccountScreens;
+    use AppDataScreens;
 
     // Bausteine -------------------------------------------------------------
 
@@ -49,6 +50,36 @@ final class AppScreens
     {
         return ['type' => 'fact', 'label' => $label, 'value' => $value === null || $value === '' ? '–' : (string) $value,
             'tone' => $tone, 'mono' => $mono];
+    }
+
+    /**
+     * Verlauf als Kurve. `text` steht für Apps, die Kurven noch nicht kennen.
+     *
+     * @param list<string> $labels Beschriftung je Punkt
+     * @param array<string, list<float|int>> $series Name => Werte
+     */
+    private static function chart(array $labels, array $series, string $text): ?array
+    {
+        $reihen = [];
+        foreach ($series as $name => $werte) {
+            $reihen[] = ['label' => (string) $name, 'values' => array_map(floatval(...), array_values($werte))];
+        }
+
+        return count($labels) < 2 ? null : ['type' => 'chart', 'text' => $text, 'labels' => $labels, 'series' => $reihen];
+    }
+
+    /**
+     * Rangliste mit Balken: der größte Wert füllt die Zeile.
+     *
+     * @param list<array{0: string, 1: int|float}> $werte
+     * @return list<array<string, mixed>>
+     */
+    private static function ranking(array $werte): array
+    {
+        $hoechster = max([1, ...array_column($werte, 1)]);
+
+        return array_map(static fn (array $w): array => self::fact($w[0], number_format((float) $w[1], 0, ',', '.'))
+            + ['share' => round((float) $w[1] / $hoechster, 3)], $werte);
     }
 
     private static function text(string $text, string $tone = ''): ?array

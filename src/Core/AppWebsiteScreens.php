@@ -223,6 +223,8 @@ trait AppWebsiteScreens
                 $admin && !$entfernt ? $tab('webserver', t('website.tab_webserver'), 'server') : null,
                 ($d['canAddSubdomain'] ?? false) || ($d['subdomains'] ?? []) !== []
                     ? $tab('subdomains', t('subdomain.title'), 'globe', badge: (string) count($d['subdomains'] ?? [])) : null,
+                Analytics::available() && (int) ($w['analytics_site_id'] ?? 0) > 0
+                    ? self::link(t('website.tab_analytics'), $eigen . '/statistik', 'chart') : null,
                 self::logStatsLink($d, $reiter),
                 $admin && !$entfernt ? self::link(t('website_copy.title'), $eigen . '/copy', 'copy') : null,
                 $loeschen === '' ? null : self::button(self::act(t('app.website_delete'), $loeschen, [], [],
@@ -377,13 +379,21 @@ trait AppWebsiteScreens
             ]);
         }
         $sqlite = [];
+        $offen = SqliteBrowser::available();
+        $eigene = $d['sqliteDatabase'] ?? null;
+        if (is_array($eigene)) {
+            $da = $eigene['size'] !== false;
+            $sqlite[] = self::item(t($eigene['mirror'] ? 'sqlite.mirror' : 'sqlite.primary'),
+                $da ? bytes_text((int) $eigene['size']) . ' · ' . (string) $eigene['path'] : t('sqlite.missing'),
+                $da ? t('sqlbrowser.readonly') : '', path: $offen && $da ? $base . '/sqlite/' . SqliteBrowser::REGISTERED : '', icon: 'database');
+        }
         foreach ($d['managedSqlite'] ?? [] as $datei) {
             $name = (string) $datei['name'];
             $sqlite[] = self::item($name, bytes_text((int) $datei['size']) . ' · ' . (string) $datei['path'], actions: [
                 self::download(t('db.export'), $base . '/sqlite/' . $name . '/download'),
                 self::act(t('common.delete'), $base . '/sqlite/' . $name . '/delete', [], [self::field('confirm', t('db.name'),
                     hint: t('db.delete_typed', ['name' => $name]), required: true)], destructive: true, icon: 'delete'),
-            ], icon: 'database');
+            ], path: $offen ? $base . '/sqlite/' . $name : '', icon: 'database');
         }
 
         return self::screen(t('website.tab_databases'), [

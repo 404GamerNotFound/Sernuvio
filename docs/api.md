@@ -141,7 +141,9 @@ sich mit jeder Version ändern.
  "sections": [{"title": "", "footer": "", "rows": [], "form": null}]}
 ```
 
-- Zeilen (`type`): `fact`, `text`, `log`, `link`, `item` (mit `actions`), `action`.
+- Zeilen (`type`): `fact` (wahlweise mit `share` von 0 bis 1 als Balken), `text`, `log`, `link`, `item`
+  (mit `actions`), `action`, `chart` (`labels`, `series` aus `label` und `values`; `text` als Ersatz).
+- `tabs` (wahlweise): Umschalter über dem Bildschirm, je Eintrag `label`, `path`, `selected`.
 - Aktion: `label`, `path`, `kind` (`post` oder `download`), `values`, `fields`, `confirm`, `style`.
 - Feld (`type`): `text`, `secure`, `number`, `toggle`, `select`, `multi`, `multiline`, `code`,
   `code_multiline`, `email`, `url`, `file`.
