@@ -1,0 +1,29 @@
+; Sernuvio: Docker-Container je Webseite, hinter dem Webserver.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 docker.ini.example /etc/sernuvio/docker.ini
+;
+; Der Helfer sernuvio-docker liest ausschließlich diese Datei. Das Panel kann sie
+; nicht ändern: auch ein übernommenes Panel startet nur, was hier steht.
+
+; Das Docker-Programm. Muss root gehören.
+docker = /usr/bin/docker
+
+; Erlaubte Images, durch Komma oder Leerzeichen getrennt — genau so, wie Kunden
+; sie auswählen. Mit Digest (@sha256:…) ist das Image festgenagelt.
+; Leer lassen schaltet die Funktion ab.
+images = ghcr.io/example/app:1.0, docker.io/library/httpd:2.4-alpine
+
+; Ports auf 127.0.0.1 — derselbe Bereich wie für Node.js (node.ini), beide
+; teilen ihn sich; sernuvio-apply lässt Weitergaben nur dorthin zu.
+port_min = 31000
+port_max = 31999
+
+; Obergrenzen je Container.
+memory_max = 1024
+cpu_max = 1
+
+; Ohne User-Namespaces (userns-remap) oder rootless Docker wäre root im
+; Container root auf dem Wirt. Der Helfer startet dann nichts. Nur wer weiß,
+; was er tut, schaltet das mit "no" ab.
+require_userns = yes

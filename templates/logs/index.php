@@ -11,8 +11,11 @@
  * @var int $maxLines
  * @var list<array{name: string, size: int, modified: int}> $rotated
  * @var string $current
+ * @var string $base      Adresse der Protokolle; für Webseiten auf einem Hosting-Knoten
+ *                        /websites/{id}/hosting/logs (HostedLogController)
  */
 $id = (int) $website['id'];
+$base ??= '/websites/' . $id . '/logs';
 
 $groesse = static function (int $bytes): string {
     if ($bytes < 1024) {
@@ -39,7 +42,7 @@ $groesse = static function (int $bytes): string {
         <p class="text-secondary mb-0 small sv-mono text-break"><?= e($dir) ?></p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/websites/<?= $id ?>/logs/stats">
+        <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="<?= e($base) ?>/stats">
             <?= icon('stack') ?><span><?= e(t('logs.stats_link')) ?></span>
         </a>
         <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/websites/<?= $id ?>">
@@ -64,7 +67,7 @@ $groesse = static function (int $bytes): string {
             <?php foreach ($files as $datei): ?>
                 <li class="nav-item">
                     <a class="nav-link py-1 px-2 <?= $datei['key'] === $current ? 'active' : '' ?>"
-                       href="/websites/<?= $id ?>/logs?file=<?= e($datei['key']) ?>">
+                       href="<?= e($base) ?>?file=<?= e($datei['key']) ?>">
                         <?= e(t('logs.file_' . $datei['key'])) ?>
                         <?php if ($datei['exists']): ?>
                             <span class="small opacity-75">· <?= e($groesse($datei['size'])) ?></span>
@@ -86,7 +89,7 @@ $groesse = static function (int $bytes): string {
             <?= icon('files') ?>
         </button>
 
-        <form method="post" action="/websites/<?= $id ?>/logs/clear" class="d-inline"
+        <form method="post" action="<?= e($base) ?>/clear" class="d-inline"
               data-sv-confirm="<?= e(t('logs.clear_confirm')) ?>">
             <?= csrf_field() ?>
             <input type="hidden" name="file" value="<?= e($current) ?>">
@@ -98,7 +101,7 @@ $groesse = static function (int $bytes): string {
 
     <div class="card-body p-0">
         <pre class="sv-log mb-0" id="sv-log-out"
-             data-sv-log="/websites/<?= $id ?>/logs/tail?file=<?= e($current) ?>"
+             data-sv-log="<?= e($base) ?>/tail?file=<?= e($current) ?>"
              data-sv-log-poll="<?= (int) $poll ?>"
              data-sv-log-max="<?= (int) $maxLines ?>"
              data-sv-log-missing="<?= e(t('logs.state_missing')) ?>"
@@ -127,7 +130,7 @@ $groesse = static function (int $bytes): string {
                                 <td class="small text-secondary"><?= e($groesse((int) $datei['size'])) ?></td>
                                 <td class="small text-secondary"><?= e(date('d.m.Y H:i', (int) $datei['modified'])) ?></td>
                                 <td class="text-end">
-                                    <a class="btn btn-sm sv-chip" href="/websites/<?= $id ?>/logs/rotated?key=<?= e(rawurlencode((string) $current)) ?>&amp;name=<?= e(rawurlencode($datei['name'])) ?>">
+                                    <a class="btn btn-sm sv-chip" href="<?= e($base) ?>/rotated?key=<?= e(rawurlencode((string) $current)) ?>&amp;name=<?= e(rawurlencode($datei['name'])) ?>">
                                         <?= e(t('logs.download')) ?>
                                     </a>
                                 </td>

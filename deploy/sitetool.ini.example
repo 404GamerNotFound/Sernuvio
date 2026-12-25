@@ -1,0 +1,28 @@
+; Einstellungen für die WordPress-Verwaltung und die Schadcode-Suche
+; (deploy/sernuvio-sitetool). Gehört root, Rechte 0644:
+;     install -o root -g root -m 0644 sitetool.ini.example /etc/sernuvio/sitetool.ini
+
+; Der Benutzer, unter dem die Oberfläche läuft.
+panel_user = www-data
+
+; Das Konto für Webseiten **ohne** Isolation — wie bei Composer. Ist es
+; dasselbe wie panel_user, lehnt der Helfer ab: wp-config.php ist Code des
+; Kunden und liefe sonst als das Konto, das die root-Helfer aufrufen darf.
+web_user = www-data
+
+; Verzeichnisse, unterhalb derer eine nicht isolierte Webseite liegen darf.
+roots = /var/www, /var/www/vhosts
+
+; WP-CLI. Muss root gehören. install.sh holt es mit geprüfter SHA-512-Summe:
+;     https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+wp = /usr/local/bin/wp
+
+; Das PHP für die Kommandozeile.
+php = /usr/bin/php
+
+; Arbeitsspeicher für einen WP-CLI-Lauf.
+memory_limit = 512M
+
+; ClamAV für die Schadcode-Suche. Leer lassen, um es nicht zu benutzen; fehlt
+; das Programm, sucht der Helfer nur mit seinen eigenen Mustern.
+clamscan = /usr/bin/clamscan

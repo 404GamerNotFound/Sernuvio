@@ -10,6 +10,9 @@ namespace Sernuvio\Core;
  */
 final class DnsRecords
 {
+    /** Reicht für DKIM-Schlüssel mit 4096 Bit. */
+    private const TXT_MAX = 2000;
+
     public const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA'];
     public const TTL_MIN = 60;
     public const TTL_MAX = 86400;
@@ -144,11 +147,12 @@ final class DnsRecords
 
             case 'TXT':
                 // PowerDNS verlangt Anführungszeichen; Inhalt darf keine enthalten
-                if (strlen($inhalt) > 255 || str_contains($inhalt, '"') || str_contains($inhalt, '\\')) {
+                if (strlen($inhalt) > self::TXT_MAX || str_contains($inhalt, '"') || str_contains($inhalt, '\\')) {
                     return null;
                 }
 
-                return '"' . $inhalt . '"';
+                // Ein Stück fasst 255 Zeichen; längere Werte (DKIM) stehen in mehreren hintereinander
+                return '"' . implode('" "', str_split($inhalt, 255)) . '"';
 
             case 'CAA':
                 return preg_match('/^(0|128) (issue|issuewild|iodef) "[^"]{1,255}"$/', $inhalt) === 1 ? $inhalt : null;

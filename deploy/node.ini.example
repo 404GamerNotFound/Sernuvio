@@ -1,0 +1,25 @@
+; Sernuvio: Vorgaben für Node.js-Anwendungen je Webseite.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 node.ini.example /etc/sernuvio/node.ini
+;
+; Der Helfer sernuvio-node liest ausschließlich diese Datei. Nichts davon kommt
+; aus einem Auftrag: ein Auftrag sagt, was geschehen soll, nicht womit.
+
+; Das Konto der Oberfläche. Es ruft den Helfer über sudo auf — und ist
+; zugleich das Konto, zu dem der Helfer niemals Rechte abgibt.
+panel_user = sernuvio
+
+; Node.js und npm. Müssen root gehören; Symlinks sind erlaubt, solange jedes
+; Verzeichnis auf dem Weg dorthin root gehört.
+node = /usr/bin/node
+npm = /usr/bin/npm
+
+; Ports, auf denen die Anwendungen lauschen — nur auf 127.0.0.1, der
+; Webserver reicht die Anfragen weiter. Das Panel vergibt sie aus diesem
+; Bereich, der Helfer und sernuvio-apply weisen alles andere ab.
+port_min = 31000
+port_max = 31999
+
+; Obergrenze für den Arbeitsspeicher einer Anwendung in MB (MemoryMax).
+memory_max = 1024

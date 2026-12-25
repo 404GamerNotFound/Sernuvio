@@ -29,6 +29,14 @@ final class Translator
         return self::$locale ??= self::detect();
     }
 
+    /** Sprache nur für diesen Prozess, ohne Sitzung und Cookie. Für Texte aus dem Planer. */
+    public static function use(string $locale): void
+    {
+        if (isset(self::SUPPORTED[$locale])) {
+            self::$locale = $locale;
+        }
+    }
+
     /** Setzt die Sprache für Session und Cookie. Liefert false bei unbekannter Sprache. */
     public static function set(string $locale): bool
     {

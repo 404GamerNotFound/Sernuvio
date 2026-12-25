@@ -22,6 +22,11 @@ use Sernuvio\Core\CmsCatalog;
 use Sernuvio\Core\CmsInstaller;
 use Sernuvio\Core\Database;
 use Sernuvio\Core\MonitorManager;
+use Sernuvio\Core\MalwareScan;
+use Sernuvio\Core\NodeApps;
+use Sernuvio\Core\PhpApp;
+use Sernuvio\Core\DockerApps;
+use Sernuvio\Core\WordPress;
 use Sernuvio\Core\PhpSettings;
 use Sernuvio\Core\ProtectionManager;
 use Sernuvio\Core\RoutingManager;
@@ -44,6 +49,7 @@ use Sernuvio\Core\PlanManager;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\View;
 use Sernuvio\Core\VhostManager;
+use Sernuvio\Core\VhostTakeover;
 use Sernuvio\Core\WebsiteSync;
 use Sernuvio\Core\WebsiteLogin;
 use Sernuvio\Core\WebsiteSqlite;
@@ -76,6 +82,8 @@ final class WebsiteController
         $repository = new WebsiteRepository();
         $isAdmin = Auth::isAdmin();
         $websites = $isAdmin ? $repository->all() : $repository->allForUser((int) Auth::id());
+        // Unterdomains direkt hinter ihre Hauptdomain (Core\Subdomains)
+        $websites = \Sernuvio\Core\Subdomains::order($websites);
         $mirrorStates = $isAdmin ? (new WebsiteMirrorRepository())->all() : [];
 
         // Zustand des Vorschaubilds je Webseite. Kostet nur ein stat je Datei.
@@ -165,6 +173,12 @@ final class WebsiteController
                 'pythonReady' => $website['status'] === 'active' && PythonManager::isRemote($website)
                     && PythonManager::allowedOnWebsite($website),
                 'pythonReason' => PythonManager::unavailableReason($website),
+                'nodeReady' => $website['status'] === 'active' && NodeApps::isRemote($website)
+                    && NodeApps::allowedOnWebsite($website),
+                'nodeReason' => NodeApps::unavailableReason($website),
+                'subdomains' => \Sernuvio\Core\Subdomains::childrenOf($website, $isAdmin),
+                'subdomainParent' => \Sernuvio\Core\Subdomains::parentOf($website),
+                'canAddSubdomain' => \Sernuvio\Core\Subdomains::canAdd($website) && $website['status'] === 'active',
             ]);
             return;
         }
@@ -359,7 +373,7 @@ final class WebsiteController
                 'target' => $repository === null
                     ? (string) $website['document_root']
                     : $manager->targetPath($repository, $website),
-                'website_dir' => GitManager::websiteDir((string) $website['domain']),
+                'website_dir' => $manager->targetBase($website),
             ];
         }
 
@@ -535,6 +549,33 @@ final class WebsiteController
                 && (PythonManager::available() || PythonManager::isRemote($website)),
             'pythonReason' => PythonManager::unavailableReason($website),
             'pythonInfo' => PythonManager::isRemote($website) ? [] : PythonManager::info($website),
+            'nodeReady' => NodeApps::allowedOnWebsite($website)
+                && (NodeApps::available() || NodeApps::isRemote($website)),
+            'nodeReason' => NodeApps::unavailableReason($website),
+            'nodeInfo' => NodeApps::isRemote($website) || !NodeApps::allowedOnWebsite($website) ? [] : NodeApps::info($website),
+            'phpAppReady' => PhpApp::allowedOnWebsite($website) && PhpApp::available(),
+            'phpAppReason' => PhpApp::unavailableReason($website),
+            'phpAppDetected' => PhpApp::allowedOnWebsite($website) && PhpApp::detected($website),
+            'dockerReady' => DockerApps::allowedOnWebsite($website) && DockerApps::available(),
+            'dockerReason' => DockerApps::unavailableReason($website),
+            'dockerConfig' => DockerApps::allowedOnWebsite($website) ? DockerApps::config($website) : null,
+            // WordPress und Schadcode-Suche: erkannt wird aus den Dateien, nicht durch einen Lauf
+            'wpReady' => WordPress::allowedOnWebsite($website) && WordPress::available(),
+            'wpReason' => WordPress::unavailableReason($website),
+            'wpVersion' => WordPress::detect($website),
+            'wpSummary' => WordPress::allowedOnWebsite($website) ? WordPress::summary(WordPress::info($website)) : null,
+            'malwareReady' => MalwareScan::allowedOnWebsite($website) && MalwareScan::available(),
+            'malwareReason' => MalwareScan::unavailableReason($website),
+            'malwareInfo' => MalwareScan::allowedOnWebsite($website) ? MalwareScan::info($website) : null,
+            'subdomains' => \Sernuvio\Core\Subdomains::childrenOf($website, $isAdmin),
+            'subdomainParent' => \Sernuvio\Core\Subdomains::parentOf($website),
+            'canAddSubdomain' => \Sernuvio\Core\Subdomains::canAdd($website),
+            // Vorschau ohne DNS und Seiten-Cache (SitePreview, PageCache)
+            'previewUrl' => \Sernuvio\Core\SitePreview::url($website),
+            'pageCache' => \Sernuvio\Core\PageCache::allowedOnWebsite($website) ? \Sernuvio\Core\PageCache::settings($website) : null,
+            'uptime' => \Sernuvio\Core\UptimeMonitor::isEnabled() ? \Sernuvio\Core\UptimeMonitor::summary($website) : null,
+            'securityHeaders' => \Sernuvio\Core\PackageJobs::isRemote($website) || !(bool) ($website['vhost_managed'] ?? false)
+                ? null : \Sernuvio\Core\SecurityHeaders::settings($website),
             'cron' => $cron,
             'cronEnabled' => CronManager::isEnabled(),
             'logsEnabled' => LogManager::isEnabled(),
@@ -1019,106 +1060,26 @@ final class WebsiteController
     }
 
     /**
-     * POST /websites/{id}/vhost/manage — eine bisher externe Webseite an Sernuvio übergeben:
-     * Konfiguration schreiben und anwenden, mit Prüfpfad für Let's Encrypt. Vorher wird geprüft,
-     * ob eine fremde Konfiguration die Domain belegt; die bliebe sonst aktiv und gewönne womöglich.
+     * POST /websites/{id}/vhost/manage — eine bisher externe Webseite an Sernuvio übergeben
+     * (VhostTakeover). Von Hand auch ohne Discovery-Helfer; dann entscheidet der Webserver-Test.
      */
     public function vhostManage(array $params = []): void
     {
         $id = (int) ($params['id'] ?? 0);
         $cmsLock = CmsInstaller::lockWebsite($id);
-        $repository = new WebsiteRepository();
-        $website = $repository->find($id);
+        $website = (new WebsiteRepository())->find($id);
         if ($website === null) {
             $this->notFound();
 
             return;
         }
-        $back = '/websites/' . $id . '?tab=ssl';
-        if ((bool) $website['vhost_managed'] || HostedSite::validKey($website['hosting_key'] ?? null)) {
-            Response::redirect($back);
-        }
-        if (trim((string) App::config('hosting.apply_command', '')) === '') {
-            Flash::set('error', t('vhost.manage_no_helper'));
-            Response::redirect($back);
-        }
-        $namen = array_values(array_filter(array_merge([(string) $website['domain']], preg_split('/\s+/', (string) $website['aliases']) ?: [])));
-        $fremd = $this->fremdeKonfigurationen($namen);
-        if ($fremd !== []) {
-            Flash::set('error', t('vhost.manage_conflict', ['files' => implode(', ', $fremd)]));
-            Response::redirect($back);
-        }
-
-        $repository->setVhostManaged($id, true);
-        $website = $repository->find($id) ?? $website;
-        $manager = new VhostManager();
-        $certificate = $manager->certificateState($website);
-        if ($certificate['state'] === 'missing') {
-            $repository->setVhostManaged($id, false);
-            Flash::set('error', t('flash.certificate_missing', ['path' => $certificate['path']]));
-            Response::redirect($back);
-        }
         try {
-            Hosting::ensureDocumentRoot((string) $website['document_root'], (string) $website['domain']);
-            $manager->write($website);
-            $result = $manager->apply();
-            if (!$result['ok']) {
-                // Zurück auf extern: die abgelegte Datei weg, sonst bleibt der kaputte Stand stehen
-                $manager->remove((string) $website['domain']);
-                $repository->setVhostManaged($id, false);
-                $manager->apply();
-                Flash::set('error', t('hosting.webserver_failed'));
-                if ($result['output'] !== '') {
-                    Flash::set('output', mb_substr($result['output'], 0, 2000));
-                }
-                Response::redirect($back);
-            }
-        } catch (RuntimeException $exception) {
-            $repository->setVhostManaged($id, false);
-            Flash::set('error', $exception->getMessage());
-            Response::redirect($back);
+            VhostTakeover::run($website);
+            Flash::set('success', t('vhost.manage_done'));
+        } catch (RuntimeException $fehler) {
+            Flash::set('error', $fehler->getMessage());
         }
-        AuditLog::record('website_vhost_managed', (string) $website['domain']);
-        Flash::set('success', t('vhost.manage_done'));
-        Response::redirect($back);
-    }
-
-    /**
-     * Dateien der laufenden Webserver-Konfiguration, die einen dieser Namen in server_name bzw.
-     * ServerName/ServerAlias tragen und nicht von Sernuvio stammen. Leer, wenn die Prüfung nicht
-     * möglich ist (kein Helfer) — dann greift nur der Webserver-Test beim Anwenden.
-     *
-     * @param list<string> $namen
-     * @return list<string>
-     */
-    private function fremdeKonfigurationen(array $namen): array
-    {
-        $discovery = new DiscoveryManager();
-        if (!DiscoveryManager::isEnabled() || !$discovery->helperInstalled()) {
-            return [];
-        }
-        $abzug = $discovery->dump();
-        if (!$abzug['ok']) {
-            return [];
-        }
-        $teile = preg_split('/^# configuration file (\/[^\r\n]+?):\h*$/m', (string) $abzug['dump'], -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
-        $dateien = [];
-        for ($i = 1; $i + 1 < count($teile); $i += 2) {
-            $datei = $teile[$i];
-            $inhalt = $teile[$i + 1];
-            if (str_contains($inhalt, VhostManager::MARKER)) {
-                continue;
-            }
-            foreach ($namen as $name) {
-                $muster = '/^\s*(server_name|ServerName|ServerAlias)\b[^;\n]*(?<=\s)' . preg_quote($name, '/') . '(?=[\s;]|$)/mi';
-                if (preg_match($muster, $inhalt) === 1) {
-                    $dateien[] = $datei;
-                    break;
-                }
-            }
-        }
-
-        return array_values(array_unique($dateien));
+        Response::redirect('/websites/' . $id . '?tab=ssl');
     }
 
     /** Lässt den Helfer alle abgelegten Konfigurationen anwenden. */
@@ -1161,6 +1122,16 @@ final class WebsiteController
             || WebsiteSqlite::info((string) $website['domain']) !== null
             || WebsiteSqlite::managed($website) !== []) {
             Flash::set('error', t('flash.website_has_databases'));
+            Response::redirect('/websites/' . $id);
+        }
+
+        // Eine laufende Node.js-Anwendung zuerst abbauen: danach kennt sie niemand mehr
+        try {
+            NodeApps::retire($website);
+            PhpApp::retire($website);
+            DockerApps::retire($website);
+        } catch (RuntimeException $error) {
+            Flash::set('error', $error->getMessage());
             Response::redirect('/websites/' . $id);
         }
 

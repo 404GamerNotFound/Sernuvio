@@ -8,7 +8,12 @@ use Sernuvio\Controllers\BackupController;
 use Sernuvio\Controllers\BillingController;
 use Sernuvio\Controllers\CheckoutController;
 use Sernuvio\Controllers\AuditController;
+use Sernuvio\Controllers\BlockingController;
+use Sernuvio\Controllers\MaintenanceController;
+use Sernuvio\Controllers\RobotsController;
 use Sernuvio\Controllers\DnsController;
+use Sernuvio\Controllers\FirewallController;
+use Sernuvio\Controllers\DnsDiagnosisController;
 use Sernuvio\Controllers\MailController;
 use Sernuvio\Controllers\CertController;
 use Sernuvio\Controllers\ClusterLoginController;
@@ -19,16 +24,25 @@ use Sernuvio\Controllers\DatabaseController;
 use Sernuvio\Controllers\FileController;
 use Sernuvio\Controllers\GitController;
 use Sernuvio\Controllers\GitWebhookController;
+use Sernuvio\Controllers\HostedBackupController;
+use Sernuvio\Controllers\HostedCertController;
+use Sernuvio\Controllers\HostedCronController;
+use Sernuvio\Controllers\HostedGitController;
+use Sernuvio\Controllers\HostedLogController;
+use Sernuvio\Controllers\HostedRulesController;
 use Sernuvio\Controllers\HostedWebsiteController;
+use Sernuvio\Controllers\PleskImportController;
 use Sernuvio\Controllers\DashboardController;
 use Sernuvio\Controllers\LanguageController;
 use Sernuvio\Controllers\LogController;
 use Sernuvio\Controllers\MonitorController;
 use Sernuvio\Controllers\OpenIdController;
+use Sernuvio\Controllers\OptionsController;
 use Sernuvio\Controllers\DiscoveryController;
 use Sernuvio\Controllers\PaymentWebhookController;
 use Sernuvio\Controllers\PlanController;
 use Sernuvio\Controllers\PhpSettingController;
+use Sernuvio\Controllers\ProtectController;
 use Sernuvio\Controllers\ProtectionController;
 use Sernuvio\Controllers\RoutingController;
 use Sernuvio\Controllers\QuotaController;
@@ -36,13 +50,25 @@ use Sernuvio\Controllers\ScreenshotController;
 use Sernuvio\Controllers\ComposerController;
 use Sernuvio\Controllers\GameServerController;
 use Sernuvio\Controllers\GameOperationController;
+use Sernuvio\Controllers\NodeAppController;
+use Sernuvio\Controllers\PhpAppController;
+use Sernuvio\Controllers\DockerController;
 use Sernuvio\Controllers\NotificationController;
 use Sernuvio\Controllers\SecurityController;
+use Sernuvio\Controllers\SecurityAuditController;
+use Sernuvio\Controllers\SubdomainController;
+use Sernuvio\Controllers\HostingExtrasController;
+use Sernuvio\Controllers\PageCacheController;
+use Sernuvio\Controllers\UptimeController;
+use Sernuvio\Controllers\SecurityHeaderController;
+use Sernuvio\Controllers\WordPressController;
+use Sernuvio\Controllers\MalwareController;
 use Sernuvio\Controllers\AnalyticsController;
 use Sernuvio\Controllers\SqliteController;
 use Sernuvio\Controllers\PythonController;
 use Sernuvio\Controllers\TerminalController;
 use Sernuvio\Controllers\SettingsController;
+use Sernuvio\Controllers\SshController;
 use Sernuvio\Controllers\SiteIsolationController;
 use Sernuvio\Controllers\UpdateController;
 use Sernuvio\Controllers\UserController;
@@ -101,6 +127,16 @@ $router->post('/account/2fa/enable', [AccountController::class, 'twoFactorEnable
 $router->post('/account/2fa/disable', [AccountController::class, 'twoFactorDisable']);
 $router->post('/account/sessions/revoke-others', [AccountController::class, 'revokeOthers']);
 $router->post('/account/sessions/{session}/revoke', [AccountController::class, 'revokeSession']);
+$router->post('/account/api-tokens', [AccountController::class, 'apiTokenCreate']);
+$router->post('/account/api-tokens/{token}/delete', [AccountController::class, 'apiTokenDelete']);
+$router->post('/account/api-tokens/{token}/terminal', [AccountController::class, 'apiTokenTerminal']);
+$router->get('/import/plesk', [PleskImportController::class, 'index'], admin: true);
+$router->post('/import/plesk/source', [PleskImportController::class, 'source'], admin: true);
+$router->post('/import/plesk/trust', [PleskImportController::class, 'trust'], admin: true);
+$router->post('/import/plesk/check', [PleskImportController::class, 'check'], admin: true);
+$router->post('/import/plesk/forget', [PleskImportController::class, 'forget'], admin: true);
+$router->post('/import/plesk/inventory', [PleskImportController::class, 'inventory'], admin: true);
+$router->post('/import/plesk/start', [PleskImportController::class, 'start'], admin: true);
 
 // Übersicht
 $router->get('/', [DashboardController::class, 'index']);
@@ -122,6 +158,47 @@ $router->post('/websites/{id}/hosting/delete', [HostedWebsiteController::class, 
 $router->post('/websites/{id}/hosting/databases', [HostedWebsiteController::class, 'database']);
 $router->post('/websites/{id}/hosting/files', [HostedWebsiteController::class, 'mutate']);
 $router->get('/websites/{id}/hosting/download', [HostedWebsiteController::class, 'download']);
+$router->post('/websites/{id}/hosting/ssl/check', [HostedCertController::class, 'check']);
+$router->post('/websites/{id}/hosting/ssl/prepare', [HostedCertController::class, 'prepare']);
+$router->post('/websites/{id}/hosting/ssl/request', [HostedCertController::class, 'request']);
+$router->post('/websites/{id}/hosting/ssl/renew', [HostedCertController::class, 'renew']);
+$router->post('/websites/{id}/hosting/ssl/activate', [HostedCertController::class, 'activate']);
+$router->post('/websites/{id}/hosting/backups', [HostedBackupController::class, 'create']);
+$router->post('/websites/{id}/hosting/backups/schedule', [HostedBackupController::class, 'schedule']);
+$router->get('/websites/{id}/hosting/backups/{backup}/download', [HostedBackupController::class, 'download']);
+$router->post('/websites/{id}/hosting/backups/{backup}/restore', [HostedBackupController::class, 'restore']);
+$router->post('/websites/{id}/hosting/backups/{backup}/delete', [HostedBackupController::class, 'destroy']);
+$router->post('/websites/{id}/hosting/cron', [HostedCronController::class, 'store']);
+$router->get('/websites/{id}/hosting/cron/{task}/runs', [HostedCronController::class, 'runs']);
+$router->post('/websites/{id}/hosting/cron/{task}', [HostedCronController::class, 'update']);
+$router->post('/websites/{id}/hosting/cron/{task}/toggle', [HostedCronController::class, 'toggle']);
+$router->post('/websites/{id}/hosting/cron/{task}/run', [HostedCronController::class, 'start']);
+$router->post('/websites/{id}/hosting/cron/{task}/delete', [HostedCronController::class, 'destroy']);
+$router->get('/websites/{id}/hosting/logs', [HostedLogController::class, 'index']);
+$router->get('/websites/{id}/hosting/logs/tail', [HostedLogController::class, 'tail']);
+$router->get('/websites/{id}/hosting/logs/stats', [HostedLogController::class, 'stats']);
+$router->get('/websites/{id}/hosting/logs/rotated', [HostedLogController::class, 'download']);
+$router->post('/websites/{id}/hosting/logs/clear', [HostedLogController::class, 'clear']);
+$router->post('/websites/{id}/hosting/protected', [HostedRulesController::class, 'protectStore']);
+$router->post('/websites/{id}/hosting/protected/{dir}', [HostedRulesController::class, 'protectRealm']);
+$router->post('/websites/{id}/hosting/protected/{dir}/delete', [HostedRulesController::class, 'protectDelete']);
+$router->post('/websites/{id}/hosting/protected/{dir}/users', [HostedRulesController::class, 'protectUserAdd']);
+$router->post('/websites/{id}/hosting/protected/{dir}/users/{user}/password', [HostedRulesController::class, 'protectUserPassword']);
+$router->post('/websites/{id}/hosting/protected/{dir}/users/{user}/delete', [HostedRulesController::class, 'protectUserDelete']);
+$router->post('/websites/{id}/hosting/routing/redirects', [HostedRulesController::class, 'redirectStore'], true, true);
+$router->post('/websites/{id}/hosting/routing/redirects/{redirect}/delete', [HostedRulesController::class, 'redirectDelete'], true, true);
+$router->post('/websites/{id}/hosting/routing/hotlink', [HostedRulesController::class, 'hotlink'], true, true);
+$router->post('/websites/{id}/hosting/routing/error-pages/{code}', [HostedRulesController::class, 'errorPage'], true, true);
+$router->post('/websites/{id}/hosting/routing/error-pages/{code}/delete', [HostedRulesController::class, 'errorPageDelete'], true, true);
+$router->post('/websites/{id}/hosting/git', [HostedGitController::class, 'save']);
+$router->post('/websites/{id}/hosting/git/key', [HostedGitController::class, 'newKey']);
+$router->post('/websites/{id}/hosting/git/probe', [HostedGitController::class, 'probe']);
+$router->post('/websites/{id}/hosting/git/pull', [HostedGitController::class, 'pull']);
+$router->post('/websites/{id}/hosting/git/fetch', [HostedGitController::class, 'fetch']);
+$router->post('/websites/{id}/hosting/git/deploy', [HostedGitController::class, 'deploy']);
+$router->post('/websites/{id}/hosting/git/delete', [HostedGitController::class, 'destroy']);
+$router->post('/websites/{id}/hosting/git/webhook', [HostedGitController::class, 'webhook']);
+$router->post('/websites/{id}/hosting/git/composer', [HostedGitController::class, 'composer']);
 $router->post('/websites/{id}/isolation', [SiteIsolationController::class, 'enable'], admin: true);
 $router->post('/websites/{id}/isolation/keys', [SiteIsolationController::class, 'grant'], admin: true);
 $router->post('/websites/{id}/isolation/keys/revoke', [SiteIsolationController::class, 'revoke'], admin: true);
@@ -214,6 +291,7 @@ $router->post('/websites/{id}/git/delete', [GitController::class, 'destroy']);
 $router->post('/websites/{id}/git/webhook', [GitController::class, 'webhook']);
 $router->post('/websites/{id}/git/composer', [GitController::class, 'composer']);
 $router->post('/hooks/git/{id}', [GitWebhookController::class, 'receive'], auth: false, csrf: false);
+$router->post('/hooks/git/site/{id}', [GitWebhookController::class, 'receiveHosted'], auth: false, csrf: false);
 
 // PHP-Einstellungen je Webseite
 $router->post('/websites/{id}/php', [PhpSettingController::class, 'save']);
@@ -232,6 +310,9 @@ $router->post('/websites/{id}/protected/{dir}/users/{user}/delete', [ProtectionC
 $router->post('/websites/{id}/routing/redirects', [RoutingController::class, 'storeRedirect'], true, true);
 $router->post('/websites/{id}/routing/redirects/{redirect}/delete', [RoutingController::class, 'destroyRedirect'], true, true);
 $router->post('/websites/{id}/routing/hotlink', [RoutingController::class, 'saveHotlink'], true, true);
+$router->post('/websites/{id}/blocking', [BlockingController::class, 'save']);
+$router->post('/websites/{id}/maintenance', [MaintenanceController::class, 'save']);
+$router->post('/websites/{id}/robots', [RobotsController::class, 'save']);
 $router->post('/websites/{id}/routing/error-pages/{code}', [RoutingController::class, 'saveErrorPage'], true, true);
 $router->post('/websites/{id}/routing/error-pages/{code}/delete', [RoutingController::class, 'deleteErrorPage'], true, true);
 
@@ -253,6 +334,8 @@ $router->post('/websites/{id}/backups/copy', [BackupController::class, 'copy'], 
 $router->post('/websites/{id}/backups/remote', [BackupController::class, 'remote'], admin: true);
 $router->get('/websites/{id}/backups/{backup}/download', [BackupController::class, 'download']);
 $router->post('/websites/{id}/backups/{backup}/restore', [BackupController::class, 'restore']);
+$router->get('/websites/{id}/backups/{backup}/browse', [BackupController::class, 'browse']);
+$router->post('/websites/{id}/backups/{backup}/restore-selected', [BackupController::class, 'restoreSelected']);
 $router->post('/websites/{id}/backups/{backup}/delete', [BackupController::class, 'destroy']);
 
 // FTP- und SSH-Zugänge
@@ -267,6 +350,13 @@ $router->get('/monitor', [MonitorController::class, 'index'], admin: true);
 $router->post('/monitor/sample', [MonitorController::class, 'sample'], admin: true);
 
 // Einstellungen
+$router->get('/settings', [SettingsController::class, 'index'], admin: true);
+$router->get('/settings/options', [OptionsController::class, 'show'], admin: true);
+$router->post('/settings/options', [OptionsController::class, 'save'], admin: true);
+$router->get('/settings/protection', [ProtectController::class, 'show'], admin: true);
+$router->post('/settings/protection/fail2ban', [ProtectController::class, 'saveBans'], admin: true);
+$router->post('/settings/protection/unban', [ProtectController::class, 'unban'], admin: true);
+$router->post('/settings/protection/updates', [ProtectController::class, 'updates'], admin: true);
 $router->get('/settings/system', [SettingsController::class, 'system'], admin: true);
 $router->get('/settings/system/cluster', [ClusterSetupController::class, 'show'], admin: true);
 $router->post('/settings/system/cluster', [ClusterSetupController::class, 'save'], admin: true);
@@ -291,6 +381,14 @@ $router->post('/games/{id}/delete', [GameOperationController::class, 'destroy'])
 $router->post('/games/{id}/download', [GameOperationController::class, 'download']);
 $router->get('/settings/system/notifications', [NotificationController::class, 'show'], admin: true);
 $router->get('/settings/system/security', [SecurityController::class, 'show'], admin: true);
+$router->get('/settings/system/ports', [FirewallController::class, 'ports'], admin: true);
+$router->post('/settings/system/ports', [FirewallController::class, 'close'], admin: true);
+$router->post('/settings/system/ssh/keys', [SshController::class, 'removeKey'], admin: true);
+$router->get('/settings/system/ssh', [SshController::class, 'show'], admin: true);
+$router->post('/settings/system/ssh', [SshController::class, 'update'], admin: true);
+$router->get('/settings/system/firewall', [FirewallController::class, 'show'], admin: true);
+$router->post('/settings/system/firewall', [FirewallController::class, 'store'], admin: true);
+$router->post('/settings/system/firewall/{rule}/delete', [FirewallController::class, 'delete'], admin: true);
 $router->get('/analytics-login', [AnalyticsController::class, 'login']);
 $router->get('/settings/system/analytics', [AnalyticsController::class, 'settings'], admin: true);
 $router->post('/settings/system/analytics/sync', [AnalyticsController::class, 'sync'], admin: true);
@@ -322,6 +420,7 @@ $router->get('/ereignisse', [AuditController::class, 'index'], admin: true);
 
 // DNS und Mail auf dem eigenen Server. Nur für Administratoren.
 $router->get('/dns', [DnsController::class, 'index']);
+$router->get('/dns/diagnose', [DnsDiagnosisController::class, 'show']);
 $router->post('/dns/zones', [DnsController::class, 'createZone']);
 $router->post('/dns/zones/delete', [DnsController::class, 'deleteZone']);
 $router->post('/dns/records', [DnsController::class, 'addRecord']);
@@ -365,6 +464,63 @@ $router->get('/websites/{id}/python', [PythonController::class, 'show']);
 $router->get('/websites/{id}/python/status', [PythonController::class, 'status']);
 $router->post('/websites/{id}/python/run', [PythonController::class, 'run']);
 $router->post('/websites/{id}/python/forget', [PythonController::class, 'forget']);
+
+// Node.js: wie Python Ausführung als Konto der Webseite, dazu ein Dienst, der dauerhaft läuft.
+$router->get('/websites/{id}/nodejs', [NodeAppController::class, 'show']);
+$router->get('/websites/{id}/nodejs/status', [NodeAppController::class, 'status']);
+$router->get('/websites/{id}/nodejs/journal', [NodeAppController::class, 'journal']);
+$router->post('/websites/{id}/nodejs/run', [NodeAppController::class, 'run']);
+$router->post('/websites/{id}/nodejs/forget', [NodeAppController::class, 'forget']);
+$router->post('/websites/{id}/nodejs/config', [NodeAppController::class, 'config']);
+$router->post('/websites/{id}/nodejs/service', [NodeAppController::class, 'service']);
+$router->get('/websites/{id}/phpapp', [PhpAppController::class, 'show']);
+$router->get('/websites/{id}/phpapp/status', [PhpAppController::class, 'status']);
+$router->post('/websites/{id}/phpapp/run', [PhpAppController::class, 'run']);
+$router->post('/websites/{id}/phpapp/forget', [PhpAppController::class, 'forget']);
+$router->post('/websites/{id}/phpapp/settings', [PhpAppController::class, 'settings']);
+$router->post('/websites/{id}/phpapp/restart', [PhpAppController::class, 'restart']);
+$router->post('/websites/{id}/phpapp/webroot', [PhpAppController::class, 'webroot']);
+$router->get('/websites/{id}/docker', [DockerController::class, 'show']);
+$router->post('/websites/{id}/docker/config', [DockerController::class, 'config']);
+$router->post('/websites/{id}/docker/service', [DockerController::class, 'service']);
+
+// WordPress-Verwaltung: Übersicht über alle Installationen und je Webseite.
+// Ausgeführt wird als Konto der Webseite (deploy/sernuvio-sitetool).
+$router->get('/wordpress', [WordPressController::class, 'overview']);
+$router->post('/wordpress/bulk', [WordPressController::class, 'bulk']);
+$router->get('/websites/{id}/wordpress', [WordPressController::class, 'show']);
+$router->get('/websites/{id}/wordpress/status', [WordPressController::class, 'status']);
+$router->post('/websites/{id}/wordpress/run', [WordPressController::class, 'run']);
+$router->post('/websites/{id}/wordpress/forget', [WordPressController::class, 'forget']);
+$router->post('/websites/{id}/wordpress/settings', [WordPressController::class, 'settings']);
+$router->post('/websites/{id}/wordpress/cron', [WordPressController::class, 'cron']);
+$router->post('/websites/{id}/wordpress/login', [WordPressController::class, 'login']);
+
+// Schadcode-Suche je Webseite, auf Abruf; derselbe Helfer.
+$router->get('/websites/{id}/malware', [MalwareController::class, 'show']);
+$router->get('/websites/{id}/malware/status', [MalwareController::class, 'status']);
+$router->post('/websites/{id}/malware/run', [MalwareController::class, 'run']);
+$router->post('/websites/{id}/malware/forget', [MalwareController::class, 'forget']);
+$router->post('/websites/{id}/malware/quarantine', [MalwareController::class, 'quarantine']);
+$router->post('/websites/{id}/malware/restore', [MalwareController::class, 'restore']);
+$router->post('/websites/{id}/malware/schedule', [MalwareController::class, 'schedule']);
+$router->post('/websites/{id}/malware/purge', [MalwareController::class, 'purge']);
+$router->post('/websites/{id}/malware/ignore', [MalwareController::class, 'ignore']);
+
+// Sicherheitsprüfung über alle Webseiten und den Server (Ampel).
+$router->get('/security-audit', [SecurityAuditController::class, 'show'], admin: true);
+
+// Hosting-Erweiterungen: Vorschau ohne DNS (serverweit), Seiten-Cache je Webseite.
+$router->get('/settings/system/extras', [HostingExtrasController::class, 'show'], admin: true);
+$router->post('/settings/system/extras/preview', [HostingExtrasController::class, 'savePreview'], admin: true);
+$router->post('/settings/system/extras/vulndb', [HostingExtrasController::class, 'saveVulnDb'], admin: true);
+$router->post('/websites/{id}/cache', [PageCacheController::class, 'save']);
+$router->post('/websites/{id}/cache/purge', [PageCacheController::class, 'purge']);
+$router->post('/websites/{id}/uptime', [UptimeController::class, 'save']);
+$router->post('/websites/{id}/headers', [SecurityHeaderController::class, 'save']);
+
+// Unterdomains: eine eigene Webseite mit eigenem Verzeichnis unter der Domain dieser Webseite.
+$router->post('/websites/{id}/subdomains', [SubdomainController::class, 'store']);
 
 $router->get('/websites/{id}/composer', [ComposerController::class, 'show']);
 $router->get('/websites/{id}/composer/status', [ComposerController::class, 'status']);

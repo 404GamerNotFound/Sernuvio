@@ -263,16 +263,24 @@ function stelleWiederHer(
         $sicherungen->create($websiteId, $before['filename'], $before['size'], $beforeScope,
             $before['databases'], 'mirror-safety', CronManager::stamp());
     }
+    // Teilweise: Pfade und Datenbanken aus dem Vorgang (Migration 062)
+    $pfade = json_decode((string) ($job['paths'] ?? ''), true);
+    $pfade = is_array($pfade) ? array_values(array_filter($pfade, 'is_string')) : [];
+    $nurDbs = (string) ($job['only_databases'] ?? '') === '' ? null : json_decode((string) $job['only_databases'], true);
+    $nurDbs = is_array($nurDbs) ? array_values(array_filter($nurDbs, 'is_string')) : null;
     $ergebnis = $manager->restore(
         $website,
         (string) $sicherung['filename'],
         $scope,
         (int) $job['clean'] === 1,
         $databases,
-        $mirrorSourceId
+        $mirrorSourceId,
+        $pfade,
+        $nurDbs
     );
 
-    $kopf = 'Eingespielt aus ' . (string) $sicherung['filename'] . ':';
+    $kopf = 'Eingespielt aus ' . (string) $sicherung['filename']
+        . ($pfade !== [] || $nurDbs !== null ? ' (Auswahl)' : '') . ':';
 
     return [
         'ok' => (bool) $ergebnis['ok'],

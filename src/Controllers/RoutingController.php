@@ -202,24 +202,6 @@ final class RoutingController
      */
     private function refresh(array $website): void
     {
-        if (!(bool) $website['vhost_managed']) {
-            return;
-        }
-
-        try {
-            $vhost = new VhostManager();
-            $vhost->write($website);
-            $ergebnis = $vhost->apply();
-
-            if (!$ergebnis['ok']) {
-                Flash::set('error', t('flash.vhost_failed'));
-
-                if ($ergebnis['output'] !== '') {
-                    Flash::set('output', mb_substr($ergebnis['output'], 0, 2000));
-                }
-            }
-        } catch (RuntimeException $fehler) {
-            Flash::set('error', $fehler->getMessage());
-        }
+        VhostManager::refreshWithFlash($website);
     }
 }

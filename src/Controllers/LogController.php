@@ -47,6 +47,7 @@ final class LogController
             'files' => $dateien,
             'current' => $key,
             'path' => $logs->path($website, $key) ?? '',
+            'dir' => LogManager::dir((string) $website['domain']),
             'canClear' => $logs->canClear($website, $key),
             'any' => $logs->anyReadable($website),
             'poll' => max(1, (int) App::config('logs.poll_seconds', 3)),
@@ -72,11 +73,7 @@ final class LogController
 
         $ergebnis = $logs->read($website, $key, $offset);
 
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store');
-        header('X-Content-Type-Options: nosniff');
-
-        echo json_encode($ergebnis, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        Response::json($ergebnis);
     }
 
     /** Leert eine Protokolldatei. */

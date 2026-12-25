@@ -9,6 +9,7 @@ use Sernuvio\Core\App;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\CustomerAccess;
+use Sernuvio\Core\DnsActions;
 use Sernuvio\Core\DnsRecords;
 use Sernuvio\Core\DnsTemplates;
 use Sernuvio\Core\Flash;
@@ -134,24 +135,13 @@ final class DnsController
         $zone = DnsRecords::zone(Input::text('zone'));
         $this->erlaubt($zone);
         $api = $this->api();
-        $typ = strtoupper(Input::text('type'));
-        $name = $zone === null ? null : DnsRecords::recordName($zone, Input::text('name'));
-        $ttl = DnsRecords::ttl(Input::text('ttl') === '' ? DnsRecords::TTL_DEFAULT : Input::text('ttl'));
-        $inhalt = in_array($typ, DnsRecords::TYPES, true) ? DnsRecords::content($typ, Input::raw('content')) : null;
-
-        if ($zone === null || $name === null || $ttl === null || $inhalt === null) {
+        if ($zone === null) {
             Flash::set('error', t('dns.invalid_record'));
-            Response::redirect($this->zurueck($zone));
+            Response::redirect('/dns');
         }
 
         try {
-            $bestand = $this->inhalteVon($api->zone($zone), $name, $typ);
-            $neu = $bestand['inhalte'];
-            if (!in_array($inhalt, $neu, true)) {
-                $neu[] = $inhalt;
-            }
-            $api->patch($zone, [DnsRecords::ersetzen($name, $typ, $bestand['ttl'] ?? $ttl, $neu)]);
-            AuditLog::record('dns_record_changed', $name . ' ' . $typ);
+            DnsActions::addRecord($api, $zone, Input::text('type'), Input::text('name'), Input::raw('content'), Input::text('ttl'));
             Flash::set('success', t('dns.record_saved'));
         } catch (RuntimeException $e) {
             Flash::set('error', $e->getMessage());
@@ -164,25 +154,13 @@ final class DnsController
         $zone = DnsRecords::zone(Input::text('zone'));
         $this->erlaubt($zone);
         $api = $this->api();
-        $typ = strtoupper(Input::text('type'));
-        $name = (string) Input::text('name');
-        $inhalt = Input::raw('content');
-
-        if ($zone === null || !str_ends_with($name, '.' . $zone) && $name !== $zone
-            || !in_array($typ, DnsRecords::TYPES, true)) {
+        if ($zone === null) {
             Flash::set('error', t('dns.invalid_record'));
-            Response::redirect($this->zurueck($zone));
+            Response::redirect('/dns');
         }
 
         try {
-            $bestand = $this->inhalteVon($api->zone($zone), $name, $typ);
-            $rest = array_values(array_filter($bestand['inhalte'], static fn (string $c): bool => $c !== $inhalt));
-            if ($rest === []) {
-                $api->patch($zone, [DnsRecords::loeschen($name, $typ)]);
-            } else {
-                $api->patch($zone, [DnsRecords::ersetzen($name, $typ, $bestand['ttl'] ?? DnsRecords::TTL_DEFAULT, $rest)]);
-            }
-            AuditLog::record('dns_record_changed', $name . ' ' . $typ);
+            DnsActions::deleteRecord($api, $zone, Input::text('type'), Input::text('name'), Input::raw('content'));
             Flash::set('success', t('dns.record_deleted'));
         } catch (RuntimeException $e) {
             Flash::set('error', $e->getMessage());
@@ -256,26 +234,6 @@ final class DnsController
         }
 
         return $api;
-    }
-
-    /**
-     * @param list<array<string, mixed>> $rrsets
-     * @return array{inhalte: list<string>, ttl: ?int}
-     */
-    private function inhalteVon(array $rrsets, string $name, string $typ): array
-    {
-        foreach ($rrsets as $rrset) {
-            if (($rrset['name'] ?? '') === $name && ($rrset['type'] ?? '') === $typ) {
-                $inhalte = [];
-                foreach ((array) ($rrset['records'] ?? []) as $eintrag) {
-                    $inhalte[] = (string) ($eintrag['content'] ?? '');
-                }
-
-                return ['inhalte' => $inhalte, 'ttl' => (int) ($rrset['ttl'] ?? 0) ?: null];
-            }
-        }
-
-        return ['inhalte' => [], 'ttl' => null];
     }
 
     /** @return list<string> */

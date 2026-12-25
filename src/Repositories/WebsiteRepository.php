@@ -50,6 +50,12 @@ final class WebsiteRepository extends Repository
         );
     }
 
+    /** Unterordner als Webstamm ('' oder 'public'), siehe PhpApp. */
+    public function setWebDir(int $id, string $webDir): bool
+    {
+        return $this->execute('UPDATE websites SET web_dir = ? WHERE id = ?', [$webDir, $id]) > 0;
+    }
+
     public function setOwner(int $id, ?int $ownerId): bool
     {
         return $this->execute('UPDATE websites SET owner_id = ? WHERE id = ?', [$ownerId, $id]) > 0;

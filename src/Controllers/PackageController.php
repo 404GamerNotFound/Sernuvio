@@ -45,6 +45,18 @@ abstract class PackageController
         return [];
     }
 
+    /**
+     * Zusätzliche Werte für die Vorlage, die nur dieses Werkzeug kennt.
+     *
+     * @param array<string, mixed> $website
+     * @param array<string, mixed> $stand
+     * @return array<string, mixed>
+     */
+    protected static function viewData(array $website, array $stand): array
+    {
+        return [];
+    }
+
     public function show(array $params = []): void
     {
         $website = $this->website($params);
@@ -60,7 +72,7 @@ abstract class PackageController
                 'error' => $fehler->getMessage()];
         }
 
-        View::render($name . '/index', [
+        View::render($name . '/index', static::viewData($website, $stand) + [
             'title' => t($name . '.title'),
             'breadcrumb' => [
                 ['label' => t('nav.websites'), 'url' => '/websites'],
@@ -180,11 +192,6 @@ abstract class PackageController
     /** @param array<string, mixed> $daten */
     protected function json(array $daten, int $status = 200): void
     {
-        http_response_code($status);
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store');
-        header('X-Content-Type-Options: nosniff');
-
-        echo json_encode($daten, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        Response::json($daten, $status);
     }
 }

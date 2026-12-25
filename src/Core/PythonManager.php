@@ -84,7 +84,7 @@ final class PythonManager extends PackageJobs
         return [];
     }
 
-/**
+    /**
      * Der Zustand des Projekts: was verlangt wird und was installiert ist.
      *
      * Gelesen, nicht ausgeführt — wie bei Composer. `requirements.txt` kommt
@@ -146,7 +146,7 @@ final class PythonManager extends PackageJobs
         ];
     }
 
-/**
+    /**
      * Die zuletzt gesehene Paketliste.
      *
      * @return list<array{name: string, version: string}>
@@ -159,7 +159,7 @@ final class PythonManager extends PackageJobs
         return is_array($daten) ? array_values(array_filter($daten, 'is_array')) : [];
     }
 
-/**
+    /**
      * Die Paketliste aus dem Protokoll holen.
      *
      * Der Helfer schreibt sie zwischen zwei festen Zeilen ans Ende. Hier
@@ -225,7 +225,7 @@ final class PythonManager extends PackageJobs
         }
     }
 
-/**
+    /**
      * Ein Paketname, wie Python sie schreibt — mit Extras und Version.
      *
      * Dasselbe Muster wie im Helfer. Dort ist es verbindlich, hier fängt es

@@ -5,9 +5,60 @@ namespace Sernuvio\Core;
 
 final class Response
 {
+    /**
+     * Eine JSON-Antwort für die Abrufe der Oberfläche: nie zwischengespeichert
+     * (darin stehen Protokolle, Zustände, Token), nie als etwas anderes
+     * gedeutet, ungültiges UTF-8 ersetzt statt die ganze Antwort zu verlieren.
+     *
+     * @param array<string, mixed>|list<mixed> $daten
+     */
+    public static function json(array $daten, int $status = 200): void
+    {
+        if (AppBridge::active()) {
+            AppBridge::json($daten, $status);
+        }
+        http_response_code($status);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+
+        echo json_encode($daten, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    /**
+     * Weiterleitung auf eine der eigenen Webseiten (Anmeldung ins WordPress-
+     * Backend). http ist hier erlaubt — eine Webseite ohne Zertifikat gibt es —,
+     * aber nur zu einem Namen, den das Panel dieser Webseite selbst zuordnet.
+     * Sonst würde aus einer Einstellung in der Datenbank der Webseite eine
+     * offene Weiterleitung des Panels.
+     *
+     * @param list<string> $erlaubteHosts
+     */
+    public static function toWebsite(string $url, array $erlaubteHosts): never
+    {
+        $teile = parse_url($url);
+        $host = strtolower((string) ($teile['host'] ?? ''));
+
+        if (preg_match('/[\x00-\x20\x7f]/', $url) === 1 || !in_array($teile['scheme'] ?? '', ['http', 'https'], true)
+            || !in_array($host, array_map('strtolower', $erlaubteHosts), true) || isset($teile['user']) || isset($teile['pass'])) {
+            self::redirect('/');
+        }
+        if (AppBridge::active()) {
+            AppBridge::finish('', $url);
+        }
+
+        header('Location: ' . $url);
+        header('Cache-Control: no-store');
+        header('Referrer-Policy: no-referrer');
+        exit;
+    }
+
     /** Leitet weiter und beendet die Ausführung. */
     public static function redirect(string $location): never
     {
+        if (AppBridge::active()) {
+            AppBridge::finish($location);
+        }
         header('Location: ' . (self::isLocalPath($location) ? $location : '/'));
         exit;
     }
@@ -34,8 +85,10 @@ final class Response
     public static function external(string $url, array $erlaubteHosts): never
     {
         if (!self::isProviderUrl($url, $erlaubteHosts)) {
-            header('Location: /');
-            exit;
+            self::redirect('/');
+        }
+        if (AppBridge::active()) {
+            AppBridge::finish('', $url);
         }
 
         header('Location: ' . $url);

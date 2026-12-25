@@ -65,6 +65,19 @@ final class SecuritySettings
         self::$cache = null;
     }
 
+    /** @param list<string> $names */
+    public static function remove(array $names): void
+    {
+        if ($names === []) {
+            return;
+        }
+        $statement = Database::connection()->prepare('DELETE FROM panel_settings WHERE name = ?');
+        foreach ($names as $name) {
+            $statement->execute([$name]);
+        }
+        self::$cache = null;
+    }
+
     /** @return list<string> */
     public static function adminNetworks(): array
     {

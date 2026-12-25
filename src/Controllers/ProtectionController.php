@@ -225,21 +225,16 @@ final class ProtectionController
             foreach ($repository->withUsers((int) $website['id']) as $dir) {
                 $manager->writeFile($domain, (int) $dir['id'], $dir['users']);
             }
-
-            $vhost = new VhostManager();
-            $vhost->write($website);
-            $ergebnis = $vhost->apply();
-
-            if (!$ergebnis['ok']) {
-                Flash::set('error', t('flash.vhost_failed'));
-
-                if ($ergebnis['output'] !== '') {
-                    Flash::set('output', mb_substr($ergebnis['output'], 0, 2000));
-                }
-            }
         } catch (RuntimeException $fehler) {
             Flash::set('error', $fehler->getMessage());
+
+            return;
         }
+
+        // Nur für verwaltete Webseiten: bisher schrieb diese Stelle auch für
+        // eine fremd verwaltete Webseite eine eigene Konfiguration, und das
+        // Anwenden hätte sie neben die bestehende gelegt (doppelter server_name).
+        VhostManager::refreshWithFlash($website, 'blocking.not_managed');
     }
 
     /** @return array{0: array<string, mixed>, 1: ProtectionRepository} */

@@ -147,7 +147,7 @@ final class AnalyticsController
         View::render('analytics/settings', [
             'title' => t('analytics.title'),
             'breadcrumb' => [
-                ['label' => t('nav.settings'), 'url' => '/settings/system'],
+                ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => t('analytics.title')],
             ],
             'config' => $config,

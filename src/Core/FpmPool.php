@@ -150,21 +150,12 @@ final class FpmPool
     /** @param array<string, mixed> $request */
     private static function run(array $request): void
     {
-        $process = proc_open(
-            ['sudo', '-n', '/usr/local/sbin/' . self::HELPER],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
-            $pipes
-        );
-        if (!is_resource($process)) {
+        $ergebnis = ProcessRunner::helper('/usr/local/sbin/' . self::HELPER, $request, 180, t('fpm.helper_unavailable'));
+        if ($ergebnis['code'] === -1) {
             throw new RuntimeException(t('fpm.helper_unavailable'));
         }
-        fwrite($pipes[0], json_encode($request, JSON_THROW_ON_ERROR));
-        fclose($pipes[0]);
-        $ausgabe = trim((string) stream_get_contents($pipes[1]));
-        fclose($pipes[1]);
-
-        if (proc_close($process) !== 0) {
-            throw new RuntimeException(t('fpm.failed') . ' ' . $ausgabe);
+        if ($ergebnis['code'] !== 0) {
+            throw new RuntimeException(t('fpm.failed') . ' ' . $ergebnis['output']);
         }
     }
 }

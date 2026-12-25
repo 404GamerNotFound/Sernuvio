@@ -16,7 +16,13 @@ final class HostedFiles
                 throw new RuntimeException(t('hosting.cms_busy'));
             }
         }
-        $files = new FileManager(HostedSite::fileRoot($site));
+
+        return self::apply(new FileManager(HostedSite::fileRoot($site)), $operation, $input);
+    }
+
+    /** Die eigentliche Dateioperation, auch für Webseiten ohne Hosting-Weg (SiteFiles). */
+    public static function apply(FileManager $files, string $operation, array $input): array
+    {
         $path = self::text($input, 'path');
         if ($operation === 'list') {
             return ['entries' => $files->listDirectory($path), 'parent' => $files->parentOf($path)];

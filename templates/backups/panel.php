@@ -13,15 +13,21 @@
  * @var string $usedText
  * @var string $freeText
  * @var list<string> $databases
+ * @var string $base        Ziel der Formulare; für Webseiten auf einem Hosting-Knoten
+ *                          /websites/{id}/hosting/backups (HostedBackupController)
+ * @var bool $withMail      E-Mail anbieten (nicht auf Hosting-Knoten: die Postfächer liegen am Hauptserver)
+ * @var bool $offsite       Zweite Kopie und entfernte Kopie anbieten (nicht auf Hosting-Knoten)
  */
 use Sernuvio\Core\BackupManager;
 
 $id = (int) $website['id'];
-$base = '/websites/' . $id . '/backups';
+$base ??= '/websites/' . $id . '/backups';
+$withMail ??= true;
+$offsite ??= true;
 $hatDatenbanken = $databases !== [];
 // Mail-Domains dieser Webseite (Domain oder weiterer Hostname). Ohne Mail-Tabelle: keine.
 try {
-    $mailDomains = \Sernuvio\Core\MailBackup::domainsFor($website, array_map(
+    $mailDomains = !$withMail ? [] : \Sernuvio\Core\MailBackup::domainsFor($website, array_map(
         static fn (array $d): string => (string) $d['domain'],
         (new \Sernuvio\Repositories\MailRepository())->domains()
     ));
@@ -210,10 +216,18 @@ $badge = [
                                     </div>
                                 </div>
 
-                                <button type="submit" class="btn btn-sm btn-warning d-inline-flex align-items-center gap-2"
-                                        <?= $busy ? 'disabled' : '' ?>>
-                                    <?= icon('refresh') ?><?= e(t('backup.restore_start')) ?>
-                                </button>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <button type="submit" class="btn btn-sm btn-warning d-inline-flex align-items-center gap-2"
+                                            <?= $busy ? 'disabled' : '' ?>>
+                                        <?= icon('refresh') ?><?= e(t('backup.restore_start')) ?>
+                                    </button>
+                                    <?php if ($offsite): /* nur lokal: Knoten haben kein Durchblättern */ ?>
+                                        <a class="btn btn-sm sv-chip d-inline-flex align-items-center gap-2"
+                                           href="<?= e($base . '/' . $backupId . '/browse') ?>">
+                                            <?= icon('files') ?><?= e(t('backup.restore_pick')) ?>
+                                        </a>
+                                    <?php endif; ?>
+                                </div>
                             </form>
                         </div>
                     <?php endif; ?>
@@ -258,7 +272,7 @@ $badge = [
     </div>
 </div>
 
-<?php if (\Sernuvio\Core\Auth::isAdmin()): ?>
+<?php if ($offsite && \Sernuvio\Core\Auth::isAdmin()): ?>
 <div class="card mb-3">
     <div class="card-header bg-transparent d-flex align-items-center gap-2">
         <?= icon('folder', 'text-secondary') ?>
@@ -283,7 +297,7 @@ $badge = [
 </div>
 <?php endif; ?>
 
-<?php if (\Sernuvio\Core\Auth::isAdmin()): ?>
+<?php if ($offsite && \Sernuvio\Core\Auth::isAdmin()): ?>
 <div class="card mb-3">
     <div class="card-header bg-transparent d-flex align-items-center gap-2">
         <?= icon('upload', 'text-secondary') ?>

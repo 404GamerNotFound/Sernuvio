@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 namespace Sernuvio\Core;
 
+use RuntimeException;
+use Sernuvio\Repositories\GitRepository;
+use Sernuvio\Repositories\WebsiteRepository;
+
 /**
  * Veröffentlichen per Webhook: Geheimnis, Signatur und Branch.
  *
@@ -19,6 +23,59 @@ final class GitWebhook
     public static function url(int $repositoryId): string
     {
         return App::baseUrl() . '/hooks/git/' . $repositoryId;
+    }
+
+    /** Größter Anfragetext, den ein Webhook haben darf. */
+    public const MAX_BODY = 1048576;
+
+    /**
+     * Einen Webhook-Aufruf auswerten und gegebenenfalls das Veröffentlichen
+     * einreihen. Gebraucht vom GitWebhookController (lokal) und auf dem
+     * Hosting-Knoten (HostedGit, Auftrag `git-webhook`): die Signatur prüft
+     * immer der Server, auf dem Geheimnis und Klon liegen.
+     *
+     * @return array{0: int, 1: string} HTTP-Status und eine kurze Antwort
+     */
+    public static function handle(int $repositoryId, string $body, string $signature, string $event): array
+    {
+        $repositories = new GitRepository();
+        $encrypted = $repositories->webhookSecret($repositoryId);
+        if ($encrypted === null || $encrypted === '') {
+            return [404, 'not found'];
+        }
+        if (strlen($body) > self::MAX_BODY) {
+            return [413, 'too large'];
+        }
+        if (!self::signatureValid($body, $signature, Crypto::decrypt($encrypted))) {
+            return [403, 'invalid signature'];
+        }
+        if ($event === 'ping') {
+            return [200, 'pong'];
+        }
+        if ($event !== 'push') {
+            return [202, 'ignored event'];
+        }
+
+        $repository = $repositories->find($repositoryId);
+        if ($repository === null || self::pushedBranch($body) !== (string) $repository['branch']) {
+            return [202, 'ignored branch'];
+        }
+        $website = (new WebsiteRepository())->find((int) $repository['website_id']);
+        $git = new GitManager();
+        if ($website === null || !$git->isCloned($website)) {
+            return [409, 'not cloned'];
+        }
+        if ($git->hasUnfinishedJob($repositoryId)) {
+            return [409, 'busy'];
+        }
+        try {
+            $git->createJob('update', $repositoryId);
+            $git->startWorker();
+        } catch (RuntimeException) {
+            return [503, 'worker unavailable'];
+        }
+
+        return [202, 'queued'];
     }
 
     /** Stimmt die Signatur zum Anfragetext? Vergleich in konstanter Zeit. */

@@ -70,6 +70,8 @@ MIT_ANALYTICS=1
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
 HD_SSH_KEYS_ONLY=0
+HD_SSH_VPN_ONLY=0
+HD_SSH_SFTP=0
 GN_HOST=""
 GN_EMAIL=""
 
@@ -128,6 +130,12 @@ Sernuvio — Einrichtung
   --without-auto-updates   ohne automatische Sicherheitsupdates des Systems
   --ssh-keys-only          SSH nur noch mit Schlüssel, root nicht mit Passwort.
                            Nur wenn schon ein Schlüssel hinterlegt ist; sonst Hinweis.
+  --ssh-vpn-only           SSH nur noch über WireGuard oder Tailscale (nur mit ufw)
+                           Das SFTP der Webseiten geht weiter von außen.
+  --ssh-include-sftp       mit --ssh-vpn-only: auch das SFTP nur noch über VPN
+                           Beide SSH-Schalter gelten 10 Minuten auf Probe, wenn die
+                           laufende Sitzung nicht beweist, dass man noch hereinkommt.
+                           Ohne Schalter fragt der Installer danach.
   --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
   --without-mail           ohne Mail (Postfix, Dovecot, OpenDKIM, Rspamd, Sieve)
   --without-webmail        ohne Webmail (Roundcube unter /webmail/ auf der Adresse der Oberfläche)
@@ -183,6 +191,8 @@ for arg in "$@"; do
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
         --without-auto-updates) HD_AUTO_UPDATES=0 ;;
         --ssh-keys-only)     HD_SSH_KEYS_ONLY=1 ;;
+        --ssh-vpn-only)      HD_SSH_VPN_ONLY=1 ;;
+        --ssh-include-sftp)  HD_SSH_SFTP=1 ;;
         --help|-h)           hilfe; exit 0 ;;
         *)                   abbruch "Unbekannter Schalter: $arg (--help zeigt alle)" ;;
     esac
@@ -198,6 +208,9 @@ frage_ja() {
 }
 
 # Serverschutz-Schalter früh prüfen
+if [ "$MIT_HARDENING" -eq 0 ] && [ "$HD_SSH_KEYS_ONLY$HD_SSH_VPN_ONLY" != 00 ]; then
+    abbruch "--ssh-keys-only und --ssh-vpn-only gehören zum Serverschutz und gehen nicht mit --without-hardening."
+fi
 if [ "$MIT_HARDENING" -eq 1 ] && [ -n "$HD_IGNORE" ]; then
     for ip in $HD_IGNORE; do
         [[ "$ip" =~ ^[0-9a-fA-F.:]+(/[0-9]{1,3})?$ ]] || abbruch "--hardening-ignore: ungültige Adresse: $ip"
@@ -981,7 +994,7 @@ if [ -n "$WEBUSER" ]; then
     chmod 0644 /etc/sernuvio/web-user
 fi
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-mail sernuvio-fpm-pool)
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect)
 for helfer in "${HELFER[@]}"; do
     install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
     ok "/usr/local/sbin/$helfer"
@@ -1176,6 +1189,144 @@ elif [ "$PM" = "apt" ]; then
     fi
 else
     hinweis "Für Python je Webseite fehlt das venv-Modul. Bitte das passende Paket der Distribution nachinstallieren."
+fi
+
+# dig für die DNS-Diagnose: nur damit lässt sich jeder Nameserver einzeln fragen
+if ! command -v dig >/dev/null 2>&1; then
+    if [ "$PM" = "apt" ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bind9-dnsutils >/dev/null 2>&1 \
+            || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dnsutils >/dev/null 2>&1 || true
+    else
+        [ -n "$PM" ] && "$PM" install -y bind-utils >/dev/null 2>&1 || true
+    fi
+    command -v dig >/dev/null 2>&1 && ok "dig für die DNS-Diagnose installiert." \
+        || hinweis "dig fehlt: die DNS-Diagnose fragt dann die Nameserver nicht einzeln."
+fi
+
+# Node.js je Webseite: Vorgaben für den Helfer sernuvio-node. Node.js selbst
+# wird nicht mitinstalliert — welche Hauptversion, entscheidet der Betreiber
+# (Paket nodejs der Distribution oder NodeSource). Fehlt es, bleibt der Reiter
+# mit einem Hinweis stehen.
+if [ ! -e /etc/sernuvio/node.ini ]; then
+    node_ini="$(mktemp)"
+    {
+        printf 'panel_user = %s\n' "$PANELUSER"
+        printf 'node = %s\n' "$(command -v node || echo /usr/bin/node)"
+        printf 'npm = %s\n' "$(command -v npm || echo /usr/bin/npm)"
+        printf 'port_min = 31000\nport_max = 31999\nmemory_max = 1024\n'
+    } > "$node_ini"
+    install -o root -g root -m 0644 "$node_ini" /etc/sernuvio/node.ini
+    rm -f "$node_ini"
+    ok "node.ini angelegt (Ports 31000–31999)."
+else
+    ok "node.ini besteht bereits — bleibt unverändert."
+fi
+if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+    ok "Node.js gefunden: $(node --version 2>&1)"
+else
+    hinweis "Für Node.js-Anwendungen fehlen node und npm, z. B.: apt-get install nodejs npm"
+fi
+
+# PHP-Anwendungen (Laravel): Vorgaben für sernuvio-phpapp. Worker und Planer
+# laufen als systemd-Dienste unter dem Konto der isolierten Webseite.
+if [ ! -e /etc/sernuvio/phpapp.ini ]; then
+    phpapp_ini="$(mktemp)"
+    {
+        printf 'panel_user = %s\n' "$PANELUSER"
+        printf 'php = %s\n' "$(command -v php || echo /usr/bin/php)"
+        printf 'php_pattern = /usr/bin/php{version}\n'
+        printf 'composer = %s\n' "$(command -v composer || echo /usr/local/bin/composer)"
+        printf 'memory_max = 1024\n'
+    } > "$phpapp_ini"
+    install -o root -g root -m 0644 "$phpapp_ini" /etc/sernuvio/phpapp.ini
+    rm -f "$phpapp_ini"
+    ok "phpapp.ini angelegt."
+else
+    ok "phpapp.ini besteht bereits — bleibt unverändert."
+fi
+
+# Docker-Container je Webseite: Vorgaben für sernuvio-docker. Ohne Einträge
+# unter "images" bleibt die Funktion aus — welche Images laufen dürfen,
+# entscheidet der Betreiber von Hand in dieser root-eigenen Datei.
+if [ ! -e /etc/sernuvio/docker.ini ]; then
+    docker_ini="$(mktemp)"
+    {
+        printf 'docker = %s\n' "$(command -v docker || echo /usr/bin/docker)"
+        printf 'images =\n'
+        printf 'port_min = 31000\nport_max = 31999\nmemory_max = 1024\ncpu_max = 1\nrequire_userns = yes\n'
+    } > "$docker_ini"
+    install -o root -g root -m 0644 "$docker_ini" /etc/sernuvio/docker.ini
+    rm -f "$docker_ini"
+    ok "docker.ini angelegt (noch keine Images freigegeben)."
+else
+    ok "docker.ini besteht bereits — bleibt unverändert."
+fi
+
+# WordPress-Verwaltung und Schadcode-Suche: Vorgaben für sernuvio-sitetool.
+# Dieselben Wurzeln wie bei Composer, aus demselben Grund.
+if [ ! -e /etc/sernuvio/sitetool.ini ]; then
+    sitetool_ini="$(mktemp)"
+    {
+        printf 'panel_user = %s\n' "$PANELUSER"
+        printf 'web_user = %s\n' "${WEBUSER:-www-data}"
+        printf 'roots = %s\n' "$COMPOSER_ROOTS"
+        printf 'wp = /usr/local/bin/wp\n'
+        printf 'php = %s\n' "$(command -v php || echo /usr/bin/php)"
+        printf 'memory_limit = 512M\n'
+        printf 'clamscan = %s\n' "$(command -v clamscan || echo /usr/bin/clamscan)"
+    } > "$sitetool_ini"
+    install -o root -g root -m 0644 "$sitetool_ini" /etc/sernuvio/sitetool.ini
+    rm -f "$sitetool_ini"
+    ok "sitetool.ini angelegt."
+else
+    ok "sitetool.ini besteht bereits — bleibt unverändert."
+fi
+
+# WP-CLI: das Phar aus dem offiziellen Build-Archiv, geprüft gegen die
+# SHA-512-Summe, die daneben veröffentlicht wird. Schützt gegen eine unterwegs
+# veränderte Datei; ein übernommenes Archiv erkennt es nicht.
+if [ -x /usr/local/bin/wp ]; then
+    ok "WP-CLI gefunden: /usr/local/bin/wp"
+elif command -v curl >/dev/null 2>&1; then
+    wp_tmp="$(mktemp -d)"
+    wp_url="https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar"
+    if curl -fsSL --max-time 120 -o "$wp_tmp/wp-cli.phar" "$wp_url" \
+        && curl -fsSL --max-time 30 -o "$wp_tmp/wp-cli.phar.sha512" "$wp_url.sha512" \
+        && [ "$(sha512sum "$wp_tmp/wp-cli.phar" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < "$wp_tmp/wp-cli.phar.sha512")" ]; then
+        install -o root -g root -m 0755 "$wp_tmp/wp-cli.phar" /usr/local/bin/wp
+        ok "WP-CLI installiert (Prüfsumme stimmt)."
+    else
+        hinweis "WP-CLI ließ sich nicht laden oder die Prüfsumme passt nicht. Ohne WP-CLI bleibt die WordPress-Verwaltung leer."
+    fi
+    rm -rf "$wp_tmp"
+else
+    hinweis "Für WP-CLI fehlt curl. Ohne WP-CLI bleibt die WordPress-Verwaltung leer."
+fi
+command -v clamscan >/dev/null 2>&1 && ok "ClamAV gefunden: Schadcode-Suche nutzt es mit." \
+    || hinweis "ClamAV fehlt (optional, braucht ~1 GB RAM je Lauf): apt-get install clamav && freshclam"
+# Apache reicht an Node.js-Anwendungen über mod_proxy_http und mod_proxy_wstunnel weiter;
+# die Vorschau ohne DNS braucht dazu mod_substitute (Adressen umschreiben) und mod_ssl
+# für die Weitergabe an https.
+if command -v a2enmod >/dev/null 2>&1; then
+    a2enmod proxy proxy_http proxy_wstunnel headers rewrite substitute ssl >/dev/null 2>&1 || true
+fi
+
+# Seiten-Cache von nginx (Core\PageCache): eine gemeinsame Zone, getrennt wird über
+# den Schlüssel. Die Webseiten schalten den Cache einzeln ein; ohne diese Datei bietet
+# die Oberfläche ihn nicht an. Nur anlegen, nie überschreiben — Größen sind Sache des Betriebs.
+if [ -d /etc/nginx/conf.d ] && [ ! -e /etc/nginx/conf.d/sernuvio-cache.conf ]; then
+    install -d -o www-data -g www-data -m 0700 /var/cache/nginx/sernuvio 2>/dev/null \
+        || install -d -m 0700 /var/cache/nginx/sernuvio
+    printf '%s\n' '# Angelegt von install.sh (Sernuvio, Seiten-Cache je Webseite).' \
+        'fastcgi_cache_path /var/cache/nginx/sernuvio levels=1:2 keys_zone=sernuvio:64m max_size=2g inactive=60m use_temp_path=off;' \
+        > /etc/nginx/conf.d/sernuvio-cache.conf
+    chmod 0644 /etc/nginx/conf.d/sernuvio-cache.conf
+    if nginx -t >/dev/null 2>&1; then
+        ok "Seiten-Cache eingerichtet (/etc/nginx/conf.d/sernuvio-cache.conf)."
+    else
+        rm -f /etc/nginx/conf.d/sernuvio-cache.conf
+        hinweis "Seiten-Cache: nginx nahm die Zone nicht an — nicht eingerichtet."
+    fi
 fi
 
 # Composer selbst herbeischaffen, statt nur darauf hinzuweisen. Die Arbeit
@@ -1856,30 +2007,35 @@ else
             PANEL_TLS=1
             install -d -o root -g root -m 0755 /etc/sernuvio/panel
 
-            if [ -s "$PANEL_CERT" ] && [ -s "$PANEL_KEY" ]; then
+            # Anlegen und aktuell halten übernimmt deploy/sernuvio-panel-cert, auch für den
+            # täglichen Cron-Lauf: höchstens 825 Tage, serverAuth, erneuert 30 Tage vor Ablauf.
+            # Sonst lehnt iOS das Zertifikat auch nach Vertrauen ab (iOS-App: -1200).
+            # Ein Zertifikat einer echten Stelle bleibt unberührt.
+            install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-panel-cert" /usr/local/sbin/sernuvio-panel-cert
+            PANEL_ERGEBNIS=0
+            PANEL_AUSGABE="$(/usr/local/sbin/sernuvio-panel-cert ${PANEL_HOST:+--host "$PANEL_HOST"} 2>&1)" || PANEL_ERGEBNIS=$?
+            if [ "$PANEL_ERGEBNIS" -eq 0 ]; then
                 ok "Zertifikat für die Oberfläche liegt vor — bleibt unverändert."
+            elif [ "$PANEL_ERGEBNIS" -eq 10 ]; then
+                printf '%s\n' "$PANEL_AUSGABE" | head -1 | while IFS= read -r zeile; do ok "$zeile"; done
+                hinweis "Neuer Fingerabdruck — Browser und iOS-App fragen einmal neu nach."
+                FINGERABDRUCK="$(openssl x509 -in "$PANEL_CERT" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
             else
-                PANEL_CN="${PANEL_HOST:-$(hostname -f 2>/dev/null || hostname)}"
-                [ -n "$PANEL_CN" ] || PANEL_CN="sernuvio.local"
-
-                # Selbst ausgestellt: der Browser wird einmal warnen. Das ist
-                # immer noch besser als Klartext, und mit einem eigenen
-                # Hostnamen lässt sich später über Sernuvio ein echtes
-                # Zertifikat von Let's Encrypt holen.
-                if openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-                        -keyout "$PANEL_KEY" -out "$PANEL_CERT" \
-                        -subj "/CN=$PANEL_CN" \
-                        -addext "subjectAltName=DNS:$PANEL_CN,DNS:localhost,IP:127.0.0.1" \
-                        >/dev/null 2>&1; then
-                    chown root:root "$PANEL_CERT" "$PANEL_KEY"
-                    chmod 0644 "$PANEL_CERT"
-                    chmod 0600 "$PANEL_KEY"
-                    ok "Selbst ausgestelltes Zertifikat erzeugt für $PANEL_CN (10 Jahre)."
-                    FINGERABDRUCK="$(openssl x509 -in "$PANEL_CERT" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
-                else
-                    fehler "Das Zertifikat ließ sich nicht erzeugen — die Oberfläche bleibt bei HTTP."
+                fehler "Das Zertifikat ließ sich nicht erzeugen: $PANEL_AUSGABE"
+                if [ ! -s "$PANEL_CERT" ] || [ ! -s "$PANEL_KEY" ]; then
+                    hinweis "Die Oberfläche bleibt bei HTTP."
                     PANEL_TLS=0
                 fi
+            fi
+            # Täglich prüfen und rechtzeitig erneuern, ohne dass install.sh laufen muss
+            if [ -d /etc/cron.daily ]; then
+                printf '#!/bin/sh\n# Von Sernuvio geschrieben: Zertifikat der Oberfläche aktuell halten\n[ -x /usr/local/sbin/sernuvio-panel-cert ] || exit 0\n/usr/local/sbin/sernuvio-panel-cert --reload --quiet\n[ $? -eq 1 ] && exit 1\nexit 0\n' \
+                    > /etc/cron.daily/sernuvio-panel-cert
+                chown root:root /etc/cron.daily/sernuvio-panel-cert
+                chmod 0755 /etc/cron.daily/sernuvio-panel-cert
+                ok "Tägliche Prüfung des Zertifikats eingerichtet (/etc/cron.daily/sernuvio-panel-cert)."
+            else
+                hinweis "Kein /etc/cron.daily — Zertifikat wird nur bei install.sh erneuert."
             fi
         fi
 

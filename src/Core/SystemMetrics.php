@@ -181,15 +181,48 @@ final class SystemMetrics
         $cpuVorher = $this->cpuJiffies();
         $netVorher = $this->netCounters();
 
+        // Ohne /proc gibt es nichts zu vergleichen, also auch nichts abzuwarten
+        if ($cpuVorher === null && $netVorher === null) {
+            return ['cpu_percent' => null, 'net_rx' => null, 'net_tx' => null];
+        }
+
+        // Zählerstände von eben ersparen das Warten: Der Planer merkt sie sich in jedem Takt,
+        // jede Anzeige ebenfalls. Verglichen wird nur mit einem Stand aus den letzten zwei Minuten.
+        $eben = $this->readState('recent.json');
+        $alter = microtime(true) - (float) ($eben['time'] ?? 0);
+        if ($eben !== null && $alter >= 1 && $alter <= 120) {
+            $werte = $this->compare(is_array($eben['cpu'] ?? null) ? $eben['cpu'] : null, $cpuVorher,
+                is_array($eben['net'] ?? null) ? $eben['net'] : null, $netVorher, $alter);
+            // null heißt: Neustart dazwischen. Dann lieber kurz messen als nichts zeigen
+            if ($werte['cpu_percent'] !== null) {
+                if ($alter >= 10) {
+                    $this->remember();
+                }
+
+                return $werte;
+            }
+        }
+
         usleep((int) max(50000, $fenster * 1000000));
 
-        return $this->compare(
+        $werte = $this->compare(
             $cpuVorher,
             $this->cpuJiffies(),
             $netVorher,
             $this->netCounters(),
             $fenster
         );
+        $this->remember();
+
+        return $werte;
+    }
+
+    /** Zählerstände für die nächste Momentaufnahme merken (siehe instant()). */
+    public function remember(): void
+    {
+        if (self::available()) {
+            $this->writeState(['time' => microtime(true), 'cpu' => $this->cpuJiffies(), 'net' => $this->netCounters()], 'recent.json');
+        }
     }
 
     /**
@@ -344,7 +377,7 @@ final class SystemMetrics
 
     // --- Zustand zwischen zwei Messungen -----------------------------------
 
-    private function statePath(): ?string
+    private function statePath(string $datei = 'counters.json'): ?string
     {
         if ($this->stateDir === '') {
             return null;
@@ -354,13 +387,13 @@ final class SystemMetrics
             return null;
         }
 
-        return $this->stateDir . '/counters.json';
+        return $this->stateDir . '/' . $datei;
     }
 
     /** @return ?array<string, mixed> */
-    private function readState(): ?array
+    private function readState(string $datei = 'counters.json'): ?array
     {
-        $pfad = $this->statePath();
+        $pfad = $this->statePath($datei);
 
         if ($pfad === null || !is_file($pfad)) {
             return null;
@@ -372,9 +405,9 @@ final class SystemMetrics
     }
 
     /** @param array<string, mixed> $daten */
-    private function writeState(array $daten): void
+    private function writeState(array $daten, string $datei = 'counters.json'): void
     {
-        $pfad = $this->statePath();
+        $pfad = $this->statePath($datei);
 
         if ($pfad !== null) {
             @file_put_contents($pfad, json_encode($daten), LOCK_EX);

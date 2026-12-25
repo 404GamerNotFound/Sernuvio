@@ -111,9 +111,9 @@ foreach ($called as $key => $path) {
 }
 
 // Zusammengesetzte Schlüssel wie t('role.' . $role) lassen sich nicht automatisch finden.
-$dynamicPrefixes = ['role.', 'error.', 'website.status_', 'cert.action_', 'cert.state_',
+$dynamicPrefixes = ['app.job_', 'role.', 'error.', 'website.status_', 'cert.action_', 'cert.state_',
     'git.action_', 'git.auth_', 'git.state_', 'flash.git_job_', 'settings.state_', 'logs.file_',
-    'cron.status_', 'cron.type_', 'cron.source_', 'cron.preset_'];
+    'cron.status_', 'cron.type_', 'cron.source_', 'cron.preset_', 'options.', 'protect.time.', 'protect.error.'];
 $unused = [];
 foreach ($referenceKeys as $key) {
     if (isset($mentioned[$key])) {

@@ -36,10 +36,7 @@ final class CronController
         $ausdruck = trim((string) preg_replace('/\s+/', ' ', (string) Input::query('schedule')));
         $text = ($ausdruck === '' || strlen($ausdruck) > 100) ? null : CronExpression::describe($ausdruck);
 
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store');
-        header('X-Content-Type-Options: nosniff');
-        echo json_encode(['text' => $text], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        Response::json(['text' => $text]);
         exit;
     }
 

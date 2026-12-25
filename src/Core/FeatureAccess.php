@@ -78,6 +78,13 @@ final class FeatureAccess
         'terminal',      // Shell im Chroot der eigenen Webseite — siehe unten
         'composer',     // Composer im Verzeichnis der eigenen Webseite — ebenfalls Ausführung
         'python',       // pip in der eigenen Umgebung — aus demselben Grund Ausführung
+        'nodejs',       // Node.js-Anwendung als Dienst — Ausführung, die dauerhaft läuft
+        'phpapp',       // Laravel: artisan, Queue-Worker, Planer — ebenfalls dauerhafte Ausführung
+        'docker',       // Docker-Container hinter dem Webserver — nur Images aus docker.ini, nie Standard im Paket
+        'robots',       // robots.txt und IP-/Bot-Sperre der eigenen Webseiten — schreibt nur deren Webserver-Konfiguration
+        'cache',        // Seiten-Cache von nginx für die eigenen Webseiten — ebenfalls nur deren Webserver-Konfiguration
+        'wordpress',    // WordPress-Verwaltung — Ausführung über WP-CLI als Konto der Webseite
+        'malware',      // Schadcode-Suche auf Abruf — liest als Konto der Webseite
         'games',        // eigene Spieleserver anlegen, mit Kontingenten je Konto
         'dns',          // DNS-Zonen der eigenen Webseiten, eigene Zonen nur mit Freischaltung
         'mail',         // Postfächer und Aliase der eigenen Domains
@@ -92,7 +99,7 @@ final class FeatureAccess
      * Formulare freischalten, sondern Ausführung; ihre Prüfung sitzt in der
      * jeweiligen Klasse.
      */
-    public const OPERABLE = ['backups', 'tls', 'php', 'protection', 'git', 'login_server'];
+    public const OPERABLE = ['backups', 'tls', 'php', 'protection', 'git', 'login_server', 'robots', 'cache'];
 
     /** @var array<int, list<string>> */
     private static array $gemerkt = [];
@@ -187,6 +194,25 @@ final class FeatureAccess
         }
 
         return self::allows($user, $feature);
+    }
+
+    /**
+     * Erlaubt das Konto des Besitzers diese Funktion? Für Läufe ohne
+     * Anmeldung (Planer): Webseiten ohne Kundenkonto gehören der Verwaltung
+     * und dürfen alles; sonst entscheidet das Paket bzw. das Konto.
+     *
+     * @param array<string, mixed> $website
+     */
+    public static function ownerAllows(array $website, string $feature): bool
+    {
+        $besitzer = (int) ($website['owner_id'] ?? 0);
+        if ($besitzer <= 0) {
+            return true;
+        }
+
+        $konto = (new UserRepository())->find($besitzer);
+
+        return $konto !== null && (Role::isAdmin((string) $konto['role']) || self::allows($konto, $feature));
     }
 
     /** Nach einer Änderung an den Funktionen eines Kontos. */

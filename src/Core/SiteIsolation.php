@@ -236,20 +236,14 @@ final class SiteIsolation
     public function run(array $site, string $action, array $extra = []): void
     {
         $request = ['action' => $action, 'id' => (int) $site['id'], 'domain' => $site['domain']] + $extra;
-        $process = proc_open(
-            ['sudo', '-n', self::HELPER],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
-            $pipes
-        );
-        if (!is_resource($process)) {
+        // Großzügige Frist: beim Umstellen setzt der Helfer Besitz und Rechte
+        // für das ganze Verzeichnis, und das dauert bei vielen Dateien.
+        $ergebnis = ProcessRunner::helper(self::HELPER, $request, 1800, t('isolation.unavailable'));
+        if ($ergebnis['code'] === -1) {
             throw new RuntimeException(t('isolation.unavailable'));
         }
-        fwrite($pipes[0], json_encode($request, JSON_THROW_ON_ERROR));
-        fclose($pipes[0]);
-        $output = trim((string) stream_get_contents($pipes[1]));
-        fclose($pipes[1]);
-        if (proc_close($process) !== 0) {
-            throw new RuntimeException(t('isolation.operation_failed') . ' ' . $output);
+        if ($ergebnis['code'] !== 0) {
+            throw new RuntimeException(t('isolation.operation_failed') . ' ' . $ergebnis['output']);
         }
     }
 

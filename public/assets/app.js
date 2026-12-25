@@ -450,7 +450,10 @@
             return;
         }
 
-        var frage = formular.getAttribute('data-sv-confirm');
+        // Auch am auslösenden Knopf: ein Formular mit mehreren Knöpfen fragt
+        // nur bei dem nach, der etwas löscht.
+        var knopf = ereignis.submitter;
+        var frage = (knopf && knopf.getAttribute('data-sv-confirm')) || formular.getAttribute('data-sv-confirm');
         if (frage && !window.confirm(frage)) {
             ereignis.preventDefault();
             ereignis.stopPropagation();
@@ -587,6 +590,20 @@
 
         document.querySelectorAll('[data-sv-scope-target]').forEach(function (feld) {
             feld.value = schalter.value;
+        });
+    });
+})();
+
+// „Alle auswählen" in Tabellen mit Häkchen (WordPress-Übersicht). Der Wert
+// von data-sv-check-all ist der Name der Häkchen; gesperrte bleiben aus.
+(function () {
+    document.addEventListener('change', function (ereignis) {
+        var alle = ereignis.target.closest('[data-sv-check-all]');
+        if (!alle) { return; }
+
+        var name = alle.getAttribute('data-sv-check-all');
+        document.querySelectorAll('input[type="checkbox"]').forEach(function (feld) {
+            if (feld.name === name && !feld.disabled) { feld.checked = alle.checked; }
         });
     });
 })();

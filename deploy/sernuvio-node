@@ -1,0 +1,598 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Fixed privileged operations for Node.js applications.
+ *
+ * WHY THIS EXISTS. A Node.js application is customer code that keeps
+ * running: `npm install` executes install scripts, and the application
+ * itself is a long-lived process listening on a port. Both run as the
+ * website's own account, never as the panel user and never as root. This
+ * helper is called as root, and it gives rights away before anything from
+ * the customer runs. It never gains any.
+ *
+ * ONLY ISOLATED WEBSITES. A process that keeps running needs an account of
+ * its own. Without isolation the only candidate would be the web server's
+ * user, shared by every website on the server — a Node.js process under it
+ * could read every other website. So there is no `web` scope here, unlike
+ * Composer and Python.
+ *
+ * WHAT IT DOES:
+ *
+ *   install   npm ci (with a lock file) or npm install, as the website account
+ *   build     npm run build, as the website account
+ *   start     write the systemd unit, enable and start it
+ *   restart   write the unit again, restart it
+ *   stop      stop and disable it; the unit stays
+ *   disable   stop it and remove unit, environment and state
+ *   status    a JSON line with the state of the unit
+ *   logs      the last lines of its journal
+ *
+ * WHAT IS CHECKED, because every one of these is a way in:
+ *
+ *   - The action comes from a fixed list.
+ *   - Account and directory are derived from id and domain, and the identity
+ *     file written by sernuvio-site-isolation must agree. A path in the
+ *     request is only ever a subdirectory below that, checked segment by
+ *     segment and again after resolving.
+ *   - The start file is a relative path ending in .js/.mjs/.cjs; an npm
+ *     script name has a strict shape. Neither may begin with a dash.
+ *   - The port comes from the request but must lie in the range of
+ *     node.ini, and no other website's state may claim it.
+ *   - Environment variables: strict names, a few reserved ones refused,
+ *     values without line breaks. They land in a root-owned file read by
+ *     systemd, never on a command line and never in the unit itself.
+ *   - The unit runs with NoNewPrivileges, ProtectSystem=strict and write
+ *     access only to the website's own directories.
+ *
+ * The request arrives in an environment variable for the same reason as with
+ * Composer and Python: sudo closes spare descriptors, and the option that
+ * stops it would let the caller hand any open descriptor to a privileged
+ * process.
+ */
+
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const HOMES = BASE . '/node-home';
+const STATE = BASE . '/node-apps';
+const ENV_DIR = '/etc/sernuvio/node-env';
+const UNIT_DIR = '/etc/systemd/system';
+const SETTINGS = '/etc/sernuvio/node.ini';
+const GROUP = 'sernuvio-sftp';
+const REQUEST = 'SERNUVIO_NODE';
+
+const ACTIONS = ['install', 'build', 'start', 'restart', 'stop', 'disable', 'status', 'logs'];
+
+/** Was die Anwendung nicht selbst setzen darf: das steht in der Unit. */
+const RESERVED = ['PORT', 'HOST', 'HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'NODE_ENV',
+    'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NOTIFY_SOCKET', 'INVOCATION_ID'];
+
+function fail(string $message): never
+{
+    fwrite(STDERR, $message . "\n");
+    exit(1);
+}
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+/** Gehören alle Verzeichnisse auf dem Weg dorthin root? */
+function rootPath(string $path): bool
+{
+    for ($dir = dirname($path); ; $dir = dirname($dir)) {
+        $stat = @lstat($dir);
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            return false;
+        }
+        if ($dir === '/' || $dir === dirname($dir)) {
+            return true;
+        }
+    }
+}
+
+/** Ein Programm, das aufgerufen werden darf — Symlinks erlaubt, solange der Weg root gehört. */
+function program(string $path): ?string
+{
+    $stat = @lstat($path);
+    if ($path === '' || $stat === false || $stat['uid'] !== 0 || !rootPath($path)) {
+        return null;
+    }
+    $ziel = realpath($path);
+    if ($ziel === false || !rootPath($ziel) || !trusted($ziel) || !is_executable($ziel)) {
+        return null;
+    }
+
+    return $ziel;
+}
+
+/** Ein Unterordner der Webseite: leer oder Segmente ohne Punkt am Anfang. */
+function validDir(string $dir): bool
+{
+    if ($dir === '') {
+        return true;
+    }
+    if (strlen($dir) > 200) {
+        return false;
+    }
+    foreach (explode('/', $dir) as $segment) {
+        if (preg_match('/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/D', $segment) !== 1) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function validEntry(string $entry): bool
+{
+    if ($entry === '' || strlen($entry) > 200 || str_starts_with($entry, '-')) {
+        return false;
+    }
+    if (preg_match('#^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*\.(js|mjs|cjs)$#D', $entry) !== 1) {
+        return false;
+    }
+
+    return !preg_match('#(^|/)\.\.?(/|$)#', $entry);
+}
+
+function validScript(string $script): bool
+{
+    return preg_match('/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,39}$/D', $script) === 1;
+}
+
+/**
+ * Wert für eine EnvironmentFile von systemd: in doppelten Anführungszeichen.
+ * Dort gelten die Regeln der Shell — ein Backslash vor ", $, ` und \ wird
+ * entfernt, alles andere bleibt, wie es ist. Ersetzt wird nicht.
+ */
+function envValue(string $value): string
+{
+    return '"' . strtr($value, ['\\' => '\\\\', '"' => '\\"', '$' => '\\$', '`' => '\\`']) . '"';
+}
+
+function writeRootFile(string $path, string $content, int $mode): void
+{
+    $tmp = $path . '.tmp-' . bin2hex(random_bytes(4));
+    if (file_put_contents($tmp, $content, LOCK_EX) === false || !chmod($tmp, $mode)
+        || !chown($tmp, 0) || !chgrp($tmp, 0) || !rename($tmp, $path)) {
+        @unlink($tmp);
+        fail('Cannot write ' . $path);
+    }
+}
+
+/** @param list<string> $args */
+function systemctl(array $args, bool $quiet = false): int
+{
+    $befehl = '/bin/systemctl ' . implode(' ', array_map('escapeshellarg', $args));
+    $ausgabe = [];
+    exec($befehl . ' 2>&1', $ausgabe, $code);
+    if (!$quiet && $ausgabe !== []) {
+        fwrite(STDOUT, implode("\n", $ausgabe) . "\n");
+    }
+
+    return $code;
+}
+
+/** @return array<string, string> */
+function unitState(string $unit): array
+{
+    $ausgabe = [];
+    exec('/bin/systemctl show ' . escapeshellarg($unit)
+        . ' -p LoadState -p ActiveState -p SubState -p MainPID -p MemoryCurrent -p NRestarts'
+        . ' -p UnitFileState -p ActiveEnterTimestamp -p Result 2>/dev/null', $ausgabe);
+    $werte = [];
+    foreach ($ausgabe as $zeile) {
+        $teile = explode('=', $zeile, 2);
+        if (count($teile) === 2) {
+            $werte[$teile[0]] = $teile[1];
+        }
+    }
+
+    return $werte;
+}
+
+/** @param array<string, string> $state */
+function statusJson(array $state, ?int $port): string
+{
+    $speicher = $state['MemoryCurrent'] ?? '';
+
+    return json_encode([
+        'loaded' => ($state['LoadState'] ?? '') === 'loaded',
+        'active' => (string) ($state['ActiveState'] ?? 'unknown'),
+        'sub' => (string) ($state['SubState'] ?? ''),
+        'pid' => (int) ($state['MainPID'] ?? 0),
+        'memory' => ctype_digit($speicher) ? (int) $speicher : null,
+        'restarts' => (int) ($state['NRestarts'] ?? 0),
+        'enabled' => ($state['UnitFileState'] ?? '') === 'enabled',
+        'since' => (string) ($state['ActiveEnterTimestamp'] ?? ''),
+        'result' => (string) ($state['Result'] ?? ''),
+        'port' => $port,
+    ], JSON_UNESCAPED_SLASHES) ?: '{}';
+}
+
+/** Wem gehört welcher Port? Die Zustandsdateien sind root-eigen. @return array<int, string> */
+function claimedPorts(): array
+{
+    $belegt = [];
+    foreach (glob(STATE . '/svs_*.json') ?: [] as $datei) {
+        if (!trusted($datei)) {
+            continue;
+        }
+        $daten = json_decode((string) file_get_contents($datei), true);
+        if (is_array($daten) && is_int($daten['port'] ?? null)) {
+            $belegt[$daten['port']] = basename($datei, '.json');
+        }
+    }
+
+    return $belegt;
+}
+
+function portListening(int $port): bool
+{
+    $verbindung = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.3);
+    if (is_resource($verbindung)) {
+        fclose($verbindung);
+
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * npm als Konto der Webseite. Ab dem Rechteabfall dieselben Möglichkeiten
+ * wie die Installationsskripte, die npm gleich ausführt.
+ *
+ * @param list<array{0: string, 1: list<string>}> $schritte
+ */
+function runAsSite(array $schritte, string $arbeit, string $home, string $user, int $uid, int $gid, string $nodeDir): never
+{
+    if (!posix_initgroups($user, $gid) || !posix_setgid($gid) || !posix_setuid($uid)) {
+        fail('Cannot drop privileges.');
+    }
+    if (posix_geteuid() !== $uid || posix_getuid() !== $uid) {
+        fail('Privileges were not dropped.');
+    }
+    foreach (posix_getgroups() as $gruppe) {
+        if ($gruppe === 0) {
+            fail('Privileges were not dropped.');
+        }
+    }
+    if (!chdir($arbeit)) {
+        fail('Cannot enter the application directory.');
+    }
+
+    $umgebung = [
+        'HOME=' . $home,
+        'PATH=' . $nodeDir . ':/usr/local/bin:/usr/bin:/bin',
+        'LANG=C.UTF-8',
+        'LC_ALL=C.UTF-8',
+        'USER=' . $user,
+        'LOGNAME=' . $user,
+        'npm_config_cache=' . $home . '/.npm',
+        'npm_config_update_notifier=false',
+        'npm_config_fund=false',
+        'npm_config_audit=false',
+        'npm_config_yes=true',
+        'TMPDIR=' . $home . '/.tmp',
+        'CI=1',
+    ];
+
+    $code = 0;
+    foreach ($schritte as [$titel, $befehl]) {
+        fwrite(STDOUT, '--- ' . $titel . "\n");
+        @flush();
+        $zeile = '/usr/bin/env -i ' . implode(' ', array_map('escapeshellarg', $umgebung)) . ' '
+            . implode(' ', array_map('escapeshellarg', $befehl));
+        passthru($zeile, $code);
+        if ($code !== 0) {
+            break;
+        }
+    }
+
+    exit($code);
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)
+        || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        fail('Node.js support is not installed.');
+    }
+    umask(0027);
+
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    if (!is_array($settings)) {
+        fail('Node.js support is not installed.');
+    }
+    $panel = (string) ($settings['panel_user'] ?? '');
+    if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $panel) || !posix_getpwnam($panel) || $panel === 'root') {
+        fail('A separate panel user is required.');
+    }
+    $node = program(trim((string) ($settings['node'] ?? '/usr/bin/node')));
+    $npm = program(trim((string) ($settings['npm'] ?? '/usr/bin/npm')));
+    if ($node === null) {
+        fail('Node.js is missing, or not owned by root.');
+    }
+    $portMin = (int) ($settings['port_min'] ?? 31000);
+    $portMax = (int) ($settings['port_max'] ?? 31999);
+    $memoryMax = max(64, min(65536, (int) ($settings['memory_max'] ?? 1024)));
+    if ($portMin < 1024 || $portMax > 65535 || $portMin > $portMax) {
+        fail('Invalid port range in ' . SETTINGS);
+    }
+
+    $raw = (string) getenv(REQUEST);
+    if ($raw === '' || strlen($raw) > 65536) {
+        fail('Missing Node.js request.');
+    }
+    $request = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+    if (!is_array($request)) {
+        fail('Invalid Node.js request.');
+    }
+    putenv(REQUEST);
+
+    $action = $request['action'] ?? '';
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    if (!is_string($action) || !in_array($action, ACTIONS, true)
+        || !is_int($id) || $id < 1
+        || !is_string($domain) || strlen($domain) > 253
+        || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)) {
+        fail('Invalid Node.js request.');
+    }
+
+    // Abgeleitet, nicht übernommen — wie beim Terminal, bei Composer und Python.
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $unit = 'sernuvio-node-' . $user . '.service';
+    $unitPath = UNIT_DIR . '/' . $unit;
+    $envPath = ENV_DIR . '/' . $user . '.env';
+    $statePath = STATE . '/' . $user . '.json';
+
+    // Abschalten und Zustand gehen auch dann, wenn die Webseite schon halb
+    // abgebaut ist: sonst liefe ein Dienst weiter, den niemand mehr stoppen kann.
+    if ($action === 'disable') {
+        if (is_file($unitPath)) {
+            systemctl(['disable', '--now', $unit], true);
+        }
+        foreach ([$unitPath, $envPath, $statePath] as $datei) {
+            if (is_file($datei) && !is_link($datei)) {
+                unlink($datei);
+            }
+        }
+        systemctl(['daemon-reload'], true);
+        fwrite(STDOUT, "Node.js application removed.\n");
+        exit(0);
+    }
+
+    if ($action === 'status') {
+        $port = null;
+        if (trusted($statePath)) {
+            $daten = json_decode((string) file_get_contents($statePath), true);
+            $port = is_array($daten) && is_int($daten['port'] ?? null) ? $daten['port'] : null;
+        }
+        fwrite(STDOUT, statusJson(unitState($unit), $port) . "\n");
+        exit(0);
+    }
+
+    if ($action === 'logs') {
+        $zeilen = $request['lines'] ?? 200;
+        $zeilen = is_int($zeilen) ? max(10, min(2000, $zeilen)) : 200;
+        passthru('/bin/journalctl -u ' . escapeshellarg($unit) . ' -n ' . $zeilen
+            . ' --no-pager --no-hostname -o short-iso 2>&1');
+        exit(0);
+    }
+
+    $jail = JAILS . '/' . $user;
+    $site = $jail . '/site';
+    $identity = AUTH . '/' . $user . '/site.json';
+    if (!trusted(BASE, true) || !trusted(JAILS, true) || !trusted($jail, true) || !trusted($identity)) {
+        fail('The website account is unavailable. Node.js needs an isolated website.');
+    }
+    $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+    if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+        fail('Unexpected website identity.');
+    }
+    $account = posix_getpwnam($user);
+    $group = posix_getgrnam(GROUP);
+    if ($account === false || (int) $account['uid'] === 0 || $group === false
+        || ((int) $account['gid'] !== (int) $group['gid'] && !in_array($user, (array) $group['members'], true))) {
+        fail('The website account is not a managed account.');
+    }
+    if (!is_dir($site) || is_link($site)) {
+        fail('The website directory is missing.');
+    }
+
+    $app = is_array($request['app'] ?? null) ? $request['app'] : [];
+    $dir = is_string($app['dir'] ?? null) ? trim($app['dir'], '/') : '';
+    if (!validDir($dir)) {
+        fail('Invalid application directory.');
+    }
+    $arbeit = realpath($site . ($dir === '' ? '' : '/' . $dir));
+    if ($arbeit === false || !is_dir($arbeit) || ($arbeit !== $site && !str_starts_with($arbeit, $site . '/'))) {
+        fail('The application directory is missing or outside the website.');
+    }
+
+    // Das Zuhause für npm: Zwischenspeicher und Einstellungen, außerhalb des
+    // Verzeichnisses der Webseite, dem Konto gehörend und für andere verschlossen.
+    $home = HOMES . '/' . $user;
+    foreach ([HOMES => 0711, STATE => 0700, ENV_DIR => 0700] as $verzeichnis => $modus) {
+        if (!is_dir($verzeichnis) && !mkdir($verzeichnis, $modus, true)) {
+            fail('Cannot create ' . $verzeichnis);
+        }
+        chown($verzeichnis, 0);
+        chgrp($verzeichnis, 0);
+        chmod($verzeichnis, $modus);
+    }
+    foreach ([$home, $home . '/.npm', $home . '/.tmp'] as $verzeichnis) {
+        if (is_link($verzeichnis) || (!is_dir($verzeichnis) && !mkdir($verzeichnis, 0700, true))) {
+            fail('Cannot create the Node.js home.');
+        }
+        if (!chown($verzeichnis, (int) $account['uid']) || !chgrp($verzeichnis, (int) $account['gid'])
+            || !chmod($verzeichnis, 0700)) {
+            fail('Cannot secure the Node.js home.');
+        }
+    }
+
+    $nodeDir = dirname($node);
+    $uid = (int) $account['uid'];
+    $gid = (int) $account['gid'];
+
+    if ($action === 'install' || $action === 'build') {
+        if ($npm === null) {
+            fail('npm is missing, or not owned by root.');
+        }
+        if (!is_file($arbeit . '/package.json')) {
+            fail('No package.json in ' . ($dir === '' ? 'the website directory' : $dir) . '.');
+        }
+        $schritte = [];
+        if ($action === 'install') {
+            $lock = is_file($arbeit . '/package-lock.json') || is_file($arbeit . '/npm-shrinkwrap.json');
+            $schritte[] = $lock ? ['npm ci', [$npm, 'ci']] : ['npm install', [$npm, 'install']];
+        } else {
+            $schritte[] = ['npm run build', [$npm, 'run', 'build']];
+        }
+        runAsSite($schritte, $arbeit, $home, $user, $uid, $gid, $nodeDir);
+    }
+
+    if ($action === 'stop') {
+        if (!is_file($unitPath)) {
+            fwrite(STDOUT, "Not running.\n");
+            exit(0);
+        }
+        $code = systemctl(['disable', '--now', $unit]);
+        fwrite(STDOUT, statusJson(unitState($unit), null) . "\n");
+        exit($code);
+    }
+
+    // start und restart: Unit schreiben.
+    $port = $app['port'] ?? null;
+    if (!is_int($port) || $port < $portMin || $port > $portMax) {
+        fail('Port outside the allowed range ' . $portMin . '-' . $portMax . '.');
+    }
+    $belegt = claimedPorts();
+    if (isset($belegt[$port]) && $belegt[$port] !== $user) {
+        fail('Port ' . $port . ' belongs to another website.');
+    }
+    $laeuft = (unitState($unit)['ActiveState'] ?? '') === 'active';
+    if (!$laeuft && portListening($port)) {
+        fail('Port ' . $port . ' is already in use on this server.');
+    }
+
+    $mode = $app['mode'] ?? 'file';
+    if ($mode === 'npm') {
+        $script = is_string($app['script'] ?? null) ? $app['script'] : '';
+        if (!validScript($script) || $npm === null || !is_file($arbeit . '/package.json')) {
+            fail('Invalid npm script, or npm/package.json missing.');
+        }
+        $exec = $npm . ' run ' . $script;
+    } elseif ($mode === 'file') {
+        $entry = is_string($app['entry'] ?? null) ? $app['entry'] : '';
+        if (!validEntry($entry)) {
+            fail('Invalid start file.');
+        }
+        $datei = realpath($arbeit . '/' . $entry);
+        if ($datei === false || !is_file($datei) || !str_starts_with($datei, $site . '/')) {
+            fail('The start file ' . $entry . ' does not exist.');
+        }
+        $exec = $node . ' ' . $entry;
+    } else {
+        fail('Invalid start mode.');
+    }
+
+    $memory = $app['memory'] ?? 512;
+    $memory = is_int($memory) ? max(64, min($memoryMax, $memory)) : min(512, $memoryMax);
+
+    $env = is_array($app['env'] ?? null) ? $app['env'] : [];
+    if (count($env) > 50) {
+        fail('Too many environment variables.');
+    }
+    $envZeilen = ['# Sernuvio: Umgebung der Node.js-Anwendung für ' . $domain . '. Wird überschrieben.'];
+    foreach ($env as $name => $wert) {
+        if (!is_string($name) || preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/D', $name) !== 1
+            || in_array(strtoupper($name), RESERVED, true)) {
+            fail('Invalid environment variable name.');
+        }
+        if (!is_string($wert) || strlen($wert) > 4096 || preg_match('/[\x00\r\n]/', $wert) === 1) {
+            fail('Invalid value for ' . $name . '.');
+        }
+        $envZeilen[] = $name . '=' . envValue($wert);
+    }
+
+    $unitText = implode("\n", [
+        '# Sernuvio: Node.js-Anwendung für ' . $domain . '. Wird beim nächsten Start überschrieben.',
+        '[Unit]',
+        'Description=Sernuvio Node.js application (' . $domain . ')',
+        'After=network.target',
+        '',
+        '[Service]',
+        'Type=simple',
+        'User=' . $user,
+        'Group=' . (string) (posix_getgrgid($gid)['name'] ?? GROUP),
+        'WorkingDirectory=' . $arbeit,
+        'Environment=NODE_ENV=production',
+        'Environment=PORT=' . $port,
+        'Environment=HOST=127.0.0.1',
+        'Environment=HOME=' . $home,
+        'Environment=PATH=' . $nodeDir . ':/usr/local/bin:/usr/bin:/bin',
+        'Environment=npm_config_cache=' . $home . '/.npm',
+        'Environment=npm_config_update_notifier=false',
+        'EnvironmentFile=-' . $envPath,
+        'ExecStart=' . $exec,
+        'Restart=on-failure',
+        'RestartSec=3',
+        'StartLimitBurst=5',
+        'UMask=0027',
+        'MemoryMax=' . $memory . 'M',
+        'TasksMax=256',
+        'NoNewPrivileges=yes',
+        'PrivateTmp=yes',
+        'PrivateDevices=yes',
+        'ProtectSystem=strict',
+        'ProtectHome=yes',
+        'ProtectKernelTunables=yes',
+        'ProtectKernelModules=yes',
+        'ProtectKernelLogs=yes',
+        'ProtectControlGroups=yes',
+        'ProtectClock=yes',
+        'ProtectHostname=yes',
+        'RestrictSUIDSGID=yes',
+        'RestrictRealtime=yes',
+        'RestrictNamespaces=yes',
+        'LockPersonality=yes',
+        'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
+        'ReadWritePaths=' . $jail . ' ' . $home,
+        'InaccessiblePaths=-/etc/sernuvio -' . AUTH . ' -' . STATE,
+        'SyslogIdentifier=sernuvio-node-' . $user,
+        '',
+        '[Install]',
+        'WantedBy=multi-user.target',
+        '',
+    ]);
+
+    writeRootFile($envPath, implode("\n", $envZeilen) . "\n", 0600);
+    writeRootFile($unitPath, $unitText, 0644);
+    writeRootFile($statePath, json_encode(['user' => $user, 'id' => $id, 'domain' => $domain, 'port' => $port],
+        JSON_UNESCAPED_SLASHES) . "\n", 0600);
+
+    systemctl(['daemon-reload'], true);
+    $code = $action === 'restart' && $laeuft
+        ? systemctl(['restart', $unit])
+        : systemctl(['enable', '--now', $unit]);
+    if ($code === 0 && $action === 'restart') {
+        systemctl(['enable', $unit], true);
+    }
+
+    // Kurz warten: eine Anwendung, die sofort abstürzt, soll nicht als laufend gemeldet werden.
+    sleep(2);
+    $stand = unitState($unit);
+    fwrite(STDOUT, statusJson($stand, $port) . "\n");
+    exit($code === 0 && ($stand['ActiveState'] ?? '') === 'active' ? 0 : 1);
+} catch (Throwable $error) {
+    fail($error->getMessage());
+}

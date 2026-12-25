@@ -37,7 +37,7 @@ final class SecurityController
         View::render('settings/security', [
             'title' => t('security.title'),
             'breadcrumb' => [
-                ['label' => t('nav.settings'), 'url' => '/settings/system'],
+                ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => t('security.title')],
             ],
             'networks' => implode("\n", SecuritySettings::adminNetworks()),

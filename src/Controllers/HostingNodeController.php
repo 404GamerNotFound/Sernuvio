@@ -8,12 +8,22 @@ use Sernuvio\Core\Analytics;
 use RuntimeException;
 use Sernuvio\Core\ClusterHosting;
 use Sernuvio\Core\ComposerManager;
+use Sernuvio\Core\MalwareScan;
+use Sernuvio\Core\NodeApps;
+use Sernuvio\Core\PackageJobs;
 use Sernuvio\Core\PythonManager;
 use Sernuvio\Core\ClusterLogin;
 use Sernuvio\Core\ClusterRuntime;
 use Sernuvio\Core\CmsInstaller;
+use Sernuvio\Core\HostedBackups;
+use Sernuvio\Core\HostedCertificates;
+use Sernuvio\Core\HostedCron;
 use Sernuvio\Core\HostedDatabases;
 use Sernuvio\Core\HostedFiles;
+use Sernuvio\Core\HostedGit;
+use Sernuvio\Core\HostedLogs;
+use Sernuvio\Core\HostedProtection;
+use Sernuvio\Core\HostedRouting;
 use Sernuvio\Core\HostedSite;
 use Sernuvio\Core\Hosting;
 use Sernuvio\Core\Security;
@@ -22,6 +32,7 @@ use Sernuvio\Core\SyncStatus;
 use Sernuvio\Core\Terminal;
 use Sernuvio\Core\UpdateManager;
 use Sernuvio\Core\WebsiteSync;
+use Sernuvio\Core\WordPress;
 use Sernuvio\Repositories\WebsiteRepository;
 use Throwable;
 
@@ -69,8 +80,14 @@ final class HostingNodeController
             // Clusterarbeit hinter einer offenen Shell anstellen. Die
             // Sitzungsdateien sind je Sitzung getrennt und brauchen keine
             // serverweite Serialisierung.
-            $lock = str_starts_with($operation, 'terminal-') ? null : ClusterHosting::lock();
-            $result = $this->apply($key, $operation, $input);
+            // Dasselbe gilt für reine Leseabrufe, die im Takt kommen oder lange
+            // laufen: Protokolle nachladen und Stücke herunterladen.
+            $lock = str_starts_with($operation, 'terminal-')
+                || in_array($operation, ['log-index', 'log-read', 'log-stats', 'log-chunk', 'backup-chunk'], true)
+                ? null : ClusterHosting::lock();
+            // Berechtigungen hat der Hauptserver geprüft; hier gibt es keine
+            // Anmeldung, und Aufträge (Composer, WordPress, …) liefen sonst ins Leere
+            $result = PackageJobs::asSystem(fn (): array => $this->apply($key, $operation, $input));
             $this->reply(200, $result);
         } catch (\PDOException) {
             $this->reply(500, message: t('hosting.database_failed'));
@@ -149,6 +166,15 @@ final class HostingNodeController
             return $this->composer($site, $operation, $input);
         }
 
+        // WordPress und Schadcode-Suche: derselbe Helfer, dieselbe Strecke
+        if (str_starts_with($operation, 'wordpress-') || str_starts_with($operation, 'malware-')) {
+            if ($site === null) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+
+            return $this->siteTool($site, $operation, $input);
+        }
+
         // Python, aus demselben Grund und mit derselben Strecke.
         if (str_starts_with($operation, 'python-')) {
             if ($site === null) {
@@ -156,6 +182,15 @@ final class HostingNodeController
             }
 
             return $this->python($site, $operation, $input);
+        }
+
+        // Node.js: Aufträge wie bei Python, dazu Einstellungen und Dienst.
+        if (str_starts_with($operation, 'nodejs-')) {
+            if ($site === null) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+
+            return $this->nodejs($site, $operation, $input);
         }
 
         if ($operation === 'check-domain') {
@@ -212,6 +247,42 @@ final class HostingNodeController
                 HostedDatabases::remove($site, $kind, $name);
             }
             return [];
+        }
+        // Zertifikate. certbot, Helfer und Statusdateien liegen hier auf dem
+        // Knoten; der Hauptserver zeigt nur an und gibt Aufträge.
+        if (in_array($operation, HostedCertificates::OPERATIONS, true)) {
+            $lock = $operation === 'cert-status' ? null : CmsInstaller::lockWebsite((int) $site['id']);
+
+            return HostedCertificates::perform($site, $operation, $input);
+        }
+        // Sicherungen: Archive, Vorgänge und Zeitplan bleiben auf dem Knoten.
+        // Die eigentliche Arbeit macht bin/backup.php im Hintergrund; der
+        // Auftrag legt nur den Vorgang an und kehrt sofort zurück.
+        if (in_array($operation, HostedBackups::OPERATIONS, true)) {
+            return HostedBackups::perform($site, $operation, $input);
+        }
+        // Geplante Aufgaben: der Planer dieses Knotens führt sie aus.
+        if (in_array($operation, HostedCron::OPERATIONS, true)) {
+            return HostedCron::perform($site, $operation, $input);
+        }
+        // Protokolle: nur lesen und leeren, der Webserver des Knotens schreibt sie.
+        if (in_array($operation, HostedLogs::OPERATIONS, true)) {
+            return HostedLogs::perform($site, $operation, $input);
+        }
+        // Verzeichnisschutz und Weiterleitungen schreiben den Server-Block dieses Knotens neu.
+        if (in_array($operation, HostedProtection::OPERATIONS, true)) {
+            $lock = CmsInstaller::lockWebsite((int) $site['id']);
+
+            return HostedProtection::perform($site, $operation, $input);
+        }
+        // Git: Klon, Zugangsdaten und Arbeiter liegen auf diesem Knoten.
+        if (in_array($operation, HostedGit::OPERATIONS, true)) {
+            return HostedGit::perform($site, $operation, $input);
+        }
+        if (in_array($operation, HostedRouting::OPERATIONS, true)) {
+            $lock = CmsInstaller::lockWebsite((int) $site['id']);
+
+            return HostedRouting::perform($site, $operation, $input);
         }
         if ($operation === 'cms-status') {
             return CmsInstaller::status((int) $site['id']) ?? [];
@@ -328,6 +399,63 @@ final class HostingNodeController
     }
 
     /**
+     * Node.js auf dem Knoten. Geprüft wird hier: ihm gehören Konto, Unit und Port.
+     *
+     * @param array<string, mixed> $site
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    private function nodejs(array $site, string $operation, array $input): array
+    {
+        if (!NodeApps::available()) {
+            throw new RuntimeException(t('nodejs.not_installed'));
+        }
+        if (!SiteIsolation::enabled($site)) {
+            throw new RuntimeException(t('nodejs.needs_isolation'));
+        }
+
+        if ($operation === 'nodejs-queue') {
+            NodeApps::queue($site, $this->text($input, 'action', 20));
+
+            return ['ok' => true];
+        }
+        if ($operation === 'nodejs-status') {
+            $stand = NodeApps::state($site, max(0, (int) ($input['since'] ?? 0)));
+
+            return [
+                'job' => $stand['job'],
+                'info' => $stand['info'],
+                'log' => base64_encode((string) $stand['log']),
+                'offset' => (int) $stand['offset'],
+            ];
+        }
+        if ($operation === 'nodejs-config') {
+            $config = $input['config'] ?? null;
+            if (!is_array($config)) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+
+            return ['ok' => true, 'warning' => NodeApps::saveConfig($site, $config)];
+        }
+        if ($operation === 'nodejs-service') {
+            $action = $this->text($input, 'action', 20);
+            if ($action === 'status') {
+                return ['status' => NodeApps::status($site)];
+            }
+            if ($action === 'logs') {
+                return ['output' => base64_encode(NodeApps::logs($site, (int) ($input['lines'] ?? 200)))];
+            }
+            if (!in_array($action, NodeApps::SERVICE, true)) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+
+            return NodeApps::service($site, $action);
+        }
+
+        throw new RuntimeException(t('hosting.invalid_request'));
+    }
+
+    /**
      * @param array<string, mixed> $site
      * @param array<string, mixed> $input
      * @return array<string, mixed>
@@ -373,6 +501,80 @@ final class HostingNodeController
                 'log' => base64_encode((string) $stand['log']),
                 'offset' => (int) $stand['offset'],
             ];
+        }
+
+        throw new RuntimeException(t('hosting.invalid_request'));
+    }
+
+    /**
+     * WordPress und Schadcode-Suche für eine Webseite dieses Knotens. Jedes
+     * Feld wird hier noch einmal geprüft, so wie im Hauptserver und im Helfer.
+     *
+     * @param array<string, mixed> $site
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    private function siteTool(array $site, string $operation, array $input): array
+    {
+        $verwalter = str_starts_with($operation, 'wordpress-') ? WordPress::class : MalwareScan::class;
+        $vorgang = substr($operation, strpos($operation, '-') + 1);
+
+        if ($vorgang === 'status') {
+            $stand = $verwalter::state($site, max(0, (int) ($input['since'] ?? 0)));
+
+            return ['job' => $stand['job'], 'info' => $stand['info'], 'log' => base64_encode((string) $stand['log']),
+                'offset' => (int) $stand['offset']];
+        }
+        if (!$verwalter::available()) {
+            throw new RuntimeException(t($verwalter === WordPress::class ? 'wordpress.not_installed' : 'malware.not_installed'));
+        }
+
+        if ($vorgang === 'queue') {
+            $pakete = $input['packages'] ?? [];
+            if (!is_array($pakete) || count($pakete) > 40) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+            foreach ($pakete as $name) {
+                if (!is_string($name) || !$verwalter::validPackage($name)) {
+                    throw new RuntimeException(t('hosting.invalid_request'));
+                }
+            }
+            $extra = [];
+            if ($verwalter === WordPress::class) {
+                $extra['parts'] = array_values(array_intersect((array) ($input['parts'] ?? []), ['core', 'plugins', 'themes']));
+                foreach (['smart', 'minor', 'salts', 'activate', 'auto'] as $schalter) {
+                    $extra[$schalter] = ($input[$schalter] ?? false) === true;
+                }
+                foreach (['from' => 20, 'to' => 20, 'snapshot' => 20, 'user' => 60] as $feld => $laenge) {
+                    $extra[$feld] = $this->text($input, $feld, $laenge);
+                }
+            } else {
+                $dateien = $input['files'] ?? [];
+                if (!is_array($dateien) || count($dateien) > 50) {
+                    throw new RuntimeException(t('hosting.invalid_request'));
+                }
+                $extra['files'] = array_values(array_filter($dateien,
+                    static fn ($d): bool => is_string($d) && MalwareScan::validFile($d)));
+                $extra['entry'] = $this->text($input, 'entry', 40);
+            }
+            $verwalter::queue($site, $this->text($input, 'action', 30), array_values(array_map('strval', $pakete)), $extra);
+
+            return ['ok' => true];
+        }
+
+        if ($verwalter === WordPress::class && $vorgang === 'login') {
+            $user = $this->text($input, 'user', 60);
+            $link = WordPress::loginLink($site, $user);
+
+            return ['url' => $link['url'], 'user' => $link['user']];
+        }
+
+        if ($verwalter === WordPress::class && $vorgang === 'settings') {
+            $auto = $this->text($input, 'auto_update', 10);
+            $webserver = WordPress::saveSettings($site, ($input['harden'] ?? false) === true, ($input['xmlrpc'] ?? false) === true,
+                $auto, ($input['smart'] ?? false) === true);
+
+            return ['ok' => true, 'warning' => $webserver ? HostedProtection::applyVhost($site) : ''];
         }
 
         throw new RuntimeException(t('hosting.invalid_request'));

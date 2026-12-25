@@ -209,7 +209,7 @@ final class ClusterSetupController
         View::render('settings/cluster', [
             'title' => $title,
             'breadcrumb' => [
-                ['label' => t('settings.system_title'), 'url' => '/settings/system'],
+                ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => $title],
             ],
             'step' => $step,

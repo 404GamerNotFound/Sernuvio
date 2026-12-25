@@ -168,6 +168,52 @@ final class NotificationManager
         );
     }
 
+    /**
+     * Ergebnis einer WordPress-Aktualisierung. Gemeldet wird ein Fehlschlag
+     * oder eine Rückrolle, einmal je Serie; ein gelungener Lauf beendet sie still.
+     */
+    public function wordpressUpdate(string $domain, int $websiteId, int $exit, bool $rolledBack): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+        $params = ['domain' => $domain, 'host' => gethostname() ?: 'localhost'];
+        $schluessel = $rolledBack ? 'rolled_back' : 'wp_failed';
+        $this->transition('wordpress.' . $websiteId, $exit !== 0,
+            [t('notifications.subject_' . $schluessel, $params), t('notifications.body_' . $schluessel, $params)], null);
+    }
+
+    /**
+     * Ergebnis einer Schadcode-Suche: eine Meldung, sobald etwas gefunden
+     * wird, Entwarnung, wenn eine spätere Suche nichts mehr findet.
+     */
+    public function malwareFindings(string $domain, int $websiteId, int $count, int $high): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+        $params = ['domain' => $domain, 'count' => (string) $count, 'high' => (string) $high,
+            'host' => gethostname() ?: 'localhost'];
+        $this->transition('malware.' . $websiteId, $count > 0,
+            [t('notifications.subject_malware', $params), t('notifications.body_malware', $params)],
+            [t('notifications.subject_malware_clean', $params), t('notifications.body_malware_clean', $params)]);
+    }
+
+    /**
+     * Erreichbarkeit einer Webseite (UptimeMonitor): Meldung beim Ausfall,
+     * Entwarnung, sobald sie wieder antwortet. Der Wächter ruft nur beim Wechsel.
+     */
+    public function uptime(string $domain, int $websiteId, bool $down, string $detail): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+        $params = ['domain' => $domain, 'detail' => $detail, 'host' => gethostname() ?: 'localhost'];
+        $this->transition('uptime.' . $websiteId, $down,
+            [t('notifications.subject_uptime_down', $params), t('notifications.body_uptime_down', $params)],
+            [t('notifications.subject_uptime_up', $params), t('notifications.body_uptime_up', $params)]);
+    }
+
     /** Testmail mit den gespeicherten Einstellungen. Wirft bei Fehlern. */
     public function sendTest(): void
     {
@@ -299,6 +345,15 @@ final class NotificationManager
             'security.logins',
             $versuche['count'] >= $schwelle,
             [t('notifications.subject_logins', $params), t('notifications.body_logins', $params)],
+            null
+        );
+
+        // Ein eingespieltes Kernel- oder Bibliotheksupdate schützt erst nach dem Neustart.
+        // Neu gestartet wird nie von selbst, also muss es jemand erfahren. Eine Meldung je Anlass.
+        $this->transition(
+            'server.reboot',
+            is_dir('/etc/apt') ? is_file('/run/reboot-required') : (new UpdateManager())->status()['reboot_required'],
+            [t('notifications.subject_reboot', ['host' => $host]), t('notifications.body_reboot', ['host' => $host])],
             null
         );
     }

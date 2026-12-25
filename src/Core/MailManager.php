@@ -171,18 +171,9 @@ final class MailManager
         if (!is_file('/usr/local/sbin/' . self::HELPER)) {
             return [];
         }
-        $prozess = @proc_open(['sudo', '-n', '/usr/local/sbin/' . self::HELPER],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        if (!is_resource($prozess)) {
-            return [];
-        }
-        fwrite($pipes[0], '{"action":"usage"}');
-        fclose($pipes[0]);
-        $aus = (string) stream_get_contents($pipes[1]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
+        $ergebnis = ProcessRunner::helper('/usr/local/sbin/' . self::HELPER, ['action' => 'usage'], 30, '');
 
-        return proc_close($prozess) === 0 ? self::parseQuota($aus) : [];
+        return $ergebnis['code'] === 0 ? self::parseQuota($ergebnis['output']) : [];
     }
 
     /** Betreff der Abwesenheitsnotiz: eine Zeile, ohne Steuerzeichen. */
@@ -376,22 +367,12 @@ final class MailManager
     /** @param array<string, mixed> $state */
     private static function run(array $state): void
     {
-        $json = json_encode($state, JSON_THROW_ON_ERROR);
-        $process = proc_open(
-            ['sudo', '-n', '/usr/local/sbin/' . self::HELPER],
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
-            $pipes
-        );
-        if (!is_resource($process)) {
+        $ergebnis = ProcessRunner::helper('/usr/local/sbin/' . self::HELPER, $state, 300, t('mail.helper_unavailable'));
+        if ($ergebnis['code'] === -1) {
             throw new RuntimeException(t('mail.helper_unavailable'));
         }
-        fwrite($pipes[0], $json);
-        fclose($pipes[0]);
-        $ausgabe = trim((string) stream_get_contents($pipes[1]));
-        fclose($pipes[1]);
-
-        if (proc_close($process) !== 0) {
-            throw new RuntimeException(t('mail.sync_failed') . ' ' . $ausgabe);
+        if ($ergebnis['code'] !== 0) {
+            throw new RuntimeException(t('mail.sync_failed') . ' ' . $ergebnis['output']);
         }
     }
 }

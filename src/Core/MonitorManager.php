@@ -448,7 +448,7 @@ final class MonitorManager
 
         $namen = [
             'webserver' => $webserver === 'apache' ? ['apache2', 'httpd'] : ['nginx'],
-            'fpm' => ['php-fpm', 'php-fpm8.3', 'php-fpm8.2', 'php-fpm8.1', 'php-fpm8.4'],
+            'fpm' => ['php-fpm', ...array_map(static fn (int $n): string => 'php-fpm8.' . $n, range(1, 9))],
             'mysql' => ['mariadbd', 'mysqld'],
             'cron' => ['cron', 'crond'],
         ];

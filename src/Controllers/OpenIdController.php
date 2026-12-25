@@ -453,9 +453,9 @@ final class OpenIdController
     /** @param array<string, mixed> $daten */
     private function json(array $daten, int $code = 200): void
     {
-        http_response_code($code);
-        header('Content-Type: application/json; charset=utf-8');
-        echo json_encode($daten, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        // Über Response::json auch mit Cache-Control: no-store — für Token-Antworten
+        // schreibt RFC 6749 (5.1) das vor; vorher fehlte es.
+        Response::json($daten, $code);
     }
 
     /** @param array<string, mixed> $client */

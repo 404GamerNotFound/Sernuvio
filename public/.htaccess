@@ -1,4 +1,11 @@
 RewriteEngine On
+
+# Apache reicht den Kopf Authorization nicht an PHP-FPM weiter; die REST-API
+# (/api/v1, Bearer-Schlüssel) braucht ihn. Über eine Umgebungsvariable statt
+# CGIPassAuth: das verlangt AllowOverride AuthConfig, RewriteRule nur FileInfo.
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.php [L]

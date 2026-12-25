@@ -187,6 +187,8 @@ if (MonitorManager::isEnabled() && !$dryRun) {
     try {
         $monitor = new MonitorManager();
         $monitor->collectAll();
+        // Damit Übersicht und Leistung nicht bei jedem Aufruf selbst messen müssen
+        $monitor->metrics()->remember();
 
         $abstand = max(1, (int) App::config('monitor.sample_minutes', 5));
         $letzte = $monitor->latest();
@@ -225,6 +227,24 @@ if (!$dryRun && (int) $now->format('i') % 5 === 0) {
         (new NotificationManager())->checkSecurity();
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Sicherheitsmeldungen: ' . $fehler->getMessage() . "\n");
+    }
+}
+
+// Erreichbarkeit der Webseiten: alle fünf Minuten, parallel (UptimeMonitor)
+if (!$dryRun && (int) $now->format('i') % 5 === 0 && \Sernuvio\Core\UptimeMonitor::isEnabled()) {
+    try {
+        (new \Sernuvio\Core\UptimeMonitor())->run();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Erreichbarkeit prüfen: ' . $fehler->getMessage() . "\n");
+    }
+}
+
+// Push an die App, wenn ein Versanddienst eingetragen ist (PushSender). Jede Minute: gelesen werden nur gespeicherte Stände.
+if (!$dryRun && \Sernuvio\Core\PushSender::isEnabled()) {
+    try {
+        (new \Sernuvio\Core\PushSender())->run();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Push-Mitteilungen: ' . $fehler->getMessage() . "\n");
     }
 }
 
@@ -355,6 +375,27 @@ if (UpdateManager::isEnabled()) {
 // Seitenaufruf: ohne Internetzugang bleibt einfach der alte Stand stehen.
 if (!$dryRun && PhpReleases::isEnabled() && PhpReleases::isStale('8')) {
     PhpReleases::refresh('8');
+}
+
+// Automatische WordPress-Aktualisierungen: einmal am Tag zur eingestellten
+// Stunde (wordpress.auto_update_hour), je Webseite nach ihrer Einstellung.
+if (!$dryRun) {
+    try {
+        \Sernuvio\Core\WordPress::autoUpdate($now);
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'WordPress: ' . $fehler->getMessage() . "\n");
+    }
+    // Schwachstellen-Feed einmal am Tag (wordpress.vulndb_hour), im Hintergrund
+    if (\Sernuvio\Core\VulnDb::configured() && (int) $now->format('G') === (int) App::config('wordpress.vulndb_hour', 2)
+        && \Sernuvio\Core\VulnDb::stale()) {
+        \Sernuvio\Core\VulnDb::startRefresh();
+    }
+    // Geplante Schadcode-Suchen (malware.auto_scan_hour), je Webseite täglich oder wöchentlich
+    try {
+        \Sernuvio\Core\MalwareScan::autoScan($now);
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Schadcode-Suche: ' . $fehler->getMessage() . "\n");
+    }
 }
 
 if (!$dryRun) {

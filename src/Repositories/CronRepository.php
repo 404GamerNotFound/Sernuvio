@@ -234,4 +234,10 @@ final class CronRepository extends Repository
             [$taskId, $taskId]
         );
     }
+
+    /** @return list<array<string, mixed>> eingeschaltete Aufgaben, deren letzter Lauf scheiterte */
+    public function failing(): array
+    {
+        return $this->fetchAll("SELECT id, website_id, name FROM cron_tasks WHERE enabled = 1 AND last_status IN ('failed', 'timeout') ORDER BY id");
+    }
 }

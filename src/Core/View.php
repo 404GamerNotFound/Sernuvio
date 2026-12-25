@@ -21,6 +21,9 @@ final class View
      */
     public static function render(string $template, array $data = [], string $layout = 'layout'): void
     {
+        if (AppBridge::active()) {
+            AppBridge::view($template, $data);
+        }
         $content = self::capture(self::path($template), $data);
         echo self::capture(self::path($layout), $data + ['content' => $content]);
     }

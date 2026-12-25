@@ -6,6 +6,7 @@ namespace Sernuvio\Controllers;
 use RuntimeException;
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\AcmeCheck;
+use Sernuvio\Core\CertActions;
 use Sernuvio\Core\CertManager;
 use Sernuvio\Core\CustomerAccess;
 use Sernuvio\Core\DnsRecords;
@@ -31,22 +32,12 @@ final class CertController
             return;
         }
 
-        $domain = (string) $website['domain'];
         $back = self::back($website);
 
         try {
-            if ($manager->hasUnfinishedJob($domain)) {
-                throw new RuntimeException(t('cert.job_exists'));
-            }
-            $checks = $this->checkWebsite($website);
-            if (!AcmeCheck::passed($checks)) {
-                throw new RuntimeException(t('cert.check_failed'));
-            }
-            $aliases = Hosting::parseAliases((string) $website['aliases'], $domain);
-            $job = $manager->createJob('issue', $domain, $aliases, AcmeCheck::webroot($website), Input::text('email'));
-            $manager->startWorker($job);
-            AuditLog::record('certificate_requested', $domain);
-            Flash::set('success', t('flash.cert_requested'));
+            $ergebnis = CertActions::request($website, $manager, Input::text('email'));
+            self::rememberChecks($ergebnis['website'], $ergebnis['checks']);
+            CertActions::flash($ergebnis['messages']);
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());
         }
@@ -127,7 +118,16 @@ final class CertController
         }
 
         try {
-            $this->checkWebsite($website);
+            $checks = $this->checkWebsite($website);
+            if (!AcmeCheck::passed($checks)) {
+                [$neu, $hinweis] = CertActions::takeOver($website);
+                if ($hinweis !== null) {
+                    Flash::set('info', $hinweis);
+                }
+                if ($neu !== null) {
+                    $this->checkWebsite($neu);
+                }
+            }
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());
         }
@@ -138,12 +138,18 @@ final class CertController
     {
         unset($_SESSION['acme_check']);
         $checks = (new AcmeCheck())->run($website);
+        self::rememberChecks($website, $checks);
+
+        return $checks;
+    }
+
+    /** Ergebnis der Prüfung für die Anzeige im Reiter. */
+    private static function rememberChecks(array $website, array $checks): void
+    {
         $_SESSION['acme_check'] = [
             'website_id' => (int) $website['id'], 'root' => AcmeCheck::webroot($website),
             'names' => AcmeCheck::names($website), 'checked_at' => time(), 'checks' => $checks,
         ];
-
-        return $checks;
     }
 
     public function prepare(array $params = []): void
@@ -205,53 +211,8 @@ final class CertController
             return;
         }
 
-        $id = (int) $website['id'];
-        $back = self::back($website);
-        $status = $manager->status((string) $website['domain']);
-
-        if (!(bool) $website['vhost_managed'] || !in_array($status['state'], ['valid', 'expiring'], true)
-            || !$manager->covers($status, AcmeCheck::names($website))) {
-            Flash::set('error', t('flash.cert_not_usable'));
-            Response::redirect($back);
-        }
-
-        $vhost = new VhostManager();
-        $file = $vhost->stagedPath((string) $website['domain']);
-        $previous = is_file($file) ? file_get_contents($file) : null;
-        $applied = false;
-        $saved = false;
-        try {
-            $vhost->write(array_replace($website, ['ssl_enabled' => true]));
-            $result = $vhost->apply();
-            $applied = $result['ok'];
-            if ($applied) {
-                (new WebsiteRepository())->setSslEnabled($id);
-                $saved = true;
-            }
-            Flash::set($result['ok'] ? 'success' : 'error', $result['ok']
-                ? t('flash.cert_activated')
-                : t('flash.vhost_failed'));
-
-            if ($result['output'] !== '') {
-                Flash::set('output', mb_substr($result['output'], 0, 2000));
-            }
-        } catch (Throwable $exception) {
-            Flash::set('error', $exception->getMessage());
-        } finally {
-            if (!$saved && is_string($previous)) {
-                file_put_contents($file, $previous, LOCK_EX);
-            } elseif (!$saved && $previous === null) {
-                $vhost->remove((string) $website['domain']);
-            }
-            if ($applied && !$saved) {
-                $rollback = $vhost->apply();
-                if (!$rollback['ok']) {
-                    Flash::set('output', mb_substr($rollback['output'], 0, 2000));
-                }
-            }
-        }
-
-        Response::redirect($back);
+        CertActions::flash(CertActions::activate($website, $manager)['messages']);
+        Response::redirect(self::back($website));
     }
 
     private static function back(array $website): string

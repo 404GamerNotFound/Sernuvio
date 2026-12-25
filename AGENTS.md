@@ -4,7 +4,7 @@ Zentrale Projektbeschreibung für KI-Agenten und Entwickler. Vor jedem Projekt-S
 
 ## Projekt
 
-Sernuvio ist eine herunterladbare Webapp zur Hosting-Verwaltung, als Alternative zu Plesk. Sie verwaltet:
+Sernuvio ist eine herunterladbare, selbst gehostete Webapp zur Hosting-Verwaltung. Sie verwaltet:
 
 - **Webseiten** mit Domain, Dokumentenverzeichnis, PHP-Version, SSL-Schalter und Status
 - **FTP- und SSH-Zugänge** je Webseite, verschlüsselt gespeichert
@@ -18,8 +18,7 @@ Sernuvio ist eine herunterladbare Webapp zur Hosting-Verwaltung, als Alternative
 - **Dateien** im Dokumentenverzeichnis: blättern, hochladen, bearbeiten, umbenennen, löschen
 - **Zertifikate von Let's Encrypt**: anfordern, erneuern, Ablauf überwachen, HTTPS scharf schalten
 
-Plesk dient als Orientierung, nicht als Vorlage. Die Navigation ist flacher (vier Bereiche statt
-verschachtelter Menüs), und auf der Website-Detailseite sind die Funktionen in drei Gruppen
+Leitlinie der Oberfläche: flache Navigation (vier Bereiche statt verschachtelter Menüs), und auf der Website-Detailseite sind die Funktionen in drei Gruppen
 zusammengefasst. Was noch nicht umgesetzt ist, wird als Kachel mit der Markierung „Geplant"
 angezeigt statt als toter Link.
 
@@ -48,28 +47,39 @@ bin/                      CLI: migrate.php, create-user.php, set-role.php, docto
                           screenshot.php, backup.php, monitor.php, import-websites.php,
                           share-files.php, cms-install.php, website-sync.php,
                           website-mirror.php, website-sqlite.php, sync-status.php,
-                          cluster.php, cluster-setup.php, cluster-login.php, cluster-hosting.php
+                          settings.php (Betriebseinstellungen), cluster.php, cluster-setup.php, cluster-login.php, cluster-hosting.php,
+                          package-worker.php (composer|python|nodejs|wordpress|malware|phpapp),
+                          plesk-import.php, vulndb.php (Schwachstellen-Feed holen),
+                          sernuvio-mcp.php (MCP-Server, läuft beim Nutzer)
 config/app.php            Konfiguration (Secret, DB, Abschnitt "hosting")
 config/routes.php         Alle HTTP-Routen, mit Flags für Anmeldung und Adminrechte
 database/migrations/      Nummerierte SQL-Dateien, werden der Reihe nach angewendet
 lang/                     Übersetzungen: de.php, en.php, es.php
 public/                   Webroot: index.php, .htaccess, assets/ (app.css, app.js, vendor/)
 deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
-                          sernuvio-update,
+                          sernuvio-update, sernuvio-panel-cert (Zertifikat der Oberfläche,
+                          täglich über /etc/cron.daily), sernuvio-ssh (SSH absichern),
                           sernuvio-discover und sernuvio-sync, dazu sernuvio-cert-hook,
                           apply.conf.example, php.conf.example, cert.conf.example,
                           discover.conf.example, sernuvio.sudoers, sernuvio.logrotate,
                           phpmyadmin.conf.php, cluster.example.json, cluster.md
                           (Betriebsanleitung des Verbunds) und die systemd-Einheiten
                           sernuvio-sync-bridge.socket, sernuvio-sync-bridge@.service,
-                          sernuvio-sync-catalog.service samt .timer
+                          sernuvio-sync-catalog.service samt .timer; sernuvio-node und
+                          node.ini.example (Node.js-Anwendungen), sernuvio-firewall,
+                          sernuvio-sitetool und sitetool.ini.example (WordPress,
+                          Schadcode-Suche), sernuvio-phpapp und phpapp.ini.example
+                          (Laravel), sernuvio-docker und docker.ini.example (Container)
+docs/api.md               REST-API und MCP-Server, für Nutzer
+                          (iOS-App: eigenes Repository Sernuvio-App-IOS, siehe „Anmeldung der iOS-App“)
 resources/icons.php       Symbolsammlung (Inline-SVG)
 resources/vhost/          Vorlagen der Webserver-Konfiguration: nginx.php, apache.php
 resources/php/            Paketprofile: debian.php, rhel.php
 src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csrf, Crypto,
-                          Security, Flash, Input, Icons, Response, Repository, Translator,
-                          Hosting, VhostManager, PhpManager, MysqlManager, FileManager,
-                          CertManager, GitManager, CronManager, CronExpression,
+                          Security, SecondFactor, Flash, Input, Icons, Response, Repository, Translator,
+                          Hosting, VhostManager, PhpManager, MysqlManager, FileManager, SiteFiles,
+                          DnsActions, MailActions,
+                          CertManager, CertActions, GitManager, CronManager, CronExpression,
                           ScreenshotManager, LogManager, LoginGuard, BackupManager,
                           SystemMetrics, MonitorManager, QuotaManager, Chart,
                           ProtectionManager, PhpSettings, SystemCheck, WebsiteDiscovery,
@@ -81,19 +91,37 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           Synchronisierung: WebsiteSync, WebsiteMirrorManager,
                           MirrorSnapshot, WebsiteSqlite, SyncStatus
                           Anmeldedienst je Webseite: WebsiteLogin
+                          Hosting-Knoten: ClusterHosting, HostedSite, HostedFiles,
+                          HostedDatabases, HostedCertificates, HostedBackups, HostedCron,
+                          HostedLogs, HostedProtection, HostedRouting, HostedGit
+                          Hinweise: Alerts, PushSender (Push an die App) · LogSearch
+                          Git: GitManager, GitActions, GitWebhook
+                          Oberfläche: WebsiteNav (Bereiche der Webseite in der Hauptleiste)
                           Pakete: PhpReleases, UpdateManager
+                          API: ApiTokens · Umzug: PleskImport, PleskMigration
+                          Node.js: NodeApps (auf PackageJobs)
+                          DNS-Diagnose: DnsLookup, DnsDiagnosis · Sperre: BotBlocker,
+                          FirewallManager · robots.txt: RobotsTxt · Wartungsmodus: MaintenanceMode
+                          WordPress: WordPress (auf PackageJobs) · Schadcode: MalwareScan
+                          Prüfung: SecurityAudit · Unterdomains: Subdomains
+                          App-Brücke: AppBridge, AppScreens, AppWebsiteScreens, AppToolScreens,
+                          AppServerScreens, AppAccountScreens
 src/Controllers/          Auth, Account, Dashboard, Website, Credential, Database, File, Cert,
                           Git, Cron, Screenshot, Log, Backup, Monitor, Quota,
                           Protection, PhpSetting, Discovery, User, Settings, Language,
                           WebsiteSync, ClusterLogin, ClusterSetup, OpenId, WebsiteLogin,
-                          Update
+                          Update, HostingNode, HostedWebsite, HostedCert, HostedBackup,
+                          HostedCron, HostedLog, HostedRules, HostedGit, GitWebhook,
+                          Api (+ ApiError), PleskImport, NodeApp, DnsDiagnosis, Blocking, Firewall, Robots,
+                          Maintenance
 src/Repositories/         User, Website, Credential, Access, Database, Git, Cron, Backup,
                           Metric, Usage, Protection, PhpSetting, WebsiteServer,
-                          WebsiteSync, WebsiteMirror, WebsiteLogin
+                          WebsiteSync, WebsiteMirror, WebsiteLogin, ApiToken, NodeApp,
+                          Blocking, Firewall, Robots, Maintenance
 templates/                layout.php, layout-plain.php, partials/, auth/, websites/,
                           credentials/, users/, databases/, files/, ssl/, git/, cron/, logs/,
                           backups/, monitor/, quotas/, protected/, php/, account/,
-                          settings/, login-server/
+                          settings/, login-server/, import/ (Plesk), nodejs/
 storage/                  SQLite-Datei und Laufzeitdaten (nicht versioniert)
 storage/vhosts/           Ablageordner: hierhin schreibt Sernuvio die erzeugten vHosts
 storage/php-jobs/         Installationsaufträge für den PHP-Helfer, samt Protokoll
@@ -112,11 +140,13 @@ storage/backup-run/       Sperrdateien und flüchtige Zugangsdateien für mysqld
 storage/monitor/          Zählerstände der letzten Messung, Lesemarken der Zugriffsprotokolle
 storage/cms-install/      Aufträge der CMS-Installation samt Protokoll (0700)
 storage/sessions/         Sitzungen der Oberfläche, getrennt von denen der Webseiten (0700)
+storage/plesk-import/     Verbindung, Bestand, Aufträge und Arbeitsordner des Plesk-Umzugs (0700)
+storage/nodejs-jobs/      npm-Aufträge der Node.js-Anwendungen samt Protokoll
 ```
 
 ## Gemeinsame Bausteine
 
-Vier Stellen, an denen dasselbe Verfahren mehrfach gebraucht wird. Wer eine
+Stellen, an denen dasselbe Verfahren mehrfach gebraucht wird. Wer eine
 fünfte Stelle baut, die eines davon braucht, nimmt den Baustein — und nicht
 eine Kopie, denn eine Kopie bekommt die nächste Korrektur nicht mit. Genau
 das war hier passiert: Composer und Python waren zweimal dasselbe in anderer
@@ -160,6 +190,27 @@ Prozentsatz, Warnschwelle und Überschreitung. Einmal je Konto
 unterscheiden sich, die Rechnung nicht. `limit === 0` heißt **unbegrenzt**,
 nicht „nichts erlaubt" — deshalb gibt es dort keinen Prozentsatz.
 
+**`src/Core/GitActions.php`** — was die Knöpfe im Git-Reiter tun (verbinden, Schlüssel, prüfen,
+einreihen, Webhook-Geheimnis, Composer-Schalter, trennen), ohne Oberfläche. Rückgabe ist eine
+Liste von Meldungen `[Art, Text]`; `GitActions::flash()` setzt sie lokal als Flash, `HostedGit`
+schickt sie vom Knoten zurück. `GitController` ist seitdem nur noch Formular lesen → Aktion →
+Meldungen → zurück. Ebenso `GitWebhook::handle()` für die Auswertung eines Webhook-Aufrufs.
+
+**`src/Core/CertActions.php`** — „Zertifikat anfordern“ (Erreichbarkeit prüfen, bei Bedarf
+VhostTakeover, Auftrag an certbot) und „HTTPS einschalten“ (vHost schreiben, anwenden, bei Fehler
+die vorige Datei zurücklegen). Rückgabe Meldungen `[Art, Text]` wie bei GitActions;
+`CertActions::flash()` macht Flash-Meldungen daraus. Benutzt von `CertController` und der REST-API.
+
+**`src/Core/SiteFiles.php`** — Dateien einer Webseite, egal ob im Dokumentenverzeichnis, bereitgestellt oder
+auf einem Knoten; `change()` prüft die Quote (nur Zuwachs) und mit `hash`, ob die Datei seit dem Öffnen
+geändert wurde. Benutzt von beiden Dateimanagern und der REST-API.
+**`src/Core/DnsActions.php`** (Eintrag ergänzen/löschen) und **`src/Core/MailActions.php`** (Postfach, Alias,
+Abwesenheit samt Rechten und Kontingent): Oberfläche und REST-API. Fehler als `RuntimeException` mit
+übersetzter Meldung. „Gespeichert, aber nicht übernommen“ ist auch eine; danach neu laden.
+
+**`src/Core/SecondFactor.php`** — Prüfung des zweiten Faktors (TOTP, jeder Zeitschritt nur einmal,
+oder Wiederherstellungscode). Benutzt von der Anmeldung im Browser und von `POST /api/v1/auth/login`.
+
 In den Vorlagen gilt dasselbe: `templates/billing/subscription-facts.php` und
 `templates/billing/invoice-facts.php` zeigen dieselben Zahlen in der
 Verwaltungs- und in der Kundenansicht. Vorher standen sie zweimal da, und als
@@ -187,6 +238,11 @@ php bin/backup.php --due [--dry-run]                # fällige Sicherung anstoß
 php bin/monitor.php                                 # messen und Traffic zählen
 php bin/monitor.php --now                           # aktuelle Werte zeigen
 php bin/monitor.php --traffic|--prune               # nur zählen / alte Messwerte löschen
+sudo sernuvio-ssh --keys-only|--close|--open|--confirm|--undo|--status   # SSH absichern (auf dem Server)
+bash tests/ssh.sh                                    # Helfer für SSH prüfen (ändert nichts)
+bash tests/protect.sh                                # Helfer für Fail2ban und Updates prüfen (ändert nichts)
+php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
+php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
 php bin/doctor.php [--quiet]                        # ist der Server eingerichtet?
 php bin/share-files.php [--dry-run]                 # Dateien der Webseiten der Webserver-Gruppe geben
 php bin/cms-install.php                             # offene CMS-Installationen abarbeiten
@@ -793,7 +849,19 @@ nach dem Griff, mit dem man so etwas beendet.
 Sitzungen aus der Zeit vor dieser Prüfung kennen den Stand nicht und werden einmalig abgemeldet.
 
 **HTTPS für die Oberfläche** richtet `install.sh` von selbst ein: ein selbst ausgestelltes
-Zertifikat unter `/etc/sernuvio/panel/`, der vHost lauscht auf 8443 mit TLS. Bei nginx fängt
+Zertifikat unter `/etc/sernuvio/panel/`, der vHost lauscht auf 8443 mit TLS. Seit Dezember 2026
+gilt es **825 Tage** und trägt `extendedKeyUsage=serverAuth` sowie alle IPv4-Adressen des Servers:
+iOS und macOS lehnen längere oder unmarkierte Server-Zertifikate seit iOS 13 auch nach
+ausdrücklichem Vertrauen ab (die iOS-App bekam -1200). Zuständig ist der Helfer
+`deploy/sernuvio-panel-cert` (als `/usr/local/sbin/sernuvio-panel-cert`, läuft als root, kein
+sudo-Eintrag nötig): er legt das Zertifikat an und ersetzt ein selbst ausgestelltes, das fehlt,
+in 30 Tagen abläuft, länger als 825 Tage gilt oder kein `serverAuth` trägt. Der bisherige
+Hostname bleibt, das alte Paar liegt danach als `*.pem.vorher` daneben. `install.sh` ruft ihn
+bei jedem Lauf und legt `/etc/cron.daily/sernuvio-panel-cert` an (`--reload --quiet`: Webserver
+nach `configtest` neu laden, Eintrag im Syslog). Rückgabe 0 unverändert, 10 erneuert, 1 Fehler. `sernuvio-panel-cert --fingerprint` zeigt den SHA-256-Fingerabdruck zum
+Vergleich mit der iOS-App (die App nennt nur diesen Befehl, keinen fremden Programmnamen).
+Ein Zertifikat einer echten Stelle (Aussteller ≠ Inhaber) bleibt unberührt. Folge einer
+Erneuerung: neuer Fingerabdruck, Browser und iOS-App fragen einmal neu. Bei nginx fängt
 `error_page 497` den Fall ab, dass jemand `http://` auf dem TLS-Port aufruft. Mit `--panel-http`
 bleibt es bei Klartext — sinnvoll nur hinter einem Proxy, der die Verschlüsselung übernimmt.
 
@@ -1031,7 +1099,7 @@ träfe es den Prozess, der gerade auf das Ergebnis wartet.
 auslösen muss ihn ein Mensch. Ein Panel, das seinen eigenen Server neu startet, ist eines, das
 man danach womöglich nicht mehr erreicht.
 
-Der Zeitplan steht in `update.schedule` (`''`, `daily`, `weekly`) mit Stunde und Wochentag.
+Der Zeitplan steht in `update.schedule` (`''`, `daily`, `weekly`) mit Stunde und Wochentag. Einstellbar unter Einstellungen → Betrieb → Updates.
 Gemerkt wird der Zeitpunkt der letzten **geplanten** Auslösung, nicht der letzten überhaupt: wer
 zwischendurch von Hand aktualisiert, verschiebt den Zeitplan damit nicht. `allow_upgrade = 0` in
 `/etc/sernuvio/update.conf` lässt nur noch das Nachsehen zu — richtig auf Servern, deren
@@ -1183,7 +1251,18 @@ Im SSL-Reiter steht bei externen Webseiten **„Von Sernuvio verwalten lassen“
 `nginx -T`/`apachectl -S`-Abzug (Discovery-Helfer) nach **fremden** Dateien mit der Domain oder einem
 Alias in `server_name`/`ServerName`/`ServerAlias` (Dateien mit `# sernuvio:managed` zählen nicht) und
 bricht mit deren Pfad ab, setzt dann `vhost_managed`, schreibt und wendet an. Scheitert der
-Webserver-Test, wird die Datei entfernt, neu angewendet und die Webseite wieder extern. Der
+Webserver-Test, wird die Datei entfernt, neu angewendet und die Webseite wieder extern. Logik in
+`Core\VhostTakeover` (eligible/run/foreignConfigs/matches).
+
+**Automatisch an den SSL-Knöpfen:** „HTTP-Prüfung starten“ und „Zertifikat anfordern“ übernehmen
+selbst, wenn die Prüfung scheitert und `VhostTakeover::eligible()` gilt (extern, kein `hosting_key`,
+Dokumentenverzeichnis = `Hosting::documentRoot()` also von Sernuvio angelegt, Helfer da), und prüfen
+danach noch einmal. Automatisch nur, wenn die Suche nach fremden Dateien **möglich** war und nichts
+fand (`run(..., automatisch: true)`); sonst Hinweis mit Grund. Eigene Dokumentenverzeichnisse werden
+nie automatisch übernommen. Geprüft mit nachgebauten Helfern: fremde Datei → Hinweis, keine → Block
+geschrieben (mit Prüfpfad) und `vhost_managed = 1`, Webserver-Test scheitert → Datei weg, wieder
+extern, ohne Discovery-Helfer → Hinweis, von Hand trotzdem möglich.
+Der
 Sernuvio-Block enthält den Prüfpfad vor jeder Umleitung (`resources/vhost/nginx.php`). Ohne
 Discovery-Helfer entfällt die Vorprüfung, dann entscheidet nur der Webserver-Test.
 
@@ -2083,8 +2162,10 @@ dabei nicht übernommen.
 
 Auf der Website-Seite zeigt das Hauptpanel den Zielserver und den A-/AAAA-Eintrag für dessen
 öffentliche IP. Reservierte und entfernte Webseiten verwenden dieselbe Detailansicht
-`websites/show.php` mit Reitern für Dateien und Datenbanken. Reiter ohne passende Anbindung,
-etwa SSL auf einem entfernten Knoten, sind sichtbar und gesperrt. Der Router weist direkte
+`websites/show.php` mit Reitern für Dateien, Datenbanken und (bei aktiven Webseiten auf einem
+Knoten) SSL, Sicherungen, Aufgaben, Git, Schutz und Weiterleitungen; Protokolle sind eine eigene
+Seite. Was es auf Knoten noch nicht gibt (Zugänge, Verbrauch, Webserver, Synchronisierung,
+Einstellungen), steht gesperrt in der Leiste. Der Router weist direkte
 Aufrufe lokaler Werkzeuge für diese Webseiten zurück. Der Dateimanager führt seine Aktionen
 über den signierten Kanal auf dem Knoten aus. Die Zugriffskontrolle lässt Besitzer und
 Administratoren zu. Der Knoten beschränkt die Operationen auf die auftragsbezogene Webseite
@@ -2110,8 +2191,195 @@ Das Webverzeichnis bleibt zur Wiederherstellung erhalten. Vorhandene Datenbanken
 mit Namensbestätigung entfernt werden. SQLite-Dateien samt Journaldateien werden unter
 `/var/lib/sernuvio/site-sqlite-archives/` zur Wiederherstellung abgelegt. Bei laufendem PHP
 hält der Helfer den Dienst für die Archivierung kurz an. MySQL wird nach Bestätigung aus dem
-Datenbankserver gelöscht. Zertifikate, Sicherungen und Git auf entfernten Knoten benötigen
-zusätzliche Cluster-Aufträge.
+Datenbankserver gelöscht. Zertifikate, Sicherungen, Aufgaben, Protokolle, geschützte
+Verzeichnisse, Weiterleitungen und Git haben eigene Cluster-Aufträge (nächste Abschnitte).
+
+### Muster: Reiter, deren Arbeit auf dem Knoten geschieht
+
+Zertifikate, Sicherungen und Aufgaben folgen demselben Bau. Wer einen weiteren Reiter auf den
+Knoten bringt, baut ihn genauso:
+
+1. **Knoten:** eine Klasse `Core\Hosted<Funktion>` mit `OPERATIONS` (Präfix je Funktion, etwa
+   `backup-`) und `perform($site, $operation, $input)`. Sie tut, was der lokale Controller tut,
+   ohne Oberfläche, und antwortet mit dem vollständigen Stand (`snapshot()`), damit die Oberfläche
+   nach jedem Knopf ohne zweiten Abruf weiß, was gilt. Fehler als `RuntimeException` mit
+   übersetztem Text — `HostingNodeController` macht daraus HTTP 409 mit der Meldung.
+   Eingehängt in `HostingNodeController::apply()` nach der Prüfung, dass die Webseite lokal ist.
+2. **Hauptpanel:** `normalize()` in derselben Klasse bringt die Antwort in die Form der lokalen
+   Vorlage — feste Typen, unbekannte Werte auf harmlose Vorgaben, Kennungen, die im HTML landen,
+   nur aus harmlosen Zeichen. Das schützt die Vorlage vor einem halben Rollout.
+3. **Controller** `Controllers\Hosted<Funktion>Controller` mit `available()` (aktive Webseite,
+   eingerichteter Knoten, Zugriff), `panel()` (kurze Geduld: 3 s / 12 s) und je Knopf eine
+   Methode, die unter `ClusterHosting::lock()` einen Auftrag schickt und nach `?tab=<reiter>`
+   zurückleitet. Routen unter `/websites/{id}/hosting/<funktion>`; die Klasse kommt in die
+   Ausnahmeliste im `Router`, sonst antwortet er für entfernte Webseiten 404.
+4. **Vorlage:** die lokale, mit einstellbarem Formularziel (`$actionBase` bei SSL, `$base` bei
+   Sicherungen und Aufgaben, jeweils mit `??=` und der lokalen Vorgabe).
+5. **Detailseite:** `HostedWebsiteController::detail()` trägt den Reiter in `remoteTabs` ein und
+   lädt den Stand nur für den geöffneten Reiter. `show.php` kennt die Beschriftung in
+   `$remoteLabels`, nimmt sie aus `$lockedTabs` heraus und hat einen eigenen Zweig im
+   `tab-content`. Die Kachel bekommt `'url' => ($remoteTabs['<reiter>'] ?? false) ? … : null`.
+
+### Sicherungen auf Hosting-Knoten
+
+`Core\HostedBackups` (Aufträge `backup-status|create|restore|delete|schedule|chunk`),
+`HostedBackupController`, Routen `/websites/{id}/hosting/backups…`. Recht: `FeatureAccess`
+mit `backups`. Archive, `backups`/`backup_jobs` und der Zeitplan (`websites.backup_schedule`,
+`backup_keep`) liegen in der Datenbank **des Knotens**; dessen Planer stößt fällige Sicherungen
+selbst an. Die Arbeit macht `bin/backup.php` dort im Hintergrund.
+
+- **Ohne E-Mail:** die Postfächer liegen am Hauptserver. `scope()` streicht `mail`, die Vorlage
+  bekommt `withMail => false`.
+- **Ohne zweite und entfernte Kopie:** Einstellungen des Knotens, nicht über diese Leitung
+  (`offsite => false` blendet beide Karten aus). Beim Löschen räumt der Knoten trotzdem eine
+  vorhandene Kopie mit weg.
+- **Herunterladen in Stücken:** `backup-chunk` liefert ab `offset` bis zu `CHUNK` (6 MiB) roh,
+  base64-kodiert rund 8 MiB, unter `ClusterHosting::MAX_MESSAGE`. Der Hauptserver schreibt die
+  Stücke durch und hält dabei **nicht** `ClusterHosting::lock()` — ein großes Archiv braucht
+  viele Abrufe, so lange sollen andere Aufträge nicht warten. Bricht ein Abruf mitten im
+  Download ab, sind die Kopfzeilen schon gesendet; erkennbar ist der Abbruch dann an der
+  `Content-Length`.
+- Verwaltete SQLite-Dateien liegen außerhalb des Dokumentenverzeichnisses und sind (wie lokal)
+  nicht im Archiv.
+
+### Aufgaben auf Hosting-Knoten
+
+`Core\HostedCron` (Aufträge `cron-status|store|update|toggle|run|delete|runs`),
+`HostedCronController`, Routen `/websites/{id}/hosting/cron…`. Recht wie bei Dateien und
+Datenbanken auf dem Knoten: Besitzer und Administratoren. Der Planer des Knotens führt aus.
+
+- Webseiten auf Knoten sind isoliert, dort lehnt `CronManager::problem()` PHP-Skripte ab. Die
+  Vorlage bekommt deshalb `onlyUrl => true` (`cron/form.php` zeigt dann nur Adressen), und der
+  Controller schickt immer `type = url`.
+- **Paketgrenze:** prüft der Hauptserver vor `cron-store` mit
+  `PlanManager::withQuota($site, 'tasks', <Aufgaben dieser Webseite auf dem Knoten> + 1)`. Aufgaben
+  **anderer** entfernter Webseiten desselben Kontos zählt die Paketsumme noch nicht mit
+  (`PlanRepository::usageForUser()` zählt nur lokale Zeilen). Die Grenze je Webseite aus
+  `cron.max_tasks_per_website` prüft der Knoten.
+- Der Verlauf einer Aufgabe ist eine eigene Seite (`cron/runs.php` mit `$base` und `$back`),
+  Ausgabe je Lauf höchstens 20 000 Zeichen (das Ende).
+
+### Protokolle auf Hosting-Knoten
+
+`Core\HostedLogs` (Aufträge `log-index|read|clear|stats|chunk`), `HostedLogController`, Routen
+`/websites/{id}/hosting/logs…`. Dieselben Seiten wie lokal (`logs/index.php`, `logs/stats.php`,
+jeweils mit `$base`). Recht: Besitzer und Administratoren. Der Pfad kommt nie aus dem Auftrag,
+nur der Schlüssel aus `logs.files`; eine gedrehte Kopie muss in der Liste des Ordners stehen
+(`LogManager::rotated()`), heruntergeladen wird sie in Stücken wie die Sicherungen.
+
+- **Takt:** mindestens 5 Sekunden (`HostedLogController::MIN_POLL`), jeder Abruf ist ein Auftrag.
+  `tail` gibt die Sitzung vor dem Abruf frei (`session_write_close()`), sonst stünden andere
+  Seiten derselben Sitzung so lange.
+- **Ohne globale Sperre:** `HostingNodeController::receive()` nimmt die reinen Leseabrufe
+  `log-index`, `log-read`, `log-stats`, `log-chunk` und `backup-chunk` wie das Terminal von
+  `ClusterHosting::lock()` aus. Sonst stünde das Nachladen hinter jeder Zertifikatsprüfung.
+- Die gültigen Schlüssel prüft auch der Hauptserver (`normalizeIndex()`) gegen **seine**
+  `logs.files`. Haupt- und Knotenkonfiguration müssen darin übereinstimmen (Vorgabe in
+  `config/app.php`).
+
+### Geschützte Verzeichnisse und Weiterleitungen auf Hosting-Knoten
+
+`Core\HostedProtection` (Aufträge `protect-status|store|realm|delete|user-add|user-password|user-delete`)
+und `Core\HostedRouting` (`routing-status|redirect-add|redirect-delete|hotlink|error-page|error-page-delete`),
+beide auf der Hauptseite über `HostedRulesController`. Reiter **Schutz** (Recht `protection` wie
+lokal) und **Weiterleitungen und Hotlink-Schutz** (nur Administratoren, die Routen tragen
+`admin: true` wie lokal; auf Knoten ein eigener Reiter, weil der Webserver-Reiter dort fehlt).
+
+- Gehasht wird auf dem Knoten. Das Passwort reist im Klartext durch die signierte, an den
+  TLS-Schlüssel gebundene Leitung; Hashes reisen nie zurück (`snapshot()` liefert je Benutzer nur
+  Kennung und Name, ein Test prüft das).
+- Jede Änderung schreibt den Server-Block des Knotens neu (`HostedProtection::applyVhost()`, von
+  beiden benutzt) und hält dafür `CmsInstaller::lockWebsite()`. Scheitert das Anwenden, ist die
+  Änderung trotzdem gespeichert: die Antwort trägt dann `warning`, das Hauptpanel zeigt es als
+  Fehler. Löscht man den letzten Benutzer, hebt der Knoten den Schutz auf und meldet das in `notice`.
+- `routing-status` gibt Zahlen ausdrücklich als Zahlen zurück; JSON macht die Schlüssel 404/503
+  der Fehlerseiten zu Text, `HostedRouting::normalize()` holt sie wieder unter die Zahl.
+
+### Git auf Hosting-Knoten
+
+`Core\HostedGit` (Aufträge `git-status|save|key|probe|queue|webhook-secret|composer|delete|webhook`),
+`HostedGitController`, Routen `/websites/{id}/hosting/git…`, Recht `FeatureAccess` mit `git`.
+Was die Knöpfe tun, steht für lokal und Knoten an **einer** Stelle: `Core\GitActions` (siehe
+„Gemeinsame Bausteine"). Klon, Zugangsdaten, Webhook-Geheimnis und `bin/git-worker.php` laufen
+auf dem Knoten; Geheimnisse reisen nie zurück (der Stand sagt nur `has_secret`/`has_webhook`).
+
+**Isolation.** Die Sorge war, dass Git Dateien unter dem falschen Konto ablegt. Gelöst über den
+Aufbau, den `sernuvio-site-isolation` ohnehin anlegt: das Jail ist `02770` mit Gruppe der Webseite
+und Standard-ACL (`d:u:<panel>:rwx`, `d:u:<web>:r-x`, `d:g::rwx`). Was der Panel-Benutzer dort
+schreibt, bekommt Gruppe und ACL der Webseite; PHP der Webseite darf es ändern, der Webserver
+lesen. `Hosting::shareTree()` setzt danach für isolierte Pfade nur die Modi (`02770`/`0660`).
+Genauso schreibt schon der Dateimanager auf Knoten. Geändert wurde in `GitManager`:
+
+- `repoDir()`: für isolierte Webseiten `storage/git-clones/<website-id>/repo.git` statt
+  `<vhost_root>/<domain>/git/…` — das gibt es dort nicht, und im Jail käme der Kunde per SFTP an
+  `.git`. `isolatedCloneRoot()` ist die Ablage; `removeClone()` löscht nur darin.
+- `targetBase()`: wo ein eigenes Ziel liegen darf — isoliert das Jail, sonst der Ordner der
+  Webseite. `isAllowedTarget()` lässt isoliert nur das Jail und Unterordner zu (kein `/../`).
+  Die Vorlage zeigt `targetBase()` als Hinweis (`websiteDir` in `git/panel.php`).
+
+**Webhook.** Der Git-Dienst ruft den Hauptserver: `/hooks/git/site/{website-id}`
+(`GitWebhookController::receiveHosted()`, ohne Anmeldung und CSRF wie `/hooks/git/{id}`). Der
+Hauptserver prüft nur, was ohne Geheimnis geht — Webseite auf einem Knoten, höchstens 1 MiB, Form
+`sha256=<64 hex>` — und reicht Text (base64), Signatur und Ereignis als `git-webhook` weiter. Der
+Knoten prüft die Signatur mit seinem Geheimnis (`GitWebhook::handle()`, dieselbe Auswertung wie
+lokal) und antwortet mit Status und kurzem Text; der Hauptserver gibt beides an den Git-Dienst
+zurück (nur `[a-z ]`, sonst `node error`; Knoten weg: 502). Die Adresse in der Meldung beim
+Einrichten baut der Hauptserver (`HostedGitController::webhookUrl()`) und schickt sie mit: nur er
+kennt seine öffentliche Adresse (`app.url`). Geprüft mit dem Entwicklungsserver: falsche Form 403,
+Webseite nicht auf einem Knoten 404, Knoten nicht erreichbar 502; lokal gültig 409 (nicht
+geklont), ping 200, falsche Signatur 403.
+
+Offen: Ein Webhook-Aufruf ohne gültige Signatur kostet den Hauptserver trotzdem einen Auftrag an
+den Knoten (die Formprüfung filtert nur grobe Fehlaufrufe); ein Ratenlimit je Webseite wäre der
+nächste Schritt.
+
+Geprüft für Sicherungen, Aufgaben, Protokolle, Schutz, Weiterleitungen und Git: Syntax, `tests/run.php` (Normalisierung, Routen, Leitung,
+Vorlagen), Vorlagen mit nachgebauten Knotenantworten gerendert. **Ungetestet gegen einen echten
+Knoten**, insbesondere Einspielen auf isolierten Webseiten (Dateirechte nach dem Entpacken).
+
+### Zertifikate auf Hosting-Knoten
+
+Seit dem 3. Dezember 2026 hat eine **aktive** Webseite auf einem Hosting-Knoten den Reiter
+**SSL** im Hauptpanel. Vorher war er gesperrt, und Kundenwebseiten auf Knoten blieben ohne HTTPS.
+
+**Wo was passiert.** certbot, `sernuvio-cert`, die Auftragsdateien und die Statusdateien bleiben
+auf dem Knoten, bei der Webseite. Das Hauptpanel hält keinen eigenen Zertifikatsstand; es fragt
+bei jedem Aufruf des Reiters nach. Dadurch erneuert certbot auf dem Knoten auch dann, wenn der
+Hauptserver gerade nicht erreichbar ist.
+
+- **Knoten:** `Core\HostedCertificates::perform()` nimmt die Aufträge `cert-status`, `cert-check`,
+  `cert-prepare`, `cert-request`, `cert-renew` und `cert-activate` an (`OPERATIONS`). Eingehängt in
+  `HostingNodeController::apply()` nach der Prüfung, dass die Webseite lokal ist; schreibende
+  Aufträge halten zusätzlich `CmsInstaller::lockWebsite()`. Jede Antwort ist der vollständige
+  Stand (`snapshot()`): Zertifikat, benötigte Namen, Abdeckung, letzte fünf Aufträge mit dem
+  **Ende** des Protokolls (höchstens `LOG_LIMIT` Zeichen), Vorbedingungen, `ssl_enabled` und bei
+  `cert-check`/`cert-request` das Prüfergebnis. `activate` folgt `CertController::activate`:
+  erst schreiben und anwenden, dann speichern, bei Fehler die alte Datei zurück und neu anwenden.
+  `cert-request` legt bei gescheiterter HTTP-Prüfung **keinen** Auftrag an, antwortet aber ohne
+  Fehler mit dem Prüfergebnis — die Oberfläche zeigt dann `cert.check_failed` und die Liste.
+- **Hauptpanel:** `HostedCertController`, Routen `/websites/{id}/hosting/ssl/{check|prepare|request|renew|activate}`.
+  Der Router lässt diese Klasse wie `HostedWebsiteController` für entfernte Webseiten durch.
+  `available()` verlangt aktive Webseite, eingerichteten Knoten und `FeatureAccess::onWebsite(…, 'tls')`;
+  schreibende Routen zusätzlich `canOperate(…, 'tls')`, sonst 404. Die Antwort des Knotens geht
+  immer durch `HostedCertificates::normalize()`: feste Typen, unbekannte Zustände auf harmlose
+  Vorgaben, Auftragskennung nur `[A-Za-z0-9-]` (sie wird zur Element-Kennung im HTML). Das
+  Prüfergebnis liegt 15 Minuten in `$_SESSION['hosted_acme_check']`.
+- **Vorlage:** `templates/ssl/panel.php` ist dieselbe wie lokal. Neu ist `$actionBase` für die
+  Formularziele (Vorgabe `/websites/{id}/ssl`). `show.php` übergibt die Werte des Knotens für
+  `ssl_enabled`, `vhost_managed` und `document_root` und setzt `dnsReady` auf false. Der Reiter ist
+  ein Link (`?tab=ssl`) wie Dateien und Datenbanken; der Stand wird nur dann beim Knoten erfragt,
+  mit kurzer Geduld (3 s Verbindung, 12 s gesamt), damit ein abgeschalteter Knoten die Seite nicht
+  aufhält. Ist er nicht erreichbar, steht die Meldung im Reiter.
+- **`websites.ssl_enabled` im Hauptpanel** wird nur nachgezogen, und nur zum Einschalten
+  (`syncFlag()`): Liste und Kopfzeile verlinken danach auf https. Ausgeschaltet wird über diesen Weg nie.
+
+Nicht enthalten: Wildcard per DNS-01 (der Prüfeintrag müsste in den PowerDNS des Hauptservers, der
+Hook auf dem Knoten spricht nur seinen eigenen), Meldungen über ablaufende Zertifikate im
+Hauptpanel (`NotificationManager::checkCertificates()` sieht für entfernte Webseiten keine
+Statusdatei und überspringt sie; der Knoten meldet nur mit eigenen SMTP-Einstellungen).
+Geprüft: Syntax, `tests/run.php` (Normalisierung, Routen, Leitung, Vorlage), die Vorlage mit
+einer nachgebauten Knotenantwort gerendert. **Ungetestet gegen einen echten Knoten** und gegen
+Let's Encrypt.
 
 ### Wo durchgesetzt wird
 
@@ -3126,6 +3394,92 @@ schaltet ab.
 - **`--hardening-ignore=…`** nimmt IP-Adressen oder Netze (Leerzeichen-getrennt) von Fail2ban aus,
   z. B. die eigene Adresse. Eingaben werden vorher auf Adressformat geprüft.
 - Auf Debian/Ubuntu ufw, auf RHEL-Familie firewalld (mit `--permanent` und `--reload`).
+- Fail2ban sperrt die Netze von WireGuard und Tailscale nicht (`hd_vpn_netze`), sonst sperrte sich der Betreiber
+  mit Tippfehlern über das VPN aus.
+- **rpcbind** (`hd_rpcbind`): Port 111 wird nie freigegeben. Der Dienst wird abgeschaltet und eine
+  frühere Freigabe 111/tcp entfernt, außer NFS (Server, Einhängung, fstab) oder ein anderes
+  RPC-Programm braucht ihn.
+- **SSH absichern** (`deploy/sernuvio-ssh`, nach `/usr/local/sbin`): `--keys-only`/`--keys-off` (nur mit
+  Schlüssel) und `--close`/`--open` (nur über WireGuard oder Tailscale, nur mit ufw). Bedient aus drei
+  Stellen: Kommandozeile, `install.sh` (`--ssh-keys-only`, `--ssh-vpn-only`, `--ssh-include-sftp`; ohne
+  Schalter eine Frage mit Vorgabe Nein, mit `--yes` keine) und Oberfläche (`/settings/system/ssh`,
+  `SshController`, `Core\SshGuard`, Auftrag als ein Wort in `SERNUVIO_SSH`).
+  - **Beweis oder Probe.** Sofort gilt eine Änderung nur, wenn die laufende Sitzung selbst beweist, dass
+    man noch hereinkommt (läuft über das VPN bzw. laut Journal mit Schlüssel angemeldet). Sonst gilt sie
+    10 Minuten auf Probe (Rückgabe 3), aus der Oberfläche immer. `--confirm` verlangt eine offene
+    SSH-Sitzung **mit Terminal**, deren Verbindung nach der Änderung begann (bei VPN: darüber).
+    Verbindungen zwischen Servern des Verbunds haben kein Terminal und zählen nicht.
+  - Die Rücknahme ist `/etc/cron.d/sernuvio-ssh` (jede Minute `--tick`, eigener PATH, weil cron `/usr/sbin`
+    nicht kennt). Sie steht, **bevor** etwas geändert wird, und übersteht einen Neustart; ohne laufenden
+    cron wird nichts geändert. Stand der Probe: `/etc/sernuvio/ssh-probe`. Nur eine Probe zugleich.
+  - Folge: `install.sh --yes --ssh-keys-only` ohne Schlüssel-Sitzung nimmt sich ohne `--confirm` zurück.
+  - Lockern (`open`, `keys-off`) verlangt in der Oberfläche das eigene Passwort, `undo` nicht.
+  - VPN: Autostart und von ufw gefiltertes IPv6 sind Pflicht; der WireGuard-Port (UDP) wird freigegeben,
+    sonst käme nach einem Neustart niemand mehr ins VPN. Eigene ufw-Regeln (Kommentar `sernuvio-ssh`)
+    stehen ganz oben: spätere Freigaben für SSH, auch aus der Oberfläche, geben Administratoren solange
+    keinen Zugang von außen (Hinweis auf der Firewall-Seite).
+  - Marke `/etc/sernuvio/ssh-vpn`: `install.sh` gibt SSH bei `mode=full` nicht frei und setzt die Regeln erneut.
+    Scheitert das, wird SSH wieder geöffnet (lieber offen als ausgesperrt) und gemeldet.
+  - **Kunden-SFTP läuft über denselben Port** und geht deshalb weiter. `--close` wählt selbst (`mode` in der Marke):
+    - `sftp`, sobald eine Webseite SFTP-Schlüssel hat: Der Port bleibt offen, aber sshd lässt über jede andere
+      Adresse des Servers als die im VPN nur die Gruppe `sernuvio-sftp` herein
+      (`/etc/ssh/sshd_config.d/11-sernuvio-vpn.conf`, `Match LocalAddress *,!<VPN-Adresse>` mit `AllowGroups`).
+      Vor dem Neuladen prüft `sftp_regel_wirksam` die wirksamen Werte von außen und über das VPN und
+      dass ein Webseiten-Konto im Chroot landet. ufw sperrt die VPN-Adresse auf anderen Schnittstellen.
+      `/etc/cron.d/sernuvio-ssh-vpn` übernimmt alle fünf Minuten eine geänderte VPN-Adresse.
+    - `full` ohne SFTP-Zugänge oder mit `--include-sftp`: Der Port ist von außen zu. Kommen später
+      Zugänge dazu, zeigt die Oberfläche das an; `--allow-sftp` stellt auf `sftp` um.
+  - **Falle:** Mit `Match LocalAddress` brauchen Aufrufe von `sshd -T -C …` auch `laddr=…`, manche
+    OpenSSH-Versionen brechen sonst ab. `expectedSshPolicy()` in `sernuvio-site-isolation` gibt es deshalb mit.
+  - Andere SSH-Konten (Einträge vom Typ `ssh` unter Zugänge) trifft beides. Die Oberfläche nennt sie vorher
+    (`SshGuard::affectedAccounts()`), ebenso betroffen sind `rollout.sh` und Verwaltungsprogramme.
+    FTP läuft über eigene Ports und bleibt unberührt.
+  - **Hinterlegte Schlüssel** (`--keys`, `--key-remove KONTO KENNUNG`; Karte auf derselben Seite, Entfernen verlangt
+    das eigene Passwort): root und Konten mit Anmelde-Shell, ohne die SFTP-Konten der Webseiten, mit letzter
+    Anmeldung laut Journal. Entfernbar ist ein Schlüssel nur, wenn ein **anderer** bewährt ist: laut Journal
+    schon benutzt, bei root oder einem Konto in sudo/wheel/admin, ohne Einschränkung (`command=`, `from=`).
+    Derselbe Schlüssel an zwei Konten zählt nicht als zweiter. Ordner fremder Konten liest und schreibt der
+    Helfer nur mit deren Rechten (`runuser`), sonst führte eine Verknüpfung root auf fremde Dateien.
+    Entferntes steht in `/etc/sernuvio/ssh-entfernte-schluessel`. Während einer Probe geht Entfernen nicht.
+  - Die Seite gilt nur für den Server, auf dem das Panel läuft; auf Knoten die Kommandozeile benutzen.
+  - Neue Fehlerkennung im Helfer: auch in `SshGuard::ERRORS` und den drei Sprachdateien (ein Test prüft das).
+  - Test: `bash tests/ssh.sh` (nachgebaute Befehle, die sshd-Regeln zusätzlich mit dem echten sshd). Auf einem echten Server ungetestet.
+
+## Einstellungen in der Oberfläche
+
+`/settings` ist der Einstieg und verlinkt alle Einstellungsseiten (`templates/settings/index.php`; neue Seiten
+dort eintragen). **System** in der Seitenleiste zeigt nur noch die Systemprüfung.
+
+**Betrieb** (`/settings/options`, `OptionsController`, `Core\PanelOptions`): rund 80 Werte aus `config/app.php`.
+
+- **Die Datei bleibt die Vorgabe.** In `panel_settings` steht unter `option.<schlüssel>` nur, was abweicht.
+  `App::init()` legt die Abweichungen über die Datei (`App::reloadOptions()`), `App::config()` liefert danach für
+  Oberfläche, Planer und Arbeiter denselben Wert; `App::fileConfig()` die Vorgabe. Eine gesetzte
+  Umgebungsvariable (`env` in der Liste) sperrt das Feld, ebenso ein Wert in der Datei, der sich nicht abbilden lässt.
+- **Neuer Eintrag:** Zeile in `PanelOptions::GROUPS`, Texte `options.<schlüssel>` (und `_hint`) in allen Sprachen.
+  Tests vergleichen die Vorgabe mit `config/app.php` und prüfen, dass der Schlüssel gelesen wird.
+- **Nicht aufnehmen:** Pfade, Befehle, Programme, Benutzer, Zugangsdaten und Schalter, die einen Schutz aufheben
+  (`trust_forwarded_for`, `allow_plain`, `csp`, `no_sandbox` …). Darüber käme ein übernommenes Admin-Konto auf den
+  Server; ein Test weist solche Namen ab. Werte werden beim Speichern **und** beim Laden geprüft.
+- `cookie_secure` und HSTS lassen sich nur über HTTPS einschalten (sonst Aussperrung). Rückweg:
+  `php bin/settings.php --reset auth.cookie_secure`.
+- Verbunden wird beim Start nur, wenn die Datenbankdatei existiert (`Database::exists()`): sonst entstünde auf dem
+  passiven Knoten eines Verbunds eine leere Datenbank.
+- Die Werte gelten je Server. Hosting-Knoten haben ihre eigenen (dort `bin/settings.php`); eine Verteilung vom
+  Hauptserver gibt es nicht.
+
+**Angriffsschutz und Sicherheitsupdates** (`/settings/protection`, `ProtectController`, `Core\ServerProtect`, root-Helfer
+`deploy/sernuvio-protect`, Auftrag in `SERNUVIO_PROTECT`): gesperrte Adressen je Jail ansehen und freigeben,
+Versuche/Zeitraum/Dauer/Ausnahmen von Fail2ban, automatische Sicherheitsupdates an und aus (aus nur mit eigenem Passwort).
+
+- Zeiten aus fester Liste, 3–20 Versuche, Ausnahmen höchstens /16 bzw. /48. Jails, Filter und Aktionen kann er nicht ändern.
+- Schreibt `/etc/fail2ban/jail.d/sernuvio-panel.local`; `.local` gewinnt gegen `sernuvio.conf` aus `install.sh`. `ignoreip`
+  wird dabei ersetzt, deshalb stehen die Ausnahmen aus `install.sh` (Loopback, VPN) mit darin; `hd_fail2ban` ruft
+  dafür `--refresh` auf. Eigene Werte einzelner Jails (`sernuvio-panel` 10 Versuche, `recidive`) bleiben. Erst
+  `fail2ban-client -t`, dann neu laden; bei Fehler kommt der vorige Stand zurück.
+- Abgeschaltete Updates merkt sich `/etc/sernuvio/auto-updates-off`, sonst schaltete `install.sh` sie wieder ein.
+- Wird ein Neustart nötig, meldet `checkSecurity()` das einmal je Anlass. Neu gestartet wird nie von selbst.
+- Test: `bash tests/protect.sh` mit nachgebautem Fail2ban. Auf einem echten Server ungetestet.
 
 ## Sicherheit der Oberfläche
 
@@ -3171,10 +3525,10 @@ gilt alles als aus — wie bei `LoginGuard` lieber ungeschützt als ausgesperrt.
   `dnf-automatic` nur mit Sicherheitsupdates. Abschaltbar mit `--without-auto-updates`. Roundcube kommt nicht
   über Systemupdates: Version und Prüfsumme in `deploy/mail-dns.sh` (`RC_VERSION`, `RC_SHA256`) von Hand
   nachziehen, wenn Roundcube eine Sicherheitsmeldung herausgibt.
-- **SSH nur mit Schlüssel** (`--ssh-keys-only`, sonst unberührt): `/etc/ssh/sshd_config.d/10-sernuvio.conf`
-  mit `PermitRootLogin prohibit-password`, `PasswordAuthentication no`. Nur, wenn in
-  `/root/.ssh/authorized_keys` oder `/home/*/.ssh/authorized_keys` ein Schlüssel steht und sshd das Verzeichnis
-  liest; `sshd -t` vor dem Neuladen, sonst wird die Datei entfernt. 10-…, weil sshd den ersten Wert nimmt und
+- **SSH nur mit Schlüssel oder nur über VPN:** `deploy/sernuvio-ssh`, siehe „Serverschutz". Schreibt
+  `/etc/ssh/sshd_config.d/10-sernuvio.conf` (`PermitRootLogin prohibit-password`, `PasswordAuthentication no`),
+  nur wenn ein Schlüssel hinterlegt ist, und prüft danach die **wirksamen** Werte (`sshd -T -C` für root
+  von einer fremden Adresse), nicht nur `sshd -t`. 10-…, weil sshd den ersten Wert nimmt und
   `50-cloud-init.conf` sonst gewinnt. Kunden-SFTP der isolierten Webseiten läuft ohnehin über Schlüssel.
 
 ### ModSecurity: drei Modi
@@ -3373,7 +3727,680 @@ Für eigene Skripte: ein offener Cursor hält eine Lesetransaktion. `fetchColumn
 `closeCursor()` kann einem parallelen Schreiber im Weg stehen — die Repositories tun das nicht,
 weil ihre Statements sofort aus dem Gültigkeitsbereich fallen.
 
+## REST-API und MCP-Server
+
+Eine schmale REST-API unter `/api/v1` und darauf ein MCP-Server, damit Skripte und
+KI-Assistenten (Claude Desktop u. a.) Sernuvio bedienen können. Beschreibung für Nutzer:
+`docs/api.md`.
+
+- **Schlüssel** (`api_tokens`, Migration 052): Form `svt_<12 hex>_<48 hex>`. Gespeichert wird
+  nur der SHA-256 des ganzen Schlüssels, der erste Teil dient zum Nachschlagen. Angelegt im
+  eigenen Konto (Karte `#sv-api`, höchstens 20 je Konto, Ablauf 30/90/365 Tage oder nie),
+  einmal angezeigt. `scope` `read` oder `write`; ein Lese-Schlüssel bekommt auf jedem POST 403
+  `read_only_token`. `ApiTokens::authenticate()` prüft Hash, Ablauf, Konto und
+  `Auth::networkAllows`, `last_used_at` wird höchstens einmal je Minute geschrieben.
+- **Rechte**: ein Schlüssel handelt als sein Konto. `Auth::actAs($user)` setzt das Konto ohne
+  Sitzung; danach greifen dieselben Prüfungen wie in der Oberfläche (Eigentum,
+  `FeatureAccess`). Fremde Webseiten sehen aus wie nicht vorhandene (404).
+- **Weg**: `public/index.php` reicht `/api/v1…` vor Router und phpMyAdmin an `ApiController`.
+  Nur über HTTPS, außer `auth.cookie_secure` ist ausdrücklich `false`. Apache mit PHP-FPM
+  verschluckt `Authorization`; `public/.htaccess` reicht ihn als `HTTP_AUTHORIZATION` weiter,
+  `authorizationHeader()` liest auch `REDIRECT_HTTP_AUTHORIZATION`.
+- **Antworten**: `{"data":…}` oder `{"error":{"code","message"}}`; fachliche Ablehnungen
+  (RuntimeException) als 409 mit der übersetzten Meldung. Webseiten auf Knoten gehen über
+  `ClusterHosting::request`.
+- **Routen** stehen als Tabelle in `ApiController::ROUTES` (Methode, Muster, Handler,
+  schreibend?). Nur POST schreibt — der Test prüft das. Neue Route: Zeile dort, Methode
+  dazu, Werkzeug in `bin/sernuvio-mcp.php`, Zeile in `docs/api.md`.
+- **MCP-Server** `bin/sernuvio-mcp.php`: eigenständig (stdio, JSON-RPC 2.0, Protokolle
+  2025-06-18, 2025-03-26, 2024-11-05), braucht nur PHP mit curl und spricht ausschließlich die
+  REST-API — er läuft beim Nutzer, nicht auf dem Server. Umgebung: `SERNUVIO_URL`,
+  `SERNUVIO_TOKEN`, optional `SERNUVIO_CA_FILE`, `SERNUVIO_INSECURE`. Werkzeuge mit
+  `readOnlyHint`; Ganzzahlen und Aufzählungen werden vor dem Aufruf geprüft.
+
+### Anmeldung der iOS-App
+
+Die iOS-App liegt im eigenen Repository `Sernuvio-App-IOS` (SwiftUI, iOS 27.2, keine
+Abhängigkeiten) und spricht ausschließlich diese REST-API. Damit sie keinen von Hand angelegten
+Schlüssel braucht, gibt es drei Routen (Dezember 2026):
+
+- `GET /info` und `POST /auth/login` sind die **einzigen öffentlichen** Routen (fünftes Feld
+  `true` in `ApiController::ROUTES`). Sie laufen ebenfalls nur über HTTPS.
+- `POST /auth/login` tauscht E-Mail, Passwort und den zweiten Faktor gegen einen Schlüssel mit
+  `kind = 'app'` (Migration 065). Gleiche Regeln wie `AuthController::login`: `LoginGuard`
+  vorher und bei jedem Fehlversuch, gleiche Meldung für falsche E-Mail und falsches Passwort,
+  `Auth::networkAllows`, Audit-Eintrag mit Detail `app`. Fehlt der Code bei eingerichteter 2FA,
+  kommt 401 `second_factor_required` — das zählt **nicht** als Fehlversuch, ein falscher Code schon.
+- Die Prüfung des zweiten Faktors steht in `Core\SecondFactor` und wird von Browser und API
+  gemeinsam benutzt. Nicht zurück in den Controller kopieren.
+- App-Schlüssel merken sich `users.session_version`; `ApiTokens::authenticate()` verwirft sie bei
+  Abweichung. Ein Passwortwechsel beendet also auch die App, wie jede Browser-Sitzung.
+- `device` ersetzt bei erneuter Anmeldung den Schlüssel desselben Geräts, höchstens
+  `ApiTokens::MAX_APPS_PER_USER` (10) App-Schlüssel je Konto, die ältesten fallen weg. Die Grenze
+  von 20 auf der Kontoseite zählt nur `kind = 'manual'`.
+- `DELETE /auth/token` löscht den Schlüssel der Anfrage. Ausnahme von „nur POST schreibt“: es
+  ändert nur den eigenen Zugang und muss auch mit einem Lese-Schlüssel gehen. Der Test kennt
+  beide Ausnahmen ausdrücklich.
+- `/info` nennt bewusst keine Versionsnummer.
+- Für die Auth-Routen gibt es kein MCP-Werkzeug; der MCP-Server arbeitet mit einem festen Schlüssel.
+- Abschalten: `auth.app_login = false`, Laufzeit `auth.app_token_days` (Vorgabe 90).
+
+Für die App kamen danach vier Aktionen dazu (zweite Runde, Dezember 2026), jeweils lokal und für Hosting-Knoten:
+`POST …/certificate/renew`, `POST
+…/backups/{backup}/restore` (gleiche Prüfungen wie `BackupController::restore`: Besitz, Archiv
+vorhanden, kein laufender Vorgang, `problem()`), `POST …/cron/{task}/toggle` und `services` in
+`GET /server` (`MonitorManager::services()`). `GET …/certificate` meldet zusätzlich `busy`.
+
+Dritte Runde (Dezember 2026): **`Core\CertActions`** ist der Baustein für „Zertifikat anfordern“ (Prüfung,
+Übernahme über VhostTakeover, Auftrag) und „HTTPS einschalten“ (schreiben, anwenden, bei Fehler
+zurücklegen). Rückgabe Meldungen `[Art, Text]` wie GitActions; `CertController` setzt daraus
+Flash-Meldungen und merkt sich die Prüfung in der Sitzung, die API antwortet mit `checks`. Nicht
+zurück in den Controller kopieren. Dazu `GET …/stats` (Traffic, `UptimeMonitor::summary`),
+`POST …/uptime`, `GET /server/history` (höchstens 240 Punkte) und `GET /events` (Ereignisprotokoll,
+Bezeichnung über `audit.action.*`).
+
+Vierte Runde (Dezember 2026): Dateien (`…/files`, `…/files/content`; nur UTF-8, Rumpf bis 4 MB, sonst 64 KB),
+Seiten-Cache, DNS-Einträge, Postfächer/Aliasse/Abwesenheit, Systemupdates, gesperrte Adressen, offene
+Ports (nur lesen). Rechte wie in der Oberfläche; bereitgestellte Webseiten nur für Besitzer und
+Administratoren. Postfächer anlegen hat bewusst kein MCP-Werkzeug (Passwort).
+
+**`GET /alerts`** (`Core\Alerts`, auch Karte „Braucht Aufmerksamkeit“ auf der Startseite, MCP `list_alerts`): nicht
+erreichbar, Zertifikat läuft ab, Schadcode, letzte Sicherung oder Aufgabe gescheitert, für Administratoren stehende
+Dienste und volle Platte. Nur gespeicherte Stände, keine Messung und kein Netz, denn die App fragt im Hintergrund ab.
+`key` bleibt gleich, solange das Problem besteht. Kunden sehen nur eigene Webseiten.
+
+Fünfte Runde (Dezember 2026), **App-Brücke** (`GET`/`POST /panel/<Pfad der Oberfläche>`, `Core\AppBridge`): Statt
+jede Aktion für die App ein zweites Mal zu bauen, läuft der echte Router mit dem echten Controller. Nur das Ende
+ist anders: `Response` macht aus einer Weiterleitung die Flash-Meldungen als JSON, `View::render` übergibt die Daten
+der Seite an `Core\AppScreens` (Traits `AppWebsiteScreens`, `AppToolScreens`, `AppServerScreens`, `AppAccountScreens`),
+das daraus Abschnitte, Zeilen, Formulare und Aktionen macht. Die App zeigt sie mit einem einzigen Baustein. Eine
+neue Funktion braucht deshalb **kein App-Update**, nur einen Bildschirm hier. Format: `docs/api.md`.
+
+- **Erreichbar ist nur, was in `SCREENS`, `ACTIONS` oder `FILES` steht.** Neuer Bereich: Pfadmuster dort eintragen und
+  Methode in `AppScreens` ergänzen. `act()` lässt eine Aktion ohne Eintrag weg und schreibt das ins Fehlerprotokoll.
+- **Nur App-Schlüssel** (`kind = app`), sonst 403 `app_only`. Deshalb gibt es dafür auch kein MCP-Werkzeug.
+- `Router::dispatch(…, csrf: false)` benutzt **nur** die Brücke: Der Schlüssel kommt in einer Kopfzeile, die ein fremdes
+  Formular nicht setzen kann. Ein Test zählt die Aufrufe.
+- `AppScreens` nennt jedes Feld einzeln; nie ein Datenfeld der Vorlage ungeprüft durchreichen (Geheimnisse).
+- **Bezahlen gibt es in der App nicht** (`/billing/…/pay` fehlt in `ACTIONS`, Rechnungen nur zum Ansehen): Apple erlaubt
+  Begleit-Apps für Webhosting ohne eigenen Kauf nur ohne Verweis auf einen Kauf (3.1.3(f)). Ein Test prüft das.
+- Bewusst nur im Browser: Anmeldung und 2FA-Einrichtung, API-Schlüssel, SSH, Verbund und Spiegel, Plesk-Umzug,
+  Isolation, Anmeldedienst, Verbindungsdaten von Matomo, Spieleserver-Panel und Schwachstellen-Feed, Sicherungsziele, E-Mail-Adresse des Kontos.
+- Ein Passwortwechsel aus der App heraus behält genau diesen App-Schlüssel (`refreshSessionVersion`), alle anderen enden.
+- Geprüft gegen ein lokales Testpanel (Administrator, Kunde, nur lesen, fremde Webseite, Hoch- und Herunterladen).
+  Nicht geprüft: Webseiten auf Hosting-Knoten, echte Datenbanken, Spieleserver, Node.js, Docker, WordPress und Laravel
+  (nur mit Beispieldaten im Test).
+
+Sechste Runde (25. Dezember 2026, Migration 068):
+
+- **Terminal in der App** (`/terminal…`, nur `kind = app`): Eine Shell hinter einem 90 Tage gültigen Schlüssel wäre zu viel.
+  Jedes Gerät wird deshalb einzeln freigegeben (`api_tokens.terminal`), **nur im Browser** unter Mein Konto und nur mit dem
+  eigenen Passwort. Eine neue Anmeldung der App beginnt wieder gesperrt. `requireTerminal()` prüft bei jedem Abruf.
+  Browser und API teilen `Terminal::begin()` und `Terminal::check()`; dort liegt die Prüfung, nicht im Controller. Kein MCP-Werkzeug.
+- **Protokollsuche** (`GET /logs/search`, `Core\LogSearch`, MCP `search_logs`): letztes Megabyte je Datei, höchstens 6 Sekunden,
+  20 Treffer je Datei; Webseiten auf Knoten stehen in `skipped`.
+- **Push** (`Core\PushSender`, `push_devices`, Planer jede Minute): neue Einträge aus `Alerts` an die App, je Gerät mit
+  AES-256-GCM verschlüsselt, über den Versanddienst aus `push.relay_url` (leer = aus; Quelltext im App-Repository unter
+  `relay/`). Apples Schlüssel gehört nie auf ein Panel. Antwort 410 löscht das Gerät. Nie gegen Apple gelaufen.
+- `GET /me` nennt in `features`, was Panel und Anmeldung davon können.
+
+Siebte Runde (25. Dezember 2026), Bearbeiten in der App: `POST /dns/zones/{zone}/records/update` (`DnsActions::updateRecord`,
+MCP `update_dns_record`) ersetzt einen Wert in **einem** Schritt; Löschen und Anlegen ließe bei einem Fehler nichts zurück.
+Die TTL gilt für den ganzen Satz aus Name und Typ. TXT darf bis 2000 Zeichen lang sein (`DnsRecords::TXT_MAX`) und wird in
+Stücke zu 255 geteilt. `/security-audit` nennt je Punkt den `path` in der App-Brücke, `/mail/domains` `forward_keep` und `can_set_quota`.
+
+Die App vertraut dem selbst ausgestellten Panel-Zertifikat erst nach Bestätigung des
+SHA-256-Fingerabdrucks (Leaf-Zertifikat) und heftet ihn dann an. Damit iOS das annimmt, muss das
+Zertifikat höchstens 825 Tage gelten und `serverAuth` tragen (siehe „Konten und Anmeldung“,
+HTTPS für die Oberfläche); ältere Installationen bekommen es mit dem nächsten Lauf von `install.sh`. Ein öffentlich gültiges
+Zertifikat (Let's Encrypt) wird nicht angeheftet, damit Erneuerungen nichts brechen.
+
+## Umzug aus Plesk
+
+Webseiten mit Dateien, Datenbanken (samt Benutzern mit bisherigem Passwort) und Postfächern
+von einem Plesk-Server übernehmen. Nur für Administratoren, `/import/plesk`
+(`PleskImportController`, `templates/import/plesk.php`).
+
+- **Verbindung** (`PleskImport`, Ablage `storage/plesk-import/`, alles 0700/0600): Sernuvio
+  erzeugt ein eigenes SSH-Schlüsselpaar (privater Teil mit `Crypto` verschlüsselt in
+  `source.json`), liest den Hostschlüssel per `ssh-keyscan` und zeigt die Fingerabdrücke. Erst
+  nach „Vertrauen“ wird verbunden: `BatchMode`, `StrictHostKeyChecking=yes`, `IdentitiesOnly`,
+  flüchtige Schlüssel- und known_hosts-Dateien. `check()` liest `plesk version`.
+- **Bestand** über `plesk db -N -B -e` (vier Abfragen: Domains mit Hosting, Aliase,
+  Datenbanken mit Benutzern, Postfächer), zwischengespeichert in `inventory.json`. Was nicht
+  passt, steht mit Grund in `skipped` und wird nicht still übergangen — als Schlüssel und
+  Werte (`['plesk.skip_root', ['path' => …]]`), übersetzt erst beim Anzeigen
+  (`PleskImport::note()`). Dokumentenwurzeln nur unter `/var/www/vhosts`.
+- **Aufträge** (`jobs/`, Arbeiter `bin/plesk-import.php` mit flock): ein Auftrag enthält nur
+  Domain, Teile und Besitzer; was übernommen wird, liest der Arbeiter aus dem Bestand.
+- **Ablauf** (`PleskMigration`): Webseite anlegen (bricht ab, wenn die Domain schon da ist;
+  PHP-Version nur, wenn hier installiert), Dateien per `tar` über SSH, Datenbanken per
+  `mysqldump` mit `/etc/psa/.psa.shadow` und `BackupManager::importDatabase`, Benutzer mit dem
+  übertragbaren Hash (`mysql_native_password`, sonst neues Zufallspasswort mit Hinweis),
+  Postfächer mit Klartextpasswort aus `mail_auth_view` (sonst Zufall), Mails als tar mit
+  `--transform` nach `<domain>/<postfach>` und `MailBackup::import`. Jeder Schritt läuft
+  für sich; ein Fehler wird protokolliert, der Rest läuft weiter, der Auftrag endet „fehlgeschlagen“.
+- **DNS-Zone** (Teil `dns`, `PleskDetails::rrsets`): `dns_recs` über `domains.dns_zone_id`; NS, SOA,
+  PTR bleiben draußen (setzt dieser Server), ebenso der DKIM-Schlüssel des alten Servers. A/AAAA mit
+  einer Adresse aus `IP_Addresses` werden auf `DnsTemplates::defaults()` umgeschrieben, ebenso
+  `ip4:`/`ip6:` in SPF; AAAA ohne eigene IPv6 entfällt; CNAME neben anderen Einträgen entfällt.
+  Zone per PowerDNS mit Besitzer; eine vorhandene Zone bleibt unangetastet. Unterdomains liegen in
+  der Zone der Hauptdomain.
+- **Kunde und Paket** (Besitzer „aus Plesk“ = `owner_id -1`): `clients` (nicht `admin`) → Konto per
+  E-Mail finden oder mit Zufallskennwort anlegen (Kunde setzt es über „Kennwort vergessen“; es wird
+  keine Mail verschickt); Paket über `Subscriptions`/`PlansSubscriptions`/`Templates` per Name finden
+  oder anlegen, Grenzen aus `TmplData` (`disk_space`, `max_traffic`, `max_db`, `max_site`, `max_box`,
+  `mbox_quota`; −1 → 0), Funktionen vom ersten bestehenden Paket; zugewiesen nur, wenn das Konto noch
+  keins hat. Unterdomains erben Kunde und Paket.
+- Jede Zusatzabfrage läuft für sich (`withDetails`); kennt eine Plesk-Version eine Tabelle nicht, fehlt
+  nur dieser Teil mit Hinweis (`plesk.skip_part`). Parser rein und getestet (`PleskDetails`,
+  `PleskImport::mergeDetails`).
+- **Zertifikate** werden bewusst nicht übernommen: fast immer Let's Encrypt, nach dem Umstellen in
+  Minuten neu; fremde Schlüssel bräuchten einen eigenen Pfad durch Vorlagen und Zertifikatshelfer.
+  Vor dem Umstellen prüft man über die Vorschau-Adresse.
+- **Geprüft** gegen einen nachgebauten Plesk (sshd, MariaDB mit psa-Tabellen, gefälschtes
+  `plesk`): Bestand, Dateien, Datenbank samt Benutzer mit altem Passwort. Mail nur bis zum
+  Packen (im Prüfaufbau kein Mail-Helfer). Nicht gegen ein echtes Plesk.
+
+## Node.js-Anwendungen
+
+Eine Node.js-Anwendung je Webseite als systemd-Dienst, nur für **isolierte** Webseiten:
+ein Prozess, der dauerhaft läuft, braucht ein eigenes Konto. Unter dem gemeinsamen
+Webserver-Benutzer läse er jede andere Webseite mit — deshalb gibt es anders als bei Composer
+und Python keinen `web`-Weg. Seite `/websites/{id}/nodejs` (`NodeAppController`,
+`templates/nodejs/index.php`, `public/assets/nodejs.js`), in der Hauptleiste unter „Entwicklung“.
+Zuschaltbar als Funktion `nodejs` (Ausführung, nicht in `OPERABLE`).
+
+- **Zwei Arten von Arbeit** (`NodeApps extends PackageJobs`): `install` (mit
+  package-lock.json `npm ci`, sonst `npm install`) und `build` (`npm run build`) laufen als
+  Auftrag mit Protokoll über `bin/package-worker.php nodejs` (`storage/nodejs-jobs/`).
+  Starten, Neustarten, Stoppen, Entfernen, Zustand und Journal laufen direkt
+  (`NodeApps::service()`, `status()`, `logs()`).
+- **Einstellungen** (`node_apps`, Migration 053, eine Zeile je Webseite): Unterordner,
+  Startart (Datei mit `node` oder `npm run <skript>`), Arbeitsspeicher, Umgebungsvariablen
+  (verschlüsselt mit `Crypto`), Port. Der Port wird beim ersten Speichern vergeben, aus dem
+  Bereich in `/etc/sernuvio/node.ini` (Vorgabe 31000–31999), und bleibt.
+- **Root-Helfer `deploy/sernuvio-node`** (sudo, Auftrag in `SERNUVIO_NODE`): leitet Konto und
+  Verzeichnis aus ID und Domain ab und prüft `site-auth/<konto>/site.json`; Unterordner,
+  Startdatei (`.js/.mjs/.cjs`, kein führender Strich, nach `realpath` innerhalb der Webseite),
+  Skriptname, Port (Bereich, nicht von einer anderen Webseite beansprucht, nicht schon belegt)
+  und Umgebung (Namen streng, reservierte wie PORT/HOST/PATH/LD_PRELOAD abgewiesen, keine
+  Zeilenumbrüche) werden dort noch einmal geprüft. npm läuft nach dem Rechteabfall als Konto
+  der Webseite, mit Zuhause unter `/var/lib/sernuvio/node-home/<konto>` (0700).
+- **Unit** `/etc/systemd/system/sernuvio-node-<konto>.service`: `User=` Konto,
+  `HOST=127.0.0.1`, `PORT`, `NODE_ENV=production`, Umgebung aus
+  `/etc/sernuvio/node-env/<konto>.env` (root, 0600; Werte in doppelten Anführungszeichen,
+  Backslash, Anführungszeichen, `$` und Backtick maskiert — systemd liest sie nach Shell-Regeln, Rundlauf getestet),
+  `MemoryMax`, `TasksMax=256`, `NoNewPrivileges`, `ProtectSystem=strict` mit Schreibrecht nur
+  für Jail und Zuhause, `InaccessiblePaths` für `/etc/sernuvio`, `site-auth`, `node-apps`.
+  Wem welcher Port gehört, steht root-eigen in `/var/lib/sernuvio/node-apps/<konto>.json`.
+- **Weitergabe**: solange `enabled`, setzt `VhostManager` `nodePort` (`NodeApps::proxyPort()`,
+  wirft nie). nginx: `location /` mit `proxy_pass` und WebSocket-Kopfzeilen; Apache: über
+  `mod_rewrite [P]`, **nicht** ProxyPass — ProxyPass greift vor mod_alias, Weiterleitungen
+  liefen ins Leere; deshalb stehen Weiterleitungen dort ebenfalls als Rewrite-Regeln vor der
+  Weitergabe, und der Passwortschutz geht über `<Location>`. Ausgenommen bleiben der
+  ACME-Prüfpfad und die Fehlerseiten; Sperre versteckter Pfade, Weiterleitungen,
+  Passwort- und Hotlink-Schutz gelten weiter. `sernuvio-apply` kennt die Zeilen; der Port
+  (`%port%`) muss im Bereich aus `node.ini` liegen, sonst ließe sich jeder Dienst auf
+  127.0.0.1 nach außen reichen. Apache braucht `proxy proxy_http proxy_wstunnel headers` (install.sh).
+- **Löschen**: `NodeApps::retire()` baut den Dienst vor dem Löschen der Webseite ab (auch auf
+  Knoten in `HostedSite::retire`); scheitert das, bleibt die Webseite stehen.
+- **Knoten**: `nodejs-queue`, `nodejs-status`, `nodejs-config`, `nodejs-service` über die
+  signierte Leitung; der Knoten prüft Isolation selbst. `Router` lässt Composer, Python und
+  Node.js für Webseiten auf Knoten durch (Python fehlte dort vorher).
+- **API/MCP**: `GET /websites/{id}/nodejs` (Umgebung nur mit Namen), `POST
+  /websites/{id}/nodejs/{start|restart|stop}`; Werkzeuge `get_nodejs_app`, `control_nodejs_app`.
+- **Geprüft**: Helfer im Prüfaufbau mit echtem npm als Konto der Webseite und allen
+  Abweisungen; Vorlagen mit `nginx -t`/`apachectl configtest` und Durchstich mit curl
+  (Weitergabe, Weiterleitung mit Query, 401/Passwort, 404 für versteckte Pfade, ACME-Pfad,
+  Hotlink 403, WebSocket-Upgrade) bei beiden Webservern; Panel → Helfer → `sernuvio-apply` →
+  nginx → Anwendung samt Umgebungsvariable. **Nicht** mit echtem systemd (der Prüfaufbau hat
+  keins; `systemctl` war nachgebildet) und nicht über zwei Server.
+
+## DNS-Diagnose
+
+`/dns/diagnose?domain=…` (`DnsDiagnosisController`, `templates/dns/diagnose.php`), Knopf in der
+DNS-Zone und Kennzahl „DNS prüfen“ im Kopf jeder Webseite; API `GET /dns/diagnose/{domain}`,
+MCP-Werkzeug `diagnose_dns`. Bewusst ohne die Funktion „dns“: gelesen wird nur, was ohnehin
+öffentlich ist. Kunden prüfen die Domains ihrer Webseiten (`CustomerAccess::ownsDomain`).
+
+- **Gefragt wird die Welt, nicht die Zone hier** (`DnsLookup`): ein Resolver — der des Systems,
+  `dns.diagnose_resolver` oder `SERNUVIO_DNS_RESOLVER`. Fragt sich der Server selbst (lokaler
+  PowerDNS als Resolver), sähe er die eigene Zone statt der öffentlichen Sicht; dann einen
+  öffentlichen Resolver eintragen.
+- **dig, wenn vorhanden** (`+noall +answer +comments`): nur so lässt sich jeder Nameserver einzeln
+  und ohne Rekursion fragen (Antwort? maßgeblich, `aa`? gleiche Seriennummer?) und NXDOMAIN von
+  SERVFAIL/Zeitüberschreitung trennen. Die Adresse des Nameservers wird über den Resolver
+  aufgelöst, nicht über dig — sonst fragte dig den Systemresolver. Ohne dig fällt `DnsLookup`
+  auf `dns_get_record()` zurück, die Serverprüfung entfällt (Hinweis). `install.sh` installiert
+  `bind9-dnsutils` bzw. `bind-utils`.
+- **Erwartet wird, was das Panel weiß** (`DnsDiagnosis::context()`): Webseite hier → A muss auf
+  `dns.ipv4` zeigen, www muss auflösen, wenn es Alias ist; Mail-Domain hier → MX, SPF mit diesem
+  Server, DKIM passend zum Schlüssel, DMARC; Zone hier → Delegation auf die eigenen Nameserver;
+  zeigt die Domain auf die Nameserver hier, ohne dass es die Zone gibt, oder MX auf den
+  Mailserver hier ohne Mail-Domain → Fehler bzw. Warnung. Liegt nichts hier, wird nur beschrieben.
+- SPF: genau ein Eintrag, kein `+all`, ein Abschluss, höchstens 10 Abfragen (`analyzeSpf`).
+  CAA wird von oben geerbt (Elternzonen bis vor die TLD); sperrt es Let’s Encrypt, ist das bei
+  einer Webseite hier ein Fehler.
+- Die Sitzung wird vor den Abfragen freigegeben. Getestet mit Attrappe (Unit) und gegen BIND im
+  Prüfaufbau (gesunde Zone, toter Nameserver, falsches A, doppeltes SPF, CAA ohne LE).
+
+## IP- und Bot-Sperre je Webseite
+
+Karte `#sv-blocking` im Reiter Sicherheit (`templates/websites/security.php`), speichern dürfen
+Administratoren und Besitzer mit der Funktion `robots` (`BlockingController`, siehe „robots.txt je
+Webseite“) — jede Änderung schreibt die Webserver-Konfiguration dieser Webseite. Daten in
+`website_blocking` (Migration 054).
+
+- Drei gepflegte User-Agent-Listen in `BotBlocker` (Angriffswerkzeuge, SEO-Crawler, KI-Crawler),
+  bewusst im Code statt aus dem Netz: eine Liste, die sich selbst ändert, änderte die
+  Webserver-Konfiguration selbst. Dazu bis 200 eigene Adressen/Netze (zu weite Netze, /0–/7 bzw.
+  IPv6 bis /15, abgewiesen; `#` leitet Kommentare ein). Eigene Adresse in der Liste → Hinweis.
+- nginx: `deny <netz>;` und `if ($http_user_agent ~* "(?:…)") { return 403; }` in der
+  Server-Phase vor jeder location. Apache: Rewrite-Regeln (`RewriteCond expr "-R '<netz>'"`,
+  `RewriteCond %{HTTP_USER_AGENT} … [NC]`, `RewriteRule ^ - [F]`) direkt nach der Sperre versteckter
+  Pfade — **nicht** über `Require`: ein `<Directory>` mit Passwortschutz ersetzte die Sperre, ein
+  `<Location>` hebelte umgekehrt den Schutz aus. Gilt auch mit Node.js-Weitergabe. Auch der
+  ACME-Pfad ist für gesperrte Adressen zu (unschädlich, Let’s Encrypt ist nicht gesperrt).
+- `sernuvio-apply` kennt `%cidr%` und `%agents%` (nur Buchstaben, Ziffern, `_ - |` und maskierter Punkt).
+- Geprüft: `nginx -t`/`apachectl configtest`, curl mit Browser-, KI- und Scanner-User-Agent und
+  gesperrter Adresse bei beiden Webservern, Passwortschutz bleibt (401). Nur lokale Webseiten;
+  auf Knoten fehlt die Leitung.
+
+## Eigene Firewall-Regeln
+
+`/settings/system/firewall` (`FirewallController`, `FirewallManager`, `firewall_rules`,
+Migration 054), verlinkt aus der Systemprüfung und dem Sicherheitsbereich. Dienste nur für
+bestimmte Adressen öffnen (SSH, FTP mit passiven Ports, MySQL, PostgreSQL, Redis, Web, Mail, DNS,
+eigene Ports) oder Adressen ganz sperren.
+
+- **Root-Helfer `deploy/sernuvio-firewall`** (sudo, Auftrag in `SERNUVIO_FIREWALL`): bekommt den
+  Gesamtzustand und gleicht ab. ufw: eigene Regeln tragen den Kommentar `sernuvio:<12 hex>`
+  (Prüfsumme der Regel), gelöscht wird von hinten nach Nummer, Sperren mit `ufw prepend`.
+  firewalld: Rich Rules, Sperren mit `priority="-10"`, eigene Regeln in
+  `/var/lib/sernuvio/firewall-rules.json`. Fremde Regeln (install.sh, von Hand) fasst er nicht an.
+- Abgewiesen: Sperre ohne Quelle, alle Ports für jeden, zu viele Ports (10) oder Regeln (200).
+  Das Panel weist außerdem jede Sperre ab, die die Adresse des angemeldeten Administrators trifft
+  — ohne Schalter. Scheitert das Anwenden, wird die Änderung in der Datenbank zurückgenommen.
+- Ohne laufende Firewall sagt die Seite das und legt nichts an.
+- **Offene Ports** (`/settings/system/ports`, `OpenPorts`, Auftrag `ports`): `ss` gegen `ufw status verbose` gerechnet
+  (erste passende Regel, IPv4 und IPv6 getrennt, nur Schnittstellen mit Standardroute), dazu veröffentlichte Ports
+  aus `docker ps`. Docker geht an ufw vorbei, solche Ports gelten immer als offen und lassen sich hier nicht
+  schließen. Stufen: Datenbanken und Ähnliches `high`, Verwaltungsoberflächen `medium`, Unbekanntes `low`;
+  `high` und `medium` stehen auch in der Sicherheitsprüfung.
+  - **Schließen** legt eine Regel mit der Quelle `public` an (`FirewallManager::PUBLIC`, nicht über das Formular):
+    `deny in on <öffentliche Schnittstelle>`, VPN und Docker-Netze kommen weiter heran. Freigaben einzelner Adressen
+    stehen davor, auch später angelegte. Nur mit ufw. SSH und WireGuard verweigert der Helfer, Panel, 80 und 443
+    die Anwendung; geprüft wird gegen die frisch gelesene Liste, nicht gegen das Formular.
+  - Eine Firewall des Anbieters sieht der Server nicht. Geprüft mit nachgebauten Ausgaben, nicht auf einem echten Server.
+- Geprüft mit echtem ufw 0.36 im Prüfaufbau: Anlegen, Sperre vor Freigaben, fremde Regel (22/tcp)
+  bleibt, Löschen, zweimal Anwenden ändert nichts. firewalld ungetestet; ufw mit IPv6-Quellen nur
+  per `--dry-run` (Prüfaufbau ohne IPv6).
+
+## robots.txt je Webseite
+
+Karte `#sv-robots` im Reiter Sicherheit (`templates/websites/robots.php`, `RobotsController`,
+`RobotsTxt`, `website_robots`, Migration 055); API `GET`/`POST /websites/{id}/robots`,
+MCP `get_robots_txt`, `set_robots_txt`. Bedienen dürfen Administratoren und Besitzer mit der
+Funktion **`robots`** („robots.txt und Bot-Sperre“, in `OPERABLE`); dieselbe Funktion gibt seither
+auch die IP- und Bot-Sperre für Besitzer frei (vorher nur Administratoren). Migration 055 trägt
+sie in alle bestehenden Pakete ein; abschalten am Paket oder Konto.
+
+- **Zwei Arten:** `site` — die Webseite liefert selbst (Datei im Dokumentenverzeichnis oder vom
+  CMS erzeugt), Sernuvio greift nicht ein. `managed` — der Webserver liefert den gespeicherten
+  Inhalt aus `<vhost_root>/<domain>/errors/robots.txt` aus (neben den Fehlerseiten, außerhalb des
+  Dokumentenverzeichnisses, Gruppe des Webservers, 0640). Überdeckt eine Datei der Webseite (die
+  Karte sagt das), überlebt Git und CMS-Updates, gilt auch vor Node.js. Ausgeliefert wird nur, wenn
+  die Datei existiert — ein Alias ins Leere gäbe 404 statt der Datei der Webseite.
+- **Vorlagen** (`applyPreset`, werden auf den Formularinhalt angewendet und gleich gespeichert,
+  schalten auf `managed`): alles erlauben, alles sperren, WordPress ersetzen nur die Gruppe für `*`;
+  KI-Training und SEO hängen je eine Gruppe an (aus `BotBlocker::AI`/`SEO`, dazu
+  `Google-Extended`, `Applebot-Extended`, die es nur in robots.txt gibt); Sitemap ergänzt eine Zeile.
+  Zweimal anwenden ändert nichts.
+- **Prüfung** (`lint`): Syntax, unbekannte Felder, Regel vor dem ersten User-agent, Pfad ohne `/`,
+  Sitemap ohne volle Adresse, Crawl-delay (Google ignoriert ihn), > 500 KiB, keine Gruppe für `*`,
+  und gesperrte Pfade, die etwas verraten (`/admin`, `backup` … — `/wp-admin/` ausgenommen).
+- **Tester** (`test`) nach RFC 9309 wie Google: genauester Name (auch `Googlebot-News` → `Googlebot`),
+  Gruppen gleichen Namens zusammengelegt, längste passende Regel, Gleichstand → Allow, `*` und `$`.
+- **noindex:** `X-Robots-Tag: noindex, nofollow` auf jede Antwort (nginx `add_header … always` in der
+  Server-Phase, keine location setzt eigene; Apache `Header always set`). Für Staging.
+- Vorlagen: nginx `location = /robots.txt { alias …/errors/robots.txt; }` (gewinnt gegen jede andere
+  location); Apache `Alias "/robots.txt"` mit `<Directory>`-Freigabe des Fehlerseiten-Ordners, in
+  der Node.js-Weitergabe ist `/robots.txt` von `[P]` ausgenommen. `sernuvio-apply` nimmt den Pfad
+  nur, wenn er auf `/errors` endet und unter `log_bases` liegt.
+- **Bewusst nicht automatisch:** noindex für Spiegel. Ein Spiegel trägt dieselbe Domain und kann
+  im Störfall live ausliefern — noindex nähme dann die echte Webseite aus dem Index.
+- Geprüft: Kundenkonto mit Paket legt Vorlagen an und speichert (UI), nginx und Apache liefern
+  Datei und Kopfzeile aus (auch mit Node.js-Weitergabe), API und MCP setzen den Inhalt. Nur lokale
+  Webseiten; auf Knoten fehlt die Leitung.
+
+## WordPress-Verwaltung
+
+Nach dem Vorbild des WP Toolkit. Übersicht `/wordpress` (alle eigenen Installationen, Sammelaktionen
+`/wordpress/bulk`: prüfen, alles intelligent aktualisieren, nur Plugins, Prüfsummen, wp-config
+härten), je Webseite `/websites/{id}/wordpress` (`WordPressController` auf `PackageController`,
+`templates/wordpress/{index,overview}.php`, Kachel und Eintrag in der Leiste „Entwicklung“).
+Funktion **`wordpress`** (nicht in `OPERABLE`: Ausführung, Prüfung in `WordPress::allowedOnWebsite`);
+Migration 056 (`wordpress_sites`, Funktion für alle Pakete). API `GET /wordpress`,
+`GET`/`POST /websites/{id}/wordpress`; MCP `list_wordpress`, `get_wordpress`, `run_wordpress_task`.
+
+- **Ausführung** über den neuen root-Helfer `deploy/sernuvio-sitetool` (`/etc/sernuvio/sitetool.ini`,
+  Variable `SERNUVIO_SITETOOL`, sudoers mit `env_keep`), gebaut wie `sernuvio-composer`: gibt Rechte
+  **ab** an das Konto der Webseite (isoliert, abgeleitet aus Kennung und Domain) bzw. an `web_user`
+  (nicht isoliert, Pfad unter `roots`). Grund: WP-CLI lädt `wp-config.php` = Code des Kunden.
+  Feste Vorgangsliste (`wp-scan`, `wp-update`, `wp-plugin-activate|deactivate`, `wp-verify`,
+  `wp-maintenance-on|off`, `wp-harden`, `wp-cron-off|on`, `wp-search-replace`, `wp-rollback`);
+  `eval`, `shell`, `package` sind nicht erreichbar. Slugs `^[a-z0-9][a-z0-9._-]{0,99}$`, nie mit
+  Bindestrich vorn; search-replace nur Domain gegen Domain (`//alt` → `//neu`, `--precise`).
+  WP-CLI läuft immer mit `--skip-plugins --skip-themes` (ein kaputtes Plugin darf das Update nicht
+  verhindern). Liste im Panel = Liste im Helfer (Test).
+- **Ergebnis-Kanal:** der Helfer hängt an das Protokoll eine Zeile `@@SERNUVIO-RESULT@@ {json}`;
+  `PackageJobs::takeResult()` schneidet sie in `afterRun()` heraus, `store()` legt sie als
+  `storage/wordpress-jobs/<id>.{scan,result,snapshots}.json` ab. Nach jedem Vorgang scannt der Helfer
+  neu, damit Übersicht und Prüfpunkte stimmen.
+- **Erkennen ohne Ausführen:** `WordPress::detect()` liest `wp-includes/version.php` per Regex
+  (nicht `require`). Die Übersicht kostet so keinen WP-CLI-Lauf. WordPress muss im
+  Dokumentenverzeichnis liegen (Unterordner-Installationen erkennt es nicht).
+- **Intelligent aktualisieren:** Probe der Startseite über 127.0.0.1 mit `--resolve` (Status < 500,
+  keine „critical error“-/Fatal-/DB-Fehlerseite), Stand (`wp db export` + Kopie von `plugins`/`themes`
+  + Kernversion in `meta.json`) unter `<jail>/sitetool/snapshots/` bzw. `/var/lib/sernuvio/sitetool-homes/<hash>/`
+  — außerhalb des Dokumentenverzeichnisses, drei werden behalten. Antwortet die Seite vorher und
+  danach nicht mehr: Ordner zurück, `core update --version=<alt> --force`, `db import` (Exit 3,
+  `rolled_back` im Ergebnis). Ein Screenshot-Vergleich wie im WP Toolkit fehlt bewusst (bräuchte
+  einen Browser je Lauf). Stände lassen sich auch von Hand zurückspielen (`wp-rollback`).
+- **Automatisch:** Einstellung je Webseite `off|minor|all` (+ intelligent); `bin/scheduler.php` ruft
+  `WordPress::autoUpdate()` zur Stunde `wordpress.auto_update_hour` (Vorgabe 3), einmal am Tag
+  (`last_auto`). Läuft ohne Anmeldung: die Prüfung „Paket erlaubt `wordpress`“ macht `autoUpdate`
+  selbst über das Besitzerkonto (Schalter `$system`).
+- **Härtung:** `wp-harden` setzt `DISALLOW_FILE_EDIT` (optional `shuffle-salts`). Webserver-Regeln
+  je Webseite (`harden`, `xmlrpc` in `wordpress_sites`) über `WordPress::forVhost()` →
+  `$wordpress` in beiden Vorlagen: nginx als `if ($uri ~* …)` in der Server-Phase (wie Drupal),
+  Apache als `RewriteRule` direkt nach der Sperre (wie BotBlocker). Gesperrt: wp-config(-sample).php,
+  readme.html, license.txt (404), PHP in `wp-content/uploads` (404), PHP direkt in `wp-includes/` (404),
+  `xmlrpc.php` (403). Die vier Zeilen je Server stehen wörtlich in der Positivliste von `sernuvio-apply`.
+- **wp-cron:** „Vom Panel übernehmen lassen“ legt eine geplante Aufgabe `url`
+  `/wp-cron.php?doing_wp_cron` alle 5 Minuten an (`cron_task_id`) und reiht `wp-cron-off`
+  (`DISABLE_WP_CRON`) ein; zurück löscht die Aufgabe und entfernt die Konstante.
+- **Staging:** Webseite kopieren (`WebsiteCopy`, Administratoren), auf der Kopie „Adressen ersetzen“
+  (Vorschlag: Host aus `siteurl` → Domain der Kopie), robots noindex setzen.
+- **Prüfpunkte** (`WordPress::checks`, Stufen wie `WebsiteSecurity`): nie geprüft, Kern veraltet
+  (high), Plugins/Themes veraltet, Datei-Editor an, WP_DEBUG sichtbar, Webserver-Regeln aus, Konto
+  `admin`, xmlrpc offen, Wartungsmodus hängt, inaktive Plugins.
+- **Installieren und Aufräumen:** `wp-plugin-install` (optional `--activate`), `wp-theme-install`,
+  `wp-plugin-delete`, `wp-theme-delete`, `wp-theme-activate` — nur über Slugs aus dem offiziellen
+  Verzeichnis, nie eine Adresse oder ein ZIP aus dem Auftrag. Dazu `wp-debug-off` (WP_DEBUG und
+  WP_DEBUG_DISPLAY aus) und `wp-index-on|off` (`blog_public`). Löschknöpfe fragen über
+  `data-sv-confirm` am Knopf nach (app.js liest dafür `submitter`).
+- **Benachrichtigung:** schlägt eine Aktualisierung fehl oder wird sie zurückgerollt, meldet
+  `NotificationManager::wordpressUpdate()` das einmal je Serie (`wordpress.<id>`); ein gelungener Lauf
+  beendet die Serie still. Die Übersichtskarte „Sicherheit und Pflege“ auf dem Dashboard zeigt offene
+  Aktualisierungen, Schadcode-Funde und für Administratoren die Ampel (ohne Firewall-Abfrage).
+- **WP-CLI** holt `install.sh` aus `wp-cli/builds` (gh-pages) und prüft die veröffentlichte SHA-512.
+- Getestet in der Prüfumgebung mit einem **WP-CLI-Testdouble** (`/opt/sernuvio-test/wp`, wordpress.org
+  ist dort nicht erreichbar): Scan, Aktualisieren mit Rückrolle bei kaputter Startseite, Plugins,
+  Wartungsmodus, Härtung, Prüfsummen, Ersetzen, Rückrollen, wp-cron, Auto-Update aus dem Planer,
+  Webserver-Regeln mit echtem nginx und Apache (404/403 geprüft). **Nicht** gegen echtes WP-CLI und
+  echtes WordPress getestet.
+
+## Schadcode-Suche
+
+`/websites/{id}/malware` (`MalwareController`, `MalwareScan` auf `PackageJobs`, derselbe Helfer,
+Vorgang `malware-scan`, `BINARY_KEY = php`), Kachel und Leisteneintrag unter „Sicherheit“, Funktion
+**`malware`**. API `GET`/`POST /websites/{id}/malware`, MCP `get_malware_scan`, `start_malware_scan`.
+Läuft als Konto der Webseite und **löscht nichts**. Quellen: eigene Muster (`malwareRules()` im Helfer:
+verschleiertes eval, Ausführung von Anfrage-Eingaben, bekannte Webshell-Kennungen, `preg_replace /e`,
+lange base64-/Hex-Blöcke; dazu PHP in `wp-content/uploads` und PHP-Code in Bilddateien), bei WordPress
+`core verify-checksums` und `plugin verify-checksums --all`, ClamAV, wenn `clamscan` in sitetool.ini
+eingetragen und vorhanden ist (install.sh installiert es **nicht**: ~1 GB RAM je Lauf). Grenzen: 4 MB je
+Datei, 300 000 Dateien, 20 Minuten; `.git` und `node_modules` übersprungen, Symlinks nicht verfolgt.
+ClamAV nur mit Testdouble geprüft.
+
+- **Quarantäne** (`malware-quarantine`, `malware-restore`, `POST /websites/{id}/malware/{quarantine,restore}`):
+  verschiebt Dateien nach `<sitetool-home>/quarantine/<stamp>-<hex>/file` (0600, mit `entry.json`),
+  außerhalb des Dokumentenverzeichnisses; nichts wird gelöscht. Das Panel nimmt **nur Pfade, die die
+  letzte Suche gemeldet hat** (`MalwareScan::quarantine`); der Helfer prüft zusätzlich relative Pfade
+  ohne `..`, löst auf und verschiebt nur echte Dateien innerhalb der Webseite (Symlinks werden
+  übersprungen). Zurücklegen nur, wenn am alten Ort nichts liegt. Die Liste kommt im Ergebnis zurück
+  (`<id>.quarantine.json`), verschobene Dateien fallen aus der Fundliste.
+- **Zeitplan** je Webseite `off|daily|weekly` (`website_malware`, Migration 057,
+  `POST /websites/{id}/malware/schedule`), aus dem Planer über `MalwareScan::autoScan()` zur Stunde
+  `malware.auto_scan_hour` (Vorgabe 4); ohne Anmeldung prüft er das Paket des Besitzers selbst.
+  Funde meldet `NotificationManager::malwareFindings()` (`malware.<id>`), mit Entwarnung, sobald eine
+  spätere Suche nichts mehr findet.
+- **Endgültig löschen** (`malware-purge`, `POST /websites/{id}/malware/purge`, Eintrag oder `all`):
+  löscht im Zuhause des Helfers `file` und `entry.json`, nur Einträge der festen Namensform.
+- **Fehlalarme** (`website_malware_ignore`, Migration 059, `POST /websites/{id}/malware/ignore`):
+  der Helfer hängt jedem Fund `hash` (sha1 der Datei, ≤ 32 MB) an; stumm gilt Pfad + Prüfsumme, ohne
+  Prüfsumme (WP-Prüfsummenfehler) Pfad + Regel. Ändert sich die Datei, kommt der Fund wieder.
+  Gefiltert in `MalwareScan::info` und vor der Benachrichtigung; nur gemeldete Funde lassen sich
+  stummschalten.
+
+## Sicherheitsprüfung
+
+`/security-audit` (nur Administratoren, `SecurityAuditController`, `SecurityAudit`,
+`templates/security/audit.php`, Sprachschlüssel `secaudit.*` — `audit.*` gehört dem
+Ereignisprotokoll). Ampel je Webseite (rot = mindestens ein `high`, gelb = `medium`) aus
+`WebsiteSecurity::advise()` mit den billigen Fakten (HTTPS, PHP-Pflegestand, Isolation, Pool, WAF —
+Zertifikate und Sicherungen bleiben im Reiter der Webseite), WordPress-Prüfpunkten und der letzten
+Schadcode-Suche (nie / älter als 30 Tage / Funde). Server: Administratoren ohne 2FA, 2FA nicht Pflicht,
+Verwaltung aus jedem Netz, Firewall (fehlt / unbekannt / aus), WP-CLI und ClamAV fehlen, Redis ohne
+Kennwort, Summen ohne
+HTTPS / ohne Isolation / PHP ohne Pflege. API `GET /security-audit`, MCP `security_audit`.
+
+## Unterdomains
+
+Eine Unterdomain ist eine **eigene Webseite** mit eigenem Verzeichnis (Aliase = weitere Namen für
+dasselbe Verzeichnis bleiben in den Einstellungen). Keine Spalte `parent_id`: die Zuordnung ergibt
+sich aus dem Namen (`Subdomains::closestParent`) und demselben Besitzer; Webseiten ohne Kundenkonto
+dürfen unter jeder Hauptdomain hängen. Karte `#sv-subdomains` in der Übersicht der Webseite
+(`templates/websites/subdomains.php`), `POST /websites/{id}/subdomains` (`SubdomainController`, auch
+für Webseiten auf Knoten im Router freigegeben): baut aus Label + Domain die Felder des
+Anlegeformulars und ruft **`WebsiteController::store()`** — kein zweiter Anlegeweg, Paketgrenzen,
+belegte Domains und Platzierung gelten unverändert; Kunden landen in `HostedWebsiteController::create`.
+`www` ist kein Label. Die Webseitenliste stellt Unterdomains hinter ihre Hauptdomain
+(`Subdomains::order`), der Plesk-Bestand vermerkt `parent` und ordnet ebenso (Plesk-Unterdomains
+waren schon vorher eigene Domains mit `htype = vrt_hst` und wurden als Webseiten übernommen).
+
+## Seitenvorschau ohne DNS
+
+Jede verwaltete, lokale Webseite bekommt eine Adresse `<domain-mit-strichen>-<hmac8>.<vorschau-domain>`
+(`SitePreview::hostFor`, HMAC mit `App::config('secret')`, also nicht erratbar). Einstellung unter
+`/settings/system/extras` (`HostingExtrasController`, `templates/settings/extras.php`, gespeichert in
+`panel_settings`: `preview_domain`, `preview_cert`, `preview_key`; Pfade nur unter `/etc/`). Ändert sich
+etwas, schreibt `VhostManager::rewriteAll()` alle verwalteten Webseiten neu und wendet einmal an.
+
+- In beiden Vorlagen ein eigener Server-Block bzw. VirtualHost (80, mit Zertifikat auch 443), der an
+  `<target>://127.0.0.1` mit `Host: <domain>` weiterreicht (`target` = https, wenn die Webseite https
+  hat — sonst leitet ihr Block um) und Links umschreibt: nginx `sub_filter` (http, https, www und
+  JSON-escaped `https:\/\/`), `proxy_redirect`; Apache `mod_substitute`, `ProxyPassReverse`.
+  `Accept-Encoding` wird entfernt, damit der Filter Klartext sieht. `X-Robots-Tag: noindex`.
+  Geschützte Verzeichnisse und Sperren gelten, weil die Anfrage den normalen Block durchläuft.
+- Zeilen stehen wörtlich in der Positivliste von `sernuvio-apply`; `access_log off;` gibt es dort
+  bewusst nicht (die Regel für `access_log %logpath%` greift zuerst).
+- Hotlink-Schutz lässt den Vorschau-Host zu. Link „Vorschau“ in den Fakten der Webseite.
+- install.sh: `a2enmod substitute ssl`.
+
+## Seiten-Cache je Webseite
+
+nginx-FastCGI-Cache, Zone `sernuvio` in `/etc/nginx/conf.d/sernuvio-cache.conf` (install.sh legt sie an,
+prüft `nginx -t`, entfernt sie bei Fehler), Ablage `/var/cache/nginx/sernuvio`. `PageCache`,
+`PageCacheRepository`, Tabelle `website_cache` (Migration 058), Funktion **`cache`** (in `OPERABLE`,
+für alle Pakete). Karte im Reiter Einstellungen (`templates/websites/cache.php`, `PageCacheController`,
+`POST /websites/{id}/cache`, `/cache/purge`). Apache: nicht verfügbar.
+
+- Umgangen bei POST/PUT/DELETE, Query-String, Cookies (`wordpress_logged_in`, `comment_author`,
+  `woocommerce_items_in_cart`, `PHPSESSID`, …) und Pfaden wie `/wp-admin/`, `/cart/`, `/checkout/`,
+  `/warenkorb/` (Variable `$sv_nocache`). Antworten mit `Set-Cookie` speichert nginx ohnehin nicht.
+- Leeren = Generation im Schlüssel erhöhen (`fastcgi_cache_key … :<gen>`); alte Einträge laufen über
+  `inactive` aus. Kein Cache, wenn die ganze Seite passwortgeschützt ist. Kopfzeile `X-Cache`.
+- **Kein Redis-Objektcache je Webseite:** Redis ist ein gemeinsamer Dienst (rspamd, Game-Panel);
+  ein Kennwort für alle trennt Webseiten nicht voneinander.
+
+## Redis mit Kennwort
+
+`deploy/redis-secure.sh` (Funktion `redis_absichern`, auch allein: `sudo bash deploy/redis-secure.sh`).
+Grund: Redis lauscht auf 127.0.0.1, dorthin kann jeder Prozess, auch PHP einer Kundenwebseite; ohne
+Kennwort wären die Bayes-Daten von rspamd und die **Sitzungen und Warteschlange des Game-Panels**
+(Pterodactyl mit `--session=redis --queue=redis`) offen. Reihenfolge, damit nichts ausfällt: Kennwort
+nach `/etc/sernuvio/redis.pass` (0600; ein vorhandenes `requirepass` wird übernommen) → rspamd
+`local.d/redis.conf` (`password = …`, root:_rspamd 0640) und Game-Panel `.env` (`REDIS_PASSWORD`) →
+`requirepass` in der Redis-Konfiguration und sofort per `CONFIG SET` → rspamd neu laden,
+`config:clear`/`config:cache` und `pteroq` neu starten → prüfen (ohne Kennwort NOAUTH, mit PONG).
+Das Kennwort steht nie auf einer Befehlszeile (`REDISCLI_AUTH`). `mail-dns.sh` und `game-panel.sh`
+rufen es nach dem Schreiben ihrer Konfiguration auf; die Redis-Prüfung in `mail-dns.sh` nutzt das
+Kennwort. Die Sicherheitsprüfung meldet „Redis ohne Kennwort“ (`SecurityAudit::redisOpen`, PING auf
+6379, 0,3 s) und nennt das Skript. Geprüft mit echtem Redis (ohne systemd): erster Lauf, Wiederholung,
+Kennwort bleibt, rspamd-Datei nach erneutem Schreiben wieder ergänzt.
+
+## Anmeldung ins WordPress-Backend
+
+`POST /websites/{id}/wordpress/login` (`WordPressController::login`, Knopf auf der Seite und je Zeile in
+der Übersicht, öffnet in neuem Tab). `WordPress::loginLink()` ruft `runNow('wp-login')` (synchron, kein
+Auftrag, `queue()` lehnt `wp-login` ab). Der Helfer schreibt ein Must-Use-Plugin
+`wp-content/mu-plugins/sernuvio-login.php` und eine Option `sernuvio_login_<sha256(token)[0:32]>` (60 s,
+`autoload=no`, alte werden gelöscht); das Plugin prüft auf `init`, löscht die Option **vor** dem Anmelden
+(einmalig) und setzt das Cookie des ersten Administrators. Das Token steht nur im Ergebnis (`MARKER`-Zeile,
+von `runNow` aus der Ausgabe entfernt), nie in einer Datei des Panels. `Response::toWebsite()` leitet nur
+zu Namen der Webseite (Domain, www, Aliase, Vorschau) weiter, mit `no-store` und `no-referrer`; zeigt
+`siteurl` woanders hin, wird die URL mit der Domain neu gebaut. Protokoll `wordpress_login`.
+
+## Schwachstellen-Feed
+
+`VulnDb`, `bin/vulndb.php`, Wordfence Intelligence v3 (Scanner-Feed,
+`https://www.wordfence.com/api/intelligence/v3/vulnerabilities/scanner`, `Authorization: Bearer`,
+kostenloser Schlüssel, auch gewerblich). Schlüssel unter `/settings/system/extras` (`vulndb_api_key`).
+Der Planer startet den Abruf einmal am Tag zur Stunde `wordpress.vulndb_hour` (Vorgabe 2) im
+Hintergrund; nach einem Fehlschlag erst nach drei Stunden wieder.
+
+- Der Feed (~80 MB) wird **gestreamt** gelesen (`VulnDb::records`: Klammertiefe mit Blick auf
+  Zeichenketten, `strcspn` statt Zeichenschleife, Objekt- oder Listenform; 83 MB in 0,6 s, 4 MB
+  Speicher). Behalten wird nur, was zu installierten Plugins/Themes/Kern passt (`wanted()`, auch aus den
+  Spiegeln der Knoten) → `storage/vulndb/index.json`. Der Versionsabgleich (`affected`, `findings`)
+  läuft bei jedem Aufruf, eine Aktualisierung beendet den Fund sofort.
+- Prüfpunkt `wp_vulnerable` (high) in `WordPress::checks` → WordPress-Seite (Liste mit CVSS und
+  „behoben in“), Übersicht, Sicherheitsprüfung, API. Neu installierte Plugins zählen erst nach dem
+  nächsten Abruf.
+
+## WordPress und Schadcode-Suche auf Hosting-Knoten
+
+`LOCAL_ONLY` ist für beide aus. Auf dem Hauptserver reiht `PackageJobs::queue` wie bei Composer über
+`ClusterHosting::request(<name>-queue)` ein; `state()` holt `<name>-status` und legt die `info` des
+Knotens als Spiegel ab (`<id>.remote.json`). `WordPress::info/detect/snapshots` und `MalwareScan::info`
+lesen für entfernte Webseiten diesen Spiegel (Einstellungen und Zeitplan bleiben auf dem Hauptserver).
+Knoten (`HostingNodeController::siteTool`): `wordpress-queue|status|login|settings`,
+`malware-queue|status`, jedes Feld neu geprüft. `wordpress-settings` speichert Härtung/XML-RPC auf dem
+Knoten und schreibt dessen Server-Block (`HostedProtection::applyVhost`).
+
+- **Behobener Fehler:** Der Knoten hat keine Anmeldung; `allowedOnWebsite()` lehnte delegierte
+  Aufträge (auch Composer, Python, Node.js) deshalb ab. `receive()` läuft jetzt in
+  `PackageJobs::asSystem()` — die Berechtigung prüft der Hauptserver.
+- Offen: wp-cron-Übernahme (wirft `wordpress.cron_remote`), Benachrichtigungen bei Funden/Rückrolle
+  entstehen auf dem Knoten, nicht im Hauptpanel.
+
+## Laravel (PHP-Anwendungen mit artisan)
+
+`/websites/{id}/phpapp` (`PhpAppController` auf `PackageController`, `PhpApp` auf `PackageJobs`,
+`templates/phpapp/index.php`), Kachel und Leiste „Entwicklung“, Funktion **`phpapp`** (Pakete mit
+`nodejs` bekommen sie, Migration 060). Nur isolierte Webseiten, nur Hauptserver (`LOCAL_ONLY`).
+Root-Helfer `deploy/sernuvio-phpapp` (`/etc/sernuvio/phpapp.ini`: `panel_user`, `php`,
+`php_pattern = /usr/bin/php{version}`, `composer`, `memory_max`; Variable `SERNUVIO_PHPAPP`).
+
+- **Webstamm** `websites.web_dir` (`''` oder `public`): `VhostManager::render` hängt ihn an
+  `$documentRoot` — nur isoliert, weil dort der ACME-Pfad getrennt liegt. Achtung: `render()` extrahiert
+  `$data` mit `EXTR_SKIP`, die Vorlage sieht also die **lokale** Variable `$documentRoot`; sie wird
+  vor `$data` umgesetzt. `SiteIsolation::enabled` hängt am unveränderten `document_root`.
+- **Veröffentlichen** (Auftrag `deploy`, als Konto der Webseite): composer install --no-dev (wenn
+  composer.json), optional `migrate --force`, `config:cache`, `route:cache`, `view:cache` (diese drei
+  nicht entscheidend), `storage:link` (wenn `public/storage` fehlt), `queue:restart`. Nach jeder
+  Git-Veröffentlichung, wenn eingeschaltet (`bin/git-worker.php` → `PhpApp::afterGitDeploy`, prüft
+  das Paket des Besitzers; der Composer-Haken entfällt dann).
+- **artisan** nur aus einer festen Liste (Panel = Helfer, Test).
+- **Dienste** (`apply|restart|disable|status|logs`, synchron): `sernuvio-phpapp-<konto>.service`
+  (`queue:work --sleep=3 --tries=3 --max-time=3600`, optional `--queue=`, `Restart=always`, damit
+  `queue:restart` neuen Code lädt) und `…-schedule.timer` + `.service` (`schedule:run` jede Minute),
+  beide mit `NoNewPrivileges`, `ProtectSystem=strict`, Schreiben nur im Jail und im Zuhause
+  `/var/lib/sernuvio/phpapp-home/<konto>`. Beim Löschen der Webseite `PhpApp::retire`.
+
+## Docker-Container je Webseite
+
+`/websites/{id}/docker` (`DockerController`, `DockerApps`, `templates/docker/index.php`), Funktion
+**`docker`** (für kein Paket voreingestellt), Tabelle `docker_apps` (Migration 061). Nur isolierte
+Webseiten, nur Hauptserver. Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.ini`,
+Variable `SERNUVIO_DOCKER`).
+
+- **Welche Images**, steht nur in der root-eigenen `docker.ini` (`images = …`); das Panel liest sie
+  zur Anzeige, der Helfer prüft selbst. Ohne Einträge ist die Funktion aus.
+- **Wie:** `docker run` als systemd-Einheit `sernuvio-docker-<konto>.service` mit `--user uid:gid` der
+  Webseite, `--cap-drop ALL`, `no-new-privileges`, `--read-only` + `--tmpfs /tmp`, `--pids-limit`,
+  `--memory`, `--cpus`, `--publish 127.0.0.1:<port>:<intern>`, `--env-file` (root-eigen, 0600),
+  einziger Mount `<site>/.docker-data` → `/data` (Punktordner: beide Vorlagen liefern ihn nicht aus).
+  Ohne `userns-remap`/rootless startet nichts, außer `require_userns = no`.
+- **Weitergabe** wie Node.js: `VhostManager` nimmt `NodeApps::proxyPort() ?: DockerApps::proxyPort()`;
+  Node.js und Docker teilen Portbereich (node.ini) und Vergabe (`NodeAppRepository::usedPorts` zählt
+  beide Tabellen); je Webseite nur eins von beiden (gegenseitig gesperrt). Nach Start/Stopp wird die
+  Webserver-Konfiguration neu geschrieben. Umgebung verschlüsselt (`Crypto`).
+- Geprüft: Einheit und Umgebung entstehen richtig, fremde Images und fehlende User-Namespaces werden
+  abgewiesen. **Nicht** mit laufendem Docker-Daemon geprüft (Prüfumgebung ohne systemd/dockerd).
+
+## Teile einer Sicherung zurückholen
+
+`/websites/{id}/backups/{backup}/browse` (`BackupController::browse`, `templates/backups/browse.php`,
+Knopf „Einzelne Dateien wählen“ im Wiederherstellen-Bereich, nur lokal). `BackupManager::archiveIndex()`
+liest Manifest (`tar -xzOf … manifest.json`) und Inhaltsverzeichnis (`tar -tzf`) einmal je Archiv und legt
+es als `index-<id>-<sha1(name:mtime:size)>.json` im Arbeitsordner ab (höchstens 500 000 Einträge);
+`browseIndex()` zeigt einen Ordner, auch Ordner, die nur implizit vorkommen. Auswahl
+(`POST …/restore-selected`, höchstens 100 Pfade, ganze Ordner zählen als einer): jeder Pfad muss
+`validRestorePath()` bestehen (relativ, kein `..`, keine Steuerzeichen, nicht mit `-`) **und** im
+Inhaltsverzeichnis stehen (`indexHas()`); Datenbanken nur aus dem Manifest. Der Vorgang läuft wie jede
+Wiederherstellung im Arbeiter; Pfade und Datenbanken stehen in `backup_jobs.paths`/`only_databases`
+(JSON, Migration 062). `restore()` packt dann nur `manifest.json`, `<files_dir>/<pfad>` und bei Bedarf
+`databases` aus (`--no-wildcards --`), leert nie und spielt keine Mail. Datenbanken ganz, nicht je Tabelle.
+
+## Erreichbarkeits-Wächter
+
+`UptimeMonitor` (Planer alle fünf Minuten, `curl_multi`, 20 parallel, 15 s je Abruf), Tabellen
+`website_uptime` (Stand) und `website_uptime_hours` (Stundenwerte, 31 Tage), Migration 063. Abruf über
+die öffentliche Adresse wie ein Besucher (DNS, Zertifikat wird geprüft, bis 5 Weiterleitungen).
+Ausgefallen = keine Antwort, Zertifikatsfehler oder Status ≥ 500; 401/403/404 gelten als erreichbar.
+Meldung erst nach zwei Fehlschlägen (`evaluate()`, getestet), Entwarnung beim ersten Erfolg
+(`NotificationManager::uptime`, Schlüssel `uptime.<id>`). Nur aktive Webseiten, auch die auf Knoten.
+Anzeige: Fakt „Erreichbar 99,9 %“ in der Übersicht, Karte `#sv-uptime` im Reiter Einstellungen
+(24 h/7 d/30 d, Antwortzeit, letzte Prüfung), an/aus je Webseite (`POST /websites/{id}/uptime`, Besitzer
+oder Administrator). Abschaltbar mit `uptime.enabled = false`. Geprüft: erreichbar (200),
+Zertifikatsfehler, nicht auflösbar.
+
+## Sicherheits-Header je Webseite
+
+`SecurityHeaders` (feste Vorlagen `off|standard|strict`, HSTS als eigener Schalter, nur mit HTTPS),
+Tabelle `website_headers` (Migration 064), Karte `#sv-headers` im Reiter Einstellungen
+(`SecurityHeaderController`, `POST /websites/{id}/headers`, nur lokal verwaltete vHosts). Keine freie
+Eingabe: jede mögliche Zeile steht wörtlich in der Positivliste von `sernuvio-apply` (Test vergleicht
+`allLines()` mit dem Helfer). nginx: `add_header … always;` in der Server-Phase. **Fallstrick:** eine
+location mit eigenem `add_header` erbt keine — der Seiten-Cache setzt `X-Cache` im PHP-Block, deshalb
+wiederholt `$serverHeader` dort alle Server-Header (behebt nebenbei, dass `X-Robots-Tag` bei
+eingeschaltetem Cache verloren ging). Apache: `Header always set` neben `X-Robots-Tag`. Geprüft mit echtem
+nginx (statisch und PHP mit Cache) und `apache2 -t`.
+
+## Junk-Lernen (IMAPSieve)
+
+`mail_junk_lernen` in `deploy/mail-dns.sh`, eigene Datei `92-sernuvio-junk-learn.conf` (bei Fehlern nur
+sie entfernt). In Junk verschieben/kopieren → `rspamc learn_spam`, aus Junk heraus → `learn_ham`, außer in
+den Papierkorb (Trash/Papierkorb/Deleted Messages) oder innerhalb von Junk. Skripte
+`/etc/dovecot/sieve/bin/sernuvio-learn-{spam,ham}.sh` (root, 0755, laufen als vmail) über
+`vnd.dovecot.pipe`, rspamd-Controller `127.0.0.1:11334` (lokal ohne Kennwort). Sieve-Skripte werden
+vorab übersetzt (`sievec -x '+vnd.dovecot.pipe +vnd.dovecot.environment'`). Dovecot 2.3: `imapsieve_mailbox*`;
+2.4: `mailbox Junk { sieve_script … }` in `namespace inbox` und `imapsieve_from Junk`. **Geprüft** mit
+echtem Dovecot 2.3.21 und IMAP (nach Junk = learn_spam, zurück = learn_ham, Papierkorb = nichts);
+2.4 nur nach Dokumentation, ungeprüft. Roundcube („markasjunk“) verschiebt nach Junk und lernt damit mit.
+
 ## Konventionen
+
+- **Keine fremden Produktmarken** in Oberfläche, Texten und Doku, also keine Vergleiche wie
+  „Alternative zu …“ oder „wie in …“ mit anderen Panels. Ausnahmen: der Plesk-Umzug (die
+  Funktion heißt so, weil sie genau dieses Produkt anspricht) und Dienste, die Sernuvio
+  tatsächlich anbindet (Zahlungsanbieter, Webhooks von Git-Plattformen, Spieleserver-Panel,
+  MCP-Hinweis). Technologien und Standards (PHP, Git, Node.js, MySQL, WordPress, Let's Encrypt …)
+  heißen weiter bei ihrem Namen.
 
 - Code auf Englisch. Jede PHP-Datei beginnt mit `declare(strict_types=1);`, Namespace `Sernuvio\…`,
   ein Typ pro Datei.
@@ -3401,10 +4428,71 @@ weil ihre Statements sofort aus dem Gültigkeitsbereich fallen.
   Basispfad bestehende Webseiten nicht verschiebt.
 - Neue Angaben, die in den vHost einfließen, immer in **beiden** Vorlagen ergänzen (nginx und
   Apache) und danach gegen `nginx -t` beziehungsweise `apachectl configtest` prüfen.
+- **Zentrale Bausteine statt Kopien** (Aufräumen vom 4. Dezember 2026):
+  - Einstellung, die im Webserver landet: `VhostManager::refreshWithFlash($website, 'schluessel.not_managed')`
+    — schreibt und wendet nur für **verwaltete** Webseiten an und hinterlässt die Meldungen. Nicht
+    `write()`/`apply()` von Hand im Controller (die geschützten Verzeichnisse schrieben so auch für
+    fremd verwaltete Webseiten eine eigene Konfiguration).
+  - Externe Programme mit Frist: `ProcessRunner::run()`; root-Helfer mit JSON-Auftrag auf stdin:
+    `ProcessRunner::helper($pfad, $auftrag, $sekunden, $startFehler)` (Mail, PHP-Pool, Isolation —
+    vorher ohne Frist). Helfer mit Auftrag in einer Umgebungsvariablen: `ProcessRunner::run()` mit
+    `$env` (Composer-Einrichtung) bzw. `PackageJobs` für abgekoppelte Läufe.
+  - JSON-Antworten der Oberfläche: `Response::json($daten, $status)` (immer `no-store`, `nosniff`).
+  - Läufe des Planers ohne Anmeldung: `FeatureAccess::ownerAllows($website, $funktion)` und
+    `PackageJobs::queueAsSystem()`; `PackageJobs::LOCAL_ONLY` für Werkzeuge ohne Knoten-Weg.
+  - Bewusst **nicht** zentralisiert: `trusted()`, `rootPath()`, `program()` stehen in jedem root-Helfer
+    unter `deploy/` einzeln. Ein gemeinsames Include müsste vor dem Laden selbst geprüft werden und
+    wäre eine Datei mehr, deren Besitz über root-Rechte entscheidet.
 - Neue Paketangaben immer in **beiden** Profilen ergänzen (`resources/php/debian.php` und
   `rhel.php`) und zusätzlich in den fest eingebauten Profilen von `deploy/sernuvio-php`.
 
 ## Darstellung
+
+### Detailseite einer Webseite (`templates/websites/show.php`)
+
+Seit dem 3. Dezember 2026 gegliedert in drei Teile:
+
+1. **Kopf:** Name, Domain, Zustand, rechts die Aktionen; darunter Kennzahlen als Chips
+   (`.sv-site-facts`): PHP-Version, HTTPS an/aus, Hosting-Server, letzte Sicherung, Belegung.
+   Ein Chip erscheint nur, wenn der Wert bekannt ist.
+2. **Bereiche in der Hauptleiste:** Ist eine Webseite geöffnet, klappen unter „Webseiten“ ihr
+   Name und ihre Bereiche auf (`.sv-subnav` in `partials/sidebar.php`), eingerückt, kompakter als
+   die Hauptpunkte, Gruppen durch dünne Linien getrennt (Übersicht; Dateien und Datenbanken;
+   Entwicklertools; Sicherheit; Server und Verwaltung). Keine zweite Leiste neben dem Inhalt —
+   der Inhalt hat die volle Breite. Gebaut wird die Liste **einmal** in `show.php` als `$nav`
+   (Gruppe → Einträge); ein Eintrag ist ein Reiter (`target` = Kennung des Bereichs, dazu `href`
+   als Rückfall), ein Verweis (`href`: eigene Seite oder Reiter eines Hosting-Knotens) oder
+   gesperrt (`locked` = Grund, grau mit Schloss). **Neue Bereiche kommen in `$nav`.**
+   - Übergabe an die Leiste: `Core\WebsiteNav::publish()`. View::render() erfasst den Inhalt
+     vor dem Layout, deshalb liegt die Liste in einer statischen Eigenschaft, wenn die Leiste
+     gezeichnet wird. Auf der Detailseite schalten die Einträge ohne Neuladen um (Bootstraps Tab;
+     alle Einträge stehen in **einem** `ul.nav`, weil Bootstrap `active` nur innerhalb desselben
+     Elternteils abräumt).
+   - Unterseiten (`/websites/{id}/files`, `/logs`, `/composer`, `/terminal`, `/statistik`,
+     `/hosting/logs` …): `WebsiteNav::forPath()` nimmt die schlanke Fassung aus der Sitzung
+     (`$_SESSION['website_nav']`, die letzten zehn Webseiten; nur Beschriftung, Symbol, Verweis,
+     Sperre — keine Zähler). Aktiv ist der Eintrag, dessen Verweis ohne Anfrage dieser Pfad ist.
+     War die Detailseite in der Sitzung noch nicht offen, zeigt die Leiste Name und Übersicht
+     (eine Abfrage, gleiche Sichtbarkeit wie die Detailseite). Die Verweise laufen wie jede
+     Adresse durch die Rechteprüfung; eine veraltete Fassung öffnet nichts.
+   - Im ausfahrbaren Menü (schmale Bildschirme) sind es gewöhnliche Verweise, kein Umschalten.
+   - **Schmale Bildschirme:** zusätzlich die wischbare Zeile `.sv-site-nav` über dem Inhalt
+     (`d-lg-none`), mit Ausblendung rechts als Hinweis — die Hauptleiste steckt dort hinter dem
+     Menüknopf, und für jeden Bereichswechsel zwei Tipps wären zu viel.
+3. **Inhalt:** die bisherigen `tab-pane`s unverändert. Die Übersicht beginnt mit einem Steckbrief
+   (Pfad, Hostnamen, PHP, SSL, Anlage) und rechts einem kleinen Vorschaubild
+   (`.sv-site-preview`, höchstens 280 px); Neu-Aufnehmen ist ein Symbolknopf, die Seite für das
+   Vorschaubild (nur Administratoren) steht in einem aufklappbaren `<details>`. Darunter die
+   Kachelgruppen mit ihrem Stand als Schnellzugriff.
+
+Verworfen: eine eigene senkrechte Bereichsleiste neben dem Inhalt (erste Fassung desselben
+Tages). Drei Spalten machten den Inhalt auf Laptop-Breite eng, zwei gleich aussehende Leisten
+nebeneinander waren verwirrend, und auf den Unterseiten fehlte sie.
+
+Geprüft mit dem Entwicklungsserver und Chromium bei 1440 und 400 Pixel Breite: Umschalten über
+die Hauptleiste ohne Neuladen, Unterseite mit und ohne vorherigen Besuch der Detailseite, keine
+Unterpunkte auf der Liste der Webseiten.
+
 
 - Zwei Flächen-Ebenen: `--sv-bg` ist die Seite, `--sv-surface` sind Karten und Kacheln. Sie müssen
   sich unterscheiden, sonst wirkt die Oberfläche flach.
@@ -3415,6 +4503,17 @@ weil ihre Statements sofort aus dem Gültigkeitsbereich fallen.
   für die feste Leiste ab Desktop-Breite. Das Offcanvas darf `.sv-sidebar` **nicht** bekommen,
   sonst überschreibt `position: sticky` Bootstraps `position: fixed` und das Menü bleibt im
   Textfluss stehen.
+
+### Schnelle Seiten
+
+Gemessen mit 84 Webseiten: Startseite 348 → 15 Abfragen, Sicherheitsprüfung 176 → 8, Systemprüfung 205 → 22 ms.
+
+- **Keine Abfrage je Webseite in Übersichten.** Für Listen gibt es Sammelabfragen (`allStates()`, `lastFailed()`,
+  `failing()`) und `MalwareScan::brief()`, das die stummgeschalteten Funde nur liest, wenn es Funde gibt.
+- `SystemMetrics::instant()` vergleicht mit den Zählern, die der Planer jede Minute ablegt (`storage/monitor/recent.json`,
+  `remember()`), statt 0,2 s zu warten. Nur ohne frischen Stand (älter als zwei Minuten, Neustart) misst sie selbst.
+- `SystemCheck::checkSudo()` fragt alle Helfer gleichzeitig ab.
+- Migration 067 ergänzt Indizes auf Tabellen, die mit der Zeit wachsen.
 
 ### Auslieferung von CSS und JavaScript
 
@@ -3468,6 +4567,76 @@ schreiben.**
   (`FileManager::managedNames()`). Eine `.user.ini` in einem **Unterordner** bleibt Sache des
   Benutzers und kann die Grenzen dort weiterhin anheben — die PHP-Einstellungen je Webseite sind
   eine Betriebseinstellung, keine Schranke. Erst ein eigener Pool je Webseite macht sie dicht.
+
+### Prüfung vom 17. Dezember 2026
+
+Durchgesehen: SQL (nur vorbereitete Anweisungen, Bezeichner über Positivlisten), Ausgaben in
+Vorlagen (`e()`), JavaScript ohne `innerHTML` mit Serverdaten, Prozessaufrufe (Argumentlisten oder
+`escapeshellarg`, Befehle nur aus der Konfiguration), CSRF, Weiterleitungen, Dateimanager
+(`realpath`), Git (nur https/ssh, kein `ext::`), Webhooks (HMAC, `hash_equals`), Rechte je Route
+und Webseite. Gefunden und behoben:
+
+- **Abrufe von Kundenadressen folgen keiner Umleitung mehr auf fremde Ziele (SSRF).** Eine Seite
+  der Webseite konnte per Umleitung auf `127.0.0.1:…`, interne Netze oder `169.254.169.254`
+  zeigen; der Abruf folgte und zeigte die Antwort.
+  - Geplante Aufgaben (Adresse): `CronManager::fetchUrl()` folgt höchstens drei Umleitungen
+    selbst, jede wieder durch `url()` geprüft (eigene Hostnamen, http/https, kein Port).
+  - Vorschaubilder: Chromium läuft mit totem Proxy (`127.0.0.1:9`), `<-loopback>` und nur den
+    Hostnamen der Webseite als Ausnahme, diese per `--host-resolver-rules` fest auf ihre geprüfte
+    öffentliche Adresse (`publicTargets()`, `FILTER_FLAG_GLOBAL_RANGE`, gegen DNS-Rebinding).
+    Ohne öffentliche Adresse keine Aufnahme. Fremde Inhalte (CDN, Schriften) fehlen dadurch.
+    Ein PAC-Skript reicht nicht: Chromium nimmt Loopback davon immer aus (getestet).
+  - Erreichbarkeits-Wächter: folgt keiner Umleitung mehr; 3xx zählt ohnehin als erreichbar.
+    Vorher ließ sich über Umleitungen und die Fehlermeldung das interne Netz abtasten.
+  Einordnung: Kunden mit PHP können interne Dienste auch aus ihrem eigenen Code erreichen; die
+  Sperre verhindert, dass das Panel selbst dafür der Umweg ist (auch für Konten ohne PHP).
+- **Sitzungen laufen ab:** nach `auth.session_idle_minutes` (Vorgabe 720) ohne Aktivität und
+  `auth.session_max_days` (Vorgabe 14) nach der Anmeldung, geprüft in
+  `SessionRepository::touch()`. Vorher galt eine Sitzung bis zu 30 Tage ohne Aktivität.
+- **Anmeldung verrät Konten nicht mehr über die Laufzeit:** `Auth::passwordMatches()` prüft bei
+  unbekannter E-Mail gegen einen festen bcrypt-Wert (Kosten 12). Benutzt von Browser und API.
+- **Dateiname im Download-Kopf** des Dateimanagers ohne Anführungszeichen und Steuerzeichen,
+  dazu `filename*` (RFC 5987).
+
+Bekannt und bewusst so: `login_server.issuer` wird ohne Eintrag aus `HTTP_HOST` gebildet — für
+Betrieb unter mehreren Adressen eintragen. `config/app.php` gehört nicht zum Update-Paket; neue
+Schlüssel haben deshalb ihre Vorgabe im Code (`App::config(…, Vorgabe)`).
+
+### Wartungsmodus (18. Dezember 2026)
+
+**`Core\MaintenanceMode`** — eine weitere Funktion, die Konkurrenzprodukte (Plesk, cPanel) schon
+länger haben und die hier fehlte: der Besitzer schaltet seine Webseite selbst in den
+Wartungsmodus, mit einer eigenen Adressliste, die währenddessen trotzdem die echte Webseite sieht.
+Anders als `VhostManager`s `$suspended` (administrative Sperre des ganzen Kontos, ohne Ausnahme)
+ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
+
+- Tabelle `website_maintenance` (Migration 066): `enabled`, `ips` (Zeilen, über
+  `BotBlocker::parseIps()` geprüft wie bei der IP-/Bot-Sperre — dieselbe Schreibweise,
+  umgekehrter Sinn: dort sperrt eine Liste aus, hier lässt sie herein).
+- Bedienen dürfen Administratoren und Besitzer mit der schon vorhandenen Funktion `robots` (steht
+  für „robots.txt und Bot-Sperre“ und damit auch für die eigene Sichtbarkeit der Webseite nach
+  außen) — keine neue Funktion, keine neue Migration an `plan_features`.
+- Die Wartungsseite ist die vorhandene eigene Fehlerseite für den Code 503 (`ErrorPageManager`,
+  `RoutingController`). Beim ersten Einschalten ohne eigene 503-Seite legt `MaintenanceMode::save()`
+  eine einfache Standardseite an; eine vorhandene bleibt unberührt und lässt sich wie jede eigene
+  Fehlerseite weiter bearbeiten.
+- **nginx:** `allow <ip>;` je erlaubter Adresse, `deny all;`, dazu `error_page 403 =503 …` — nur
+  wenn eine eigene 503-Seite existiert, sonst bleibt es bei nginx' eingebauter 403-Seite. Dieselbe
+  Server-Phase wie die vorhandene IP-/Bot-Sperre (`$sperre()`), beide Listen vertragen sich: eine
+  erlaubte Adresse gewinnt unabhängig von der Reihenfolge der beiden `deny`-Ketten.
+- **Apache:** `RewriteCond expr "!-R '<ip>'"` je erlaubter Adresse (negiert, ohne `[OR]`, also UND
+  verknüpft — die Regel greift nur, wenn *keine* der Adressen passt), dann
+  `RewriteRule "^/(?!\.well-known/|\.sernuvio-errors/)" - [R=503,L]`. `-R` ist derselbe
+  Ausdruck wie in der vorhandenen IP-Sperre (`$sperre()`), hier nur umgekehrt angewandt. `[R=503]`
+  liefert den Code direkt (kein echtes Redirect bei 4xx/5xx), die eigene 503-Seite kommt über das
+  schon gesetzte `ErrorDocument 503` aus `$fehlerseiten()` — kein eigener Umweg über 403 nötig wie
+  ursprünglich befürchtet, da `RedirectMatch`/`RewriteRule` in Apache einen beliebigen Status
+  direkt setzen können.
+- Geprüft: beide erzeugten Konfigurationen (ein-/ausgeschaltet, mit/ohne Adressliste, mit
+  Node.js-Proxy) mit `nginx -t` und `apachectl -t` gegen echte, lokal installierte Server — nicht
+  nur `php -l`.
+- API: `GET`/`POST /websites/{id}/maintenance`, MCP-Werkzeuge `get_maintenance_mode` und
+  `set_maintenance_mode`.
 
 ## Status
 
@@ -3546,6 +4715,12 @@ schreiben.**
   mit öffentlicher Adresse (`app.url`) und Versandserver sichtbar; gleiche Antwort für vorhandene
   und fehlende Konten, drei Links je Konto und Stunde, Link einmal gültig für 60 Minuten,
   nach dem Zurücksetzen enden alle Sitzungen des Kontos
+- Anmeldung der iOS-App über die REST-API (`/auth/login` mit 2FA, eigener App-Schlüssel, der mit
+  dem Passwortwechsel endet, Abmelden über `DELETE /auth/token`); App in `Sernuvio-App-IOS`
+- REST-API für die App erweitert: Zertifikat anfordern, erneuern und HTTPS einschalten, Sicherung
+  einspielen, geplante Aufgaben anhalten/einschalten, Erreichbarkeits-Wächter schalten, Statistik
+  je Webseite (`/stats`), Verlauf des Servers (`/server/history`), Dienste in `/server`,
+  Ereignisprotokoll (`/events`); jeweils mit MCP-Werkzeug
 - Anmeldeadresse auf der Kontoseite ändern: nur mit dem aktuellen Passwort, Prüfung auf Eindeutigkeit
   ohne Rücksicht auf Groß- und Kleinschreibung in einem SQL-Befehl. Offene Sitzungen bleiben.
 - Zwei-Faktor-Anmeldung mit Authenticator-App (TOTP nach RFC 6238, eigene Umsetzung, sechs Stellen,
@@ -3775,17 +4950,82 @@ schreiben.**
   Abwesenheitsantwort mit leerem Absender erzeugt. Dovecot 2.4 (Debian 13) ungetestet; die Sieve-Konfiguration
   liegt deshalb in einer eigenen Datei (`91-sernuvio-sieve.conf`), die der Installer bei Fehlern wieder entfernt.
 
+- Zertifikate für Webseiten auf Hosting-Knoten: SSL-Reiter im Hauptpanel, Aufträge `cert-*` über
+  den signierten Hosting-Kanal, certbot und Erneuerung bleiben auf dem Knoten (siehe
+  „Zertifikate auf Hosting-Knoten"). Ungetestet gegen einen echten Knoten.
+- Sicherungen und geplante Aufgaben für Webseiten auf Hosting-Knoten: Reiter im Hauptpanel,
+  Archive und Planer auf dem Knoten, Herunterladen in Stücken (siehe „Sicherungen auf
+  Hosting-Knoten" und „Aufgaben auf Hosting-Knoten"). Ungetestet gegen einen echten Knoten.
+- Protokolle, geschützte Verzeichnisse, Weiterleitungen, Hotlink-Schutz und Fehlerseiten für
+  Webseiten auf Hosting-Knoten (siehe die Abschnitte dazu). Ungetestet gegen einen echten Knoten.
+- Git für Webseiten auf Hosting-Knoten und isolierte Webseiten: Klon im `storage/` des Panels,
+  Veröffentlichen ins Jail mit Gruppe und ACL der Webseite, Webhook über den Hauptserver
+  weitergereicht und auf dem Knoten geprüft (siehe „Git auf Hosting-Knoten"). Ungetestet gegen
+  einen echten Knoten.
+- Detailseite einer Webseite neu gegliedert: Kopf mit Kennzahlen, Bereiche aufgeklappt in der
+  Hauptleiste unter „Webseiten“ (auch auf den Unterseiten) statt zweier Zeilen Reiter,
+  Steckbrief mit kleinem Vorschaubild (siehe „Darstellung").
+- REST-API mit Schlüsseln je Konto und MCP-Server darauf (siehe „REST-API und MCP-Server").
+- Umzug aus Plesk über SSH: Webseiten, Dateien, Datenbanken samt Benutzern, Postfächer
+  (siehe „Umzug aus Plesk"). Ungetestet gegen ein echtes Plesk.
+- Node.js-Anwendungen je isolierter Webseite als systemd-Dienst mit Weitergabe durch nginx
+  oder Apache (siehe „Node.js-Anwendungen"). Ungetestet mit echtem systemd.
+- DNS-Diagnose einer Domain (siehe „DNS-Diagnose").
+- robots.txt-Konfigurator je Webseite mit Vorlagen, Prüfung, Tester und noindex, auch für Kunden
+  (siehe „robots.txt je Webseite“).
+- IP- und Bot-Sperre je Webseite und eigene Firewall-Regeln aus der Oberfläche (siehe
+  „IP- und Bot-Sperre je Webseite“, „Eigene Firewall-Regeln“). firewalld ungetestet.
+- WordPress-Verwaltung nach dem Vorbild des WP Toolkit mit intelligentem Aktualisieren, Härtung,
+  wp-cron, Staging, Installieren und Löschen von Plugins/Themes; Schadcode-Suche je Webseite mit
+  Zeitplan, Quarantäne und Benachrichtigung; Sicherheitsprüfung als Ampel; Unterdomains als
+  eigene Webseiten (siehe die gleichnamigen Abschnitte). Nur mit WP-CLI-/ClamAV-Testdouble geprüft.
+- Seitenvorschau ohne DNS, Seiten-Cache (nginx), WordPress-Anmeldung mit einem Klick, Plesk-Umzug mit
+  DNS-Zone, Kunden und Paketen, WordPress/Schadcode-Suche auf Knoten, Schwachstellen-Feed (Wordfence),
+  Quarantäne endgültig löschen und Fehlalarme, Laravel (Webstamm, Veröffentlichen, Worker, Planer),
+  Docker-Container je Webseite (siehe die gleichnamigen Abschnitte).
+- Teile einer Sicherung zurückholen, Erreichbarkeits-Wächter, Sicherheits-Header je Webseite,
+  Junk-Lernen über IMAPSieve, Redis mit Kennwort (siehe die gleichnamigen Abschnitte).
+
 **Offen:**
-- Mail: Lernen über Junk-Ordner (IMAPSieve; Bayes lernt bisher nur automatisch), MTA-STS und TLS-RPT,
+- App: Protokollsuche auf Hosting-Knoten.
+- Node.js: Version je Webseite (nvm/fnm oder mehrere Pakete), Ablaufmeldung bei Absturz,
+  Teilpfad statt ganzer Domain (`/api` an die Anwendung, Rest PHP). Python-Anwendungen
+  (WSGI/ASGI) können auf demselben Weg gebaut werden.
+- Plesk-Umzug: Zertifikate (bewusst nicht, siehe Abschnitt); nicht gegen ein echtes Plesk geprüft
+  (Tabellen `dns_recs`, `clients`, `Subscriptions`, `TmplData` nach Dokumentation angenommen).
+- WordPress: Installationen in Unterordnern; Screenshot-Vergleich beim intelligenten Aktualisieren;
+  Sammel-Härtung der Webserver-Regeln; Unterdomain direkt mit WordPress anlegen; auf Knoten
+  wp-cron-Übernahme und Benachrichtigungen im Hauptpanel.
+- Objektcache (Redis) je Webseite: erst mit ACL-Benutzer je Webseite oder eigener Instanz.
+- Laravel und Docker: auf Hosting-Knoten; Docker mit laufendem Daemon und userns-remap prüfen;
+  mehrere Container je Webseite oder Compose.
+- API für Skripte: Webseiten und Datenbanken anlegen, DNS-Zonen und Mail-Domains anlegen, Dateien hochladen (die App
+  kann das über die App-Brücke); Ratenlimit je Schlüssel.
+- Sperre: für Webseiten auf Knoten; gepflegte IP-Listen (z. B. Spamhaus DROP) als Option mit
+  geprüftem Abruf; DNS-Diagnose zusätzlich gegen die Zone hier vergleichen und regelmäßig
+  im Hintergrund laufen lassen (Meldung bei Fehlern).
+- Die Positivliste von `sernuvio-apply` kennt die Zeilen der Knoten-Spielart nicht
+  (`set $sernuvio_forwarded_https …`, `SetEnvIf X-Forwarded-Proto …`, Prüfpfad): eine
+  Konfiguration mit `proxyHealthPath` würde abgewiesen. Klären, ob Knoten diesen Helfer
+  überhaupt benutzen.
+- Webseiten auf Hosting-Knoten, nächste Schritte in dieser Reihenfolge (Bau nach dem „Muster:
+  Reiter, deren Arbeit auf dem Knoten geschieht"): Zugänge (FTP/SFTP), Verbrauch und
+  PHP-Einstellungen; Ratenlimit für weitergereichte Git-Webhooks. Danach Umzug einer Webseite bzw. eines Kontos zwischen Hauptserver und Knoten (heute lehnt
+  **Benutzer → Hosting-Server** die Neuzuweisung ab, solange Webseiten am alten Ort liegen; der
+  Umzug kann auf dem Sicherungsarchiv und `backup-chunk` aufbauen). Für Zertifikate fehlen noch
+  Wildcard per DNS-01 und Ablaufmeldungen im Hauptpanel; für Aufgaben die Zählung entfernter
+  Aufgaben in der Paketsumme; für Sicherungen die Einstellung der Kopien aus dem Hauptpanel.
+- Mail: Junk-Lernen unter Dovecot 2.4 prüfen; MTA-STS und TLS-RPT,
   DMARC nach einer Beobachtungszeit auf `quarantine` (bisher bewusst `p=none`), Webmail auch unter
   webmail.<domain> (bisher nur /webmail/ auf der Adresse der Oberfläche), Roundcube-Updates aus der Oberfläche
-- Aufräumen: die leere Datei `src/Core/CustomerAccess.php.tmp` entfernen (Löschen war nicht erlaubt) und
-  `lang/en 2.php` prüfen (Dublette)
+- Aufräumen: `src/Core/CustomerAccess.php.tmp` (leer) und `lang/en 2.php` (alte Kopie vom
+  25. November, 88 KB, nicht ausgeliefert — `release-paths.sh` lässt Leerzeichen nicht zu) sind beide
+  in Git; mit `git rm` entfernen.
 - Ein eigener Systembenutzer je Webseite statt eines gemeinsamen Webserver-Benutzers.
   Erst damit sind echte Quoten des Dateisystems möglich (`setquota`) statt der Prüfung
   in der Anwendung.
 - Bei überschrittenem Traffic drosseln (Bandbreite begrenzen)
-- Verwaltung von Python-Anwendungen
+- Verwaltung von Python-Anwendungen (siehe Node.js: derselbe Weg über einen Dienst je Webseite)
 - Dateimanager mit Schreibrechten bei getrennten Systembenutzern je Webseite
 - Git: Submodule, flache Klone, mehrere Repositories je Webseite
 - Vorschaubilder: Aufnahme hinter einem Passwortschutz
@@ -3801,7 +5041,8 @@ schreiben.**
   lässt sich noch nicht ändern, weil daran der vHost, die Zertifikate und das Dokumentenverzeichnis hängen.
 - Paketierung als herunterladbares Release
 - Einrichtung: Deinstallation, unbeaufsichtigte Einrichtung aus einer Antwortdatei
-- Serverschutz, Rest: Virenscanner (bewusst zurückgestellt: Ressourcenbedarf). ModSecurity und
+- Serverschutz, Rest: ständiger Virenscanner (bewusst zurückgestellt: Ressourcenbedarf; auf Abruf gibt es
+  die Schadcode-Suche, ClamAV optional). ModSecurity und
   Fail2ban sind in der Prüfumgebung getestet, nicht auf einem echten Server; ebenso die Firewall-Regeln.
   Weiter offen: neue Webseiten standardmäßig isolieren (berührt Anlage, CMS-Installation und entfernte
-  Knoten), verschlüsselte Sicherungen, DNSSEC mit Anzeige der DS-Einträge, Sicherheits-Header je Webseite.
+  Knoten), verschlüsselte Sicherungen, DNSSEC mit Anzeige der DS-Einträge.

@@ -341,6 +341,7 @@ mail_einrichten() {
     mail_dovecot || return 1
     mail_quota || alles_gut=1
     mail_sieve || alles_gut=1
+    mail_junk_lernen || alles_gut=1
     mail_opendkim || alles_gut=1
     mail_tls || alles_gut=1
 
@@ -460,15 +461,23 @@ RSP
     local redis=0
     if command -v redis-server >/dev/null 2>&1; then
         systemctl enable --now redis-server >/dev/null 2>&1 || true
-        if md_warte_aktiv redis-server 10 && redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
+        # Mit Kennwort, sobald redis-secure.sh eines gesetzt hat
+        if md_warte_aktiv redis-server 10 \
+            && REDISCLI_AUTH="$(cat /etc/sernuvio/redis.pass 2>/dev/null)" redis-cli --no-auth-warning -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
             redis=1
         fi
     fi
     if [ "$redis" -eq 1 ]; then
         cat > /etc/rspamd/local.d/redis.conf <<'RSP'
-# Von Sernuvio geschrieben: Redis nur auf der Loopback-Adresse
+# Von Sernuvio geschrieben: Redis nur auf der Loopback-Adresse; das Kennwort
+# ergänzt deploy/redis-secure.sh
 servers = "127.0.0.1:6379";
 RSP
+        # Redis mit Kennwort: sonst könnte jede Webseite auf diesem Server die
+        # Lerndaten lesen und löschen. Setzt auch das Kennwort in redis.conf oben.
+        # shellcheck source=deploy/redis-secure.sh
+        . "$PROJEKT/deploy/redis-secure.sh"
+        redis_absichern || hinweis "Redis bleibt vorerst ohne Kennwort (siehe oben)."
         # Bayes lernt von selbst aus eindeutigen Fällen (sehr hohe oder sehr niedrige Punktzahl)
         cat > /etc/rspamd/local.d/classifier-bayes.conf <<'RSP'
 # Von Sernuvio geschrieben
@@ -641,6 +650,139 @@ DOV
     fi
     rm -f /tmp/sernuvio-sievec
     ok "Sieve: Spam nach Junk, Abwesenheitsnotizen je Postfach"
+}
+
+# Junk-Lernen: wer eine Mail in den Ordner Junk verschiebt, bringt rspamd bei,
+# dass sie Spam ist; wer sie aus Junk herausholt (nicht in den Papierkorb),
+# dass sie keiner ist. IMAPSieve ruft dafür rspamc über die Pipe-Erweiterung.
+# rspamc spricht mit dem Controller auf 127.0.0.1:11334, der lokal ohne Kennwort
+# lernen lässt. Eigene Datei: ist sie ungültig, wird nur sie entfernt.
+mail_junk_lernen() {
+    local version datei=/etc/dovecot/conf.d/92-sernuvio-junk-learn.conf bin=/etc/dovecot/sieve/bin
+    version="$(md_dovecot_version)"
+    if ! dpkg -s dovecot-sieve >/dev/null 2>&1 || ! command -v rspamc >/dev/null 2>&1; then
+        rm -f "$datei"
+        hinweis "Junk-Lernen übersprungen (dovecot-sieve oder rspamc fehlt)."
+        return 0
+    fi
+
+    mkdir -p /etc/dovecot/sieve "$bin"
+    # Die Skripte laufen als vmail (der IMAP-Prozess): lesen ja, schreiben nein
+    cat > "$bin/sernuvio-learn-spam.sh" <<'SH'
+#!/bin/sh
+# Von Sernuvio geschrieben: in Junk verschoben → Spam lernen
+exec /usr/bin/rspamc -h 127.0.0.1:11334 learn_spam >/dev/null 2>&1
+SH
+    cat > "$bin/sernuvio-learn-ham.sh" <<'SH'
+#!/bin/sh
+# Von Sernuvio geschrieben: aus Junk herausgeholt → kein Spam lernen
+exec /usr/bin/rspamc -h 127.0.0.1:11334 learn_ham >/dev/null 2>&1
+SH
+    sed -i "s#/usr/bin/rspamc#$(command -v rspamc)#" "$bin/sernuvio-learn-spam.sh" "$bin/sernuvio-learn-ham.sh"
+    chown root:root "$bin" "$bin"/sernuvio-learn-*.sh
+    chmod 0755 "$bin" "$bin"/sernuvio-learn-*.sh
+
+    cat > /etc/dovecot/sieve/sernuvio-learn-spam.sieve <<'SIEVE'
+# Von Sernuvio geschrieben: Mail wurde in Junk verschoben oder kopiert
+require ["vnd.dovecot.pipe", "copy", "imapsieve"];
+pipe :copy "sernuvio-learn-spam.sh";
+SIEVE
+    cat > /etc/dovecot/sieve/sernuvio-learn-ham.sieve <<'SIEVE'
+# Von Sernuvio geschrieben: Mail wurde aus Junk geholt. In den Papierkorb ist
+# Löschen, nicht „kein Spam“; Verschieben innerhalb von Junk zählt nicht.
+require ["vnd.dovecot.pipe", "copy", "imapsieve", "environment", "variables"];
+if environment :matches "imap.mailbox" "*" {
+  set "ziel" "${1}";
+}
+if anyof (string :is "${ziel}" "Trash", string :is "${ziel}" "Papierkorb", string :is "${ziel}" "Deleted Messages", string :is "${ziel}" "Junk") {
+  stop;
+}
+pipe :copy "sernuvio-learn-ham.sh";
+SIEVE
+
+    if [ "$version" = "2.3" ] || [ -z "$version" ]; then
+        cat > "$datei" <<'DOV'
+# Von Sernuvio geschrieben (Dovecot 2.3): Junk-Lernen über IMAPSieve
+protocol imap {
+  mail_plugins = $mail_plugins imap_sieve
+}
+plugin {
+  sieve_plugins = sieve_imapsieve sieve_extprograms
+  sieve_global_extensions = +vnd.dovecot.pipe +vnd.dovecot.environment
+  sieve_pipe_bin_dir = /etc/dovecot/sieve/bin
+
+  # Von anderswo nach Junk
+  imapsieve_mailbox1_name = Junk
+  imapsieve_mailbox1_causes = COPY APPEND
+  imapsieve_mailbox1_before = file:/etc/dovecot/sieve/sernuvio-learn-spam.sieve
+
+  # Aus Junk heraus
+  imapsieve_mailbox2_name = *
+  imapsieve_mailbox2_from = Junk
+  imapsieve_mailbox2_causes = COPY
+  imapsieve_mailbox2_before = file:/etc/dovecot/sieve/sernuvio-learn-ham.sieve
+}
+DOV
+    else
+        cat > "$datei" <<'DOV'
+# Von Sernuvio geschrieben (Dovecot 2.4): Junk-Lernen über IMAPSieve
+protocol imap {
+  mail_plugins {
+    imap_sieve = yes
+  }
+}
+sieve_plugins {
+  sieve_imapsieve = yes
+  sieve_extprograms = yes
+}
+sieve_global_extensions {
+  vnd.dovecot.pipe = yes
+  vnd.dovecot.environment = yes
+}
+sieve_pipe_bin_dir = /etc/dovecot/sieve/bin
+namespace inbox {
+  # Von anderswo nach Junk
+  mailbox Junk {
+    sieve_script sernuvio_learn_spam {
+      type = before
+      cause = copy append
+      path = /etc/dovecot/sieve/sernuvio-learn-spam.sieve
+    }
+  }
+}
+# Aus Junk heraus
+imapsieve_from Junk {
+  sieve_script sernuvio_learn_ham {
+    type = before
+    cause = copy
+    path = /etc/dovecot/sieve/sernuvio-learn-ham.sieve
+  }
+}
+DOV
+    fi
+
+    local fehlertext
+    fehlertext="$(doveconf -n 2>&1 >/dev/null || true)"
+    if printf '%s' "$fehlertext" | grep -qiE 'error|fatal'; then
+        fehler "Junk-Lernen für Dovecot ${version:-?} ungültig, bleibt aus:"
+        printf '%s\n' "$fehlertext" | sed 's/^/        /' >&2
+        rm -f "$datei"
+        return 1
+    fi
+
+    # Die Skripte laufen als vmail und dürfen nicht schreiben: also vorher übersetzen
+    local skript
+    for skript in sernuvio-learn-spam sernuvio-learn-ham; do
+        if command -v sievec >/dev/null 2>&1 \
+            && ! sievec -x '+vnd.dovecot.pipe +vnd.dovecot.environment' "/etc/dovecot/sieve/$skript.sieve" 2>/tmp/sernuvio-sievec; then
+            fehler "Das Skript $skript lässt sich nicht übersetzen, Junk-Lernen bleibt aus:"
+            sed 's/^/        /' /tmp/sernuvio-sievec >&2
+            rm -f /tmp/sernuvio-sievec "$datei"
+            return 1
+        fi
+    done
+    rm -f /tmp/sernuvio-sievec
+    ok "Junk-Lernen: in Junk verschieben lernt Spam, herausholen lernt kein Spam (rspamd)"
 }
 
 mail_dovecot() {

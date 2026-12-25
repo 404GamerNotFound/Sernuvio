@@ -41,6 +41,11 @@ final class BackupManager
     private const DB_DIR = 'databases';
     private const MAIL_DIR = 'mail';
 
+    /** Höchstens so viele Pfade auf einmal zurückholen. */
+    public const MAX_PATHS = 100;
+    /** Größere Archive werden nicht durchblättert (Einträge). */
+    private const MAX_INDEX = 500000;
+
     public static function isEnabled(): bool
     {
         return (bool) App::config('backups.enabled', false);
@@ -687,9 +692,20 @@ final class BackupManager
         array $scope,
         bool $leeren,
         array $erlaubteDatenbanken,
-        ?int $mirrorSourceId = null
+        ?int $mirrorSourceId = null,
+        array $pfade = [],
+        ?array $nurDatenbanken = null
     ): array {
         $scope = self::cleanScope($scope);
+        // Teilweise: nur ausgewählte Dateien/Ordner und Datenbanken, nie leeren, nie Mail
+        $teilweise = $pfade !== [] || $nurDatenbanken !== null;
+        if ($teilweise) {
+            $scope = array_values(array_diff($scope, ['mail']));
+            $leeren = false;
+            if ($mirrorSourceId !== null) {
+                return $this->fehler('Ein Rücksync-Archiv lässt sich nur ganz einspielen.');
+            }
+        }
         if ($scope === []) {
             return $this->fehler('Es war nichts ausgewählt, was eingespielt werden soll.');
         }
@@ -725,7 +741,27 @@ final class BackupManager
                 return ['ok' => true, 'message' => 'Rücksync-Archiv eingespielt.'];
             }
 
-            $lauf = $this->exec([$tar, '-xzf', $archiv, '-C', $arbeit], null, $this->timeout());
+            $mitglieder = [];
+            if ($teilweise) {
+                // Nur die gewählten Einträge auspacken; die Namen kommen aus dem
+                // Inhaltsverzeichnis des Archivs (archiveIndex), nicht frei aus der Anfrage
+                $index = $pfade !== [] ? $this->archiveIndex($websiteId, $filename) : ['files_dir' => '', 'entries' => []];
+                $mitglieder = [self::MANIFEST];
+                if ($pfade === []) {
+                    $scope = array_values(array_diff($scope, ['files']));
+                }
+                foreach ($pfade as $pfad) {
+                    if (!self::validRestorePath($pfad) || !self::indexHas($index['entries'], $pfad)) {
+                        return $this->fehler('Diesen Pfad gibt es in der Sicherung nicht: ' . $pfad);
+                    }
+                    $mitglieder[] = $index['files_dir'] . '/' . rtrim($pfad, '/');
+                }
+                if (in_array('databases', $scope, true)) {
+                    $mitglieder[] = self::DB_DIR;
+                }
+            }
+            $lauf = $this->exec(array_merge([$tar, '-xzf', $archiv, '-C', $arbeit],
+                $mitglieder === [] ? [] : array_merge(['--no-wildcards', '--'], $mitglieder)), null, $this->timeout());
             if ($lauf['code'] !== 0) {
                 return $this->fehler('Das Archiv ließ sich nicht auspacken:' . "\n" . trim($lauf['output']));
             }
@@ -746,7 +782,7 @@ final class BackupManager
             }
 
             if (in_array('databases', $scope, true)) {
-                $meldungen[] = $this->restoreDatabases($arbeit, $manifest, $erlaubteDatenbanken);
+                $meldungen[] = $this->restoreDatabases($arbeit, $manifest, $erlaubteDatenbanken, $nurDatenbanken);
             }
 
             if (in_array('mail', $scope, true)) {
@@ -763,6 +799,140 @@ final class BackupManager
         } finally {
             $this->removeTree($arbeit);
         }
+    }
+
+    /**
+     * Inhaltsverzeichnis einer Sicherung: Name des Dateiordners, gesicherte
+     * Datenbanken und alle Einträge darunter (Ordner mit „/“ am Ende). Einmal je
+     * Archiv berechnet (tar -tzf liest das ganze Archiv) und im Arbeitsordner
+     * zwischengespeichert; ein geändertes Archiv ergibt einen neuen Schlüssel.
+     *
+     * @return array{files_dir: string, databases: list<string>, entries: list<string>}
+     */
+    public function archiveIndex(int $websiteId, string $filename): array
+    {
+        $archiv = $this->path($websiteId, $filename);
+        if (!is_file($archiv)) {
+            throw new RuntimeException('Die Sicherung gibt es nicht mehr: ' . $filename);
+        }
+        $tar = $this->tarBinary() ?? throw new RuntimeException('tar ist nicht installiert.');
+        $cache = $this->runDir() . '/index-' . $websiteId . '-' . sha1($filename . ':' . filemtime($archiv) . ':' . filesize($archiv)) . '.json';
+        $daten = json_decode((string) @file_get_contents($cache), true);
+        if (is_array($daten) && isset($daten['files_dir'], $daten['entries'])) {
+            return $daten;
+        }
+
+        $manifestDatei = $this->runDir() . '/manifest-' . bin2hex(random_bytes(6)) . '.json';
+        $listeDatei = $this->runDir() . '/list-' . bin2hex(random_bytes(6)) . '.txt';
+        try {
+            $lauf = $this->exec([$tar, '-xzOf', $archiv, self::MANIFEST], null, $this->timeout(), null, $manifestDatei);
+            $manifest = $lauf['code'] === 0 ? $this->readManifest($manifestDatei) : null;
+            if ($manifest === null || (int) ($manifest['website_id'] ?? 0) !== $websiteId) {
+                throw new RuntimeException('Diese Sicherung lässt sich nicht durchblättern (kein Manifest dieser Webseite).');
+            }
+            $ordner = (string) ($manifest['files_dir'] ?? '');
+            $eintraege = [];
+            if ($ordner !== '') {
+                $lauf = $this->exec([$tar, '-tzf', $archiv], null, $this->timeout(), null, $listeDatei);
+                if ($lauf['code'] !== 0) {
+                    throw new RuntimeException('Das Archiv ließ sich nicht lesen: ' . trim($lauf['output']));
+                }
+                $praefix = $ordner . '/';
+                $griff = fopen($listeDatei, 'rb');
+                while ($griff !== false && ($zeile = fgets($griff)) !== false) {
+                    $zeile = rtrim($zeile, "\n");
+                    if (str_starts_with($zeile, './')) {
+                        $zeile = substr($zeile, 2);
+                    }
+                    if (!str_starts_with($zeile, $praefix) || $zeile === $praefix) {
+                        continue;
+                    }
+                    $eintraege[] = substr($zeile, strlen($praefix));
+                    if (count($eintraege) > self::MAX_INDEX) {
+                        throw new RuntimeException('Die Sicherung hat zu viele Dateien zum Durchblättern; bitte ganz einspielen.');
+                    }
+                }
+                if ($griff !== false) {
+                    fclose($griff);
+                }
+            }
+            $daten = ['files_dir' => $ordner, 'databases' => array_values(array_map('strval', (array) ($manifest['databases'] ?? []))),
+                'entries' => $eintraege];
+            // Alte Verzeichnisse dieser Webseite fallen weg
+            foreach (glob($this->runDir() . '/index-' . $websiteId . '-*.json') ?: [] as $alt) {
+                @unlink($alt);
+            }
+            @file_put_contents($cache, json_encode($daten, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+            @chmod($cache, 0600);
+
+            return $daten;
+        } finally {
+            @unlink($manifestDatei);
+            @unlink($listeDatei);
+        }
+    }
+
+    /**
+     * Unmittelbare Einträge eines Ordners aus dem Inhaltsverzeichnis.
+     *
+     * @param list<string> $eintraege
+     * @return array{dirs: list<string>, files: list<string>}
+     */
+    public static function browseIndex(array $eintraege, string $ordner): array
+    {
+        $praefix = $ordner === '' ? '' : rtrim($ordner, '/') . '/';
+        $ordnerListe = [];
+        $dateien = [];
+        foreach ($eintraege as $eintrag) {
+            if ($praefix !== '' && !str_starts_with($eintrag, $praefix)) {
+                continue;
+            }
+            $rest = substr($eintrag, strlen($praefix));
+            if ($rest === '' || $rest === false) {
+                continue;
+            }
+            $teil = strstr($rest, '/', true);
+            if ($teil !== false) {
+                $ordnerListe[$teil] = true; // Ordner, auch wenn nur Einträge darunter vorkommen
+            } else {
+                $dateien[$rest] = true;
+            }
+        }
+        $ordnerListe = array_keys($ordnerListe);
+        $dateien = array_values(array_diff(array_keys($dateien), $ordnerListe));
+        natcasesort($ordnerListe);
+        natcasesort($dateien);
+
+        return ['dirs' => array_values($ordnerListe), 'files' => array_values($dateien)];
+    }
+
+    /** Relativ, ohne „..“, ohne Steuerzeichen, nicht zu lang. */
+    public static function validRestorePath(string $pfad): bool
+    {
+        if ($pfad === '' || strlen($pfad) > 1000 || str_starts_with($pfad, '/') || str_starts_with($pfad, '-')
+            || preg_match('/[\x00-\x1f\x7f]/', $pfad) === 1) {
+            return false;
+        }
+        foreach (explode('/', rtrim($pfad, '/')) as $teil) {
+            if ($teil === '' || $teil === '.' || $teil === '..') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Steht der Pfad (Datei oder Ordner) im Inhaltsverzeichnis? @param list<string> $eintraege */
+    public static function indexHas(array $eintraege, string $pfad): bool
+    {
+        $pfad = rtrim($pfad, '/');
+        foreach ($eintraege as $eintrag) {
+            if ($eintrag === $pfad || $eintrag === $pfad . '/' || str_starts_with($eintrag, $pfad . '/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -909,7 +1079,7 @@ final class BackupManager
      * @param array<string, mixed> $manifest
      * @param list<string> $erlaubt
      */
-    private function restoreDatabases(string $arbeit, array $manifest, array $erlaubt): string
+    private function restoreDatabases(string $arbeit, array $manifest, array $erlaubt, ?array $nur = null): string
     {
         $client = $this->clientBinary();
         if ($client === null) {
@@ -929,6 +1099,9 @@ final class BackupManager
         try {
             foreach ($dateien as $datei) {
                 $name = basename($datei, '.sql');
+                if ($nur !== null && !in_array($name, $nur, true)) {
+                    continue; // nicht ausgewählt
+                }
 
                 // Nur in Datenbanken schreiben, die heute zu dieser Webseite
                 // gehören. Alles andere wird gemeldet, nicht eingespielt.

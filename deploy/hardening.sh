@@ -9,6 +9,9 @@
 #    Dienste, die später dazukommen, muss man selbst freigeben.
 #  - Datenbanken (MySQL/MariaDB, PostgreSQL, Redis, Memcached) bleiben immer
 #    zu, auch wenn sie öffentlich lauschen. Sie gehören nicht ins Netz.
+#  - rpcbind (Port 111) ebenso; der Dienst wird abgeschaltet, wenn ihn nichts
+#    braucht (NFS und andere RPC-Dienste).
+#  - Hat sernuvio-ssh --close SSH auf das VPN beschränkt, bleibt es dabei.
 #  - Fail2ban sperrt SSH, FTP, Mail, Webmail und die Anmeldung der Oberfläche,
 #    aber nur für Dienste, die auf dem Server tatsächlich installiert sind. Die
 #    Oberfläche drosselt selbst (LoginGuard); Fail2ban sperrt die Adresse dazu
@@ -16,12 +19,16 @@
 #    landet in der Jail recidive (eine Woche).
 #  - Sicherheitsupdates des Systems laufen automatisch (unattended-upgrades bzw.
 #    dnf-automatic), abschaltbar mit --without-auto-updates.
-#  - SSH wird nur mit --ssh-keys-only angefasst, und nur, wenn schon ein
-#    Schlüssel hinterlegt ist. Ein Fehlgriff sperrt sonst den Betreiber aus.
+#  - SSH wird nur auf Schalter oder Nachfrage angefasst (--ssh-keys-only,
+#    --ssh-vpn-only), und immer über sernuvio-ssh: Beweis durch die laufende
+#    Sitzung oder Probebetrieb mit automatischer Rücknahme.
 #  - Die SSH-Ports werden vor dem Aktivieren der Firewall freigegeben. Ohne
 #    das würde man sich beim ersten Aktivieren selbst aussperren.
 
-HD_SCHUTZ_SICHERE_PORTS="3306 5432 6379 11211"
+HD_SCHUTZ_SICHERE_PORTS="3306 5432 6379 11211 111"
+HD_SSH=/usr/local/sbin/sernuvio-ssh
+HD_SSH_VPN_MARKE=/etc/sernuvio/ssh-vpn
+HD_SSH_PROBE=/etc/sernuvio/ssh-probe
 
 # Alle TCP-Ports, die nicht nur auf der Loopback-Adresse lauschen
 hd_lauschende_ports() {
@@ -90,16 +97,24 @@ hd_firewall() {
     local ports="" p
     local ssh_ports listen
 
+    local geschlossen="$HD_SCHUTZ_SICHERE_PORTS" ssh_offen
+
     ssh_ports="$(hd_ssh_ports)"
+    ssh_offen="$ssh_ports"
     listen="$(hd_lauschende_ports)"
+    # mode=sftp: der Port bleibt für das SFTP der Webseiten offen, sshd filtert
+    if grep -qsx 'mode=full' "$HD_SSH_VPN_MARKE"; then
+        geschlossen="$geschlossen $ssh_ports"
+        ssh_offen=""
+    fi
 
     # Reihenfolge: SSH zuerst, dann HTTP/HTTPS, dann was schon lauscht,
     # dann die Spielserver. Datenbanken werden übersprungen.
-    for p in $ssh_ports 80 443; do
+    for p in $ssh_offen 80 443; do
         ports="$ports $p/tcp"
     done
     for p in $listen; do
-        case " $HD_SCHUTZ_SICHERE_PORTS " in *" $p "*) continue ;; esac
+        case " $geschlossen " in *" $p "*) continue ;; esac
         ports="$ports $p/tcp"
     done
     ports="$ports $(hd_spiel_ports)"
@@ -116,14 +131,68 @@ hd_firewall() {
         hd_firewall_firewalld "$ports"
     fi
 
+    if [ -f "$HD_SSH_VPN_MARKE" ]; then
+        if ! "$HD_SSH" --reapply; then
+            # Lieber offen als ausgesperrt
+            for p in $ssh_ports; do ufw allow "$p/tcp" >/dev/null || true; done
+            rm -f "$HD_SSH_VPN_MARKE"
+            fehler "SSH ließ sich nicht auf das VPN beschränken und ist jetzt wieder von außen freigegeben. Prüfen: ufw status numbered"
+        fi
+    fi
+
     hinweis "Offen: $ports"
     hinweis "Datenbanken bleiben zu. Neue Dienste muss man selbst freigeben."
+}
+
+# rpcbind verrät nach außen, welche RPC-Dienste laufen, und taugt als Verstärker
+# für Angriffe auf andere. Gebraucht wird es fast nur für NFS.
+hd_rpcbind_gebraucht() {
+    systemctl is-active --quiet nfs-server 2>/dev/null && return 0
+    grep -qsE '^[^ ]+ [^ ]+ nfs4? ' /proc/mounts && return 0
+    grep -qsE '^[[:space:]]*[^#[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+nfs4?[[:space:]]' /etc/fstab && return 0
+    # Andere angemeldete RPC-Programme; 100000 ist rpcbind selbst
+    rpcinfo -p 127.0.0.1 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $1 != 100000 {da = 1} END {exit !da}'
+}
+
+hd_rpcbind() {
+    if ! systemctl is-active --quiet rpcbind.socket 2>/dev/null \
+        && ! systemctl is-active --quiet rpcbind.service 2>/dev/null \
+        && ! systemctl is-enabled --quiet rpcbind.socket 2>/dev/null \
+        && ! systemctl is-enabled --quiet rpcbind.service 2>/dev/null; then
+        return 0
+    fi
+    if hd_rpcbind_gebraucht; then
+        hinweis "rpcbind bleibt an, weil NFS oder ein anderer RPC-Dienst es braucht. Port 111 wird nicht freigegeben; eine frühere Freigabe bitte selbst prüfen."
+        return 0
+    fi
+    systemctl disable --now rpcbind.socket rpcbind.service >/dev/null 2>&1 || true
+    if systemctl is-active --quiet rpcbind.socket 2>/dev/null || systemctl is-active --quiet rpcbind.service 2>/dev/null; then
+        hinweis "rpcbind ließ sich nicht abschalten. Prüfen: systemctl status rpcbind.socket"
+        return 0
+    fi
+    # Frühere Fassungen haben Port 111 freigegeben, wenn er beim Einrichten lauschte
+    if [ "$PM" = apt ]; then
+        command -v ufw >/dev/null 2>&1 && ufw delete allow 111/tcp >/dev/null 2>&1 || true
+    elif command -v firewall-cmd >/dev/null 2>&1; then
+        firewall-cmd --permanent --remove-port=111/tcp >/dev/null 2>&1 || true
+    fi
+    ok "rpcbind abgeschaltet (nichts auf diesem Server braucht es)"
+}
+
+# Netze von WireGuard und Tailscale: ein paar Tippfehler sollen den Betreiber nicht
+# über das VPN aussperren. Wer dort ist, hat sich schon mit einem Schlüssel ausgewiesen.
+hd_vpn_netze() {
+    local wg
+    for wg in $(ip -o link show type wireguard 2>/dev/null | awk -F': ' '{sub(/@.*/, "", $2); print $2}'); do
+        ip -o addr show 2>/dev/null | awk -v w="$wg" '$2 == w && $4 !~ /^fe80:/ {printf "%s ", $4}'
+    done
+    if ip -o link show dev tailscale0 >/dev/null 2>&1; then printf '100.64.0.0/10 fd7a:115c:a1e0::/48 '; fi
 }
 
 hd_fail2ban() {
     local ssh_ports ignore
     ssh_ports="$(hd_ssh_ports)"
-    ignore="127.0.0.1/8 ::1 $HD_IGNORE"
+    ignore="127.0.0.1/8 ::1 $(hd_vpn_netze)$HD_IGNORE"
 
     pakete_installieren fail2ban
 
@@ -144,6 +213,9 @@ JAIL
     chmod 0644 /etc/fail2ban/jail.d/sernuvio.conf
 
     hd_fail2ban_dienste
+
+    # Einstellungen aus der Oberfläche behalten, aber mit den Ausnahmen von eben
+    if [ -x /usr/local/sbin/sernuvio-protect ]; then /usr/local/sbin/sernuvio-protect --refresh || true; fi
 
     systemctl enable --now fail2ban >/dev/null 2>&1
     systemctl restart fail2ban >/dev/null 2>&1
@@ -287,6 +359,10 @@ hd_auto_updates() {
         hinweis "Automatische Sicherheitsupdates: übersprungen (--without-auto-updates)"
         return 0
     fi
+    if [ -e /etc/sernuvio/auto-updates-off ]; then
+        hinweis "Automatische Sicherheitsupdates sind in der Oberfläche abgeschaltet und bleiben es."
+        return 0
+    fi
     if [ "$PM" = apt ]; then
         pakete_installieren unattended-upgrades
         # Eigene Datei mit höherer Nummer: gewinnt gegen 20auto-upgrades, ohne sie anzufassen
@@ -314,44 +390,72 @@ APT
     hinweis "Roundcube ist auf eine Version festgelegt und kommt nicht über Systemupdates (siehe AGENTS.md)."
 }
 
-# SSH nur mit Schlüssel. Nur auf ausdrücklichen Wunsch und nur, wenn ein Schlüssel da ist.
-hd_ssh() {
-    [ "${HD_SSH_KEYS_ONLY:-0}" -eq 1 ] || return 0
+# Eine Frage, auf die ohne Eingabe Nein gilt. Mit --yes und ohne Terminal: Nein.
+hd_frage() {
+    local antwort
+    [ "$JA" -eq 0 ] && { : </dev/tty; } 2>/dev/null || return 1
+    printf '    %s [j/N] ' "$1" >/dev/tty
+    read -r antwort </dev/tty || return 1
+    [[ "$antwort" =~ ^[jJyY] ]]
+}
 
-    local datei schluessel=0
-    for datei in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
-        [ -f "$datei" ] || continue
-        if grep -qE '^(ssh-|ecdsa-|sk-)' "$datei"; then
-            schluessel=1
-            break
+# Läuft eine SSH-Änderung auf Probe, hier auf die zweite Anmeldung warten.
+# Bricht jemand ab oder reißt die Verbindung, nimmt cron sie zurück.
+hd_ssh_probe() {
+    local antwort
+    if [ "$JA" -eq 1 ] || ! { : </dev/tty; } 2>/dev/null; then
+        hinweis "Nicht vergessen: neu anmelden und mit sudo sernuvio-ssh --confirm bestätigen."
+        return 0
+    fi
+    while [ -f "$HD_SSH_PROBE" ]; do
+        printf '    Im zweiten Fenster angemeldet? Enter = prüfen und behalten, z = zurücknehmen: ' >/dev/tty
+        read -r antwort </dev/tty || return 0
+        if [[ "$antwort" =~ ^[zZ] ]]; then
+            "$HD_SSH" --undo || true
+            return 0
         fi
+        "$HD_SSH" --confirm && return 0
     done
-    if [ "$schluessel" -ne 1 ]; then
-        hinweis "--ssh-keys-only: kein SSH-Schlüssel hinterlegt. Passwortanmeldung bleibt an, sonst sperrt man sich aus."
+    hinweis "Die Frist ist abgelaufen, der vorige Stand gilt wieder."
+}
+
+hd_ssh_ausfuehren() {
+    local code=0
+    "$HD_SSH" "$@" || code=$?
+    case "$code" in
+        0) ;;
+        3) hd_ssh_probe ;;
+        *) fehler "SSH bleibt, wie es war." ;;
+    esac
+}
+
+# SSH nur mit Schlüssel, SSH nur über VPN. Auf Schalter oder Nachfrage; geändert
+# wird über sernuvio-ssh, das vor dem Aussperren schützt.
+hd_ssh() {
+    local stand
+    stand="$("$HD_SSH" --status)" || { hinweis "Der SSH-Stand ließ sich nicht lesen."; return 1; }
+
+    if [ -f "$HD_SSH_PROBE" ]; then
+        hinweis "Eine SSH-Änderung läuft noch auf Probe. Erst bestätigen (sernuvio-ssh --confirm) oder zurücknehmen (--undo)."
         return 0
     fi
-    if [ ! -d /etc/ssh/sshd_config.d ] || ! grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d' /etc/ssh/sshd_config; then
-        hinweis "--ssh-keys-only: sshd liest kein sshd_config.d. Bitte von Hand einstellen."
-        return 0
+    if [ "$HD_SSH_KEYS_ONLY" -eq 1 ] \
+        || { [[ "$stand" == *'"keys_only":false'*'"has_key":true'*'"reads_dir":true'* ]] \
+            && hd_frage "SSH-Anmeldung nur noch mit Schlüssel erlauben? (Mit Absicherung gegen Aussperren)"; }; then
+        hd_ssh_ausfuehren --keys-only
     fi
 
-    # 10-…: sshd nimmt den ersten Wert, damit gewinnt diese Datei gegen 50-cloud-init.conf
-    datei=/etc/ssh/sshd_config.d/10-sernuvio.conf
-    cat > "$datei" <<'SSH'
-# Von Sernuvio geschrieben (install.sh --ssh-keys-only)
-PermitRootLogin prohibit-password
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-SSH
-    chmod 0644 "$datei"
-    if ! sshd -t 2>/dev/null; then
-        rm -f "$datei"
-        fehler "sshd lehnt die Einstellung ab, nichts geändert."
-        return 1
+    if [ -f "$HD_SSH_VPN_MARKE" ]; then return 0; fi
+    if [ -f "$HD_SSH_PROBE" ]; then
+        [ "$HD_SSH_VPN_ONLY" -eq 0 ] || hinweis "--ssh-vpn-only übersprungen: erst die laufende SSH-Änderung bestätigen, dann sudo sernuvio-ssh --close"
+        return 0
     fi
-    systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || true
-    ok "SSH nur noch mit Schlüssel (laufende Verbindungen bleiben bestehen)"
-    hinweis "Vor dem Abmelden in einem zweiten Fenster prüfen, dass die Anmeldung mit Schlüssel klappt."
+    if [ "$HD_SSH_VPN_ONLY" -eq 1 ]; then
+        if [ "$HD_SSH_SFTP" -eq 1 ]; then hd_ssh_ausfuehren --close --include-sftp; else hd_ssh_ausfuehren --close; fi
+    elif [[ "$stand" == *'"ufw":true'*'"ipv6_gap":false'*'"autostart":true'* ]] \
+        && hd_frage "SSH nur noch über das VPN erlauben? Das SFTP der Webseiten geht weiter von außen. (Mit Absicherung gegen Aussperren)"; then
+        hd_ssh_ausfuehren --close
+    fi
 }
 
 # ModSecurity für Webseiten, die man je Seite auf "nur protokollieren" oder
@@ -436,6 +540,7 @@ hd_installieren() {
 
     hd_fail2ban
     hd_waf
+    hd_rpcbind
     hd_firewall
     hd_auto_updates || true
     hd_ssh || true

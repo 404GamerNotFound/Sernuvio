@@ -8,6 +8,7 @@ use Sernuvio\Core\ClusterHosting;
 use Sernuvio\Core\PhpMyAdmin;
 use Sernuvio\Core\Security;
 use Sernuvio\Core\View;
+use Sernuvio\Controllers\ApiController;
 use Sernuvio\Controllers\HostingNodeController;
 
 $uri = $_SERVER['REQUEST_URI'] ?? '/';
@@ -24,6 +25,11 @@ if (ClusterHosting::isWorker()) {
     } else {
         http_response_code(403);
     }
+    return;
+}
+// REST-API: ohne Sitzung, ohne Cookies, ohne den Router der Oberfläche
+if ($path === ApiController::PREFIX || str_starts_with($path, ApiController::PREFIX . '/')) {
+    (new ApiController())->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', $path);
     return;
 }
 if (str_starts_with($path, PhpMyAdmin::PREFIX)) {

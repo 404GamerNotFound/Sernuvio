@@ -6,8 +6,10 @@
  * @var ?array<string, mixed> $stats
  * @var bool $readable
  * @var int $mb
+ * @var string $base   Adresse der Protokolle (für Webseiten auf einem Hosting-Knoten /websites/{id}/hosting/logs)
  */
 $id = (int) $website['id'];
+$base ??= '/websites/' . $id . '/logs';
 
 $zahl = static fn (int $n): string => number_format($n, 0, ',', '.');
 $prozent = static fn (int $wert, int $max): int => $max > 0 ? (int) round($wert / $max * 100) : 0;
@@ -25,7 +27,7 @@ $menge = static function (int $bytes): string {
         <p class="text-secondary mb-0 small"><?= e(t('logs.stats_note', ['mb' => $mb])) ?></p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/websites/<?= $id ?>/logs?file=access">
+        <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="<?= e($base) ?>?file=access">
             <?= icon('logs') ?><span><?= e(t('logs.title')) ?></span>
         </a>
         <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/websites/<?= $id ?>">

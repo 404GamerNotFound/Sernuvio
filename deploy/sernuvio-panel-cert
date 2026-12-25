@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Sernuvio: selbst ausgestelltes Zertifikat der Oberfläche anlegen und aktuell halten.
+#
+# Aufruf als root:
+#   sernuvio-panel-cert [--host NAME] [--reload] [--quiet]
+#   sernuvio-panel-cert --fingerprint   SHA-256-Fingerabdruck des aktuellen Zertifikats
+#                                       (zum Vergleich mit der Anzeige der iOS-App)
+#
+# Rückgabe: 0 unverändert, 10 neu erzeugt, 1 Fehler.
+#
+# Ein selbst ausgestelltes Zertifikat (Aussteller = Inhaber) wird neu erzeugt, wenn es fehlt,
+# in 30 Tagen abläuft, länger als 825 Tage gilt oder nicht als Server-Zertifikat (serverAuth)
+# markiert ist. iOS und macOS lehnen solche Zertifikate seit iOS 13 auch nach ausdrücklichem
+# Vertrauen ab, die iOS-App käme nie durch. Ein Zertifikat einer echten Stelle (Let's Encrypt),
+# das jemand unter /etc/sernuvio/panel/ eingetragen hat, bleibt immer unberührt.
+#
+# install.sh ruft das ohne --reload (es lädt den Webserver danach selbst neu), der tägliche
+# Cron-Eintrag /etc/cron.daily/sernuvio-panel-cert mit --reload --quiet.
+set -euo pipefail
+umask 022
+
+CERT=/etc/sernuvio/panel/cert.pem
+KEY=/etc/sernuvio/panel/key.pem
+HOST=""
+RELOAD=0
+QUIET=0
+TAGE=825
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --host) HOST="${2:-}"; shift 2 ;;
+        --reload) RELOAD=1; shift ;;
+        --quiet) QUIET=1; shift ;;
+        --fingerprint)
+            [ -r "$CERT" ] || { echo "Kein lesbares Zertifikat unter $CERT." >&2; exit 1; }
+            openssl x509 -in "$CERT" -noout -fingerprint -sha256 | cut -d= -f2
+            exit 0 ;;
+        *) echo "Unbekannte Angabe: $1" >&2; exit 1 ;;
+    esac
+done
+
+sag() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$*"; }
+
+[ "$(id -u)" -eq 0 ] || { echo "Nur als root." >&2; exit 1; }
+command -v openssl >/dev/null 2>&1 || { echo "openssl fehlt." >&2; exit 1; }
+
+grund=""
+if [ ! -s "$CERT" ] || [ ! -s "$KEY" ]; then
+    grund="fehlt"
+else
+    inhaber="$(openssl x509 -in "$CERT" -noout -subject -nameopt RFC2253 2>/dev/null | sed 's/^subject=//' || true)"
+    aussteller="$(openssl x509 -in "$CERT" -noout -issuer -nameopt RFC2253 2>/dev/null | sed 's/^issuer=//' || true)"
+    if [ -z "$inhaber" ] || [ "$inhaber" != "$aussteller" ]; then
+        sag "Zertifikat einer Zertifizierungsstelle — bleibt unverändert."
+        exit 0
+    fi
+    von="$(date -d "$(openssl x509 -in "$CERT" -noout -startdate | cut -d= -f2)" +%s 2>/dev/null || echo 0)"
+    bis="$(date -d "$(openssl x509 -in "$CERT" -noout -enddate | cut -d= -f2)" +%s 2>/dev/null || echo 0)"
+    if ! openssl x509 -in "$CERT" -noout -checkend 2592000 >/dev/null 2>&1; then
+        grund="läuft in 30 Tagen ab"
+    elif [ $(( (bis - von) / 86400 )) -gt "$TAGE" ]; then
+        grund="gilt länger als $TAGE Tage"
+    elif ! openssl x509 -in "$CERT" -noout -text 2>/dev/null | grep -q "TLS Web Server Authentication"; then
+        grund="ohne serverAuth"
+    fi
+    # Den bisherigen Namen beibehalten, damit Browser und App denselben Host sehen
+    if [ -z "$HOST" ]; then
+        HOST="$(printf '%s' "$inhaber" | sed -n 's/.*CN=\([^,]*\).*/\1/p')"
+    fi
+fi
+
+if [ -z "$grund" ]; then
+    sag "Selbst ausgestelltes Zertifikat der Oberfläche ist gültig — bleibt unverändert."
+    exit 0
+fi
+
+[ -n "$HOST" ] || HOST="$(hostname -f 2>/dev/null || hostname)"
+[ -n "$HOST" ] || HOST="sernuvio.local"
+
+san="DNS:$HOST,DNS:localhost,IP:127.0.0.1"
+for ip in $(hostname -I 2>/dev/null || true); do
+    case "$ip" in
+        *:*) ;;   # IPv6 bleibt draußen
+        *) case ",$san," in *",IP:$ip,"*) ;; *) san="$san,IP:$ip" ;; esac ;;
+    esac
+done
+
+install -d -o root -g root -m 0755 /etc/sernuvio/panel
+neu_cert="$(mktemp /etc/sernuvio/panel/.cert.XXXXXX)"
+neu_key="$(mktemp /etc/sernuvio/panel/.key.XXXXXX)"
+trap 'rm -f "$neu_cert" "$neu_key"' EXIT
+
+if ! openssl req -x509 -newkey rsa:2048 -nodes -days "$TAGE" \
+        -keyout "$neu_key" -out "$neu_cert" \
+        -subj "/CN=$HOST" \
+        -addext "subjectAltName=$san" \
+        -addext "extendedKeyUsage=serverAuth" \
+        -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+        -addext "basicConstraints=critical,CA:FALSE" \
+        >/dev/null 2>&1; then
+    echo "Das Zertifikat ließ sich nicht erzeugen." >&2
+    exit 1
+fi
+
+# Das alte aufheben, dann beide Dateien in einem Zug austauschen
+if [ -s "$CERT" ]; then
+    cp -p "$CERT" "$CERT.vorher"
+    cp -p "$KEY" "$KEY.vorher"
+fi
+chown root:root "$neu_cert" "$neu_key"
+chmod 0644 "$neu_cert"
+chmod 0600 "$neu_key"
+mv -f "$neu_key" "$KEY"
+mv -f "$neu_cert" "$CERT"
+trap - EXIT
+
+fingerabdruck="$(openssl x509 -in "$CERT" -noout -fingerprint -sha256 | cut -d= -f2)"
+logger -t sernuvio-panel-cert "Zertifikat der Oberfläche neu erzeugt ($grund): $fingerabdruck" 2>/dev/null || true
+sag "Zertifikat der Oberfläche neu erzeugt ($grund), gültig $TAGE Tage für $HOST."
+sag "SHA-256: $fingerabdruck"
+
+if [ "$RELOAD" -eq 1 ]; then
+    if systemctl is-active --quiet apache2 2>/dev/null; then
+        apachectl configtest >/dev/null 2>&1 && systemctl reload apache2
+    elif systemctl is-active --quiet httpd 2>/dev/null; then
+        apachectl configtest >/dev/null 2>&1 && systemctl reload httpd
+    elif systemctl is-active --quiet nginx 2>/dev/null; then
+        nginx -t >/dev/null 2>&1 && systemctl reload nginx
+    fi
+fi
+
+exit 10

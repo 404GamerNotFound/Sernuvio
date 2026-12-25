@@ -149,8 +149,21 @@ final class BackupRepository extends Repository
         string $source,
         string $startedAt,
         ?int $backupId = null,
-        bool $clean = false
+        bool $clean = false,
+        array $paths = [],
+        ?array $onlyDatabases = null
     ): int {
+        // Teilweise wiederherstellen: Pfade und Datenbanken als JSON, sonst wie bisher
+        if ($paths !== [] || $onlyDatabases !== null) {
+            return $this->insert(
+                'INSERT INTO backup_jobs (website_id, backup_id, action, scope, clean, status, source, started_at, paths, only_databases)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [$websiteId, $backupId, $action, implode(',', $scope), 0, BackupManager::STATUS_RUNNING, $source, $startedAt,
+                    $paths === [] ? '' : (string) json_encode(array_values($paths), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                    $onlyDatabases === null ? '' : (string) json_encode(array_values($onlyDatabases))]
+            );
+        }
+
         return $this->insert(
             'INSERT INTO backup_jobs (website_id, backup_id, action, scope, clean, status, source, started_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -220,5 +233,13 @@ final class BackupRepository extends Repository
              WHERE w.backup_schedule <> '' AND w.status = 'active'
              ORDER BY w.id"
         );
+    }
+
+    /** @return list<array<string, mixed>> Webseiten, deren jüngster Vorgang scheiterte */
+    public function lastFailed(): array
+    {
+        return $this->fetchAll("SELECT j.website_id, j.message FROM backup_jobs j
+             JOIN (SELECT website_id, MAX(id) AS id FROM backup_jobs WHERE action = 'create' GROUP BY website_id) x ON x.id = j.id
+             WHERE j.status = 'failed'");
     }
 }

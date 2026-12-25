@@ -61,6 +61,9 @@
     <div class="card-footer bg-transparent d-flex flex-wrap gap-2">
         <button class="btn btn-primary" type="submit"><?= e(t('security.save')) ?></button>
         <a class="btn sv-chip" href="/settings/system/notifications"><?= e(t('notifications.title')) ?></a>
+        <a class="btn sv-chip" href="/settings/system/firewall"><?= e(t('firewall.title')) ?></a>
+        <a class="btn sv-chip" href="/settings/system/ports"><?= e(t('ports.title')) ?></a>
+        <a class="btn sv-chip" href="/settings/system/ssh"><?= e(t('ssh.title')) ?></a>
     </div>
 </form>
 

@@ -140,7 +140,11 @@ foreach ($git->pendingJobs() as $job) {
                 $repositories->markCloned($repositoryId);
             }
 
-            if ($ok && $step === 'deploy' && (int) ($current['composer_after_deploy'] ?? 0) === 1) {
+            // Laravel-Ablauf (PhpApp) bringt composer install selbst mit; dann nicht doppelt
+            $laravel = $ok && $step === 'deploy' ? \Sernuvio\Core\PhpApp::afterGitDeploy($website) : '';
+            if ($laravel !== '') {
+                $git->appendLog($id, '[' . $stamp() . '] ' . $laravel . "\n");
+            } elseif ($ok && $step === 'deploy' && (int) ($current['composer_after_deploy'] ?? 0) === 1) {
                 $git->appendLog($id, '[' . $stamp() . '] ' . $git->afterDeployComposer($current, $website) . "\n");
             }
 

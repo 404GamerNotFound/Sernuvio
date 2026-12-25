@@ -5,9 +5,10 @@
  * @var array<string, mixed> $website
  * @var list<array<string, mixed>> $dirs   je Eintrag ergänzt: users, exists
  * @var int $limit
+ * @var string $base   Ziel der Formulare; für Webseiten auf einem Hosting-Knoten /websites/{id}/hosting/protected
  */
 $id = (int) $website['id'];
-$base = '/websites/' . $id . '/protected';
+$base ??= '/websites/' . $id . '/protected';
 ?>
 <div class="card mb-3">
     <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">

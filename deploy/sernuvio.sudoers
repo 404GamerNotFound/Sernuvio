@@ -1,4 +1,4 @@
-# Sernuvio: Erlaubt dem Panel-Benutzer genau elf Befehle als root.
+# Sernuvio: Erlaubt dem Panel-Benutzer genau vierzehn Befehle als root.
 #
 # install.sh ersetzt @PANEL_USER@ und prüft die fertige Datei mit visudo.
 #
@@ -16,8 +16,15 @@ Defaults!/usr/local/sbin/sernuvio-site-isolation !requiretty
 Defaults!/usr/local/sbin/sernuvio-terminal !requiretty
 Defaults!/usr/local/sbin/sernuvio-composer !requiretty
 Defaults!/usr/local/sbin/sernuvio-python   !requiretty
+Defaults!/usr/local/sbin/sernuvio-node     !requiretty
+Defaults!/usr/local/sbin/sernuvio-firewall !requiretty
 Defaults!/usr/local/sbin/sernuvio-mail     !requiretty
 Defaults!/usr/local/sbin/sernuvio-fpm-pool !requiretty
+Defaults!/usr/local/sbin/sernuvio-sitetool !requiretty
+Defaults!/usr/local/sbin/sernuvio-phpapp   !requiretty
+Defaults!/usr/local/sbin/sernuvio-docker   !requiretty
+Defaults!/usr/local/sbin/sernuvio-ssh      !requiretty
+Defaults!/usr/local/sbin/sernuvio-protect  !requiretty
 
 # Der Terminal-Helfer bekommt seinen Auftrag über diese eine Variable. Sie
 # enthält Kennung, Domain und Fenstergröße der Sitzung — nichts Geheimes, und
@@ -34,6 +41,27 @@ Defaults!/usr/local/sbin/sernuvio-composer env_keep += "SERNUVIO_COMPOSER"
 # Und für Python. Derselbe Gedanke, dieselbe Prüfung im Helfer.
 Defaults!/usr/local/sbin/sernuvio-python env_keep += "SERNUVIO_PYTHON"
 
+# Und für Node.js: Vorgang, Webseite und Einstellungen der Anwendung.
+Defaults!/usr/local/sbin/sernuvio-node env_keep += "SERNUVIO_NODE"
+
+# Und für die eigenen Firewall-Regeln: der Gesamtzustand der Regeln.
+Defaults!/usr/local/sbin/sernuvio-firewall env_keep += "SERNUVIO_FIREWALL"
+
+# Und für WordPress-Verwaltung und Schadcode-Suche: Vorgang, Webseite, Slugs.
+Defaults!/usr/local/sbin/sernuvio-sitetool env_keep += "SERNUVIO_SITETOOL"
+
+# Und für PHP-Anwendungen (Laravel): Vorgang, Webseite, Worker und Planer.
+Defaults!/usr/local/sbin/sernuvio-phpapp env_keep += "SERNUVIO_PHPAPP"
+
+# Und für Docker-Container: Vorgang, Webseite, Image aus der Liste in docker.ini.
+Defaults!/usr/local/sbin/sernuvio-docker env_keep += "SERNUVIO_DOCKER"
+
+# SSH: ein Wort aus einer festen Liste; Änderungen gelten von hier nur auf Probe.
+Defaults!/usr/local/sbin/sernuvio-ssh env_keep += "SERNUVIO_SSH"
+
+# Fail2ban und Sicherheitsupdates: feste Zeiten, begrenzte Zahlen, Adressen.
+Defaults!/usr/local/sbin/sernuvio-protect env_keep += "SERNUVIO_PROTECT"
+
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-apply ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-php ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-cert ""
@@ -43,5 +71,12 @@ Defaults!/usr/local/sbin/sernuvio-python env_keep += "SERNUVIO_PYTHON"
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-terminal ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-composer ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-python ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-node ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-firewall ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-mail ""
 @PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-fpm-pool ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-sitetool ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-phpapp ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-docker ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-ssh ""
+@PANEL_USER@ ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-protect ""

@@ -38,11 +38,30 @@ final class SessionRepository extends Repository
         );
     }
 
-    /** Liefert true, solange der Eintrag existiert. Aktualisiert die letzte Aktivität. */
-    public function touch(int $userId, string $hash): bool
+    /**
+     * Liefert true, solange der Eintrag existiert und nicht abgelaufen ist. Aktualisiert
+     * die letzte Aktivität. Abgelaufen ist eine Sitzung nach $idleSeconds ohne Aktivität
+     * oder $maxSeconds nach der Anmeldung (0 = keine Grenze); sie wird dann gelöscht.
+     */
+    public function touch(int $userId, string $hash, int $idleSeconds = 0, int $maxSeconds = 0): bool
     {
-        $zeile = $this->fetchOne('SELECT id FROM user_sessions WHERE id = ? AND user_id = ?', [$hash, $userId]);
+        $zeile = $this->fetchOne(
+            'SELECT id, created_at, last_seen_at FROM user_sessions WHERE id = ? AND user_id = ?',
+            [$hash, $userId]
+        );
         if ($zeile === null) {
+            return false;
+        }
+
+        // Zeiten stehen als UTC (datetime('now'))
+        $jetzt = time();
+        $zuletzt = strtotime((string) $zeile['last_seen_at'] . ' UTC') ?: $jetzt;
+        $begonnen = strtotime((string) $zeile['created_at'] . ' UTC') ?: $jetzt;
+        // Die letzte Aktivität wird nur alle TOUCH_SECONDS geschrieben: so viel Spielraum gehört dazu
+        if (($idleSeconds > 0 && $jetzt - $zuletzt > $idleSeconds + self::TOUCH_SECONDS)
+            || ($maxSeconds > 0 && $jetzt - $begonnen > $maxSeconds)) {
+            $this->execute('DELETE FROM user_sessions WHERE id = ?', [$hash]);
+
             return false;
         }
 

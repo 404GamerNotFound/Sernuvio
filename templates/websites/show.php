@@ -6,6 +6,7 @@ use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Core\SyncStatus;
 use Sernuvio\Core\VhostManager;
 use Sernuvio\Core\View;
+use Sernuvio\Core\WebsiteNav;
 use Sernuvio\Core\WebsiteCopy;
 use Sernuvio\Core\WebsiteSecurity;
 
@@ -26,6 +27,12 @@ $url = '/websites/' . $id;
 $selectedTab = $hosted['tab'] ?? Input::query('tab');
 $filesActive = $hosted !== null && $selectedTab === 'files';
 $hostedDbActive = $hosted !== null && $selectedTab === 'databases';
+// Reiter, deren Arbeit auf dem Hosting-Knoten geschieht (HostedWebsiteController::detail)
+$remoteTabs = $hosted['remoteTabs'] ?? [];
+$remoteLabels = ['ssl' => 'website.tab_ssl', 'backups' => 'website.tab_backups', 'cron' => 'website.tab_cron',
+    'protected' => 'website.tab_protected', 'routing' => 'website.tab_routing', 'git' => 'website.tab_git'];
+$hostedRemoteTab = $hosted !== null && ($remoteTabs[$selectedTab] ?? false) ? $selectedTab : null;
+$hostedSslActive = $hostedRemoteTab === 'ssl';
 $cmsJob = $hosted['cmsJob'] ?? $cmsJob ?? null;
 $composerReady ??= false;
 $composerInfo ??= [];
@@ -33,6 +40,9 @@ $composerReason ??= null;
 $pythonReady ??= false;
 $pythonInfo ??= [];
 $pythonReason ??= null;
+$nodeReady ??= false;
+$nodeInfo ??= [];
+$nodeReason ??= null;
 if ($hostedOnly) {
     $credentials = $databases = $managedSqlite = [];
     $sqliteAvailable = $mysqlEnabled = $sslEnabled = $gitEnabled = $cronEnabled = $logsEnabled = $backupsEnabled = false;
@@ -68,7 +78,7 @@ $settingsActive = $active('settings');
 $dbActive = $active('databases');
 $sslActive = $active('ssl');
 $accessActive = $active('access');
-$manageActive = !$filesActive && !$hostedDbActive && !$active($selectedTab);
+$manageActive = !$filesActive && !$hostedDbActive && $hostedRemoteTab === null && !$active($selectedTab);
 $isolated = SiteIsolation::enabled($website);
 $dbCount = count($databases) + count($managedSqlite) + ($sqliteDatabase !== null ? 1 : 0);
 
@@ -101,6 +111,7 @@ $groups = [
                 : t('tile.usage_summary', ['disk' => bytes_text((int) $usage['usage']['disk']),
                     'traffic' => bytes_text((int) $usage['usage']['traffic'])])],
         'backups' => ['icon' => 'disk', 'title' => t('tile.backups'), 'tab' => 'backups',
+            'url' => ($remoteTabs['backups'] ?? false) ? $url . '?tab=backups' : null,
             'note' => $backups === null ? t('tile.backups_off')
                 : ($latestBackup === null ? t('tile.backups_free')
                     : t('tile.backups_summary', ['count' => count($backups['list']), 'date' => $latestBackup])),
@@ -116,12 +127,15 @@ $groups = [
         'webserver' => ['icon' => 'stack', 'title' => t('tile.vhost'), 'tab' => 'webserver',
             'note' => $managed ? t('vhost.managed_short', ['server' => $webserver]) : t('vhost.unmanaged_short'),
             'reason' => $isAdmin ? null : t('tile.admin_only')],
-        'logs' => ['icon' => 'logs', 'title' => t('tile.logs'), 'url' => $logsEnabled ? $url . '/logs' : null,
+        'logs' => ['icon' => 'logs', 'title' => t('tile.logs'), 'url' => ($remoteTabs['logs'] ?? false) ? $url . '/hosting/logs'
+            : ($logsEnabled ? $url . '/logs' : null),
             'note' => $logsEnabled ? t('tile.logs_note') : t('tile.logs_off')],
         'cron' => ['icon' => 'cron', 'title' => t('tile.cron'), 'tab' => 'cron',
+            'url' => ($remoteTabs['cron'] ?? false) ? $url . '?tab=cron' : null,
             'note' => $cron === null ? t('tile.cron_off') : ($cron['tasks'] === [] ? t('tile.cron_free')
                 : t('tile.cron_summary', ['count' => count($cron['tasks']), 'enabled' => $enabledTasks]))],
         'git' => ['icon' => 'git', 'title' => t('tile.git'), 'tab' => 'git',
+            'url' => ($remoteTabs['git'] ?? false) ? $url . '?tab=git' : null,
             'note' => $git === null ? t('tile.git_off') : ($git['repository'] === null ? t('tile.git_free')
                 : t('tile.git_connected', ['branch' => $git['repository']['branch']])),
             'detail' => isset($git['behind']) && $git['behind'] > 0 ? t('tile.git_behind', ['count' => $git['behind']]) : null,
@@ -140,17 +154,49 @@ $groups = [
                 : t($hostedOnly ? 'tile.python_remote' : 'tile.python_free')),
             'reason' => !$isAdmin && !$darf('python') ? t('tile.package_access')
                 : ($pythonReason ?? t('tile.python_unavailable'))],
+        'nodejs' => ['icon' => 'nodejs', 'title' => t('tile.nodejs'),
+            'url' => $nodeReady ? $url . '/nodejs' : null,
+            'note' => !$nodeReady ? t('tile.nodejs_off') : ($hostedOnly ? t('tile.nodejs_remote')
+                : (($nodeInfo['config']['enabled'] ?? false) ? t('tile.nodejs_on', ['port' => (int) ($nodeInfo['config']['port'] ?? 0)])
+                    : (($nodeInfo['has_package'] ?? false) ? t('tile.nodejs_package') : t('tile.nodejs_free')))),
+            'reason' => !$isAdmin && !$darf('nodejs') ? t('tile.package_access')
+                : ($nodeReason ?? t('tile.nodejs_unavailable'))],
+        'phpapp' => ['icon' => 'php', 'title' => t('tile.phpapp'),
+            'url' => ($phpAppReady ?? false) ? $url . '/phpapp' : null,
+            'note' => !($phpAppReady ?? false) ? t('tile.phpapp_off') : (($phpAppDetected ?? false) ? t('tile.phpapp_detected') : t('tile.phpapp_free')),
+            'reason' => !$isAdmin && !$darf('phpapp') ? t('tile.package_access') : ($phpAppReason ?? t('tile.phpapp_off'))],
+        'docker' => ['icon' => 'stack', 'title' => t('tile.docker'),
+            'url' => ($dockerReady ?? false) ? $url . '/docker' : null,
+            'note' => !($dockerReady ?? false) ? t('tile.docker_off') : (($dockerConfig['enabled'] ?? false)
+                ? t('tile.docker_on', ['image' => (string) ($dockerConfig['image'] ?? '')]) : t('tile.docker_free')),
+            'reason' => !$isAdmin && !$darf('docker') ? t('tile.package_access') : ($dockerReason ?? t('tile.docker_off'))],
+        'wordpress' => ['icon' => 'wordpress', 'title' => t('tile.wordpress'),
+            'url' => ($wpReady ?? false) && ($wpVersion ?? null) !== null ? $url . '/wordpress' : null,
+            'note' => ($wpVersion ?? null) === null ? t('tile.wordpress_none')
+                : (($wpSummary['updates'] ?? 0) > 0 ? t('tile.wordpress_updates', ['version' => $wpVersion, 'count' => (int) $wpSummary['updates']])
+                    : t('tile.wordpress_version', ['version' => $wpVersion])),
+            'reason' => !$isAdmin && !$darf('wordpress') ? t('tile.package_access')
+                : (($wpVersion ?? null) === null ? t('tile.wordpress_none') : ($wpReason ?? t('tile.wordpress_unavailable')))],
     ]],
     ['title' => t('website.group_security'), 'icon' => 'security', 'tiles' => [
         'ssl' => ['icon' => 'ssl', 'title' => t('tile.ssl'), 'tab' => 'ssl',
+            // Auf einem Hosting-Knoten lädt der Reiter seinen Stand erst beim Aufruf
+            'url' => ($remoteTabs['ssl'] ?? false) ? $url . '?tab=ssl' : null,
             'note' => $cert !== null ? t('cert.state_' . $cert['status']['state'])
                 : t($website['ssl_enabled'] ? 'tile.ssl_on' : 'tile.ssl_off'),
             'detail' => $expiry === null ? null : t('tile.ssl_expiry', ['date' => substr($expiry, 0, 10)]),
             'reason' => !$isAdmin && !$darf('tls') ? t('tile.package_access') : t('tile.ssl_unavailable')],
         'protected' => ['icon' => 'protected', 'title' => t('tile.protected_dirs'), 'tab' => 'protected',
+            'url' => ($remoteTabs['protected'] ?? false) ? $url . '?tab=protected' : null,
             'note' => $protected === null ? t('tile.protected_off') : ($protected['dirs'] === []
                 ? t('tile.protected_free') : t('tile.protected_count', ['count' => count($protected['dirs'])])),
             'reason' => !$isAdmin && !$darf('protection') ? t('tile.package_access') : null],
+        'malware' => ['icon' => 'bug', 'title' => t('tile.malware'),
+            'url' => ($malwareReady ?? false) ? $url . '/malware' : null,
+            'note' => ($malwareInfo['scanned'] ?? 0) === 0 ? t('tile.malware_never')
+                : (($malwareInfo['findings'] ?? []) === [] ? t('tile.malware_clean', ['date' => date('d.m.Y', (int) $malwareInfo['scanned'])])
+                    : t('tile.malware_findings', ['count' => count((array) $malwareInfo['findings'])])),
+            'reason' => !$isAdmin && !$darf('malware') ? t('tile.package_access') : ($malwareReason ?? t('tile.malware_unavailable'))],
     ]],
 ];
 $feature = Input::query('feature');
@@ -162,7 +208,7 @@ foreach ($groups as &$group) {
         $tile['unavailable'] = $destination === null;
         $tile['href'] = $destination ?? $url . '?feature=' . $key . '#sv-feature-info';
         if ($feature === $key && $tile['unavailable']) {
-            $reason = $hostedOnly && !in_array($key, ['python', 'copy'], true)
+            $reason = $hostedOnly && !in_array($key, ['python', 'nodejs', 'copy'], true)
                 ? t($website['status'] === 'active' ? 'hosting.feature_remote' : 'hosting.feature_pending')
                 : ($tile['reason'] ?? $tile['note']);
             $featureInfo = ['title' => $tile['title'], 'reason' => $reason];
@@ -192,6 +238,39 @@ unset($group);
                     <span class="badge text-bg-warning"><?= e(t('website.status_suspended')) ?></span>
                 <?php else: ?>
                     <span class="badge text-bg-success-subtle text-success-emphasis"><?= e(t('website.status_active')) ?></span>
+                <?php endif; ?>
+            </div>
+            <?php
+            // Das Wichtigste auf einen Blick, ohne in einen Bereich zu wechseln
+            $phpShown = (string) $website['php_version'] !== '' ? (string) $website['php_version'] : (string) ($effectivePhp ?? '');
+            ?>
+            <div class="sv-site-facts">
+                <?php if ($phpShown !== ''): ?>
+                    <span class="sv-site-fact"><?= icon('php') ?>PHP <strong><?= e($phpShown) ?></strong></span>
+                <?php endif; ?>
+                <span class="sv-site-fact"><?= icon('ssl') ?><?= e(t('website.fact_https')) ?>
+                    <strong><?= e(t((bool) $website['ssl_enabled'] ? 'website.fact_on' : 'website.fact_off')) ?></strong></span>
+                <?php if (($hosted['node']['name'] ?? '') !== ''): ?>
+                    <span class="sv-site-fact"><?= icon('stack') ?><?= e(t('website.fact_server')) ?> <strong><?= e((string) $hosted['node']['name']) ?></strong></span>
+                <?php endif; ?>
+                <?php if ($latestBackup !== null): ?>
+                    <span class="sv-site-fact"><?= icon('disk') ?><?= e(t('website.fact_backup')) ?> <strong><?= e(substr((string) $latestBackup, 0, 10)) ?></strong></span>
+                <?php endif; ?>
+                <?php if (isset($usage['usage']['disk'])): ?>
+                    <span class="sv-site-fact"><?= icon('folder') ?><?= e(t('website.fact_disk')) ?> <strong><?= e(bytes_text((int) $usage['usage']['disk'])) ?></strong></span>
+                <?php endif; ?>
+                <?php if (($uptime['available'] ?? false) && $uptime['enabled'] && $uptime['state'] !== 'unknown'): ?>
+                    <a class="sv-site-fact text-decoration-none<?= $uptime['state'] === 'down' ? ' text-danger' : '' ?>" href="<?= e($localTools ? $url . '?tab=settings#sv-uptime' : '#') ?>">
+                        <?= icon('activity') ?><?= e(t($uptime['state'] === 'down' ? 'uptime.fact_down' : 'uptime.fact_up')) ?>
+                        <?php if ($uptime['state'] === 'up' && ($uptime['day'] ?? null) !== null): ?>
+                            <strong><?= e(number_format((float) $uptime['day'], $uptime['day'] >= 99.995 ? 0 : 1, ',', '.')) ?> %</strong>
+                        <?php endif; ?>
+                    </a>
+                <?php endif; ?>
+                <a class="sv-site-fact text-decoration-none" href="/dns/diagnose?domain=<?= e(rawurlencode((string) $website['domain'])) ?>"><?= icon('link') ?><?= e(t('dnsdiag.check_link')) ?></a>
+                <?php if (($previewUrl ?? null) !== null): ?>
+                    <a class="sv-site-fact text-decoration-none" href="<?= e($previewUrl) ?>" target="_blank" rel="noopener"
+                       title="<?= e(t('preview.title_hint')) ?>"><?= icon('link') ?><?= e(t('preview.link')) ?></a>
                 <?php endif; ?>
             </div>
         </div>
@@ -239,283 +318,351 @@ unset($group);
     <?= View::partial('websites/cms-status', ['job' => $cmsJob, 'website' => $website]) ?>
 <?php endif; ?>
 
-<?php if ($screenshot !== null): ?>
-    <div class="card mb-4">
-        <div class="card-body d-flex flex-wrap align-items-start gap-4">
-            <div class="sv-shot-detail flex-shrink-0">
-                <?= View::partial('partials/screenshot', [
-                    'website' => $website,
-                    'exists' => $screenshot['exists'],
-                    'running' => $screenshot['running'],
-                    'link' => false,
-                ]) ?>
-            </div>
-
-            <div class="min-w-0 flex-grow-1">
-                <div class="fw-medium d-flex align-items-center gap-2">
-                    <?= icon('websites', 'text-secondary') ?><?= e(t('shot.title')) ?>
-                </div>
-
-                <p class="small text-secondary mt-1 mb-2">
-                    <?php if ($screenshot['captured_at'] !== null): ?>
-                        <?= e(t('shot.captured', ['time' => $screenshot['captured_at']])) ?>
-                    <?php elseif ($screenshot['running']): ?>
-                        <?= e(t('shot.running')) ?>
-                    <?php else: ?>
-                        <?= e(t('shot.none')) ?>
-                    <?php endif; ?>
-                    <?php if ($screenshot['url'] !== null): ?>
-                        <span class="sv-mono d-block text-break"><?= e((string) $screenshot['url']) ?></span>
-                    <?php endif; ?>
-                </p>
-
-                <?php if ($isAdmin): ?>
-                    <form method="post" action="/websites/<?= (int) $website['id'] ?>/screenshot/path"
-                          class="d-flex flex-wrap align-items-end gap-2 mb-1">
-                        <?= csrf_field() ?>
-                        <div class="flex-grow-1 min-w-0">
-                            <label class="form-label small mb-1" for="svShotPath"><?= e(t('shot.path_label')) ?></label>
-                            <input type="text" class="form-control form-control-sm sv-mono" id="svShotPath" name="path"
-                                   value="<?= e((string) ($website['screenshot_path'] ?? '/')) ?>" maxlength="200"
-                                   spellcheck="false" autocomplete="off">
-                        </div>
-                        <button type="submit" class="btn btn-sm sv-chip"><?= e(t('shot.path_save')) ?></button>
-                    </form>
-                    <div class="form-text small mb-2"><?= e(t('shot.path_hint')) ?></div>
-                <?php endif; ?>
-
-                <?php if (!$screenshot['available']): ?>
-                    <div class="alert alert-warning py-2 px-3 small mb-2" role="alert">
-                        <div class="fw-medium"><?= e(t('shot.no_browser')) ?></div>
-                        <code class="sv-mono"><?= e((string) $screenshot['install_hint']) ?></code>
-                    </div>
-                <?php elseif ($screenshot['error'] !== null): ?>
-                    <details class="small mb-2">
-                        <summary class="text-danger-emphasis"><?= e(t('shot.failed')) ?></summary>
-                        <pre class="sv-output mt-2 mb-0"><?= e((string) $screenshot['error']) ?></pre>
-                    </details>
-                <?php endif; ?>
-
-                <form method="post" action="/websites/<?= $id ?>/screenshot/refresh">
-                    <?= csrf_field() ?>
-                    <button type="submit" class="btn btn-sm sv-chip d-inline-flex align-items-center gap-2"
-                            <?= $screenshot['available'] && !$screenshot['running'] ? '' : 'disabled' ?>>
-                        <?= icon('refresh') ?><span><?= e(t('shot.refresh')) ?></span>
-                    </button>
-                </form>
-            </div>
-        </div>
-    </div>
-<?php endif; ?>
-
 <?php if ($hosted !== null): ?>
     <?= View::partial('websites/hosted-placement', $hosted) ?>
 <?php endif; ?>
 
-<ul class="nav nav-tabs mb-3" role="tablist">
-    <li class="nav-item" role="presentation">
-        <button class="nav-link<?= $manageActive ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-manage"
-                type="button" role="tab" aria-selected="<?= $manageActive ? 'true' : 'false' ?>"><?= e(t('website.tab_manage')) ?></button>
-    </li>
-    <?php if ($hosted !== null): ?>
-        <li class="nav-item" role="presentation">
-            <a class="nav-link<?= $filesActive ? ' active' : '' ?>" href="<?= e($url . '?tab=files') ?>" data-bs-target="#sv-hosted-files"
-               <?= $filesActive ? 'aria-current="page"' : '' ?>><?= e(t('files.title')) ?></a>
-        </li>
-        <li class="nav-item" role="presentation">
-            <a class="nav-link<?= $hostedDbActive ? ' active' : '' ?>" href="<?= e($url . '?tab=databases') ?>" data-bs-target="#sv-hosted-databases"
-               <?= $hostedDbActive ? 'aria-current="page"' : '' ?>>
-                <?= e(t('website.tab_databases')) ?>
-                <span class="badge text-bg-light border ms-1"><?= $hosted['databaseCount'] ?></span>
+<?php
+// --- Navigation der Webseite -------------------------------------------------
+//
+// Eine senkrechte Leiste in Gruppen statt zwei Zeilen Reiter. Jeder Eintrag
+// ist entweder ein Reiter dieser Seite (target: die Kennung des Bereichs,
+// Umschalten ohne Neuladen) oder ein Verweis (href: eigene Seite, oder ein
+// Reiter, dessen Stand erst beim Aufruf vom Hosting-Knoten kommt). Gesperrte
+// Einträge stehen grau mit Schloss in ihrer Gruppe, damit man sieht, dass es
+// die Funktion gibt.
+$navItem = static fn (string $label, string $icon, array $extra = []): array
+    => $extra + ['label' => $label, 'icon' => $icon, 'target' => null, 'href' => null, 'active' => false,
+        'badge' => null, 'locked' => null];
+$lockReason = t($website['status'] === 'active' ? 'hosting.feature_remote' : 'hosting.feature_pending');
+$nav = ['main' => [], 'data' => [], 'dev' => [], 'security' => [], 'server' => []];
+$nav['main'][] = $navItem(t('website.tab_overview'), 'dashboard', ['target' => 'sv-manage', 'href' => $url, 'active' => $manageActive]);
+
+if ($hostedOnly) {
+    // Webseite auf einem Hosting-Knoten (oder noch in der Einrichtung)
+    $nav['data'][] = $navItem(t('files.title'), 'files', ['href' => $url . '?tab=files', 'active' => $filesActive]);
+    $nav['data'][] = $navItem(t('website.tab_databases'), 'database', ['href' => $url . '?tab=databases',
+        'active' => $hostedDbActive, 'badge' => [(string) ($hosted['databaseCount'] ?? 0), 'light']]);
+    $remoteGroups = ['ssl' => ['security', 'ssl'], 'backups' => ['data', 'disk'], 'cron' => ['dev', 'cron'],
+        'protected' => ['security', 'protected'], 'routing' => ['server', 'link'], 'git' => ['dev', 'git']];
+    foreach ($remoteLabels as $remoteKey => $remoteLabel) {
+        [$gruppe, $symbol] = $remoteGroups[$remoteKey];
+        $nav[$gruppe][] = ($remoteTabs[$remoteKey] ?? false)
+            ? $navItem(t($remoteLabel), $symbol, ['href' => $url . '?tab=' . $remoteKey, 'active' => $hostedRemoteTab === $remoteKey])
+            : $navItem(t($remoteLabel), $symbol, ['locked' => $lockReason]);
+    }
+    if ($remoteTabs['logs'] ?? false) {
+        $nav['dev'][] = $navItem(t('tile.logs'), 'logs', ['href' => $url . '/hosting/logs']);
+    }
+    if ($composerReady) {
+        $nav['dev'][] = $navItem(t('website.tab_composer'), 'composer', ['href' => $url . '/composer']);
+    }
+    if ($pythonReady) {
+        $nav['dev'][] = $navItem(t('tile.python'), 'python', ['href' => $url . '/python']);
+    }
+    if ($nodeReady) {
+        $nav['dev'][] = $navItem(t('tile.nodejs'), 'nodejs', ['href' => $url . '/nodejs']);
+    }
+    // Was es auf Knoten noch nicht gibt; Administratoren sehen mehr davon
+    $nav['data'][] = $navItem(t('nav.credentials'), 'ftp', ['locked' => $lockReason]);
+    if ($isAdmin) {
+        $nav['data'][] = $navItem(t('website.tab_usage'), 'activity', ['locked' => $lockReason]);
+        $nav['server'][] = $navItem(t('website.tab_webserver'), 'stack', ['locked' => $lockReason]);
+        $nav['server'][] = $navItem(t('website_sync.tab'), 'refresh', ['locked' => $lockReason]);
+    }
+    $nav['server'][] = $navItem(t('website.tab_settings'), 'settings', ['locked' => $lockReason]);
+} else {
+    $tab = static fn (string $key, string $label, string $icon, array $extra = []): array
+        => $navItem($label, $icon, $extra + ['target' => 'sv-' . $key, 'href' => $url . '?tab=' . $key, 'active' => $active($key)]);
+
+    // Inhalte und Daten
+    $nav['data'][] = $navItem(t('files.title'), 'files', $documentRootExists ? ['href' => $url . '/files']
+        : ['locked' => t('website.document_root_missing')]);
+    if ($tabs['databases'] ?? false) {
+        $nav['data'][] = $tab('databases', t('website.tab_databases'), 'database', ['badge' => [(string) $dbCount, 'light']]);
+    }
+    $nav['data'][] = $tab('access', t('nav.credentials'), 'ftp', ['badge' => [(string) $credentialCount, 'light']]);
+    if ($tabs['backups'] ?? false) {
+        $nav['data'][] = $tab('backups', t('website.tab_backups'), 'disk',
+            ['badge' => $backups['list'] !== [] ? [(string) count($backups['list']), 'light'] : null]);
+    }
+    if ($tabs['usage'] ?? false) {
+        $nav['data'][] = $tab('usage', t('website.tab_usage'), 'activity',
+            ['badge' => $usage['exceeded'] !== [] ? [(string) count($usage['exceeded']), 'danger'] : null]);
+    }
+
+    // Entwicklung
+    if ($tabs['php'] ?? false) {
+        $nav['dev'][] = $tab('php', t('website.tab_php'), 'php');
+    }
+    if ($tabs['cron'] ?? false) {
+        $nav['dev'][] = $tab('cron', t('website.tab_cron'), 'cron',
+            ['badge' => $cron['tasks'] !== [] ? [(string) count($cron['tasks']), 'secondary'] : null]);
+    }
+    if ($tabs['git'] ?? false) {
+        $nav['dev'][] = $tab('git', t('website.tab_git'), 'git',
+            ['badge' => ($git['behind'] ?? 0) > 0 ? [(string) (int) $git['behind'], 'warning'] : null]);
+    }
+    if ($composerReady) {
+        $nav['dev'][] = $navItem(t('website.tab_composer'), 'composer', ['href' => $url . '/composer']);
+    }
+    if ($pythonReady) {
+        $nav['dev'][] = $navItem(t('tile.python'), 'python', ['href' => $url . '/python']);
+    }
+    if ($nodeReady) {
+        $nav['dev'][] = $navItem(t('tile.nodejs'), 'nodejs', ['href' => $url . '/nodejs']);
+    }
+    if ($phpAppReady ?? false) {
+        $nav['dev'][] = $navItem(t('tile.phpapp'), 'php', ['href' => $url . '/phpapp']);
+    }
+    if ($dockerReady ?? false) {
+        $nav['dev'][] = $navItem(t('tile.docker'), 'stack', ['href' => $url . '/docker']);
+    }
+    if (\Sernuvio\Core\Terminal::available() && \Sernuvio\Core\Terminal::allowedOnWebsite($website)) {
+        // Ein Verweis, keine Lasche: die Seite bringt xterm.js mit, knapp 300 KB
+        $nav['dev'][] = $navItem(t('website.tab_terminal'), 'ssh', ['href' => $url . '/terminal']);
+    }
+    if ($logsEnabled) {
+        $nav['dev'][] = $navItem(t('tile.logs'), 'logs', ['href' => $url . '/logs']);
+    }
+    if (($wpReady ?? false) && ($wpVersion ?? null) !== null) {
+        $nav['dev'][] = $navItem(t('tile.wordpress'), 'wordpress', ['href' => $url . '/wordpress',
+            'badge' => ($wpSummary['updates'] ?? 0) > 0 ? [(string) (int) $wpSummary['updates'], 'warning'] : null]);
+    }
+
+    // Sicherheit
+    if ($tabs['ssl'] ?? false) {
+        $nav['security'][] = $tab('ssl', t('website.tab_ssl'), 'ssl', ['badge' => ($cert['status']['state'] ?? '') === 'expiring'
+            ? [(string) (int) $cert['status']['days_left'], 'warning'] : null]);
+    }
+    if ($tabs['security'] ?? false) {
+        $nav['security'][] = $tab('security', t('website.tab_security'), 'shield',
+            ['badge' => $securityUrgent > 0 ? [(string) $securityUrgent, 'warning'] : null]);
+    }
+    if ($tabs['protected'] ?? false) {
+        $nav['security'][] = $tab('protected', t('website.tab_protected'), 'protected',
+            ['badge' => $protected['dirs'] !== [] ? [(string) count($protected['dirs']), 'light'] : null]);
+    }
+    if ($malwareReady ?? false) {
+        $nav['security'][] = $navItem(t('tile.malware'), 'bug', ['href' => $url . '/malware',
+            'badge' => ($malwareInfo['findings'] ?? []) !== [] ? [(string) count((array) $malwareInfo['findings']), 'danger'] : null]);
+    }
+    if (($isAdmin || $darf('login_server')) && $loginServer !== null) {
+        $nav['security'][] = $navItem(t('website.tab_login_server'), 'key', ['target' => 'sv-login', 'href' => $url . '#sv-login',
+            'badge' => $loginServer['client'] !== null && (int) $loginServer['client']['enabled'] === 1
+                ? [t('login_server.on'), 'success'] : null]);
+    }
+
+    // Server und Verwaltung
+    if ($tabs['webserver'] ?? false) {
+        $nav['server'][] = $tab('webserver', t('website.tab_webserver'), 'stack');
+    }
+    if ($tabs['sync'] ?? false) {
+        $nav['server'][] = $tab('sync', t('website_sync.tab'), 'refresh',
+            ['badge' => count($syncTargets) > 0 ? [(string) count($syncTargets), 'secondary'] : null]);
+    }
+    if ($tabs['settings'] ?? false) {
+        $nav['server'][] = $tab('settings', t('website.tab_settings'), 'settings');
+    }
+}
+if (\Sernuvio\Core\Analytics::available() && (int) ($website['analytics_site_id'] ?? 0) > 0) {
+    $nav['dev'][] = $navItem(t('website.tab_analytics'), 'activity', ['href' => '/websites/' . (int) $website['id'] . '/statistik']);
+}
+// In die Hauptleiste unter „Webseiten“ (partials/sidebar.php über WebsiteNav).
+// Hier auf der Seite bleibt nur die wischbare Zeile für schmale Bildschirme:
+// dort steckt die Hauptleiste hinter dem Menüknopf.
+WebsiteNav::publish($website, $nav);
+?>
+<nav class="sv-site-nav nav nav-pills d-lg-none mb-3" role="tablist" aria-label="<?= e(t('website.nav_label')) ?>">
+    <?php foreach ($nav as $eintraege): ?>
+        <?php foreach ($eintraege as $eintrag): ?>
+            <?php if ($eintrag['locked'] !== null) { continue; } ?>
+            <a class="nav-link<?= $eintrag['active'] ? ' active' : '' ?>"
+               href="<?= e($eintrag['href'] ?? '#' . $eintrag['target']) ?>"
+               <?php if ($eintrag['target'] !== null): ?>
+                   data-bs-toggle="tab" data-bs-target="#<?= e($eintrag['target']) ?>" role="tab"
+                   aria-controls="<?= e($eintrag['target']) ?>" aria-selected="<?= $eintrag['active'] ? 'true' : 'false' ?>"
+               <?php elseif ($eintrag['active']): ?>
+                   aria-current="page"
+               <?php endif; ?>>
+                <?= icon($eintrag['icon']) ?>
+                <span class="sv-site-nav-label"><?= e($eintrag['label']) ?></span>
+                <?php if ($eintrag['badge'] !== null): ?>
+                    <?php [$badgeText, $badgeTone] = $eintrag['badge']; ?>
+                    <span class="badge rounded-pill <?= $badgeTone === 'light' ? 'text-bg-light border' : 'text-bg-' . e($badgeTone) ?>"><?= e($badgeText) ?></span>
+                <?php endif; ?>
             </a>
-        </li>
-    <?php endif; ?>
-    <?php if (\Sernuvio\Core\Analytics::available() && (int) ($website['analytics_site_id'] ?? 0) > 0): ?>
-        <li class="nav-item" role="presentation">
-            <a class="nav-link" href="/websites/<?= (int) $website['id'] ?>/statistik" role="tab"><?= e(t('website.tab_analytics')) ?></a>
-        </li>
-    <?php endif; ?>
-    <?php if ($hostedOnly): ?>
-        <?php
-        $lockedTabs = ['nav.credentials', 'website.tab_ssl', 'website.tab_settings'];
-        if ($isAdmin) {
-            $lockedTabs = [...$lockedTabs, 'website_sync.tab', 'website.tab_git', 'website.tab_backups',
-                'website.tab_cron', 'website.tab_usage', 'website.tab_protected', 'website.tab_login_server', 'website.tab_webserver'];
-        }
-        ?>
-        <?php foreach ($lockedTabs as $label): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link disabled" type="button" role="tab" disabled
-                        title="<?= e(t($website['status'] === 'active' ? 'hosting.feature_remote' : 'hosting.feature_pending')) ?>">
-                    <?= icon('protected') ?> <?= e(t($label)) ?>
-                </button>
-            </li>
         <?php endforeach; ?>
-    <?php else: ?>
-    <?php if ($isAdmin || $darf('mirror')): ?>
-        <li class="nav-item" role="presentation">
-            <a class="nav-link<?= $syncActive ? ' active' : '' ?>" href="<?= e($syncUrl) ?>"
-               data-bs-toggle="tab" data-bs-target="#sv-sync" role="tab" aria-controls="sv-sync"
-               aria-selected="<?= $syncActive ? 'true' : 'false' ?>">
-                <?= e(t('website_sync.tab')) ?>
-                <?php if (count($syncTargets) > 0): ?>
-                    <span class="badge text-bg-secondary ms-1"><?= count($syncTargets) ?></span>
-                <?php endif; ?>
-            </a>
-        </li>
-    <?php endif; ?>
-    <li class="nav-item" role="presentation">
-        <button class="nav-link<?= $accessActive ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-access"
-                type="button" role="tab" aria-selected="<?= $accessActive ? 'true' : 'false' ?>">
-            <?= e(t('nav.credentials')) ?>
-            <span class="badge text-bg-light border ms-1"><?= $credentialCount ?></span>
-        </button>
-    </li>
-    <?php if ($cronEnabled && $cron !== null): ?>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link<?= $active('cron') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-cron"
-                    type="button" role="tab" aria-selected="<?= $active('cron') ? 'true' : 'false' ?>">
-                <?= e(t('website.tab_cron')) ?>
-                <?php if ($cron['tasks'] !== []): ?>
-                    <span class="badge text-bg-secondary ms-1"><?= count($cron['tasks']) ?></span>
-                <?php endif; ?>
-            </button>
-        </li>
-    <?php endif; ?>
-    <?php if ($usage !== null): ?>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link<?= $active('usage') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-usage"
-                    type="button" role="tab" aria-selected="<?= $active('usage') ? 'true' : 'false' ?>">
-                <?= e(t('website.tab_usage')) ?>
-                <?php if ($usage['exceeded'] !== []): ?>
-                    <span class="badge text-bg-danger ms-1"><?= count($usage['exceeded']) ?></span>
-                <?php endif; ?>
-            </button>
-        </li>
-    <?php endif; ?>
-    <?php if ($tabs['security'] ?? false): ?>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link<?= $active('security') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-security"
-                    type="button" role="tab" aria-selected="<?= $active('security') ? 'true' : 'false' ?>">
-                <?= e(t('website.tab_security')) ?>
-                <?php if ($securityUrgent > 0): ?>
-                    <span class="badge text-bg-warning ms-1"><?= $securityUrgent ?></span>
-                <?php endif; ?>
-            </button>
-        </li>
-    <?php endif; ?>
-    <?php if ($isAdmin || $darf('backups') || $darf('tls') || $darf('git')
-        || $darf('protection') || $darf('login_server') || $darf('php')): ?>
-        <?php if ($isAdmin && $dbEnabled && $hosted === null): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link<?= $dbActive ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-databases"
-                        type="button" role="tab" aria-selected="<?= $dbActive ? 'true' : 'false' ?>">
-                    <?= e(t('website.tab_databases')) ?>
-                    <span class="badge text-bg-light border ms-1"><?= $dbCount ?></span>
-                </button>
-            </li>
-        <?php endif; ?>
-        <?php if (($isAdmin || $darf('backups')) && $backupsEnabled && $backups !== null): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link<?= $active('backups') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-backups"
-                    type="button" role="tab" aria-selected="<?= $active('backups') ? 'true' : 'false' ?>">
-                    <?= e(t('website.tab_backups')) ?>
-                    <?php if ($backups['list'] !== []): ?>
-                        <span class="badge text-bg-light border ms-1"><?= count($backups['list']) ?></span>
-                    <?php endif; ?>
-                </button>
-            </li>
-        <?php endif; ?>
-        <?php if (($isAdmin || $darf('tls')) && $sslEnabled): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link<?= $sslActive ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-ssl"
-                        type="button" role="tab" aria-selected="<?= $sslActive ? 'true' : 'false' ?>">
-                    <?= e(t('website.tab_ssl')) ?>
-                    <?php if ($cert !== null && $cert['status']['state'] === 'expiring'): ?>
-                        <span class="badge text-bg-warning ms-1"><?= (int) $cert['status']['days_left'] ?></span>
-                    <?php endif; ?>
-                </button>
-            </li>
-        <?php endif; ?>
-        <?php if (($isAdmin || $darf('git')) && $gitEnabled && $git !== null): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link<?= $active('git') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-git"
-                    type="button" role="tab" aria-selected="<?= $active('git') ? 'true' : 'false' ?>">
-                    <?= e(t('website.tab_git')) ?>
-                    <?php if ($git['behind'] !== null && $git['behind'] > 0): ?>
-                        <span class="badge text-bg-warning ms-1"><?= (int) $git['behind'] ?></span>
-                    <?php endif; ?>
-                </button>
-            </li>
-        <?php endif; ?>
-        <?php if (($isAdmin || $darf('protection')) && $protected !== null): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link<?= $active('protected') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-protected"
-                    type="button" role="tab" aria-selected="<?= $active('protected') ? 'true' : 'false' ?>">
-                    <?= e(t('website.tab_protected')) ?>
-                    <?php if ($protected['dirs'] !== []): ?>
-                        <span class="badge text-bg-light border ms-1"><?= count($protected['dirs']) ?></span>
-                    <?php endif; ?>
-                </button>
-            </li>
-        <?php endif; ?>
-        <?php if (($isAdmin || $darf('login_server')) && $loginServer !== null): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link" data-bs-toggle="tab" data-bs-target="#sv-login"
-                        type="button" role="tab" aria-selected="false">
-                    <?= e(t('website.tab_login_server')) ?>
-                    <?php if ($loginServer['client'] !== null && (int) $loginServer['client']['enabled'] === 1): ?>
-                        <span class="badge text-bg-success ms-1"><?= e(t('login_server.on')) ?></span>
-                    <?php endif; ?>
-                </button>
-            </li>
-        <?php endif; ?>
-        <?php if ($tabs['php'] ?? false): ?>
-            <li class="nav-item" role="presentation">
-                <button class="nav-link<?= $active('php') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-php"
-                    type="button" role="tab" aria-selected="<?= $active('php') ? 'true' : 'false' ?>"><?= e(t('website.tab_php')) ?></button>
-            </li>
-        <?php endif; ?>
-        <?php
-        /**
-         * Das Terminal ist ein Verweis, keine Lasche: die Seite bringt
-         * xterm.js mit, knapp 300 KB, und die gehören nicht in jede
-         * Webseitenansicht. Steht ausserhalb des Administratorenblocks —
-         * freigeschaltete Kunden sollen ihn sehen.
-         */
-        ?>
-        <?php if ($composerReady): ?>
-            <li class="nav-item" role="presentation">
-                <a class="nav-link" href="/websites/<?= (int) $website['id'] ?>/composer" role="tab">
-                    <?= e(t('website.tab_composer')) ?>
-                </a>
-            </li>
-        <?php endif; ?>
-        <?php if (\Sernuvio\Core\Terminal::available() && \Sernuvio\Core\Terminal::allowedOnWebsite($website)): ?>
-            <li class="nav-item" role="presentation">
-                <a class="nav-link" href="/websites/<?= (int) $website['id'] ?>/terminal" role="tab">
-                    <?= e(t('website.tab_terminal')) ?>
-                </a>
-            </li>
-        <?php endif; ?>
-        <?php if ($isAdmin): ?>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link<?= $active('webserver') ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-webserver"
-                    type="button" role="tab" aria-selected="<?= $active('webserver') ? 'true' : 'false' ?>"><?= e(t('website.tab_webserver')) ?></button>
-        </li>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link<?= $settingsActive ? ' active' : '' ?>" data-bs-toggle="tab" data-bs-target="#sv-settings"
-                    type="button" role="tab" aria-selected="<?= $settingsActive ? 'true' : 'false' ?>"><?= e(t('website.tab_settings')) ?></button>
-        </li>
-        <?php endif; ?>
-    <?php endif; ?>
-    <?php endif; ?>
-</ul>
+    <?php endforeach; ?>
+</nav>
 
 <div class="tab-content">
     <?php if ($filesActive): ?>
         <div class="tab-pane show active" id="sv-hosted-files">
             <?= View::partial('websites/hosted-files', $hosted) ?>
+        </div>
+    <?php elseif ($hostedSslActive): ?>
+        <div class="tab-pane show active" id="sv-hosted-ssl">
+            <?php if ($hosted['ssl'] === null): ?>
+                <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+                    <?= icon('warn', 'mt-1 flex-shrink-0') ?>
+                    <div><?= e((string) ($hosted['sslError'] ?? t('hosting.unavailable'))) ?></div>
+                </div>
+            <?php else: ?>
+                <?php $remoteSsl = $hosted['ssl']; ?>
+                <p class="small text-secondary d-flex align-items-start gap-1">
+                    <?= icon('info', 'mt-1 flex-shrink-0') ?>
+                    <span><?= e(t('hosting.ssl_on_node', ['node' => (string) ($hosted['node']['name'] ?? '')])) ?></span>
+                </p>
+                <?php if ($hosted['sslReadonly']): ?>
+                    <div class="alert alert-secondary d-flex align-items-start gap-2 small">
+                        <?= icon('info', 'mt-1 flex-shrink-0') ?><div><?= e(t('feature.readonly_note')) ?></div>
+                    </div>
+                    <fieldset disabled class="sv-readonly">
+                <?php endif; ?>
+                <?= View::partial('ssl/panel', [
+                    // Was die Vorlage von der Webseite liest, gilt auf dem Knoten
+                    'website' => array_replace($website, [
+                        'ssl_enabled' => $remoteSsl['ssl_enabled'],
+                        'vhost_managed' => $remoteSsl['vhost_managed'],
+                        'document_root' => $remoteSsl['document_root'],
+                    ]),
+                    'cert' => $remoteSsl['cert'],
+                    'needed' => $remoteSsl['needed'],
+                    'covers' => $remoteSsl['covers'],
+                    'jobs' => $remoteSsl['jobs'],
+                    'busy' => $remoteSsl['busy'],
+                    'rootAllowed' => $remoteSsl['root_allowed'],
+                    'httpChecks' => $remoteSsl['checks'] ?? [],
+                    'vhostReady' => $remoteSsl['vhost_ready'],
+                    'documentRootExists' => $remoteSsl['document_root_exists'],
+                    'dnsReady' => false,
+                    'actionBase' => $url . '/hosting/ssl',
+                ]) ?>
+                <?php if ($hosted['sslReadonly']): ?></fieldset><?php endif; ?>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($hostedRemoteTab === 'backups'): ?>
+        <div class="tab-pane show active" id="sv-hosted-backups">
+            <?php if ($hosted['backups'] === null): ?>
+                <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+                    <?= icon('warn', 'mt-1 flex-shrink-0') ?>
+                    <div><?= e((string) ($hosted['backupsError'] ?? t('hosting.unavailable'))) ?></div>
+                </div>
+            <?php else: ?>
+                <p class="small text-secondary d-flex align-items-start gap-1">
+                    <?= icon('info', 'mt-1 flex-shrink-0') ?>
+                    <span><?= e(t('hosting.backups_on_node', ['node' => (string) ($hosted['node']['name'] ?? '')])) ?></span>
+                </p>
+                <?php if ($hosted['backupsReadonly']): ?>
+                    <div class="alert alert-secondary d-flex align-items-start gap-2 small">
+                        <?= icon('info', 'mt-1 flex-shrink-0') ?><div><?= e(t('feature.readonly_note')) ?></div>
+                    </div>
+                    <fieldset disabled class="sv-readonly">
+                <?php endif; ?>
+                <?= View::partial('backups/panel', $hosted['backups'] + [
+                    'website' => $website,
+                    'base' => $url . '/hosting/backups',
+                    'withMail' => false,
+                    'offsite' => false,
+                    'copy_dir' => '', 'remote_url' => '', 'remote_user' => '', 'remote_set' => false,
+                    'usedText' => $hosted['backups']['used_text'], 'freeText' => $hosted['backups']['free_text'],
+                ]) ?>
+                <?php if ($hosted['backupsReadonly']): ?></fieldset><?php endif; ?>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($hostedRemoteTab === 'cron'): ?>
+        <div class="tab-pane show active" id="sv-hosted-cron">
+            <?php if ($hosted['cron'] === null): ?>
+                <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+                    <?= icon('warn', 'mt-1 flex-shrink-0') ?>
+                    <div><?= e((string) ($hosted['cronError'] ?? t('hosting.unavailable'))) ?></div>
+                </div>
+            <?php else: ?>
+                <p class="small text-secondary d-flex align-items-start gap-1">
+                    <?= icon('info', 'mt-1 flex-shrink-0') ?>
+                    <span><?= e(t('hosting.cron_on_node', ['node' => (string) ($hosted['node']['name'] ?? '')])) ?></span>
+                </p>
+                <?= View::partial('cron/panel', [
+                    'website' => $website,
+                    'tasks' => $hosted['cron']['tasks'],
+                    'schedulerAlive' => $hosted['cron']['alive'],
+                    'lastBeat' => $hosted['cron']['last_beat'],
+                    'crontabLine' => $hosted['cron']['crontab_line'],
+                    'timezone' => $hosted['cron']['timezone'],
+                    'busy' => $hosted['cron']['busy'],
+                    'base' => $url . '/hosting/cron',
+                    'onlyUrl' => true,
+                ]) ?>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($hostedRemoteTab === 'git'): ?>
+        <div class="tab-pane show active" id="sv-hosted-git">
+            <?php if ($hosted['git'] === null): ?>
+                <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+                    <?= icon('warn', 'mt-1 flex-shrink-0') ?>
+                    <div><?= e((string) ($hosted['gitError'] ?? t('hosting.unavailable'))) ?></div>
+                </div>
+            <?php else: ?>
+                <p class="small text-secondary d-flex align-items-start gap-1">
+                    <?= icon('info', 'mt-1 flex-shrink-0') ?>
+                    <span><?= e(t('hosting.git_on_node', ['node' => (string) ($hosted['node']['name'] ?? '')])) ?></span>
+                </p>
+                <?php if ($hosted['gitReadonly']): ?>
+                    <div class="alert alert-secondary d-flex align-items-start gap-2 small">
+                        <?= icon('info', 'mt-1 flex-shrink-0') ?><div><?= e(t('feature.readonly_note')) ?></div>
+                    </div>
+                    <fieldset disabled class="sv-readonly">
+                <?php endif; ?>
+                <?= View::partial('git/panel', [
+                    'website' => $website,
+                    'repository' => $hosted['git']['repository'],
+                    'cloned' => $hosted['git']['cloned'],
+                    'commits' => $hosted['git']['commits'],
+                    'behind' => $hosted['git']['behind'],
+                    'branches' => $hosted['git']['branches'],
+                    'jobs' => $hosted['git']['jobs'],
+                    'busy' => $hosted['git']['busy'],
+                    'gitVersion' => $hosted['git']['version'],
+                    'targetPath' => $hosted['git']['target'],
+                    'websiteDir' => $hosted['git']['target_base'],
+                    'base' => $url . '/hosting/git',
+                ]) ?>
+                <?php if ($hosted['gitReadonly']): ?></fieldset><?php endif; ?>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($hostedRemoteTab === 'protected' || $hostedRemoteTab === 'routing'): ?>
+        <?php
+        $remoteData = $hosted[$hostedRemoteTab];
+        $remoteError = $hosted[$hostedRemoteTab . 'Error'];
+        $remoteReadonly = $hostedRemoteTab === 'protected' && $hosted['protectedReadonly'];
+        ?>
+        <div class="tab-pane show active" id="sv-hosted-<?= e($hostedRemoteTab) ?>">
+            <?php if ($remoteData === null): ?>
+                <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+                    <?= icon('warn', 'mt-1 flex-shrink-0') ?>
+                    <div><?= e((string) ($remoteError ?? t('hosting.unavailable'))) ?></div>
+                </div>
+            <?php else: ?>
+                <p class="small text-secondary d-flex align-items-start gap-1">
+                    <?= icon('info', 'mt-1 flex-shrink-0') ?>
+                    <span><?= e(t('hosting.rules_on_node', ['node' => (string) ($hosted['node']['name'] ?? '')])) ?></span>
+                </p>
+                <?php if ($remoteReadonly): ?>
+                    <div class="alert alert-secondary d-flex align-items-start gap-2 small">
+                        <?= icon('info', 'mt-1 flex-shrink-0') ?><div><?= e(t('feature.readonly_note')) ?></div>
+                    </div>
+                    <fieldset disabled class="sv-readonly">
+                <?php endif; ?>
+                <?php if ($hostedRemoteTab === 'protected'): ?>
+                    <?= View::partial('protected/panel', ['website' => $website, 'dirs' => $remoteData['dirs'],
+                        'limit' => $remoteData['limit'], 'base' => $url . '/hosting/protected']) ?>
+                <?php else: ?>
+                    <?= View::partial('routing/panel', ['website' => $website, 'routing' => $remoteData,
+                        'base' => $url . '/hosting/routing']) ?>
+                <?php endif; ?>
+                <?php if ($remoteReadonly): ?></fieldset><?php endif; ?>
+            <?php endif; ?>
         </div>
     <?php elseif ($hostedDbActive): ?>
         <div class="tab-pane show active" id="sv-hosted-databases">
@@ -536,8 +683,8 @@ unset($group);
     <!-- Verwaltung -->
     <div class="tab-pane fade<?= $manageActive ? ' show active' : '' ?>" id="sv-manage" role="tabpanel">
         <div class="card mb-3">
-            <div class="card-body">
-                <dl class="sv-kv">
+            <div class="card-body d-flex flex-wrap flex-md-nowrap gap-4">
+                <dl class="sv-kv flex-grow-1 align-self-start">
                     <?php if ($website['document_root'] !== '' && !$hostedOnly): ?>
                         <dt><?= e(t('websites.document_root')) ?></dt>
                         <dd class="sv-mono">
@@ -566,6 +713,64 @@ unset($group);
                     <dt><?= e(t('common.created_at')) ?></dt>
                     <dd><?= e($website['created_at']) ?></dd>
                 </dl>
+
+                <?php if ($screenshot !== null): ?>
+                    <div class="sv-site-preview flex-shrink-0">
+                        <div class="sv-shot-detail">
+                            <?= View::partial('partials/screenshot', [
+                                'website' => $website,
+                                'exists' => $screenshot['exists'],
+                                'running' => $screenshot['running'],
+                                'link' => false,
+                            ]) ?>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
+                            <span class="small text-secondary">
+                                <?php if ($screenshot['captured_at'] !== null): ?>
+                                    <?= e(t('shot.captured', ['time' => $screenshot['captured_at']])) ?>
+                                <?php elseif ($screenshot['running']): ?>
+                                    <?= e(t('shot.running')) ?>
+                                <?php else: ?>
+                                    <?= e(t('shot.none')) ?>
+                                <?php endif; ?>
+                            </span>
+                            <form method="post" action="/websites/<?= $id ?>/screenshot/refresh">
+                                <?= csrf_field() ?>
+                                <button type="submit" class="btn btn-sm sv-chip d-inline-flex align-items-center gap-1"
+                                        title="<?= e(t('shot.refresh')) ?>"
+                                        <?= $screenshot['available'] && !$screenshot['running'] ? '' : 'disabled' ?>>
+                                    <?= icon('refresh') ?><span class="visually-hidden"><?= e(t('shot.refresh')) ?></span>
+                                </button>
+                            </form>
+                        </div>
+                        <?php if (!$screenshot['available']): ?>
+                            <div class="alert alert-warning py-2 px-3 small mt-2 mb-0" role="alert">
+                                <div class="fw-medium"><?= e(t('shot.no_browser')) ?></div>
+                                <code class="sv-mono"><?= e((string) $screenshot['install_hint']) ?></code>
+                            </div>
+                        <?php elseif ($screenshot['error'] !== null): ?>
+                            <details class="small mt-2">
+                                <summary class="text-danger-emphasis"><?= e(t('shot.failed')) ?></summary>
+                                <pre class="sv-output mt-2 mb-0"><?= e((string) $screenshot['error']) ?></pre>
+                            </details>
+                        <?php endif; ?>
+                        <?php if ($isAdmin): ?>
+                            <details class="small mt-2">
+                                <summary class="text-secondary"><?= e(t('shot.path_label')) ?></summary>
+                                <form method="post" action="/websites/<?= (int) $website['id'] ?>/screenshot/path"
+                                      class="d-flex gap-2 mt-2">
+                                    <?= csrf_field() ?>
+                                    <input type="text" class="form-control form-control-sm sv-mono" name="path"
+                                           aria-label="<?= e(t('shot.path_label')) ?>"
+                                           value="<?= e((string) ($website['screenshot_path'] ?? '/')) ?>" maxlength="200"
+                                           spellcheck="false" autocomplete="off">
+                                    <button type="submit" class="btn btn-sm sv-chip"><?= e(t('shot.path_save')) ?></button>
+                                </form>
+                                <div class="form-text"><?= e(t('shot.path_hint')) ?></div>
+                            </details>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -603,6 +808,8 @@ unset($group);
                 </div>
             </div>
         <?php endforeach; ?>
+        <?= View::partial('websites/subdomains', ['website' => $website, 'subdomains' => $subdomains ?? [],
+            'parent' => $subdomainParent ?? null, 'canAdd' => $canAddSubdomain ?? false]) ?>
     </div>
 
     <?php if (!$hostedOnly): ?>
@@ -748,7 +955,12 @@ unset($group);
 
     <?php if ($tabs['security'] ?? false): ?>
         <div class="tab-pane fade<?= $active('security') ? ' show active' : '' ?>" id="sv-security" role="tabpanel">
-            <?= View::partial('websites/security', ['security' => $security, 'tabs' => $tabs, 'url' => $url]) ?>
+            <?= View::partial('websites/security', ['security' => $security, 'tabs' => $tabs, 'url' => $url,
+                'blocking' => \Sernuvio\Core\BotBlocker::settings($website),
+                'canEdit' => \Sernuvio\Core\FeatureAccess::canOperate($website, 'robots'),
+                'robots' => \Sernuvio\Core\RobotsTxt::settings($website), 'website' => $website,
+                'maintenance' => \Sernuvio\Core\MaintenanceMode::settings($website),
+                'managed' => (bool) $website['vhost_managed']]) ?>
         </div>
     <?php endif; ?>
 
@@ -944,6 +1156,15 @@ unset($group);
 
         <!-- Einstellungen -->
         <div class="tab-pane fade<?= $settingsActive ? ' show active' : '' ?>" id="sv-settings" role="tabpanel">
+            <?php if (($securityHeaders ?? null) !== null): ?>
+                <?= View::partial('websites/headers', ['website' => $website, 'headers' => $securityHeaders]) ?>
+            <?php endif; ?>
+            <?php if (($uptime['available'] ?? false) === true): ?>
+                <?= View::partial('websites/uptime', ['website' => $website, 'uptime' => $uptime]) ?>
+            <?php endif; ?>
+            <?php if (($pageCache ?? null) !== null): ?>
+                <?= View::partial('websites/cache', ['website' => $website, 'cache' => $pageCache]) ?>
+            <?php endif; ?>
             <section class="card mb-3">
                 <div class="card-header bg-transparent d-flex align-items-center gap-2">
                     <?= icon('package', 'text-secondary') ?>

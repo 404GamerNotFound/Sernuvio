@@ -19,6 +19,14 @@ final class Database
         self::$pdo = null;
     }
 
+    /** Gibt es die Datenbank schon? Verbinden legte eine fehlende SQLite-Datei an. */
+    public static function exists(): bool
+    {
+        $dsn = (string) (self::$settings['dsn'] ?? '');
+
+        return str_starts_with($dsn, 'sqlite:') ? is_file(substr($dsn, strlen('sqlite:'))) : $dsn !== '';
+    }
+
     public static function connection(): PDO
     {
         if (self::$pdo === null) {

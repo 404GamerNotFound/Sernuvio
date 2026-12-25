@@ -14,6 +14,30 @@ final class Auth
     /** Schlüssel in der Sitzung für das Token dieser Anmeldung. */
     private const ROW = 'session_row';
 
+    /**
+     * Fester bcrypt-Wert ohne zugehöriges Passwort (Kosten 12 wie PHP 8.4). Gegen ihn wird
+     * geprüft, wenn es das Konto nicht gibt: sonst antwortet die Anmeldung für unbekannte
+     * E-Mail-Adressen messbar schneller, und vorhandene Konten ließen sich an der Laufzeit
+     * erkennen — trotz gleicher Meldung.
+     */
+    private const TIMING_DUMMY_HASH = '$2y$12$/H.aQC1M1dus9yOyGefwE.pyOVCNaaxl6seiPzD9ApyHNfcC70ZVa';
+
+    /**
+     * Passwort eines Kontos prüfen, mit gleicher Laufzeit für fehlende Konten.
+     *
+     * @param array<string, mixed>|null $user Zeile mit password_hash (findByEmail/findWithHash)
+     */
+    public static function passwordMatches(?array $user, string $password): bool
+    {
+        if ($user === null || !is_string($user['password_hash'] ?? null) || $user['password_hash'] === '') {
+            password_verify($password, self::TIMING_DUMMY_HASH);
+
+            return false;
+        }
+
+        return password_verify($password, $user['password_hash']);
+    }
+
     public static function check(): bool
     {
         return self::user() !== null;
@@ -76,7 +100,11 @@ final class Auth
         // Die Anmeldung muss noch eingetragen sein. Fehlt der Eintrag, wurde
         // die Sitzung beendet, auch wenn PHP sie noch kennt.
         $hash = self::sessionHash();
-        if ($hash === null || !(new SessionRepository())->touch($id, $hash)) {
+        // Ablauf: nach auth.session_idle_minutes ohne Aktivität oder auth.session_max_days
+        // nach der Anmeldung (0 schaltet die jeweilige Grenze ab)
+        $leerlauf = max(0, (int) App::config('auth.session_idle_minutes', 720)) * 60;
+        $hoechstens = max(0, (int) App::config('auth.session_max_days', 14)) * 86400;
+        if ($hash === null || !(new SessionRepository())->touch($id, $hash, $leerlauf, $hoechstens)) {
             self::forget();
 
             return null;
@@ -92,6 +120,19 @@ final class Auth
         }
 
         return self::$user = $user;
+    }
+
+    /**
+     * Für diese eine Anfrage als dieses Konto handeln, ohne Sitzung: die
+     * REST-API (ApiController) nach geprüftem Zugangsschlüssel. Alle Prüfungen,
+     * die über Auth::user(), Auth::id() und Auth::isAdmin() laufen — Repositories,
+     * FeatureAccess, CustomerAccess —, gelten damit unverändert.
+     *
+     * @param array<string, mixed> $user
+     */
+    public static function actAs(array $user): void
+    {
+        self::$user = $user;
     }
 
     /** @param array<string, mixed> $user */
@@ -189,5 +230,14 @@ final class Auth
             $_SESSION['_locale'] = $locale;
         }
         session_regenerate_id(true);
+    }
+
+    /** Eigenes Passwort noch einmal abfragen, bevor ein Schutz gelockert wird. */
+    public static function confirmPassword(string $password): bool
+    {
+        $id = self::id();
+        $konto = $id === null ? null : (new UserRepository())->findWithHash($id);
+
+        return $konto !== null && password_verify($password, (string) $konto['password_hash']);
     }
 }

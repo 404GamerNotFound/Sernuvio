@@ -6,7 +6,8 @@
  * @var array{managed: bool, redirects: list<array<string, mixed>>, hotlink: array{enabled: bool, hosts: string}, limit: int} $routing
  */
 $id = (int) $website['id'];
-$base = '/websites/' . $id . '/routing';
+// Für Webseiten auf einem Hosting-Knoten /websites/{id}/hosting/routing (HostedRulesController)
+$base ??= '/websites/' . $id . '/routing';
 $codes = [301, 302, 307, 308];
 ?>
 <div class="card mb-3" id="sv-routing">

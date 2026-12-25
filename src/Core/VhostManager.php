@@ -59,6 +59,14 @@ final class VhostManager
             throw new RuntimeException('Ungültiger FPM-Socket: ' . $fpmSocket);
         }
 
+        // Webstamm in einem Unterordner (Laravel: public/), nur isoliert: dort liegt
+        // der Prüfpfad für Let's Encrypt getrennt (acmeRoot). Die Vorlage liest
+        // $documentRoot aus diesem Gültigkeitsbereich (extract mit EXTR_SKIP).
+        $webDir = (string) ($website['web_dir'] ?? '');
+        if ($isolated && $webDir !== '' && PhpApp::validWebDir($webDir)) {
+            $documentRoot = rtrim($documentRoot, '/') . '/' . $webDir;
+        }
+
         $data = [
             'marker' => self::MARKER,
             'domain' => $domain,
@@ -104,6 +112,31 @@ final class VhostManager
             'hotlink' => $routing['hotlink'],
             'errorPages' => $routing['errorPages'],
             'errorDir' => $routing['errorDir'],
+
+            // Node.js-Anwendung: eingeschaltet heißt, alles geht an 127.0.0.1:<port>.
+            // Nur für isolierte Webseiten, Port aus dem Bereich in node.ini.
+            // Node.js-Anwendung oder Docker-Container: höchstens einer von beiden läuft
+            'nodePort' => NodeApps::proxyPort($website) ?: DockerApps::proxyPort($website),
+
+            // IP- und Bot-Sperre der Webseite (BotBlocker); leer heißt: nichts gesperrt
+            'blocking' => BotBlocker::forVhost($website),
+
+            // robots.txt, die Sernuvio ausliefert, und X-Robots-Tag: noindex (RobotsTxt)
+            'robots' => RobotsTxt::forVhost($website),
+            'securityHeaders' => SecurityHeaders::forVhost($website),
+
+            // WordPress-Härtung: wp-config.php, readme, PHP in uploads, xmlrpc.php (WordPress)
+            'wordpress' => WordPress::forVhost($website),
+
+            // Seiten-Cache von nginx (PageCache) und Vorschau ohne DNS (SitePreview);
+            // beides nur auf dem Server, der die Webseite ausliefert, nicht für den Knoten-Ursprung
+            'cache' => $proxyOriginPort === null ? PageCache::forVhost($website) : ['enabled' => false, 'minutes' => 0, 'gen' => 0],
+            'preview' => $proxyOriginPort === null
+                ? SitePreview::forVhost($website, (bool) ($website['ssl_enabled'] ?? false)) : null,
+
+            // Wartungsmodus: 503 für alle außer der eigenen Adressliste (MaintenanceMode).
+            // Nur für die ausliefernde Webseite, nicht für das Knoten-Ursprungsziel.
+            'maintenance' => $proxyOriginPort === null ? MaintenanceMode::forVhost($website) : ['enabled' => false, 'ips' => []],
         ];
 
         $template = App::root() . '/resources/vhost/' . Hosting::webserver() . '.php';
@@ -266,6 +299,82 @@ final class VhostManager
     }
 
     /**
+     * Alle verwalteten Webseiten dieses Servers neu schreiben und einmal
+     * anwenden — nach einer Änderung, die jede betrifft (Vorschau-Domain).
+     *
+     * @return array{count: int, ok: bool, output: string}
+     */
+    public static function rewriteAll(): array
+    {
+        $vhost = new self();
+        $anzahl = 0;
+        $fehler = [];
+
+        foreach ((new \Sernuvio\Repositories\WebsiteRepository())->all() as $website) {
+            if (!(bool) $website['vhost_managed'] || HostedSite::validKey($website['hosting_key'] ?? null)) {
+                continue;
+            }
+            try {
+                $vhost->write($website);
+                $anzahl++;
+            } catch (RuntimeException $e) {
+                $fehler[] = $website['domain'] . ': ' . $e->getMessage();
+            }
+        }
+
+        if ($anzahl === 0) {
+            return ['count' => 0, 'ok' => $fehler === [], 'output' => implode("\n", $fehler)];
+        }
+
+        $ergebnis = $vhost->apply();
+
+        return ['count' => $anzahl, 'ok' => $ergebnis['ok'] && $fehler === [],
+            'output' => trim(implode("\n", $fehler) . "\n" . $ergebnis['output'])];
+    }
+
+    /**
+     * Konfiguration einer verwalteten Webseite neu schreiben, anwenden und das
+     * Ergebnis als Meldung hinterlassen — die Strecke, die jede Einstellung
+     * braucht, die im Webserver landet (Weiterleitungen, Schutz, Sperre,
+     * robots.txt, WordPress-Härtung).
+     *
+     * Nicht verwaltete Webseiten bekommen keine Datei; ist `$notManaged` ein
+     * Sprachschlüssel, erscheint er als Hinweis.
+     *
+     * @param array<string, mixed> $website
+     * @return bool ob angewendet wurde und der Webserver es angenommen hat
+     */
+    public static function refreshWithFlash(array $website, string $notManaged = ''): bool
+    {
+        if (!(bool) ($website['vhost_managed'] ?? false)) {
+            if ($notManaged !== '') {
+                Flash::set('info', t($notManaged));
+            }
+
+            return false;
+        }
+
+        try {
+            $vhost = new self();
+            $vhost->write($website);
+            $ergebnis = $vhost->apply();
+        } catch (RuntimeException $fehler) {
+            Flash::set('error', $fehler->getMessage());
+
+            return false;
+        }
+
+        if (!$ergebnis['ok']) {
+            Flash::set('error', t('flash.vhost_failed'));
+            if ($ergebnis['output'] !== '') {
+                Flash::set('output', mb_substr($ergebnis['output'], 0, 2000));
+            }
+        }
+
+        return $ergebnis['ok'];
+    }
+
+    /**
      * Ruft den Helfer auf, der die abgelegten Dateien in die echte
      * Webserver-Konfiguration übernimmt, sie testet und den Dienst neu lädt.
      *
@@ -278,18 +387,13 @@ final class VhostManager
             return ['ok' => false, 'output' => 'Kein Befehl konfiguriert (hosting.apply_command).'];
         }
 
-        $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $process = proc_open($command, $descriptors, $pipes);
+        // Über ProcessRunner: beide Leitungen gleichzeitig gelesen (vorher erst
+        // stdout, dann stderr — eine volle stderr-Leitung hätte das Anwenden
+        // hängen lassen) und mit Frist.
+        $ergebnis = ProcessRunner::run(['/bin/sh', '-c', $command], null,
+            ['PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'], 300, 262144,
+            'Befehl konnte nicht gestartet werden: ' . $command);
 
-        if (!is_resource($process)) {
-            return ['ok' => false, 'output' => 'Befehl konnte nicht gestartet werden: ' . $command];
-        }
-
-        $output = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $code = proc_close($process);
-
-        return ['ok' => $code === 0, 'output' => trim($output)];
+        return ['ok' => $ergebnis['code'] === 0, 'output' => trim($ergebnis['output'])];
     }
 }

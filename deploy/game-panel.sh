@@ -433,6 +433,10 @@ gp_installieren() {
     gp_panel_holen
     gp_panel_einrichten
     gp_dienste
+    # Sitzungen und Warteschlange liegen in Redis: nur mit Kennwort
+    # shellcheck source=deploy/redis-secure.sh
+    . "$PROJEKT/deploy/redis-secure.sh"
+    redis_absichern || hinweis "Redis bleibt vorerst ohne Kennwort; später: sudo bash $PROJEKT/deploy/redis-secure.sh"
     gp_vhost
     ok "Panel erreichbar unter https://$GP_HOST."
 }

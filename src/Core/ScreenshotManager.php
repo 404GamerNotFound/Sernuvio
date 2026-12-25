@@ -213,6 +213,38 @@ final class ScreenshotManager
      * Aufgenommen wird immer die eigene Domain. Die Adresse wird gebaut, nicht
      * eingegeben: so kann über die Vorschau kein fremdes Ziel abgerufen werden.
      */
+    /**
+     * Domain und weitere Hostnamen der Webseite mit ihrer ersten öffentlichen Adresse.
+     * Namen ohne öffentliche Adresse fehlen. @return array<string, string>
+     */
+    public static function publicTargets(array $website): array
+    {
+        $domain = strtolower(trim((string) $website['domain']));
+        $namen = array_merge([$domain], array_map('strtolower',
+            Hosting::parseAliases((string) ($website['aliases'] ?? ''), $domain)));
+        $ziele = [];
+        foreach (array_unique($namen) as $name) {
+            if (!Hosting::isValidHostname($name)) {
+                continue;
+            }
+            $gefunden = null;
+            foreach ([DNS_A, DNS_AAAA] as $art) {
+                foreach ((@dns_get_record($name, $art) ?: []) as $eintrag) {
+                    $adresse = $eintrag['ip'] ?? $eintrag['ipv6'] ?? null;
+                    if (is_string($adresse) && filter_var($adresse, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false) {
+                        $gefunden = $adresse;
+                        break 2;
+                    }
+                }
+            }
+            if ($gefunden !== null) {
+                $ziele[$name] = $gefunden;
+            }
+        }
+
+        return $ziele;
+    }
+
     public function url(array $website): ?string
     {
         $domain = strtolower(trim((string) $website['domain']));
@@ -279,9 +311,18 @@ final class ScreenshotManager
             return $this->fail($id, 'Der Hostname der Webseite passt nicht.');
         }
 
+        // Nur öffentliche Adressen. Die Seite stammt vom Kunden: ohne diese Sperre
+        // könnte sie per Umleitung oder Skript Chromium auf interne Dienste schicken
+        // (127.0.0.1, 10.x, 169.254.169.254) und deren Inhalt im Vorschaubild zeigen.
+        $ziele = self::publicTargets($website);
+        if (!isset($ziele[strtolower((string) $website['domain'])])) {
+            return $this->fail($id, $url . "\n"
+                . 'Die Domain zeigt auf keine öffentliche Adresse. Aus Sicherheitsgründen wird keine Vorschau aufgenommen.');
+        }
+
         // Erst anklopfen. Antwortet die Seite gar nicht, malt Chromium seine
         // eigene Fehlerseite — die als Vorschau abzulegen wäre irreführend.
-        $erreichbar = $this->reachable($url);
+        $erreichbar = $this->reachable($url, $ziele);
         if (!$erreichbar['ok']) {
             return $this->fail($id, $url . "\n" . $erreichbar['message']);
         }
@@ -345,6 +386,19 @@ final class ScreenshotManager
             if ((bool) App::config('screenshots.ignore_certificate_errors', true)) {
                 $args[] = '--ignore-certificate-errors';
             }
+
+            // Abschottung: alles läuft über einen Proxy, den es nicht gibt, außer den
+            // Hostnamen der Webseite — und die nur zu ihrer geprüften öffentlichen Adresse
+            // (gegen DNS-Rebinding). "<-loopback>" hebt die eingebaute Ausnahme für
+            // 127.0.0.1/localhost auf. Fremde Inhalte (CDN, Schriften) fehlen dadurch in
+            // der Vorschau; das ist der Preis.
+            $regeln = [];
+            foreach ($ziele as $name => $adresse) {
+                $regeln[] = 'MAP ' . $name . ' ' . (str_contains($adresse, ':') ? '[' . $adresse . ']' : $adresse);
+            }
+            $args[] = '--proxy-server=http://127.0.0.1:9';
+            $args[] = '--proxy-bypass-list=<-loopback>;' . implode(';', array_keys($ziele));
+            $args[] = '--host-resolver-rules=' . implode(', ', $regeln);
 
             // Die Adresse zuletzt und hinter "--": sie ist gebaut, nicht eingegeben,
             // aber ein Argument, das wie eine Option aussieht, bleibt so wirkungslos.
@@ -426,7 +480,7 @@ final class ScreenshotManager
      *
      * @return array{ok: bool, message: string}
      */
-    private function reachable(string $url): array
+    private function reachable(string $url, array $ziele = []): array
     {
         $timeout = max(5, min(30, (int) App::config('screenshots.timeout', 45) / 3));
 
@@ -436,10 +490,18 @@ final class ScreenshotManager
                 return ['ok' => false, 'message' => 'Die Adresse ließ sich nicht aufrufen.'];
             }
 
+            // Ohne Umleitungen und fest auf die geprüfte Adresse: eine Umleitung (3xx)
+            // zählt schon als Antwort, folgen muss der Abruf ihr nicht.
+            $festgelegt = [];
+            foreach ($ziele as $name => $adresse) {
+                foreach ([80, 443] as $port) {
+                    $festgelegt[] = $name . ':' . $port . ':' . (str_contains($adresse, ':') ? '[' . $adresse . ']' : $adresse);
+                }
+            }
             curl_setopt_array($handle, [
                 CURLOPT_NOBODY => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS => 5,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_RESOLVE => $festgelegt,
                 CURLOPT_TIMEOUT => (int) $timeout,
                 CURLOPT_CONNECTTIMEOUT => (int) $timeout,
                 CURLOPT_SSL_VERIFYPEER => false,
@@ -462,7 +524,7 @@ final class ScreenshotManager
         }
 
         $context = stream_context_create([
-            'http' => ['method' => 'HEAD', 'timeout' => $timeout, 'ignore_errors' => true, 'max_redirects' => 5],
+            'http' => ['method' => 'HEAD', 'timeout' => $timeout, 'ignore_errors' => true, 'follow_location' => 0, 'max_redirects' => 0],
             'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
         ]);
 

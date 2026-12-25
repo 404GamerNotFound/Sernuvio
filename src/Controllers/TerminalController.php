@@ -119,24 +119,13 @@ final class TerminalController
             return;
         }
 
-        $user = Auth::user();
-
-        if ($user === null || preg_match('/^\d{1,9}$/D', $server) !== 1) {
+        if (preg_match('/^\d{1,9}$/D', $server) !== 1) {
             $this->json(['error' => t('terminal.unknown_server')], 400);
 
             return;
         }
 
-        try {
-            $token = Terminal::openAdminRemote($user, (int) $server,
-                (int) Input::int('columns'), (int) Input::int('rows'));
-        } catch (RuntimeException $fehler) {
-            $this->json(['error' => $fehler->getMessage()], 409);
-
-            return;
-        }
-
-        $this->json(['token' => $token]);
+        $this->start(null, (int) $server);
     }
 
     public function input(array $params = []): void
@@ -206,7 +195,7 @@ final class TerminalController
     }
 
     /** @param array<string, mixed>|null $website */
-    private function start(?array $website): void
+    private function start(?array $website, int $server = 0): void
     {
         $user = Auth::user();
         if ($user === null) {
@@ -215,30 +204,8 @@ final class TerminalController
             return;
         }
 
-        $spalten = (int) Input::int('columns');
-        $zeilen = (int) Input::int('rows');
-
         try {
-            if ($website !== null && !Terminal::isRemote($website)) {
-                // Das Jail einer isolierten Webseite ist für internal-sftp
-                // gebaut und darum leer. Eine Shell braucht etwas darin.
-                // Liegt die Webseite auf einem Nebenserver, macht das der
-                // Knoten für sich selbst — sein Jail steht auf seiner Platte.
-                //
-                // Bei **jedem** Öffnen, nicht nur wenn busybox fehlt: im Jail
-                // liegen Kopien, und Kopien veralten. Ist busybox dynamisch
-                // gebunden, liegen dort auch seine Bibliotheken, und nach
-                // einem libc-Update wäre das Jail sonst das einzige auf dem
-                // Server, das noch die alte trägt — mit einem ENOENT auf eine
-                // Datei, die sichtbar da ist. Der Helfer überspringt, was
-                // schon stimmt; das kostet nichts gegen einen Menschen, der
-                // ein Terminal aufmacht.
-                Terminal::prepare($website);
-            }
-
-            $token = $website !== null && Terminal::isRemote($website)
-                ? Terminal::openRemote($user, $website, $spalten, $zeilen)
-                : Terminal::open($user, $website, $spalten, $zeilen);
+            $token = Terminal::begin($user, $website, $server, (int) Input::int('columns'), (int) Input::int('rows'));
         } catch (RuntimeException $fehler) {
             $this->json(['error' => $fehler->getMessage()], 409);
 
@@ -286,34 +253,9 @@ final class TerminalController
             return [null, null];
         }
 
-        $meta = Terminal::session($token, $user);
-
+        [$meta, $grund] = Terminal::check($token, $user);
         if ($meta === null) {
-            $this->json(['error' => 'session'], 404);
-
-            return [null, null];
-        }
-
-        // Die Freischaltung kann während einer laufenden Sitzung entzogen
-        // worden sein. Dann endet sie hier und nicht erst beim Zeitablauf.
-        //
-        // Beide Webseiten-Arten zählen hier gleich: `site` liegt auf diesem
-        // Server, `remote` auf einem Knoten. Prüfte man nur `site`, fiele
-        // jede Sitzung auf einem Knoten in den Administratorenzweig darunter —
-        // und ein Kunde, dessen Webseite auf einem Nebenserver liegt,
-        // bekäme ab dem ersten Tastendruck 403.
-        if (in_array((string) $meta['mode'], ['site', 'remote'], true)) {
-            $website = (new WebsiteRepository())->find((int) $meta['website_id']);
-
-            if ($website === null || !Terminal::allowedOnWebsite($website)) {
-                Terminal::stop($token);
-                $this->json(['error' => 'revoked'], 403);
-
-                return [null, null];
-            }
-        } elseif (!Auth::isAdmin()) {
-            Terminal::stop($token);
-            $this->json(['error' => 'revoked'], 403);
+            $this->json(['error' => $grund], $grund === 'session' ? 404 : 403);
 
             return [null, null];
         }
@@ -325,12 +267,7 @@ final class TerminalController
     /** @param array<string, mixed> $daten */
     private function json(array $daten, int $status = 200): void
     {
-        http_response_code($status);
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store');
-        header('X-Content-Type-Options: nosniff');
-
-        echo json_encode($daten, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        Response::json($daten, $status);
     }
 
     private function fail(int $status, string $meldung): void

@@ -117,6 +117,11 @@ final class HostedSite
             throw new RuntimeException(t('flash.website_has_databases'));
         }
 
+        // Eine laufende Node.js-Anwendung zuerst abbauen: danach kennt sie niemand mehr
+        NodeApps::retire($site);
+        PhpApp::retire($site);
+        DockerApps::retire($site);
+
         $vhosts = new VhostManager();
         $path = $vhosts->stagedPath($domain);
         if (is_file($path)) {

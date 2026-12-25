@@ -5,11 +5,13 @@
  * @var array<string, mixed> $website
  * @var ?array<string, mixed> $task  null = neue Aufgabe
  * @var string $action
+ * @var bool $onlyUrl                nur Adressen (Webseiten auf einem Hosting-Knoten)
  */
 use Sernuvio\Core\SiteIsolation;
 
 $uid = 'cr' . bin2hex(random_bytes(3));
-$type = $task === null ? 'script' : (string) $task['type'];
+$onlyUrl ??= false;
+$type = $onlyUrl ? 'url' : ($task === null ? 'script' : (string) $task['type']);
 $target = $task === null ? '' : (string) $task['target'];
 
 $vorlagen = [
@@ -33,7 +35,9 @@ $vorlagen = [
     <div class="col-12 col-lg-3">
         <label class="form-label" for="<?= $uid ?>-type"><?= e(t('cron.type')) ?></label>
         <select class="form-select" id="<?= $uid ?>-type" name="type">
+            <?php if (!$onlyUrl): ?>
             <option value="script"<?= $type === 'script' ? ' selected' : '' ?>><?= e(t('cron.type_script')) ?></option>
+            <?php endif; ?>
             <option value="url"<?= $type === 'url' ? ' selected' : '' ?>><?= e(t('cron.type_url')) ?></option>
         </select>
     </div>
@@ -48,6 +52,7 @@ $vorlagen = [
     </div>
 
     <!-- PHP-Skript -->
+    <?php if (!$onlyUrl): ?>
     <div class="col-12" data-sv-case="type:script">
         <div class="row g-3">
             <div class="col-12 col-lg-7">
@@ -69,6 +74,8 @@ $vorlagen = [
             </div>
         </div>
     </div>
+
+    <?php endif; ?>
 
     <!-- Adresse -->
     <div class="col-12" data-sv-case="type:url">

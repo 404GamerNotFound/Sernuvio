@@ -1,0 +1,21 @@
+; Sernuvio: Vorgaben für PHP-Anwendungen mit artisan (Laravel) je Webseite.
+;
+; Diese Datei gehört root und darf für niemanden sonst beschreibbar sein:
+;     install -o root -g root -m 0644 phpapp.ini.example /etc/sernuvio/phpapp.ini
+;
+; Der Helfer sernuvio-phpapp liest ausschließlich diese Datei. Ein Auftrag sagt,
+; was geschehen soll, nicht womit.
+
+; Das Konto der Oberfläche, das den Helfer über sudo aufruft.
+panel_user = sernuvio
+
+; PHP für artisan, Worker und Planer. Mit {version} wählt die PHP-Version der
+; Webseite das Programm (z. B. /usr/bin/php8.3); fehlt es, gilt "php".
+php = /usr/bin/php
+php_pattern = /usr/bin/php{version}
+
+; Composer für "composer install" beim Veröffentlichen. Muss root gehören.
+composer = /usr/local/bin/composer
+
+; Obergrenze für den Arbeitsspeicher von Worker und Planer in MB.
+memory_max = 1024

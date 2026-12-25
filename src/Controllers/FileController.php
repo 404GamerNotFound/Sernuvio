@@ -9,8 +9,8 @@ use Sernuvio\Core\FileManager;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\PlanManager;
-
 use Sernuvio\Core\Response;
+use Sernuvio\Core\SiteFiles;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\WebsiteRepository;
 
@@ -75,7 +75,10 @@ final class FileController
         }
 
         header('Content-Type: application/octet-stream');
-        header('Content-Disposition: attachment; filename="' . basename($absolute) . '"');
+        // Dateinamen stammen vom Kunden: Anführungszeichen und Steuerzeichen nicht in den Kopf
+        $name = basename($absolute);
+        header('Content-Disposition: attachment; filename="' . preg_replace('/[^\x20-\x7e]|["\\\\]/', '_', $name)
+            . '"; filename*=UTF-8\'\'' . rawurlencode($name));
         header('Content-Length: ' . (string) filesize($absolute));
         header('X-Content-Type-Options: nosniff');
         header('Cache-Control: no-store');
@@ -124,26 +127,7 @@ final class FileController
         $path = Input::text('path');
 
         try {
-            $inhalt = (string) ($_POST['content'] ?? '');
-
-            // Nur der Zuwachs zählt: eine Datei kleiner zu speichern muss
-            // auch über der Grenze noch gehen.
-            $vorher = 0;
-            try {
-                $absolut = $manager->resolve($path);
-                $vorher = is_file($absolut) ? (int) filesize($absolut) : 0;
-            } catch (RuntimeException) {
-                $vorher = 0;
-            }
-
-            $zuwachs = max(0, strlen($inhalt) - $vorher);
-            $quote = $zuwachs > 0 ? PlanManager::withQuota($website, 'disk', $zuwachs) : '';
-
-            if ($quote !== '') {
-                throw new RuntimeException($quote);
-            }
-
-            $manager->write($path, $inhalt);
+            SiteFiles::change($website, 'save', ['path' => $path, 'content' => Input::raw('content')]);
             Flash::set('success', t('flash.file_saved'));
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());

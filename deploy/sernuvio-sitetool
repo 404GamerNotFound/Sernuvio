@@ -1,0 +1,1275 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Fixed privileged operations for WordPress maintenance and the malware scan.
+ *
+ * Same reasoning as sernuvio-composer, and the same shape: this helper exists
+ * to DROP privileges. WP-CLI loads wp-config.php, and wp-config.php is code the
+ * customer controls; a malware scan reads files the customer — or whoever
+ * broke in — wrote. Neither belongs in the panel user's process, because the
+ * panel user is the one account allowed to call the root helpers.
+ *
+ * Two scopes, as with Composer: an isolated website runs as its own account
+ * (derived here from id and domain, never taken from the request); a website
+ * without isolation runs as the web server's user, and its directory comes
+ * from the request and must lie below one of the `roots` in sitetool.ini.
+ *
+ * WHAT IS CHECKED:
+ *   - The action comes from a fixed list. WP-CLI has `eval`, `eval-file`,
+ *     `shell` and `package install`; none of them is reachable from here.
+ *     Every WP-CLI call is assembled in this file from fixed words plus
+ *     slugs that match a strict pattern and never begin with a dash.
+ *   - search-replace only ever swaps one hostname for another, both checked
+ *     against the hostname pattern. It is the staging step after a copy, not
+ *     a general-purpose editor for the database.
+ *   - Snapshots for rollback live outside the document root, in a directory
+ *     that belongs to the website's account and nobody else.
+ *
+ * WP-CLI runs with --skip-plugins --skip-themes. A broken plugin must not be
+ * able to stop the update that would fix it, and a hostile one must not run
+ * during a scan meant to find it.
+ *
+ * The request arrives in SERNUVIO_SITETOOL, for the reason given in the
+ * terminal helper: sudo closes spare descriptors.
+ */
+
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const SETTINGS = '/etc/sernuvio/sitetool.ini';
+const GROUP = 'sernuvio-sftp';
+const REQUEST = 'SERNUVIO_SITETOOL';
+const HOMES = BASE . '/sitetool-homes';
+/** The line the panel looks for in the log; everything after it is JSON. */
+const MARKER = '@@SERNUVIO-RESULT@@ ';
+
+const ACTIONS = [
+    'wp-scan', 'wp-update', 'wp-plugin-activate', 'wp-plugin-deactivate', 'wp-verify',
+    'wp-maintenance-on', 'wp-maintenance-off', 'wp-harden', 'wp-cron-off', 'wp-cron-on',
+    'wp-search-replace', 'wp-rollback', 'wp-plugin-install', 'wp-plugin-delete', 'wp-theme-install',
+    'wp-theme-activate', 'wp-theme-delete', 'wp-debug-off', 'wp-index-on', 'wp-index-off', 'wp-login',
+    'malware-scan', 'malware-quarantine', 'malware-restore', 'malware-purge',
+];
+
+/** Vorgänge, die ohne Slug sinnlos sind. */
+const NEED_SLUGS = ['wp-plugin-activate', 'wp-plugin-deactivate', 'wp-plugin-install', 'wp-plugin-delete',
+    'wp-theme-install', 'wp-theme-activate', 'wp-theme-delete'];
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+function rootPath(string $path): bool
+{
+    for ($dir = dirname($path); ; $dir = dirname($dir)) {
+        $stat = @lstat($dir);
+
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            return false;
+        }
+
+        if ($dir === '/' || $dir === dirname($dir)) {
+            return true;
+        }
+    }
+}
+
+/** A program that may be called — symlinks allowed, see sernuvio-composer. */
+function program(string $path): ?string
+{
+    $stat = @lstat($path);
+
+    if ($stat === false || $stat['uid'] !== 0 || !rootPath($path)) {
+        return null;
+    }
+
+    $ziel = realpath($path);
+
+    if ($ziel === false || !rootPath($ziel) || !trusted($ziel) || !is_executable($ziel)) {
+        return null;
+    }
+
+    return $ziel;
+}
+
+/** A plugin or theme slug as wordpress.org names them. Never an option. */
+function slug(mixed $value): bool
+{
+    return is_string($value) && !str_starts_with($value, '-')
+        && preg_match('/^[a-z0-9][a-z0-9._-]{0,99}$/D', $value) === 1;
+}
+
+function hostname(mixed $value): bool
+{
+    return is_string($value) && strlen($value) <= 253
+        && preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $value) === 1;
+}
+
+/**
+ * Was der Helfer nach dem Abgeben der Rechte braucht. Ein Objekt statt zwölf
+ * Parametern, damit keine Stelle einen davon vergisst.
+ */
+final class Lauf
+{
+    public function __construct(
+        public string $php,
+        public ?string $wp,
+        public string $memory,
+        public string $site,
+        public string $home,
+        public string $domain,
+        public bool $https,
+        public ?string $curl,
+        public ?string $clam,
+    ) {
+    }
+
+    /** @var array<string, mixed> */
+    public array $ergebnis = [];
+
+    /**
+     * Einen Befehl ausführen und die Ausgabe zugleich ins Protokoll geben.
+     *
+     * @param list<string> $befehl
+     * @return array{code: int, output: string}
+     */
+    public function exec(array $befehl, bool $zeigen = true, int $sekunden = 900): array
+    {
+        $umgebung = [
+            'HOME' => $this->home,
+            'WP_CLI_CACHE_DIR' => $this->home . '/cache',
+            'WP_CLI_PACKAGES_DIR' => $this->home . '/packages',
+            'WP_CLI_CONFIG_PATH' => $this->home . '/config.yml',
+            'WP_CLI_DISABLE_AUTO_CHECK_UPDATE' => '1',
+            'TMPDIR' => $this->home . '/tmp',
+            'PATH' => '/usr/local/bin:/usr/bin:/bin',
+            'LANG' => 'C.UTF-8',
+            'PAGER' => 'cat',
+        ];
+
+        $prozess = proc_open($befehl, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $leitungen, $this->site, $umgebung);
+
+        if (!is_resource($prozess)) {
+            return ['code' => 127, 'output' => ''];
+        }
+
+        stream_set_blocking($leitungen[1], false);
+        stream_set_blocking($leitungen[2], false);
+        $text = '';
+        $ende = time() + $sekunden;
+
+        while (true) {
+            foreach ([1, 2] as $nummer) {
+                $teil = fread($leitungen[$nummer], 65536);
+                if (is_string($teil) && $teil !== '') {
+                    $text .= $teil;
+                    if ($zeigen) {
+                        echo $teil;
+                    }
+                }
+            }
+
+            if (!proc_get_status($prozess)['running']) {
+                foreach ([1, 2] as $nummer) {
+                    $rest = (string) stream_get_contents($leitungen[$nummer]);
+                    $text .= $rest;
+                    if ($zeigen) {
+                        echo $rest;
+                    }
+                }
+                break;
+            }
+
+            if (time() > $ende) {
+                proc_terminate($prozess, 9);
+                echo "\nAbgebrochen: Zeitlimit erreicht.\n";
+                break;
+            }
+
+            usleep(50000);
+        }
+
+        fclose($leitungen[1]);
+        fclose($leitungen[2]);
+
+        return ['code' => proc_close($prozess), 'output' => $text];
+    }
+
+    /**
+     * WP-CLI aufrufen. Die Wörter kommen aus diesem Helfer, nie aus dem Auftrag.
+     *
+     * @param list<string> $args
+     * @return array{code: int, output: string}
+     */
+    public function wp(array $args, bool $zeigen = true): array
+    {
+        if ($this->wp === null) {
+            return ['code' => 127, 'output' => "WP-CLI fehlt.\n"];
+        }
+
+        if ($zeigen) {
+            echo '$ wp ' . implode(' ', $args) . "\n";
+        }
+
+        return $this->exec(array_merge([$this->php, '-d', 'memory_limit=' . $this->memory,
+            '-d', 'display_errors=stderr', $this->wp, '--path=' . $this->site,
+            '--skip-plugins', '--skip-themes', '--no-color'], $args), $zeigen);
+    }
+
+    /** @return mixed JSON aus einem WP-CLI-Aufruf, oder null */
+    public function wpJson(array $args): mixed
+    {
+        $lauf = $this->wp($args, false);
+
+        if ($lauf['code'] !== 0) {
+            return null;
+        }
+
+        // WP-CLI schreibt Warnungen auf stderr; die JSON-Zeile ist die letzte.
+        foreach (array_reverse(explode("\n", trim($lauf['output']))) as $zeile) {
+            $zeile = trim($zeile);
+            if ($zeile !== '' && ($zeile[0] === '[' || $zeile[0] === '{')) {
+                return json_decode($zeile, true);
+            }
+        }
+
+        return null;
+    }
+
+    public function isWordPress(): bool
+    {
+        return is_file($this->site . '/wp-includes/version.php')
+            && (is_file($this->site . '/wp-config.php') || is_file(dirname($this->site) . '/wp-config.php'));
+    }
+
+    /**
+     * Die Startseite abrufen — über 127.0.0.1, mit dem richtigen Namen.
+     *
+     * Für das intelligente Aktualisieren reicht eine einfache Frage: antwortet
+     * die Seite noch, und steht kein PHP-Fehler darin? Eine Bildvergleichs-
+     * strecke wie im WP Toolkit bräuchte einen Browser auf dem Server.
+     *
+     * @return array{ok: bool, status: int, reason: string}
+     */
+    public function probe(): array
+    {
+        if ($this->curl === null) {
+            return ['ok' => true, 'status' => 0, 'reason' => 'curl fehlt — keine Prüfung'];
+        }
+
+        $schema = $this->https ? 'https' : 'http';
+        $port = $this->https ? 443 : 80;
+        $datei = $this->home . '/tmp/probe.html';
+        @unlink($datei);
+
+        $lauf = $this->exec([$this->curl, '-s', '-k', '-o', $datei, '-w', '%{http_code}', '--max-time', '30',
+            '--max-filesize', '4000000', '-L', '--max-redirs', '3',
+            '--resolve', $this->domain . ':' . $port . ':127.0.0.1',
+            '--resolve', $this->domain . ':80:127.0.0.1',
+            '--resolve', 'www.' . $this->domain . ':' . $port . ':127.0.0.1',
+            $schema . '://' . $this->domain . '/'], false, 45);
+
+        $status = (int) trim($lauf['output']);
+        $inhalt = (string) @file_get_contents($datei, false, null, 0, 4000000);
+        @unlink($datei);
+
+        foreach (['There has been a critical error', 'Fatal error</b>:', 'Parse error</b>:',
+                     'Error establishing a database connection'] as $zeichen) {
+            if (str_contains($inhalt, $zeichen)) {
+                return ['ok' => false, 'status' => $status, 'reason' => $zeichen];
+            }
+        }
+
+        return ['ok' => $status >= 200 && $status < 500, 'status' => $status,
+            'reason' => $status === 0 ? 'keine Antwort' : 'HTTP ' . $status];
+    }
+}
+
+// --- WordPress --------------------------------------------------------------
+
+/** @return array<string, mixed> */
+function scan(Lauf $lauf): array
+{
+    if (!$lauf->isWordPress()) {
+        return ['wordpress' => false];
+    }
+
+    $version = trim($lauf->wp(['core', 'version'], false)['output']);
+    $updates = $lauf->wpJson(['core', 'check-update', '--format=json']);
+    $plugins = $lauf->wpJson(['plugin', 'list', '--format=json',
+        '--fields=name,title,status,version,update,update_version,auto_update']);
+    $themes = $lauf->wpJson(['theme', 'list', '--format=json', '--fields=name,title,status,version,update,update_version']);
+    $config = $lauf->wpJson(['config', 'list', '--format=json', '--fields=name,value,type']);
+    $siteurl = trim($lauf->wp(['option', 'get', 'siteurl'], false)['output']);
+    $blogPublic = trim($lauf->wp(['option', 'get', 'blog_public'], false)['output']);
+    $admins = $lauf->wpJson(['user', 'list', '--role=administrator', '--format=json', '--fields=user_login']);
+
+    $konstanten = [];
+    foreach (is_array($config) ? $config : [] as $eintrag) {
+        if (is_array($eintrag) && ($eintrag['type'] ?? '') === 'constant'
+            && in_array($eintrag['name'] ?? '', ['DISALLOW_FILE_EDIT', 'DISABLE_WP_CRON', 'WP_DEBUG',
+                'WP_DEBUG_DISPLAY', 'FORCE_SSL_ADMIN', 'WP_AUTO_UPDATE_CORE', 'AUTOMATIC_UPDATER_DISABLED'], true)) {
+            $konstanten[(string) $eintrag['name']] = (string) $eintrag['value'];
+        }
+    }
+
+    $kurz = static function (mixed $liste): array {
+        $raus = [];
+        foreach (is_array($liste) ? $liste : [] as $eintrag) {
+            if (!is_array($eintrag) || !is_string($eintrag['name'] ?? null)) {
+                continue;
+            }
+            $raus[] = [
+                'name' => mb_substr((string) $eintrag['name'], 0, 100),
+                'title' => mb_substr(strip_tags((string) ($eintrag['title'] ?? $eintrag['name'])), 0, 120),
+                'status' => (string) ($eintrag['status'] ?? ''),
+                'version' => mb_substr((string) ($eintrag['version'] ?? ''), 0, 40),
+                'update' => ($eintrag['update'] ?? '') === 'available',
+                'update_version' => mb_substr((string) ($eintrag['update_version'] ?? ''), 0, 40),
+            ];
+        }
+
+        return array_slice($raus, 0, 400);
+    };
+
+    $neu = '';
+    foreach (is_array($updates) ? $updates : [] as $angebot) {
+        if (is_array($angebot) && is_string($angebot['version'] ?? null)
+            && version_compare((string) $angebot['version'], $neu === '' ? '0' : $neu, '>')) {
+            $neu = (string) $angebot['version'];
+        }
+    }
+
+    // Nur, was wirklich neuer ist: ein Angebot der eigenen Version ist keins
+    if ($neu !== '' && preg_match('/^[0-9]/', $version) === 1 && version_compare($neu, $version, '<=')) {
+        $neu = '';
+    }
+
+    return [
+        'wordpress' => true,
+        'version' => preg_match('/^[0-9][0-9a-z.-]{0,30}$/D', $version) === 1 ? $version : '',
+        'core_update' => $neu,
+        'siteurl' => mb_substr($siteurl, 0, 300),
+        'blog_public' => $blogPublic === '1',
+        'admins' => is_array($admins) ? count($admins) : null,
+        'admin_named_admin' => is_array($admins) && in_array('admin', array_column($admins, 'user_login'), true),
+        'constants' => $konstanten,
+        'plugins' => $kurz($plugins),
+        'themes' => $kurz($themes),
+        'maintenance' => is_file($lauf->site . '/.maintenance'),
+        'scanned' => time(),
+    ];
+}
+
+/**
+ * Einen Stand für das Zurückrollen ablegen: Datenbank und die Ordner, die
+ * gleich verändert werden. Außerhalb des Dokumentenverzeichnisses, damit ein
+ * Datenbankabzug nie über die Adresse der Webseite erreichbar ist.
+ */
+function snapshot(Lauf $lauf, array $ordner): ?string
+{
+    $basis = $lauf->home . '/snapshots';
+    @mkdir($basis, 0700, true);
+
+    // Nur die letzten drei behalten. Ein Abzug kann groß sein.
+    $alte = glob($basis . '/*', GLOB_ONLYDIR) ?: [];
+    sort($alte);
+    while (count($alte) >= 3) {
+        $lauf->exec(['rm', '-rf', '--', (string) array_shift($alte)], false, 300);
+    }
+
+    $ziel = $basis . '/' . date('Ymd-His');
+    if (!@mkdir($ziel, 0700)) {
+        return null;
+    }
+
+    echo "Stand für das Zurückrollen: " . basename($ziel) . "\n";
+    if ($lauf->wp(['db', 'export', $ziel . '/db.sql', '--quiet'])['code'] !== 0) {
+        echo "Datenbankabzug fehlgeschlagen — ohne Stand wird nicht aktualisiert.\n";
+        $lauf->exec(['rm', '-rf', '--', $ziel], false);
+
+        return null;
+    }
+
+    foreach ($ordner as $name => $pfad) {
+        if (is_dir($pfad) && !is_link($pfad)) {
+            $lauf->exec(['cp', '-a', '--', $pfad, $ziel . '/' . $name], false, 900);
+        }
+    }
+
+    file_put_contents($ziel . '/meta.json', json_encode([
+        'version' => trim($lauf->wp(['core', 'version'], false)['output']),
+        'folders' => array_keys($ordner),
+    ]));
+
+    return $ziel;
+}
+
+function restore(Lauf $lauf, string $stand): bool
+{
+    $meta = json_decode((string) @file_get_contents($stand . '/meta.json'), true);
+    $ok = true;
+
+    echo "\nZurückrollen auf " . basename($stand) . " …\n";
+
+    foreach ((array) ($meta['folders'] ?? []) as $name) {
+        $ziel = match ($name) {
+            'plugins' => $lauf->site . '/wp-content/plugins',
+            'themes' => $lauf->site . '/wp-content/themes',
+            default => null,
+        };
+
+        if ($ziel === null || !is_dir($stand . '/' . $name)) {
+            continue;
+        }
+
+        $lauf->exec(['rm', '-rf', '--', $ziel], false, 900);
+        $ok = $lauf->exec(['cp', '-a', '--', $stand . '/' . $name, $ziel], false, 900)['code'] === 0 && $ok;
+    }
+
+    $version = (string) ($meta['version'] ?? '');
+    if (preg_match('/^[0-9][0-9a-z.-]{0,30}$/D', $version) === 1
+        && trim($lauf->wp(['core', 'version'], false)['output']) !== $version) {
+        $ok = $lauf->wp(['core', 'update', '--version=' . $version, '--force'])['code'] === 0 && $ok;
+    }
+
+    $ok = $lauf->wp(['db', 'import', $stand . '/db.sql'])['code'] === 0 && $ok;
+    $lauf->wp(['cache', 'flush'], false);
+
+    echo $ok ? "Zurückgerollt.\n" : "Zurückrollen nur teilweise gelungen — bitte prüfen.\n";
+
+    return $ok;
+}
+
+/**
+ * Aktualisieren, wahlweise „intelligent": vorher Stand und Probe, nachher
+ * Probe, bei einem Bruch zurück. Die Probe vorher entscheidet mit — war die
+ * Seite schon vorher kaputt, ist ein Fehler danach kein Grund zum Zurückrollen.
+ *
+ * @param array<string, mixed> $auftrag
+ */
+function update(Lauf $lauf, array $auftrag): int
+{
+    $teile = array_values(array_intersect((array) ($auftrag['parts'] ?? []), ['core', 'plugins', 'themes']));
+    $pakete = array_values((array) ($auftrag['packages'] ?? []));
+    $klug = ($auftrag['smart'] ?? false) === true;
+    $nurKlein = ($auftrag['minor'] ?? false) === true;
+
+    if ($teile === []) {
+        echo "Nichts ausgewählt.\n";
+
+        return 2;
+    }
+
+    $vorher = $klug ? $lauf->probe() : ['ok' => false, 'status' => 0, 'reason' => ''];
+    if ($klug) {
+        echo 'Probe vorher: ' . $vorher['reason'] . "\n";
+    }
+
+    $ordner = [];
+    if (in_array('plugins', $teile, true)) {
+        $ordner['plugins'] = $lauf->site . '/wp-content/plugins';
+    }
+    if (in_array('themes', $teile, true)) {
+        $ordner['themes'] = $lauf->site . '/wp-content/themes';
+    }
+
+    $stand = null;
+    if ($klug || ($auftrag['snapshot'] ?? true) === true) {
+        $stand = snapshot($lauf, $ordner);
+        if ($stand === null) {
+            return 1;
+        }
+    }
+
+    $lauf->wp(['maintenance-mode', 'activate'], false);
+    $code = 0;
+
+    if (in_array('core', $teile, true)) {
+        $code = max($code, $lauf->wp(array_merge(['core', 'update'], $nurKlein ? ['--minor'] : []))['code']);
+        $lauf->wp(['core', 'update-db']);
+    }
+    if (in_array('plugins', $teile, true)) {
+        $code = max($code, $lauf->wp(array_merge(['plugin', 'update'],
+            $pakete === [] ? ['--all'] : array_merge(['--'], $pakete)), true)['code']);
+    }
+    if (in_array('themes', $teile, true)) {
+        $code = max($code, $lauf->wp(array_merge(['theme', 'update'],
+            $pakete === [] ? ['--all'] : array_merge(['--'], $pakete)), true)['code']);
+    }
+
+    $lauf->wp(['maintenance-mode', 'deactivate'], false);
+    $lauf->wp(['cache', 'flush'], false);
+
+    $lauf->ergebnis['snapshot'] = $stand === null ? '' : basename($stand);
+
+    if ($klug && $stand !== null) {
+        $nachher = $lauf->probe();
+        echo 'Probe nachher: ' . $nachher['reason'] . "\n";
+        $lauf->ergebnis['probe'] = ['before' => $vorher, 'after' => $nachher];
+
+        if ($vorher['ok'] && !$nachher['ok']) {
+            echo "Die Webseite antwortet nach der Aktualisierung nicht mehr wie vorher.\n";
+            $lauf->ergebnis['rolled_back'] = restore($lauf, $stand);
+
+            return 3;
+        }
+    }
+
+    return $code === 0 ? 0 : 1;
+}
+
+/** @param array<string, mixed> $auftrag */
+function wordpress(Lauf $lauf, string $aktion, array $auftrag): int
+{
+    if (!$lauf->isWordPress()) {
+        echo "In diesem Verzeichnis liegt keine WordPress-Installation.\n";
+        $lauf->ergebnis['scan'] = ['wordpress' => false];
+
+        return $aktion === 'wp-scan' ? 0 : 1;
+    }
+
+    $pakete = array_values((array) ($auftrag['packages'] ?? []));
+
+    $code = match ($aktion) {
+        'wp-scan' => 0,
+        'wp-update' => update($lauf, $auftrag),
+        'wp-plugin-activate' => $lauf->wp(array_merge(['plugin', 'activate', '--'], $pakete))['code'],
+        'wp-plugin-deactivate' => $lauf->wp(array_merge(['plugin', 'deactivate', '--'], $pakete))['code'],
+        'wp-verify' => max($lauf->wp(['core', 'verify-checksums'])['code'],
+            $lauf->wp(['plugin', 'verify-checksums', '--all'])['code']),
+        'wp-maintenance-on' => $lauf->wp(['maintenance-mode', 'activate'])['code'],
+        'wp-maintenance-off' => $lauf->wp(['maintenance-mode', 'deactivate'])['code'],
+        'wp-harden' => max(
+            $lauf->wp(['config', 'set', 'DISALLOW_FILE_EDIT', 'true', '--raw', '--type=constant'])['code'],
+            ($auftrag['salts'] ?? false) === true ? $lauf->wp(['config', 'shuffle-salts'])['code'] : 0),
+        'wp-cron-off' => $lauf->wp(['config', 'set', 'DISABLE_WP_CRON', 'true', '--raw', '--type=constant'])['code'],
+        // Fehlt die Konstante schon, ist nichts zu tun — das ist kein Fehler.
+        'wp-cron-on' => $lauf->wp(['config', 'has', 'DISABLE_WP_CRON', '--type=constant'], false)['code'] !== 0 ? 0
+            : $lauf->wp(['config', 'delete', 'DISABLE_WP_CRON', '--type=constant'])['code'],
+        'wp-search-replace' => searchReplace($lauf, $auftrag),
+        'wp-rollback' => rollback($lauf, $auftrag),
+        // Aus dem Verzeichnis von wordpress.org, nur über den Slug — nie eine Adresse
+        // oder ein ZIP aus dem Auftrag: das wäre beliebiger Code von beliebiger Stelle.
+        'wp-plugin-install' => $lauf->wp(array_merge(['plugin', 'install'],
+            ($auftrag['activate'] ?? false) === true ? ['--activate'] : [], ['--'], $pakete))['code'],
+        'wp-plugin-delete' => $lauf->wp(array_merge(['plugin', 'delete', '--'], $pakete))['code'],
+        'wp-theme-install' => $lauf->wp(array_merge(['theme', 'install', '--'], $pakete))['code'],
+        'wp-theme-activate' => $lauf->wp(['theme', 'activate', '--', $pakete[0]])['code'],
+        'wp-theme-delete' => $lauf->wp(array_merge(['theme', 'delete', '--'], $pakete))['code'],
+        'wp-debug-off' => max(
+            $lauf->wp(['config', 'set', 'WP_DEBUG', 'false', '--raw', '--type=constant'])['code'],
+            $lauf->wp(['config', 'set', 'WP_DEBUG_DISPLAY', 'false', '--raw', '--type=constant'])['code']),
+        'wp-index-on' => $lauf->wp(['option', 'update', 'blog_public', '1'])['code'],
+        'wp-index-off' => $lauf->wp(['option', 'update', 'blog_public', '0'])['code'],
+        'wp-login' => loginLink($lauf, $auftrag),
+        default => 2,
+    };
+
+    // Nach jedem Vorgang der neue Stand, damit die Übersicht stimmt — außer
+    // bei der Anmeldung: auf die wartet jemand im Browser.
+    if ($aktion !== 'wp-login') {
+        $lauf->ergebnis['scan'] = scan($lauf);
+    }
+
+    if ($aktion === 'wp-verify') {
+        $lauf->ergebnis['verified'] = $code === 0;
+    }
+
+    return $code;
+}
+
+/** @param array<string, mixed> $auftrag */
+function searchReplace(Lauf $lauf, array $auftrag): int
+{
+    $von = $auftrag['from'] ?? '';
+    $nach = $auftrag['to'] ?? '';
+
+    if (!hostname($von) || !hostname($nach) || $von === $nach) {
+        echo "Ungültige Domains für das Ersetzen.\n";
+
+        return 2;
+    }
+
+    // Die Adresse mit und ohne Schema, aber immer als ganze Domain: '//alt.de'
+    // trifft nicht 'neualt.de'. --precise behandelt serialisierte Werte.
+    $code = $lauf->wp(['search-replace', '//' . $von, '//' . $nach, '--all-tables-with-prefix',
+        '--precise', '--skip-columns=guid', '--report-changed-only'])['code'];
+    $lauf->wp(['cache', 'flush'], false);
+
+    return $code;
+}
+
+/** @param array<string, mixed> $auftrag */
+function rollback(Lauf $lauf, array $auftrag): int
+{
+    $name = $auftrag['snapshot'] ?? '';
+
+    if (!is_string($name) || preg_match('/^\d{8}-\d{6}$/D', $name) !== 1
+        || !is_dir($lauf->home . '/snapshots/' . $name)) {
+        echo "Diesen Stand gibt es nicht.\n";
+
+        return 2;
+    }
+
+    return restore($lauf, $lauf->home . '/snapshots/' . $name) ? 0 : 1;
+}
+
+// --- Anmeldung mit einem Klick ----------------------------------------------
+
+/**
+ * Das Must-Use-Plugin, das einen Einmal-Link einlöst. Fester Inhalt aus diesem
+ * Helfer; liegt eine andere Datei unter dem Namen, wird sie ersetzt.
+ *
+ * Gespeichert wird nur der SHA-256 des Tokens, als Option mit Ablaufzeit.
+ * Eingelöst wird genau einmal: wer delete_option() gewinnt, wird angemeldet,
+ * jeder zweite Aufruf mit demselben Link scheitert.
+ */
+const LOGIN_PLUGIN = <<<'PLUGIN'
+<?php
+/**
+ * Plugin Name: Sernuvio – Anmeldung aus dem Panel
+ * Description: Löst Einmal-Links aus dem Sernuvio-Panel ein. Ohne gültigen Link tut es nichts. Von Sernuvio angelegt; wird bei Bedarf ersetzt.
+ */
+defined('ABSPATH') || exit;
+
+add_action('init', static function (): void {
+    $token = $_GET['sernuvio_login'] ?? null;
+    if (!is_string($token) || preg_match('/^[a-f0-9]{48}$/D', $token) !== 1) {
+        return;
+    }
+
+    $name = 'sernuvio_login_' . substr(hash('sha256', $token), 0, 32);
+    $daten = get_option($name);
+    if ($daten === false || !delete_option($name)) {
+        wp_die(esc_html__('This login link is invalid or has already been used.'), '', ['response' => 403]);
+    }
+
+    $daten = is_string($daten) ? json_decode($daten, true) : null;
+    $benutzer = is_array($daten) && (int) ($daten['e'] ?? 0) >= time() ? get_user_by('id', (int) ($daten['u'] ?? 0)) : false;
+    if (!$benutzer) {
+        wp_die(esc_html__('This login link has expired.'), '', ['response' => 403]);
+    }
+
+    wp_set_current_user($benutzer->ID);
+    wp_set_auth_cookie($benutzer->ID, false, is_ssl());
+    do_action('wp_login', $benutzer->user_login, $benutzer);
+    wp_safe_redirect(admin_url());
+    exit;
+}, 1);
+PLUGIN;
+
+/**
+ * Einen Einmal-Link anlegen: gültig 60 Sekunden, für einen Administrator.
+ *
+ * @param array<string, mixed> $auftrag
+ */
+function loginLink(Lauf $lauf, array $auftrag): int
+{
+    $ordner = $lauf->site . '/wp-content/mu-plugins';
+    $datei = $ordner . '/sernuvio-login.php';
+
+    if (!is_dir($ordner) && !@mkdir($ordner, 0755, true)) {
+        echo "mu-plugins lässt sich nicht anlegen.\n";
+
+        return 1;
+    }
+    if (is_link($datei) || (is_file($datei) && (string) file_get_contents($datei) !== LOGIN_PLUGIN)) {
+        @unlink($datei);
+    }
+    if (!is_file($datei) && file_put_contents($datei, LOGIN_PLUGIN, LOCK_EX) === false) {
+        echo "Das Anmelde-Plugin lässt sich nicht schreiben.\n";
+
+        return 1;
+    }
+
+    // Ein bestimmter Administrator, sonst der erste
+    $gewuenscht = (string) ($auftrag['user'] ?? '');
+    $admins = $lauf->wpJson(['user', 'list', '--role=administrator', '--format=json', '--fields=ID,user_login', '--orderby=ID', '--order=ASC']);
+    $ziel = null;
+    foreach (is_array($admins) ? $admins : [] as $admin) {
+        if (is_array($admin) && ($gewuenscht === '' || ($admin['user_login'] ?? '') === $gewuenscht)) {
+            $ziel = $admin;
+            break;
+        }
+    }
+    if ($ziel === null || (int) ($ziel['ID'] ?? 0) < 1) {
+        echo "Kein Administrator gefunden.\n";
+
+        return 1;
+    }
+
+    // Ältere, nicht eingelöste Links verfallen mit dem neuen
+    $alte = $lauf->wpJson(['option', 'list', '--search=sernuvio_login_%', '--fields=option_name', '--format=json']);
+    foreach (is_array($alte) ? $alte : [] as $eintrag) {
+        $name = is_array($eintrag) ? ($eintrag['option_name'] ?? null) : null;
+        if (is_string($name) && preg_match('/^sernuvio_login_[a-f0-9]{32}$/D', $name) === 1) {
+            $lauf->wp(['option', 'delete', $name], false);
+        }
+    }
+
+    $token = bin2hex(random_bytes(24));
+    $name = 'sernuvio_login_' . substr(hash('sha256', $token), 0, 32);
+    $wert = json_encode(['u' => (int) $ziel['ID'], 'e' => time() + 60]);
+    if ($lauf->wp(['option', 'add', $name, (string) $wert, '--autoload=no'], false)['code'] !== 0) {
+        echo "Der Link ließ sich nicht speichern.\n";
+
+        return 1;
+    }
+
+    $adresse = rtrim(trim($lauf->wp(['option', 'get', 'siteurl'], false)['output']), '/');
+    if (preg_match('#^https?://[^\s"<>]+$#D', $adresse) !== 1) {
+        $adresse = ($lauf->https ? 'https://' : 'http://') . $lauf->domain;
+    }
+
+    $lauf->ergebnis['login_url'] = $adresse . '/wp-login.php?sernuvio_login=' . $token;
+    $lauf->ergebnis['login_user'] = (string) $ziel['user_login'];
+    echo 'Anmeldelink für ' . $ziel['user_login'] . " angelegt (60 Sekunden gültig).\n";
+
+    return 0;
+}
+
+// --- Schadcode-Suche --------------------------------------------------------
+
+/**
+ * Muster, die in sauberem Code praktisch nie vorkommen. Bewusst wenige: jede
+ * Regel, die bei gängigen Plugins anschlägt, macht die Liste wertlos, weil
+ * niemand mehr hinsieht.
+ *
+ * @return array<string, array{0: string, 1: string}> Regel => [Muster, Schwere]
+ */
+function malwareRules(): array
+{
+    return [
+        'eval_obfuscated' => ['/\b(?:eval|assert)\s*\(\s*(?:@\s*)?(?:base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13|strrev|hex2bin)\s*\(/i', 'high'],
+        'request_exec' => ['/\b(?:eval|assert|system|shell_exec|passthru|exec|popen|proc_open|create_function)\s*\(\s*(?:@\s*)?(?:stripslashes\s*\(\s*)?\$_(?:POST|GET|REQUEST|COOKIE|SERVER)\s*\[/i', 'high'],
+        'request_callable' => ['/\$_(?:POST|GET|REQUEST|COOKIE)\s*\[[^\]]{1,40}\]\s*\(\s*\$_(?:POST|GET|REQUEST|COOKIE)/i', 'high'],
+        'webshell_signature' => ['/(?:FilesMan|c99shell|r57shell|b374k|IndoXploit|WSOsetcookie|Mini Shell|AnonymousFox)/', 'high'],
+        'preg_replace_eval' => ['/preg_replace\s*\(\s*[\'"](.).{0,200}\1[imsxuUX]*e[imsxuUX]*[\'"]\s*,/', 'medium'],
+        'long_base64' => ['/base64_decode\s*\(\s*[\'"][A-Za-z0-9+\/=]{3000,}/', 'medium'],
+        'hex_blob' => ['/(?:\\\\x[0-9a-fA-F]{2}){80,}/', 'medium'],
+        'gzinflate_blob' => ['/gzinflate\s*\(\s*base64_decode\s*\(/i', 'medium'],
+    ];
+}
+
+/** @return array<string, mixed> */
+function malwareScan(Lauf $lauf): array
+{
+    $funde = [];
+    $dateien = 0;
+    $regeln = malwareRules();
+    $php = '/\.(?:php[0-9]?|phtml|phar|inc)$/i';
+    $bild = '/\.(?:ico|png|jpe?g|gif|svg|webp|bmp)$/i';
+    $start = time();
+
+    $merke = static function (string $pfad, string $regel, string $schwere, int $zeile = 0) use (&$funde, $lauf): void {
+        if (count($funde) < 500) {
+            $funde[] = ['path' => mb_substr(substr($pfad, strlen($lauf->site) + 1), 0, 400),
+                'rule' => $regel, 'severity' => $schwere, 'line' => $zeile];
+        }
+    };
+
+    echo "Dateien durchsuchen …\n";
+    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
+        new RecursiveDirectoryIterator($lauf->site, FilesystemIterator::SKIP_DOTS),
+        static fn (SplFileInfo $datei): bool => !$datei->isLink()
+            && !in_array($datei->getFilename(), ['.git', 'node_modules'], true)
+    ), RecursiveIteratorIterator::LEAVES_ONLY, RecursiveIteratorIterator::CATCH_GET_CHILD);
+
+    foreach ($iterator as $datei) {
+        if (!$datei instanceof SplFileInfo || !$datei->isFile() || $datei->getSize() > 4000000) {
+            continue;
+        }
+
+        if (++$dateien > 300000 || time() - $start > 1200) {
+            echo "Grenze erreicht — Suche nach $dateien Dateien beendet.\n";
+            break;
+        }
+
+        $pfad = $datei->getPathname();
+        $name = $datei->getFilename();
+
+        if (preg_match($bild, $name) === 1) {
+            $kopf = (string) @file_get_contents($pfad, false, null, 0, 2048);
+            if (str_contains($kopf, '<?php') || preg_match('/<\?=\s*\$/', $kopf) === 1) {
+                $merke($pfad, 'php_in_image', 'high');
+            }
+            continue;
+        }
+
+        if (preg_match($php, $name) !== 1) {
+            continue;
+        }
+
+        if (str_contains($pfad, '/wp-content/uploads/')) {
+            $merke($pfad, 'php_in_uploads', 'medium');
+        }
+
+        $inhalt = @file_get_contents($pfad);
+        if (!is_string($inhalt)) {
+            continue;
+        }
+
+        foreach ($regeln as $regel => [$muster, $schwere]) {
+            if (preg_match($muster, $inhalt, $treffer, PREG_OFFSET_CAPTURE) === 1) {
+                $merke($pfad, $regel, $schwere, substr_count(substr($inhalt, 0, (int) $treffer[0][1]), "\n") + 1);
+            }
+        }
+    }
+
+    echo "$dateien Dateien geprüft.\n";
+
+    $wordpress = $lauf->isWordPress() && $lauf->wp !== null;
+    if ($wordpress) {
+        echo "WordPress-Prüfsummen …\n";
+        foreach ([['core', 'verify-checksums'], ['plugin', 'verify-checksums', '--all']] as $befehl) {
+            $antwort = $lauf->wp($befehl, false);
+            foreach (explode("\n", $antwort['output']) as $zeile) {
+                if (preg_match('/^Warning: (?:File doesn\'t verify against checksum|File should not exist): (.+)$/', trim($zeile), $t) === 1) {
+                    $funde[] = ['path' => mb_substr(trim($t[1]), 0, 400), 'rule' => 'wp_checksum', 'severity' => 'medium', 'line' => 0];
+                } elseif (preg_match('/^\s*([a-z0-9._-]+)\s+(\S+)\s+(Checksum does not match|File was added)/i', $zeile, $t) === 1) {
+                    $funde[] = ['path' => 'wp-content/plugins/' . $t[1] . '/' . mb_substr($t[2], 0, 300),
+                        'rule' => 'wp_checksum', 'severity' => 'medium', 'line' => 0];
+                }
+            }
+        }
+    }
+
+    $clam = null;
+    if ($lauf->clam !== null) {
+        echo "ClamAV …\n";
+        $antwort = $lauf->exec([$lauf->clam, '-r', '-i', '--no-summary', '--max-filesize=20M',
+            '--max-scansize=100M', '--', $lauf->site], false, 3600);
+        $clam = $antwort['code'] <= 1;
+        foreach (explode("\n", $antwort['output']) as $zeile) {
+            if (preg_match('/^(.+): (\S+) FOUND$/', trim($zeile), $t) === 1 && str_starts_with($t[1], $lauf->site . '/')) {
+                $merke($t[1], 'clamav:' . mb_substr($t[2], 0, 80), 'high');
+            }
+        }
+    }
+
+    echo count($funde) . " Auffälligkeit(en).\n";
+
+    // Prüfsumme je Fund: damit lässt das Panel einen Fehlalarm dauerhaft
+    // stumm, bis sich die Datei ändert
+    foreach ($funde as &$fund) {
+        $datei = $lauf->site . '/' . $fund['path'];
+        $fund['hash'] = is_file($datei) && !is_link($datei) && (int) filesize($datei) <= 33554432
+            ? (string) sha1_file($datei) : '';
+    }
+    unset($fund);
+
+    return ['files' => $dateien, 'findings' => array_slice($funde, 0, 500), 'clamav' => $clam,
+        'wordpress' => $wordpress, 'finished' => time(), 'seconds' => time() - $start];
+}
+
+// --- Quarantäne -------------------------------------------------------------
+
+/**
+ * Ein Pfad relativ zum Dokumentenverzeichnis, wie ihn die Suche gemeldet hat.
+ * Kein führender Schrägstrich, kein '..', keine Steuerzeichen.
+ */
+function relativePath(mixed $pfad): bool
+{
+    return is_string($pfad) && $pfad !== '' && strlen($pfad) <= 400 && !str_starts_with($pfad, '/')
+        && preg_match('#(^|/)\.\.(/|$)#', $pfad) !== 1 && preg_match('/[\x00-\x1f\x7f\\\\]/', $pfad) !== 1;
+}
+
+/** @return list<array{entry: string, path: string, size: int, moved: int}> */
+function quarantineList(Lauf $lauf): array
+{
+    $liste = [];
+    foreach (glob($lauf->home . '/quarantine/*/entry.json') ?: [] as $datei) {
+        $eintrag = json_decode((string) @file_get_contents($datei), true);
+        if (is_array($eintrag) && relativePath($eintrag['path'] ?? null)) {
+            $liste[] = ['entry' => basename(dirname($datei)), 'path' => (string) $eintrag['path'],
+                'size' => (int) ($eintrag['size'] ?? 0), 'moved' => (int) ($eintrag['moved'] ?? 0)];
+        }
+    }
+    usort($liste, static fn (array $a, array $b): int => $b['moved'] <=> $a['moved']);
+
+    return array_slice($liste, 0, 200);
+}
+
+/**
+ * Dateien aus dem Dokumentenverzeichnis in die Quarantäne verschieben —
+ * außerhalb der Adresse der Webseite, mit 0600, nichts wird gelöscht.
+ *
+ * @param list<string> $dateien
+ */
+function quarantine(Lauf $lauf, array $dateien): int
+{
+    $basis = $lauf->home . '/quarantine';
+    @mkdir($basis, 0700, true);
+    $fehler = 0;
+
+    foreach ($dateien as $relativ) {
+        $quelle = $lauf->site . '/' . $relativ;
+        $echt = realpath($quelle);
+
+        // Geprüft wird das echte Ziel: ein Symlink im Dokumentenverzeichnis darf
+        // nicht dazu führen, dass etwas außerhalb verschoben wird.
+        if (is_link($quelle) || $echt === false || !is_file($echt) || !str_starts_with($echt, $lauf->site . '/')) {
+            echo "Übersprungen (nicht vorhanden oder kein normaler Pfad): $relativ\n";
+            $fehler++;
+            continue;
+        }
+
+        $eintrag = $basis . '/' . date('Ymd-His') . '-' . bin2hex(random_bytes(4));
+        if (!@mkdir($eintrag, 0700) || !@rename($echt, $eintrag . '/file')) {
+            echo "Ließ sich nicht verschieben: $relativ\n";
+            $fehler++;
+            continue;
+        }
+        @chmod($eintrag . '/file', 0600);
+        file_put_contents($eintrag . '/entry.json', json_encode([
+            'path' => substr($echt, strlen($lauf->site) + 1), 'size' => (int) filesize($eintrag . '/file'), 'moved' => time(),
+        ], JSON_UNESCAPED_SLASHES));
+        echo "In Quarantäne: $relativ\n";
+    }
+
+    return $fehler === 0 ? 0 : 1;
+}
+
+function restoreQuarantine(Lauf $lauf, mixed $name): int
+{
+    if (!is_string($name) || preg_match('/^\d{8}-\d{6}-[a-f0-9]{8}$/D', $name) !== 1) {
+        echo "Diesen Eintrag gibt es nicht.\n";
+
+        return 2;
+    }
+
+    $eintrag = $lauf->home . '/quarantine/' . $name;
+    $daten = json_decode((string) @file_get_contents($eintrag . '/entry.json'), true);
+    if (!is_array($daten) || !relativePath($daten['path'] ?? null) || !is_file($eintrag . '/file')) {
+        echo "Diesen Eintrag gibt es nicht.\n";
+
+        return 2;
+    }
+
+    $ziel = $lauf->site . '/' . $daten['path'];
+    $ordner = dirname($ziel);
+    $echterOrdner = realpath($ordner);
+    if (file_exists($ziel) || is_link($ziel)) {
+        echo "Am alten Ort liegt inzwischen eine andere Datei: {$daten['path']}\n";
+
+        return 1;
+    }
+    if ($echterOrdner === false && !@mkdir($ordner, 0755, true)) {
+        echo "Der Ordner fehlt und lässt sich nicht anlegen.\n";
+
+        return 1;
+    }
+    $echterOrdner = realpath($ordner);
+    if ($echterOrdner === false || ($echterOrdner !== $lauf->site && !str_starts_with($echterOrdner, $lauf->site . '/'))) {
+        echo "Der Ordner liegt nicht mehr im Dokumentenverzeichnis.\n";
+
+        return 1;
+    }
+
+    if (!@rename($eintrag . '/file', $echterOrdner . '/' . basename($ziel))) {
+        echo "Ließ sich nicht zurücklegen.\n";
+
+        return 1;
+    }
+    @chmod($echterOrdner . '/' . basename($ziel), 0644);
+    @unlink($eintrag . '/entry.json');
+    @rmdir($eintrag);
+    echo "Zurückgelegt: {$daten['path']}\n";
+
+    return 0;
+}
+
+/** Einen Eintrag (oder mit "all" alle) endgültig löschen. */
+function purgeQuarantine(Lauf $lauf, mixed $name): int
+{
+    $namen = [];
+    if ($name === 'all') {
+        foreach (glob($lauf->home . '/quarantine/*', GLOB_ONLYDIR) ?: [] as $ordner) {
+            $namen[] = basename($ordner);
+        }
+    } else {
+        $namen[] = is_string($name) ? $name : '';
+    }
+    $fehler = 0;
+    foreach ($namen as $eintrag) {
+        if (preg_match('/^\d{8}-\d{6}-[a-f0-9]{8}$/D', $eintrag) !== 1) {
+            echo "Diesen Eintrag gibt es nicht.\n";
+            $fehler++;
+            continue;
+        }
+        $ordner = $lauf->home . '/quarantine/' . $eintrag;
+        if (is_link($ordner) || !is_dir($ordner)) {
+            echo "Diesen Eintrag gibt es nicht.\n";
+            $fehler++;
+            continue;
+        }
+        foreach (['file', 'entry.json'] as $teil) {
+            if (is_file($ordner . '/' . $teil) || is_link($ordner . '/' . $teil)) {
+                @unlink($ordner . '/' . $teil);
+            }
+        }
+        if (@rmdir($ordner)) {
+            echo "Gelöscht: $eintrag\n";
+        } else {
+            echo "Ließ sich nicht löschen: $eintrag\n";
+            $fehler++;
+        }
+    }
+
+    return $fehler === 0 ? 0 : 1;
+}
+
+// --- Rahmen -----------------------------------------------------------------
+
+/** Rechte abgeben und die Arbeit tun. Kehrt nie zurück. */
+function arbeite(Lauf $lauf, string $aktion, array $auftrag, string $user, int $uid, int $gid): never
+{
+    if (!posix_initgroups($user, $gid) || !posix_setgid($gid) || !posix_setuid($uid)) {
+        throw new RuntimeException('Cannot drop privileges.');
+    }
+
+    if (posix_geteuid() !== $uid || posix_getuid() !== $uid) {
+        throw new RuntimeException('Privileges were not dropped.');
+    }
+
+    foreach (posix_getgroups() as $present) {
+        if ($present === 0) {
+            throw new RuntimeException('Privileges were not dropped.');
+        }
+    }
+
+    if (!chdir($lauf->site)) {
+        throw new RuntimeException('Cannot enter the website directory.');
+    }
+
+    foreach (['cache', 'packages', 'tmp'] as $unter) {
+        @mkdir($lauf->home . '/' . $unter, 0700, true);
+    }
+    @touch($lauf->home . '/config.yml');
+
+    if ($aktion === 'malware-scan') {
+        $lauf->ergebnis['malware'] = malwareScan($lauf);
+        $lauf->ergebnis['quarantine'] = quarantineList($lauf);
+        $code = 0;
+    } elseif ($aktion === 'malware-purge') {
+        $code = purgeQuarantine($lauf, $auftrag['entry'] ?? '');
+        $lauf->ergebnis['quarantine'] = quarantineList($lauf);
+    } elseif ($aktion === 'malware-quarantine' || $aktion === 'malware-restore') {
+        $code = $aktion === 'malware-quarantine'
+            ? quarantine($lauf, (array) ($auftrag['files'] ?? []))
+            : restoreQuarantine($lauf, $auftrag['entry'] ?? '');
+        $lauf->ergebnis['quarantine'] = quarantineList($lauf);
+        $lauf->ergebnis['moved'] = (array) ($auftrag['files'] ?? []);
+    } else {
+        $code = wordpress($lauf, $aktion, $auftrag);
+    }
+
+    $lauf->ergebnis['action'] = $aktion;
+    $lauf->ergebnis['exit'] = $code;
+    echo "\n" . MARKER . json_encode($lauf->ergebnis, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+
+    exit($code);
+}
+
+if (defined('SERNUVIO_SITETOOL_TEST')) {
+    return;
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)
+        || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        throw new RuntimeException('Site tools are not installed.');
+    }
+    umask(0007);
+
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    $panel = (string) ($settings['panel_user'] ?? '');
+    if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $panel) || !posix_getpwnam($panel) || $panel === 'root') {
+        throw new RuntimeException('A separate panel user is required.');
+    }
+
+    $php = program((string) ($settings['php'] ?? '/usr/bin/php'));
+    $wp = program((string) ($settings['wp'] ?? '/usr/local/bin/wp'));
+    $clam = trim((string) ($settings['clamscan'] ?? '/usr/bin/clamscan'));
+    $clam = $clam === '' ? null : program($clam);
+    $curl = program('/usr/bin/curl');
+    $memory = (string) ($settings['memory_limit'] ?? '512M');
+    $webUser = trim((string) ($settings['web_user'] ?? 'www-data'));
+    $roots = array_values(array_filter(array_map(
+        static fn (string $pfad): string => rtrim(trim($pfad), '/'),
+        explode(',', (string) ($settings['roots'] ?? '/var/www'))
+    ), static fn (string $pfad): bool => $pfad !== ''));
+
+    if ($php === null || !preg_match('/^\d{2,5}[MG]$/D', $memory)) {
+        throw new RuntimeException('PHP is missing, or not owned by root.');
+    }
+
+    $raw = (string) getenv(REQUEST);
+    if ($raw === '' || strlen($raw) > 8192) {
+        throw new RuntimeException('Missing site tool request.');
+    }
+    $request = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
+    putenv(REQUEST);
+
+    if (!is_array($request)) {
+        throw new RuntimeException('Invalid site tool request.');
+    }
+
+    $action = $request['action'] ?? '';
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    $scope = $request['scope'] ?? 'site';
+    $packages = $request['packages'] ?? [];
+
+    if (!is_string($action) || !in_array($action, ACTIONS, true)
+        || !is_int($id) || $id < 1 || !hostname($domain)
+        || !in_array($scope, ['site', 'web'], true)
+        || !is_array($packages) || count($packages) > 100) {
+        throw new RuntimeException('Invalid site tool request.');
+    }
+
+    foreach ($packages as $name) {
+        if (!slug($name)) {
+            throw new RuntimeException('Invalid plugin or theme name.');
+        }
+    }
+
+    if ($packages === [] && in_array($action, NEED_SLUGS, true)) {
+        throw new RuntimeException('No plugin or theme given.');
+    }
+
+    $files = $request['files'] ?? [];
+    if (!is_array($files) || count($files) > 50) {
+        throw new RuntimeException('Invalid site tool request.');
+    }
+    foreach ($files as $datei) {
+        if (!relativePath($datei)) {
+            throw new RuntimeException('Invalid file path.');
+        }
+    }
+
+    if (!str_starts_with($action, 'malware-') && $wp === null) {
+        throw new RuntimeException('WP-CLI is missing, or not owned by root.');
+    }
+
+    $auftrag = [
+        'packages' => $packages,
+        'parts' => array_values(array_filter((array) ($request['parts'] ?? []), 'is_string')),
+        'smart' => ($request['smart'] ?? false) === true,
+        'minor' => ($request['minor'] ?? false) === true,
+        'salts' => ($request['salts'] ?? false) === true,
+        'from' => $request['from'] ?? '',
+        'to' => $request['to'] ?? '',
+        'snapshot' => $request['snapshot'] ?? '',
+        'activate' => ($request['activate'] ?? false) === true,
+        'files' => array_values($files),
+        'entry' => $request['entry'] ?? '',
+        'user' => is_string($request['user'] ?? null) && preg_match('/^[A-Za-z0-9._@ -]{1,60}$/D', $request['user']) === 1
+            ? $request['user'] : '',
+    ];
+    $https = ($request['https'] ?? false) === true;
+
+    if ($scope === 'web') {
+        if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $webUser) || $webUser === 'root' || $webUser === $panel) {
+            throw new RuntimeException('Site tools need a web server account other than the panel user. '
+                . 'Either isolate the website, or run the web server under its own account.');
+        }
+
+        $konto = posix_getpwnam($webUser);
+        if ($konto === false || (int) $konto['uid'] === 0) {
+            throw new RuntimeException('The web server account does not exist.');
+        }
+
+        $pfad = $request['root'] ?? '';
+        if (!is_string($pfad) || $pfad === '' || strlen($pfad) > 4096
+            || !str_starts_with($pfad, '/') || str_contains($pfad, '..')
+            || preg_match('#^[A-Za-z0-9/._-]+$#D', $pfad) !== 1) {
+            throw new RuntimeException('Invalid website directory.');
+        }
+
+        $wurzel = realpath($pfad);
+        if ($wurzel === false || !is_dir($wurzel)) {
+            throw new RuntimeException('The website directory is missing.');
+        }
+
+        $erlaubt = false;
+        foreach ($roots as $basis) {
+            $aufgeloest = realpath($basis);
+            if ($aufgeloest !== false && str_starts_with($wurzel, rtrim($aufgeloest, '/') . '/')) {
+                $erlaubt = true;
+                break;
+            }
+        }
+        if (!$erlaubt) {
+            throw new RuntimeException('The website directory is outside the allowed roots: ' . $wurzel);
+        }
+
+        $zuhause = HOMES . '/' . substr(hash('sha256', $wurzel), 0, 20);
+        if (!is_dir(HOMES) && !mkdir(HOMES, 0711, true)) {
+            throw new RuntimeException('Cannot create the site tool home directory.');
+        }
+        chown(HOMES, 0);
+        chgrp(HOMES, 0);
+        chmod(HOMES, 0711);
+
+        if (!is_dir($zuhause) && !mkdir($zuhause, 0700, true)) {
+            throw new RuntimeException('Cannot create the site tool home directory.');
+        }
+        if (!chown($zuhause, (int) $konto['uid']) || !chgrp($zuhause, (int) $konto['gid']) || !chmod($zuhause, 0700)) {
+            throw new RuntimeException('Cannot secure the site tool home directory.');
+        }
+
+        umask(0002);
+        arbeite(new Lauf($php, $wp, $memory, $wurzel, $zuhause, $domain, $https, $curl, $clam),
+            $action, $auftrag, $webUser, (int) $konto['uid'], (int) $konto['gid']);
+    }
+
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $jail = JAILS . '/' . $user;
+    $site = $jail . '/site';
+    $identity = AUTH . '/' . $user . '/site.json';
+
+    if (!trusted(BASE, true) || !trusted(JAILS, true) || !trusted($jail, true) || !trusted($identity)) {
+        throw new RuntimeException('The website account is unavailable.');
+    }
+
+    $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+    if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+        throw new RuntimeException('Unexpected website identity.');
+    }
+
+    $account = posix_getpwnam($user);
+    $group = posix_getgrnam(GROUP);
+    if ($account === false || (int) $account['uid'] === 0 || $group === false
+        || ((int) $account['gid'] !== (int) $group['gid'] && !in_array($user, (array) $group['members'], true))) {
+        throw new RuntimeException('The website account is not a managed account.');
+    }
+
+    if (!is_dir($site) || is_link($site)) {
+        throw new RuntimeException('The website directory is missing.');
+    }
+
+    // Außerhalb von site/, also nicht über die Adresse der Webseite erreichbar,
+    // aber im Jail des Kontos — Stände gehören der Webseite.
+    $home = $jail . '/sitetool';
+    if (!is_dir($home) && !mkdir($home, 0700, true)) {
+        throw new RuntimeException('Cannot create the site tool home directory.');
+    }
+    if (is_link($home) || !chown($home, (int) $account['uid']) || !chgrp($home, (int) $account['gid']) || !chmod($home, 0700)) {
+        throw new RuntimeException('Cannot secure the site tool home directory.');
+    }
+
+    arbeite(new Lauf($php, $wp, $memory, $site, $home, $domain, $https, $curl, $clam),
+        $action, $auftrag, $user, (int) $account['uid'], (int) $account['gid']);
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . "\n");
+    exit(1);
+}

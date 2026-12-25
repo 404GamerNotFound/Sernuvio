@@ -9,6 +9,8 @@
  * @var bool $vhostReady                Konfiguration verwaltet und abgelegt
  * @var bool $documentRootExists
  * @var bool $dnsReady                  eigener PowerDNS eingerichtet (Wildcard per DNS-01 möglich)
+ * @var string $actionBase              Ziel der Formulare; für Webseiten auf einem Hosting-Knoten
+ *                                      /websites/{id}/hosting/ssl (HostedCertController)
  */
 use Sernuvio\Core\CertManager;
 use Sernuvio\Core\Auth;
@@ -32,6 +34,7 @@ $jobBadge = [
 $ready = $documentRootExists && $rootAllowed;
 $managed = (bool) $website['vhost_managed'];
 $dnsReady ??= false;
+$actionBase ??= '/websites/' . $id . '/ssl';
 $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], true);
 ?>
 <div class="card mb-3"<?= $busy ? ' data-sv-poll="5"' : '' ?>>
@@ -109,12 +112,12 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
         <?php endif; ?>
 
         <div class="d-flex flex-wrap gap-2 mb-3">
-            <form method="post" action="/websites/<?= $id ?>/ssl/check">
+            <form method="post" action="<?= e($actionBase) ?>/check">
                 <?= csrf_field() ?>
                 <button class="btn sv-chip" <?= $ready && !$busy ? '' : 'disabled' ?>><?= e(t('cert.check')) ?></button>
             </form>
             <?php if ($managed && !(bool) $website['ssl_enabled'] && $website['status'] === 'active'): ?>
-                <form method="post" action="/websites/<?= $id ?>/ssl/prepare">
+                <form method="post" action="<?= e($actionBase) ?>/prepare">
                     <?= csrf_field() ?>
                     <button class="btn sv-chip" <?= $busy ? 'disabled' : '' ?>><?= e(t('cert.prepare')) ?></button>
                 </form>
@@ -159,7 +162,7 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
             <?php endif; ?>
         <?php endif; ?>
 
-        <form method="post" action="/websites/<?= $id ?>/ssl/request" class="d-flex flex-wrap gap-2 align-items-end mb-3">
+        <form method="post" action="<?= e($actionBase) ?>/request" class="d-flex flex-wrap gap-2 align-items-end mb-3">
                 <?= csrf_field() ?>
                 <div>
                     <label class="form-label" for="cert-email"><?= e(t('cert.email')) ?></label>
@@ -174,7 +177,7 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
         </form>
 
         <?php if ($dnsReady): ?>
-            <form method="post" action="/websites/<?= $id ?>/ssl/wildcard" class="border rounded p-3 mb-3">
+            <form method="post" action="<?= e($actionBase) ?>/wildcard" class="border rounded p-3 mb-3">
                 <?= csrf_field() ?>
                 <div class="fw-medium mb-1"><?= e(t('cert.wildcard_title', ['domain' => (string) $website['domain']])) ?></div>
                 <p class="small text-secondary mb-2"><?= e(t('cert.wildcard_hint')) ?></p>
@@ -187,7 +190,7 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
 
         <div class="d-flex flex-wrap gap-2">
             <?php if ($cert['state'] !== 'none'): ?>
-                <form method="post" action="/websites/<?= $id ?>/ssl/renew">
+                <form method="post" action="<?= e($actionBase) ?>/renew">
                     <?= csrf_field() ?>
                     <button type="submit" class="btn sv-chip d-inline-flex align-items-center gap-2"
                             <?= $busy ? 'disabled' : '' ?>>
@@ -197,7 +200,7 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
             <?php endif; ?>
 
             <?php if ($managed && $covers && in_array($cert['state'], ['valid', 'expiring'], true) && !(bool) $website['ssl_enabled']): ?>
-                <form method="post" action="/websites/<?= $id ?>/ssl/activate">
+                <form method="post" action="<?= e($actionBase) ?>/activate">
                     <?= csrf_field() ?>
                     <button type="submit" class="btn btn-success d-inline-flex align-items-center gap-2">
                         <?= icon('check') ?><span><?= e(t('cert.activate')) ?></span>

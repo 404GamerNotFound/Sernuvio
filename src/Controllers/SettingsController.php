@@ -8,14 +8,27 @@ use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\App;
 use Sernuvio\Core\ComposerManager;
+use Sernuvio\Core\PanelOptions;
 use Sernuvio\Core\PhpManager;
 use Sernuvio\Core\PhpReleases;
+use Sernuvio\Core\SecuritySettings;
 use Sernuvio\Core\SystemCheck;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\View;
 
 final class SettingsController
 {
+    /** Einstieg: alle Einstellungsseiten auf einen Blick, nach Aufgabe sortiert. */
+    public function index(array $params = []): void
+    {
+        View::render('settings/index', [
+            'title' => t('nav.settings'),
+            'breadcrumb' => [['label' => t('nav.settings')]],
+            'changed' => count(array_filter(array_keys(SecuritySettings::all()),
+                static fn (string|int $name): bool => str_starts_with((string) $name, PanelOptions::PREFIX))),
+        ]);
+    }
+
     /**
      * Systemprüfung: dieselben Punkte, die install.sh herstellt.
      * So lässt sich nachsehen, was noch fehlt, ohne auf den Server zu müssen.
@@ -28,7 +41,7 @@ final class SettingsController
         View::render('settings/system', [
             'title' => t('settings.system_title'),
             'breadcrumb' => [
-                ['label' => t('nav.settings'), 'url' => '/settings/system'],
+                ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => t('settings.system_title')],
             ],
             'checks' => $punkte,
@@ -93,7 +106,7 @@ final class SettingsController
 
         View::render('settings/php', [
             'title' => t('settings.php_title'),
-            'breadcrumb' => [['label' => t('nav.settings'), 'url' => '/settings/php'], ['label' => 'PHP']],
+            'breadcrumb' => [['label' => t('nav.settings'), 'url' => '/settings'], ['label' => 'PHP']],
             'profile' => $profile,
             'overview' => $overview,
             'offeredVersions' => $offered,

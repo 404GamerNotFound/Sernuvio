@@ -196,7 +196,7 @@ final class UserController
         }
 
         try {
-            GameServerManager::withProvisionLock(static function () use ($id, $repository): void {
+            GameServerManager::withProvisionLock(static function () use ($id, $repository, $user): void {
                 if ((new GameServerRepository())->pending($id) !== null) {
                     throw new \RuntimeException(t('games.user_pending_delete'));
                 }

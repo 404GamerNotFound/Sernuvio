@@ -146,7 +146,7 @@ final class WebsiteSyncController
         View::render('settings/website-sync', [
             'title' => t('website_sync.server_setup'),
             'breadcrumb' => [
-                ['label' => t('settings.system_title'), 'url' => '/settings/system'],
+                ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => t('website_sync.server_setup')],
             ],
             'topology' => SyncStatus::overview(),

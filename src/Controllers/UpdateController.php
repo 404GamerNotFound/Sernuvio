@@ -28,7 +28,7 @@ final class UpdateController
         View::render('settings/update', [
             'title' => t('update.title'),
             'breadcrumb' => [
-                ['label' => t('nav.settings'), 'url' => '/settings/system'],
+                ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => t('update.title')],
             ],
             'readiness' => $manager->readiness(),

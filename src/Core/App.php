@@ -10,11 +10,14 @@ final class App
     /** @var array<string, mixed> */
     private static array $config = [];
 
+    /** @var array<string, mixed> Nur config/app.php, ohne die Einstellungen aus der Oberfläche */
+    private static array $file = [];
+
     /** Lädt Konfiguration, Zeitzone, Datenbank und Views. Wird von Web und CLI genutzt. */
     public static function init(string $root): void
     {
         self::$root = rtrim($root, '/');
-        self::$config = require self::$root . '/config/app.php';
+        self::$file = self::$config = require self::$root . '/config/app.php';
 
         // Vor allem, was Dateien anlegt: Sernuvio und der Webserver laufen
         // unter verschiedenen Benutzern und teilen sich dieselben Dateien.
@@ -22,9 +25,20 @@ final class App
         // nichts heran, was die Anwendung geschrieben hat, und umgekehrt.
         umask((int) self::config('hosting.umask', 0002));
 
-        date_default_timezone_set((string) self::config('timezone', 'UTC'));
         View::configure(self::$root);
         Database::configure((array) self::config('database', []));
+        self::reloadOptions();
+    }
+
+    /** Legt die in der Oberfläche geänderten Werte über die Datei (siehe PanelOptions). */
+    public static function reloadOptions(): void
+    {
+        // Fehlt die Datei noch oder ist das Volume des Verbunds hier nicht
+        // eingehängt, wird nicht verbunden: das legte eine leere Datenbank an.
+        self::$config = Database::exists()
+            ? PanelOptions::overlay(self::$file, SecuritySettings::all())
+            : self::$file;
+        date_default_timezone_set((string) self::config('timezone', 'UTC'));
     }
 
     /** Startet die HTTP-Anwendung und liefert den Router mit allen Routen. */
@@ -37,6 +51,11 @@ final class App
         // Downloads, Fehlerseiten und JSON-Antworten die Kopfzeilen.
         Security::sendHeaders();
 
+        return self::router();
+    }
+
+    public static function router(): Router
+    {
         $router = new Router();
         require self::$root . '/config/routes.php';
 
@@ -65,7 +84,17 @@ final class App
     /** Liest einen Konfigurationswert per Punkt-Notation, z. B. "database.dsn". */
     public static function config(string $key, mixed $default = null): mixed
     {
-        $value = self::$config;
+        return self::lookup(self::$config, $key, $default);
+    }
+
+    /** Wie config(), aber nur aus der Datei: die Vorgabe hinter einer geänderten Einstellung. */
+    public static function fileConfig(string $key, mixed $default = null): mixed
+    {
+        return self::lookup(self::$file, $key, $default);
+    }
+
+    private static function lookup(mixed $value, string $key, mixed $default): mixed
+    {
         foreach (explode('.', $key) as $segment) {
             if (!is_array($value) || !array_key_exists($segment, $value)) {
                 return $default;

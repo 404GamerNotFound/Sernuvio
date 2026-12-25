@@ -1,0 +1,673 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Eigene Firewall-Regeln aus der Oberfläche — ufw oder firewalld.
+ *
+ * WAS ES TUT. Das Panel schickt den Gesamtzustand seiner Regeln (erlauben oder
+ * sperren, Quelle, Ports, Protokoll). Dieser Helfer gleicht ab: was fehlt, wird
+ * angelegt, was nicht mehr gewünscht ist, entfernt. Angefasst werden nur
+ * Regeln, die er selbst angelegt hat — bei ufw am Kommentar `sernuvio:<kennung>`,
+ * bei firewalld über die Liste in /var/lib/sernuvio/firewall-rules.json. Die
+ * Regeln aus install.sh (SSH, 80, 443 …) und alles von Hand Angelegte bleiben.
+ *
+ * WAS GEPRÜFT WIRD:
+ *   - Aktion aus einer Liste; Quelle eine IP-Adresse oder ein Netz (inet_pton),
+ *     „any“ nur zum Erlauben — eine Sperre für alle wäre ein abgeschalteter Server.
+ *   - Ports nur Zahlen und Bereiche, höchstens zehn je Regel.
+ *   - Jeder Wert geht als eigenes Argument an ufw bzw. als geprüfter Teil einer
+ *     Rich Rule an firewall-cmd; keine Shell dazwischen.
+ *   - Höchstens 200 Regeln.
+ *
+ * PORTS. `ports` listet, was von außen erreichbar ist: lauschende Programme
+ * (ss), gegen die Regeln der Firewall gerechnet, dazu veröffentlichte Ports von
+ * Docker-Containern, die an der Firewall vorbeigehen. Schließen lässt sich ein
+ * Port mit der Quelle „public“: gesperrt wird nur auf den Schnittstellen mit
+ * Standardroute, VPN und Docker-Netze kommen weiter heran. Freigaben für
+ * einzelne Adressen gelten dabei weiter. SSH und WireGuard sind ausgenommen.
+ *
+ * Sperren stehen vor allem anderen (ufw prepend, firewalld priority=-10):
+ * sonst ließe eine allgemeine Freigabe für Port 22 die gesperrte Adresse durch.
+ *
+ * Der Auftrag kommt in der Umgebungsvariablen SERNUVIO_FIREWALL, aus demselben
+ * Grund wie bei den anderen Helfern.
+ */
+
+const REQUEST = 'SERNUVIO_FIREWALL';
+const STATE = '/var/lib/sernuvio/firewall-rules.json';
+const MAX_RULES = 200;
+const MARK = 'sernuvio:';
+
+function fail(string $message): never
+{
+    fwrite(STDERR, $message . "\n");
+    exit(1);
+}
+
+function trusted(string $path): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0 && realpath($path) === $path;
+}
+
+/** @param list<string> $args @return array{0: int, 1: string} */
+function run(array $args): array
+{
+    $prozess = proc_open($args, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null,
+        ['PATH' => '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL' => 'C']);
+    if (!is_resource($prozess)) {
+        return [127, 'cannot start ' . $args[0]];
+    }
+    $ausgabe = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($prozess), $ausgabe];
+}
+
+function program(string ...$kandidaten): ?string
+{
+    foreach ($kandidaten as $pfad) {
+        if (is_file($pfad) && is_executable($pfad)) {
+            return $pfad;
+        }
+    }
+
+    return null;
+}
+
+/** Quelle: 'any' oder eine Adresse bzw. ein Netz in fester Schreibweise. */
+function source(mixed $wert): ?string
+{
+    if ($wert === 'any' || $wert === 'public') {
+        return $wert;
+    }
+    if (!is_string($wert) || strlen($wert) > 50) {
+        return null;
+    }
+    $teile = explode('/', $wert);
+    if (count($teile) > 2) {
+        return null;
+    }
+    $bin = @inet_pton($teile[0]);
+    if ($bin === false) {
+        return null;
+    }
+    $bits = strlen($bin) * 8;
+    if (isset($teile[1]) && (preg_match('/^\d{1,3}$/D', $teile[1]) !== 1 || (int) $teile[1] > $bits || (int) $teile[1] < 1)) {
+        return null;
+    }
+    $adresse = (string) inet_ntop($bin);
+
+    return isset($teile[1]) && (int) $teile[1] < $bits ? $adresse . '/' . (int) $teile[1] : $adresse;
+}
+
+/** Ports: '' für alle, sonst "22", "20,21", "40000:40100". @return ?list<string> */
+function ports(mixed $wert): ?array
+{
+    if ($wert === '') {
+        return [];
+    }
+    if (!is_string($wert) || strlen($wert) > 120) {
+        return null;
+    }
+    $liste = [];
+    foreach (explode(',', $wert) as $teil) {
+        if (preg_match('/^(\d{1,5})(?::(\d{1,5}))?$/D', $teil, $m) !== 1) {
+            return null;
+        }
+        $von = (int) $m[1];
+        $bis = isset($m[2]) ? (int) $m[2] : $von;
+        if ($von < 1 || $bis > 65535 || $von > $bis) {
+            return null;
+        }
+        $liste[] = $von === $bis ? (string) $von : $von . ':' . $bis;
+    }
+
+    return count($liste) > 10 ? null : $liste;
+}
+
+/**
+ * Regeln aus dem Auftrag, geprüft und in Einheiten zerlegt: je Protokoll eine.
+ *
+ * Eine Sperre mit der Quelle „public“ wird je öffentlicher Schnittstelle eine Einheit
+ * und trägt die Ausnahmen bei sich: Freigaben einzelner Adressen für ihre Ports.
+ *
+ * @param list<string> $schnittstellen öffentliche
+ * @param array<string, list<int>> $geschuetzt Ports je Protokoll, die offen bleiben
+ * @return array<string, array<string, mixed>>
+ */
+function rules(mixed $roh, array $schnittstellen = [], array $geschuetzt = []): array
+{
+    if (!is_array($roh) || count($roh) > MAX_RULES) {
+        fail('Invalid firewall request.');
+    }
+    $einheiten = [];
+    $oeffentlich = [];
+    foreach ($roh as $regel) {
+        if (!is_array($regel)) {
+            fail('Invalid firewall rule.');
+        }
+        $aktion = $regel['action'] ?? '';
+        $quelle = source($regel['source'] ?? null);
+        $ports = ports($regel['ports'] ?? null);
+        $proto = $regel['proto'] ?? 'tcp';
+        if (!in_array($aktion, ['allow', 'deny'], true) || $quelle === null || $ports === null
+            || !in_array($proto, ['tcp', 'udp', 'both'], true)) {
+            fail('Invalid firewall rule.');
+        }
+        if ($aktion === 'deny' && $quelle === 'any') {
+            fail('Refusing to block every address.');
+        }
+        if ($aktion === 'allow' && $quelle === 'any' && $ports === []) {
+            fail('Refusing to open every port to everyone.');
+        }
+        if ($quelle === 'public') {
+            if ($aktion !== 'deny' || $ports === []) {
+                fail('Invalid firewall rule.');
+            }
+            if ($schnittstellen === []) {
+                fail('The public network interface is unknown.');
+            }
+            foreach ($proto === 'both' ? ['tcp', 'udp'] : [$proto] as $p) {
+                foreach ($geschuetzt[$p] ?? [] as $port) {
+                    if (coversPort($ports, $port)) {
+                        fail('Refusing to close the SSH or VPN port.');
+                    }
+                }
+                foreach ($schnittstellen as $schnittstelle) {
+                    $oeffentlich[] = ['action' => 'deny', 'source' => 'any', 'ports' => $ports, 'proto' => $p, 'if' => $schnittstelle];
+                }
+            }
+            continue;
+        }
+        $protokolle = $ports === [] ? ['any'] : ($proto === 'both' ? ['tcp', 'udp'] : [$proto]);
+        foreach ($protokolle as $p) {
+            $einheit = ['action' => $aktion, 'source' => $quelle, 'ports' => $ports, 'proto' => $p];
+            $einheiten[unitId($einheit)] = $einheit;
+        }
+    }
+    $sperren = [];
+    foreach ($oeffentlich as $einheit) {
+        $einheit['except'] = [];
+        foreach ($einheiten as $andere) {
+            if ($andere['action'] === 'allow' && $andere['source'] !== 'any' && in_array($andere['proto'], ['any', $einheit['proto']], true)) {
+                $gemeinsam = $andere['ports'] === [] ? $einheit['ports']
+                    : array_values(array_filter($einheit['ports'], static fn (string $p): bool => overlaps($andere['ports'], $p)));
+                if ($gemeinsam !== []) {
+                    // Überschneiden sich Bereiche nur teilweise, gilt der Port der Freigabe
+                    $einheit['except'][] = ['source' => $andere['source'], 'ports' => $andere['ports'] === [] ? $gemeinsam : $andere['ports']];
+                }
+            }
+        }
+        $sperren[unitId($einheit)] = $einheit;
+    }
+
+    // Die allgemeinen Sperren zuerst: jede weitere Sperre kommt davor an den Anfang
+    return $sperren + $einheiten;
+}
+
+/** @param array<string, mixed> $einheit */
+function unitId(array $einheit): string
+{
+    return substr(sha1(json_encode($einheit, JSON_THROW_ON_ERROR)), 0, 12);
+}
+
+/** @param list<string> $ports */
+function coversPort(array $ports, int $port): bool
+{
+    foreach ($ports as $teil) {
+        [$von, $bis] = array_map('intval', explode(':', $teil . ':' . $teil));
+        if ($port >= $von && $port <= $bis) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** @param list<string> $ports */
+function overlaps(array $ports, string $bereich): bool
+{
+    [$von, $bis] = array_map('intval', explode(':', $bereich . ':' . $bereich));
+    foreach ($ports as $teil) {
+        [$a, $b] = array_map('intval', explode(':', $teil . ':' . $teil));
+        if ($a <= $bis && $b >= $von) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Alle ufw-Aufrufe für eine Einheit. Die Ausnahmen kommen nach der Sperre an den
+ * Anfang, stehen also vor ihr; alle tragen dieselbe Kennung.
+ *
+ * @param array<string, mixed> $e
+ * @return list<list<string>>
+ */
+function ufwCommands(string $ufw, string $kennung, array $e): array
+{
+    if (!isset($e['if'])) {
+        return [ufwArgs($ufw, $kennung, $e)];
+    }
+    $aufrufe = [[$ufw, 'prepend', 'deny', 'in', 'on', $e['if'], 'proto', $e['proto'], 'from', 'any', 'to', 'any',
+        'port', implode(',', $e['ports']), 'comment', MARK . $kennung]];
+    foreach ($e['except'] as $ausnahme) {
+        $aufrufe[] = [$ufw, 'prepend', 'allow', 'in', 'on', $e['if'], 'proto', $e['proto'], 'from', $ausnahme['source'], 'to', 'any',
+            'port', implode(',', $ausnahme['ports']), 'comment', MARK . $kennung];
+    }
+
+    return $aufrufe;
+}
+
+// --- Was ist von außen erreichbar? ------------------------------------------
+
+/** Schnittstellen mit Standardroute, IPv4 und IPv6. @return list<string> */
+function publicInterfaces(string $routen): array
+{
+    preg_match_all('/^default\b.*?\bdev (\S+)/m', $routen, $m);
+
+    return array_values(array_unique(array_filter($m[1], static fn (string $n): bool => preg_match('/^[a-zA-Z0-9_.-]{1,15}$/D', $n) === 1)));
+}
+
+/** Ausgabe von "ip -o addr show": Adresse → Schnittstelle. @return array<string, string> */
+function addresses(string $ausgabe): array
+{
+    preg_match_all('/^\d+:\s+(\S+)\s+inet6?\s+([0-9a-fA-F.:]+)/m', $ausgabe, $m, PREG_SET_ORDER);
+    $aus = [];
+    foreach ($m as $treffer) {
+        $aus[$treffer[2]] = $treffer[1];
+    }
+
+    return $aus;
+}
+
+/**
+ * Auf welchen Familien ist eine Adresse von außen ansprechbar? Leer = gar nicht.
+ *
+ * @param array<string, string> $adressen
+ * @param list<string> $oeffentlich
+ * @return list<int> 4 und/oder 6
+ */
+function families(string $adresse, array $adressen, array $oeffentlich): array
+{
+    [$adresse, $zone] = explode('%', trim($adresse, '[]') . '%');
+    if ($zone !== '' && !in_array($zone, $oeffentlich, true)) {
+        return [];
+    }
+    if ($adresse === '0.0.0.0') {
+        return [4];
+    }
+    if ($adresse === '*' || $adresse === '::' || $adresse === '') {
+        return [4, 6];
+    }
+    if (preg_match('/^::ffff:([0-9.]+)$/', $adresse, $m) === 1) {
+        $adresse = $m[1];
+    }
+
+    return in_array($adressen[$adresse] ?? '', $oeffentlich, true) && !str_starts_with(strtolower($adresse), 'fe80:')
+        ? [str_contains($adresse, ':') ? 6 : 4] : [];
+}
+
+/** Ausgabe von "ss -Htulnp". @return list<array{proto: string, address: string, port: int, program: string}> */
+function listeners(string $ausgabe): array
+{
+    $aus = [];
+    foreach (explode("\n", $ausgabe) as $zeile) {
+        if (preg_match('/^(tcp|udp)\s+\S+\s+\d+\s+\d+\s+(\S+):(\d+)\s+\S+(?:\s+users:\(\("([^"]+)")?/', $zeile, $m) === 1) {
+            $aus[] = ['proto' => $m[1], 'address' => $m[2], 'port' => (int) $m[3], 'program' => $m[4] ?? ''];
+        }
+    }
+
+    return $aus;
+}
+
+/** Ausgabe von "docker ps", je Zeile Name|Ports. @return list<array{proto: string, address: string, port: int, program: string}> */
+function containers(string $ausgabe): array
+{
+    $aus = [];
+    foreach (explode("\n", $ausgabe) as $zeile) {
+        [$name, $ports] = explode('|', $zeile . '|');
+        if (preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/D', $name) !== 1) {
+            continue;
+        }
+        preg_match_all('/(\S+):(\d+)(?:-(\d+))?->[\d-]+\/(tcp|udp)/', $ports, $m, PREG_SET_ORDER);
+        foreach ($m as [, $adresse, $von, $bis, $proto]) {
+            for ($port = (int) $von; $port <= min((int) ($bis ?: $von), (int) $von + 199); $port++) {
+                $aus[] = ['proto' => $proto, 'address' => $adresse, 'port' => $port, 'program' => $name];
+            }
+        }
+    }
+
+    return $aus;
+}
+
+/**
+ * Ausgabe von "ufw status verbose" als Regeln für eingehende Verbindungen.
+ *
+ * @return array{open: bool, rules: list<array{family: int, if: string, to: string, ports: ?list<string>, proto: string, allow: bool, any: bool}>}
+ */
+function ufwRules(string $ausgabe): array
+{
+    $regeln = [];
+    foreach (explode("\n", $ausgabe) as $zeile) {
+        $zeile = preg_replace('/\s+#.*$/', '', $zeile) ?? '';
+        if (preg_match('/^(.+?)\s+(ALLOW|LIMIT|DENY|REJECT)\s+IN\s+(.+?)\s*$/', $zeile, $m) !== 1) {
+            continue;
+        }
+        [, $ziel, $tat, $quelle] = $m;
+        $sechs = str_contains($ziel . $quelle, '(v6)') || preg_match('/[0-9a-f]*:[0-9a-f]*:/i', $quelle . ' ' . $ziel) === 1;
+        $ziel = trim(preg_replace('/\s*\([^)]*\)/', '', $ziel) ?? '');
+        $if = '';
+        if (preg_match('/^(.*?)\s*\bon (\S+)$/', $ziel, $t) === 1) {
+            [, $ziel, $if] = $t;
+        }
+        $teile = preg_split('/\s+/', $ziel, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $letzter = (string) end($teile);
+        $ports = null;
+        $proto = 'any';
+        $nach = '';
+        if (preg_match('/^(\d[\d,:]*)(?:\/(tcp|udp))?$/D', $letzter, $p) === 1) {
+            $ports = explode(',', $p[1]);
+            $proto = $p[2] ?? 'any';
+            array_pop($teile);
+        }
+        if ($teile !== [] && $teile[0] !== 'Anywhere') {
+            $nach = $teile[0];
+        }
+        $regeln[] = ['family' => $sechs ? 6 : 4, 'if' => $if, 'to' => $nach, 'ports' => $ports, 'proto' => $proto,
+            'allow' => $tat === 'ALLOW' || $tat === 'LIMIT', 'any' => str_starts_with($quelle, 'Anywhere')];
+    }
+
+    return ['open' => preg_match('/^Default: allow \(incoming\)/m', $ausgabe) === 1, 'rules' => $regeln];
+}
+
+/**
+ * Lässt ufw den Port herein? 'open' für alle, 'limited' nur für einzelne Adressen, 'blocked'.
+ *
+ * @param array{open: bool, rules: list<array<string, mixed>>} $ufw
+ * @param array<string, string> $adressen
+ * @param list<string> $oeffentlich
+ */
+function reach(array $ufw, int $familie, int $port, string $proto, array $adressen, array $oeffentlich): string
+{
+    $einzeln = false;
+    foreach ($ufw['rules'] as $regel) {
+        if ($regel['family'] !== $familie
+            || ($regel['if'] !== '' && !in_array($regel['if'], $oeffentlich, true))
+            || ($regel['to'] !== '' && !in_array($adressen[$regel['to']] ?? '', $oeffentlich, true))
+            || ($regel['ports'] !== null && !coversPort($regel['ports'], $port))
+            || !in_array($regel['proto'], ['any', $proto], true)) {
+            continue;
+        }
+        if ($regel['any']) {
+            return $regel['allow'] ? 'open' : ($einzeln ? 'limited' : 'blocked');
+        }
+        $einzeln = $einzeln || $regel['allow'];
+    }
+
+    return $ufw['open'] ? 'open' : ($einzeln ? 'limited' : 'blocked');
+}
+
+/**
+ * Lauschende Dienste und Container zusammen, je Port und Protokoll einmal.
+ *
+ * @param list<array<string, mixed>> $dienste
+ * @param list<array<string, mixed>> $container
+ * @param callable(int, int, string): string $firewall Familie, Port, Protokoll → Zustand
+ * @param array<string, list<int>> $geschuetzt
+ * @return list<array{port: int, proto: string, program: string, docker: bool, state: string, protected: bool}>
+ */
+function overview(array $dienste, array $container, callable $firewall, array $adressen, array $oeffentlich, bool $hatV6, array $geschuetzt): array
+{
+    $aus = [];
+    $rang = ['blocked' => 0, 'limited' => 1, 'open' => 2];
+    foreach ([[$dienste, false], [$container, true]] as [$liste, $docker]) {
+        foreach ($liste as $eintrag) {
+            $familien = families($eintrag['address'], $adressen, $oeffentlich);
+            if (!$hatV6) {
+                $familien = array_values(array_diff($familien, [6]));
+            }
+            if ($familien === []) {
+                continue;
+            }
+            $zustand = 'blocked';
+            foreach ($familien as $familie) {
+                $z = $docker ? 'open' : $firewall($familie, $eintrag['port'], $eintrag['proto']);
+                $zustand = $rang[$z] > $rang[$zustand] ? $z : $zustand;
+            }
+            $schluessel = $eintrag['proto'] . $eintrag['port'];
+            $alt = $aus[$schluessel] ?? null;
+            if ($alt !== null && !$docker && $rang[$alt['state']] > $rang[$zustand]) {
+                $zustand = $alt['state'];
+            }
+            $programm = $eintrag['program'] !== '' ? $eintrag['program'] : ($alt['program'] ?? '');
+            $aus[$schluessel] = ['port' => $eintrag['port'], 'proto' => $eintrag['proto'], 'program' => $programm, 'docker' => $docker,
+                'state' => $zustand, 'protected' => in_array($eintrag['port'], $geschuetzt[$eintrag['proto']] ?? [], true)];
+        }
+    }
+    usort($aus, static fn (array $a, array $b): int => [$a['port'], $a['proto']] <=> [$b['port'], $b['proto']]);
+
+    return $aus;
+}
+
+/** Ports, die nie geschlossen werden: SSH und WireGuard. @return array<string, list<int>> */
+function protectedPorts(): array
+{
+    $tcp = [22];
+    if (preg_match_all('/^port (\d+)$/m', run(['/usr/sbin/sshd', '-T'])[1], $m) > 0) {
+        $tcp = array_merge($tcp, array_map('intval', $m[1]));
+    }
+    $udp = [];
+    $wg = program('/usr/bin/wg', '/usr/sbin/wg');
+    if ($wg !== null && preg_match_all('/^\S+\s+(\d+)$/m', run([$wg, 'show', 'all', 'listen-port'])[1], $m) > 0) {
+        $udp = array_map('intval', $m[1]);
+    }
+
+    return ['tcp' => array_values(array_unique($tcp)), 'udp' => $udp];
+}
+
+/** firewalld: freigegebene Ports der Standardzone. */
+function firewalldPorts(string $fwcmd): array
+{
+    $liste = preg_split('/\s+/', trim(run([$fwcmd, '--list-ports'])[1]), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    foreach (preg_split('/\s+/', trim(run([$fwcmd, '--list-services'])[1]), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $dienst) {
+        if (preg_match('/^[a-zA-Z0-9_-]+$/D', $dienst) === 1) {
+            array_push($liste, ...(preg_split('/\s+/', trim(run([$fwcmd, '--permanent', '--service=' . $dienst, '--get-ports'])[1]), -1, PREG_SPLIT_NO_EMPTY) ?: []));
+        }
+    }
+
+    return $liste;
+}
+
+/** @param array{action: string, source: string, ports: list<string>, proto: string} $e @return list<string> */
+function ufwArgs(string $ufw, string $kennung, array $e): array
+{
+    $args = $e['action'] === 'deny' ? [$ufw, 'prepend', 'deny'] : [$ufw, 'allow'];
+    if ($e['ports'] !== []) {
+        array_push($args, 'proto', $e['proto']);
+    }
+    array_push($args, 'from', $e['source'], 'to', 'any');
+    if ($e['ports'] !== []) {
+        array_push($args, 'port', implode(',', $e['ports']));
+    }
+    array_push($args, 'comment', MARK . $kennung);
+
+    return $args;
+}
+
+/** @param array{action: string, source: string, ports: list<string>, proto: string} $e @return list<string> */
+function richRules(array $e): array
+{
+    $kopf = 'rule' . ($e['action'] === 'deny' ? ' priority="-10"' : '');
+    if ($e['source'] !== 'any') {
+        $familie = str_contains($e['source'], ':') ? 'ipv6' : 'ipv4';
+        $kopf .= ' family="' . $familie . '" source address="' . $e['source'] . '"';
+    }
+    $ende = $e['action'] === 'deny' ? ' drop' : ' accept';
+    if ($e['ports'] === []) {
+        return [$kopf . $ende];
+    }
+    $regeln = [];
+    foreach ($e['ports'] as $port) {
+        $regeln[] = $kopf . ' port port="' . str_replace(':', '-', $port) . '" protocol="' . $e['proto'] . '"' . $ende;
+    }
+
+    return $regeln;
+}
+
+if (defined('SERNUVIO_FIREWALL_TEST')) {
+    return;
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)) {
+        fail('The firewall helper is not installed.');
+    }
+    $roh = (string) getenv(REQUEST);
+    if ($roh === '' || strlen($roh) > 262144) {
+        fail('Missing firewall request.');
+    }
+    $auftrag = json_decode($roh, true, 8, JSON_THROW_ON_ERROR);
+    putenv(REQUEST);
+    $aktion = is_array($auftrag) ? ($auftrag['action'] ?? '') : '';
+    if (!in_array($aktion, ['status', 'apply', 'ports'], true)) {
+        fail('Invalid firewall request.');
+    }
+
+    $ufw = program('/usr/sbin/ufw', '/usr/bin/ufw');
+    $fwcmd = program('/usr/bin/firewall-cmd', '/usr/sbin/firewall-cmd');
+    $backend = null;
+    if ($ufw !== null && preg_match('/^Status: active/m', run([$ufw, 'status'])[1]) === 1) {
+        $backend = 'ufw';
+    } elseif ($fwcmd !== null && trim(run([$fwcmd, '--state'])[1]) === 'running') {
+        $backend = 'firewalld';
+    }
+    $ip = program('/usr/sbin/ip', '/usr/bin/ip', '/sbin/ip', '/bin/ip') ?? 'ip';
+    $oeffentlich = $aktion === 'status' ? []
+        : publicInterfaces(run([$ip, '-4', 'route', 'show', 'default'])[1] . "\n" . run([$ip, '-6', 'route', 'show', 'default'])[1]);
+
+    if ($aktion === 'ports') {
+        $ss = program('/usr/bin/ss', '/usr/sbin/ss', '/bin/ss') ?? 'ss';
+        $docker = program('/usr/bin/docker', '/usr/local/bin/docker');
+        $adressen = addresses(run([$ip, '-o', 'addr', 'show'])[1]);
+        $firewall = static fn (): string => 'open';
+        if ($backend === 'ufw') {
+            $ufwStand = ufwRules(run([$ufw, 'status', 'verbose'])[1]);
+            // Filtert ufw kein IPv6, ist dort alles offen
+            $v6Aus = preg_match('/^IPV6=no/mi', (string) @file_get_contents('/etc/default/ufw')) === 1;
+            $firewall = static fn (int $familie, int $port, string $proto): string => $familie === 6 && $v6Aus ? 'open'
+                : reach($ufwStand, $familie, $port, $proto, $adressen, $oeffentlich);
+        } elseif ($backend === 'firewalld') {
+            $frei = firewalldPorts($fwcmd);
+            $firewall = static function (int $familie, int $port, string $proto) use ($frei): string {
+                foreach ($frei as $eintrag) {
+                    [$bereich, $p] = explode('/', $eintrag . '/');
+                    if ($p === $proto && coversPort([str_replace('-', ':', $bereich)], $port)) {
+                        return 'open';
+                    }
+                }
+
+                return 'blocked';
+            };
+        }
+        $hatV6 = false;
+        foreach ($adressen as $adresse => $schnittstelle) {
+            $hatV6 = $hatV6 || (str_contains((string) $adresse, ':') && preg_match('/^[23]/', (string) $adresse) === 1 && in_array($schnittstelle, $oeffentlich, true));
+        }
+        $liste = overview(listeners(run([$ss, '-Htulnp'])[1]),
+            $docker === null ? [] : containers(run([$docker, 'ps', '--format', '{{.Names}}|{{.Ports}}'])[1]),
+            $firewall, $adressen, $oeffentlich, $hatV6, protectedPorts());
+        fwrite(STDOUT, json_encode(['backend' => $backend, 'interfaces' => $oeffentlich, 'ports' => $liste], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+        exit(0);
+    }
+    if ($backend === null) {
+        fwrite(STDOUT, json_encode(['backend' => null, 'lines' => []]) . "\n");
+        exit($aktion === 'status' ? 0 : 3);
+    }
+
+    if ($aktion === 'apply') {
+        $roheRegeln = is_array($auftrag['rules'] ?? null) ? $auftrag['rules'] : [];
+        $schliesst = in_array('public', array_column(array_filter($roheRegeln, 'is_array'), 'source'), true);
+        if ($schliesst && $backend !== 'ufw') {
+            fail('Closing single ports needs ufw.');
+        }
+        $soll = rules($roheRegeln, $oeffentlich, $schliesst ? protectedPorts() : []);
+        $angelegt = 0;
+        $entfernt = 0;
+        $fehler = [];
+        if ($backend === 'ufw') {
+            // Bestehende eigene Regeln: Nummer und Kennung
+            $vorhanden = [];
+            foreach (explode("\n", run([$ufw, 'status', 'numbered'])[1]) as $zeile) {
+                if (preg_match('/^\[\s*(\d+)\]\s.*#\s*' . preg_quote(MARK, '/') . '([a-f0-9]{12})\s*$/', $zeile, $m) === 1) {
+                    $vorhanden[(int) $m[1]] = $m[2];
+                }
+            }
+            // Neue Ausnahmen kämen vor bestehende Sperren einzelner Adressen; die
+            // müssen vorn bleiben und werden deshalb danach neu gesetzt.
+            $erneuern = [];
+            foreach ($soll as $kennung => $einheit) {
+                if (($einheit['except'] ?? []) !== [] && !in_array($kennung, $vorhanden, true)) {
+                    $erneuern = array_filter($soll, static fn (array $e): bool => $e['action'] === 'deny' && !isset($e['if']));
+                    break;
+                }
+            }
+            // Erst entfernen, von hinten: die Nummern davor bleiben gültig
+            krsort($vorhanden);
+            foreach ($vorhanden as $nummer => $kennung) {
+                if (!isset($soll[$kennung]) || isset($erneuern[$kennung])) {
+                    [$code, $text] = run([$ufw, '--force', 'delete', (string) $nummer]);
+                    $code === 0 ? $entfernt++ : $fehler[] = trim($text);
+                }
+            }
+            $bekannt = array_diff_key(array_flip(array_values($vorhanden)), $erneuern);
+            foreach ($soll as $kennung => $einheit) {
+                if (!isset($bekannt[$kennung])) {
+                    foreach (ufwCommands($ufw, $kennung, $einheit) as $aufruf) {
+                        [$code, $text] = run($aufruf);
+                        $code === 0 ? $angelegt++ : $fehler[] = trim($text);
+                    }
+                }
+            }
+        } else {
+            $alt = [];
+            if (trusted(STATE)) {
+                $daten = json_decode((string) file_get_contents(STATE), true);
+                $alt = is_array($daten) ? array_values(array_filter($daten, 'is_string')) : [];
+            }
+            $neu = [];
+            foreach ($soll as $einheit) {
+                foreach (richRules($einheit) as $regel) {
+                    $neu[] = $regel;
+                }
+            }
+            $neu = array_values(array_unique($neu));
+            foreach (array_diff($alt, $neu) as $regel) {
+                [$code, $text] = run([$fwcmd, '--permanent', '--remove-rich-rule=' . $regel]);
+                $code === 0 ? $entfernt++ : $fehler[] = trim($text);
+            }
+            foreach (array_diff($neu, $alt) as $regel) {
+                [$code, $text] = run([$fwcmd, '--permanent', '--add-rich-rule=' . $regel]);
+                $code === 0 ? $angelegt++ : $fehler[] = trim($text);
+            }
+            run([$fwcmd, '--reload']);
+            @mkdir(dirname(STATE), 0755, true);
+            file_put_contents(STATE, json_encode($neu, JSON_UNESCAPED_SLASHES), LOCK_EX);
+            chmod(STATE, 0600);
+        }
+        fwrite(STDOUT, json_encode(['backend' => $backend, 'added' => $angelegt, 'removed' => $entfernt,
+            'errors' => $fehler], JSON_UNESCAPED_SLASHES) . "\n");
+        exit($fehler === [] ? 0 : 1);
+    }
+
+    $text = $backend === 'ufw' ? run([$ufw, 'status', 'numbered'])[1] : run([$fwcmd, '--list-all'])[1];
+    $zeilen = array_values(array_filter(array_map('rtrim', explode("\n", $text)), static fn (string $z): bool => $z !== ''));
+    fwrite(STDOUT, json_encode(['backend' => $backend, 'lines' => array_slice($zeilen, 0, 400)], JSON_UNESCAPED_SLASHES) . "\n");
+    exit(0);
+} catch (Throwable $fehler) {
+    fail($fehler->getMessage());
+}

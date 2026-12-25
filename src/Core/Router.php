@@ -4,7 +4,16 @@ declare(strict_types=1);
 namespace Sernuvio\Core;
 
 use Sernuvio\Controllers\ComposerController;
+use Sernuvio\Controllers\HostedBackupController;
+use Sernuvio\Controllers\HostedCertController;
+use Sernuvio\Controllers\HostedCronController;
+use Sernuvio\Controllers\HostedGitController;
+use Sernuvio\Controllers\HostedLogController;
+use Sernuvio\Controllers\HostedRulesController;
 use Sernuvio\Controllers\HostedWebsiteController;
+use Sernuvio\Controllers\NodeAppController;
+use Sernuvio\Controllers\PythonController;
+use Sernuvio\Controllers\SubdomainController;
 use Sernuvio\Controllers\WebsiteController;
 use Sernuvio\Repositories\TwoFactorRepository;
 use Sernuvio\Repositories\WebsiteRepository;
@@ -52,7 +61,8 @@ final class Router
         ];
     }
 
-    public function dispatch(string $method, string $uri): void
+    /** @param bool $csrf nur die App-Brücke schaltet das ab: sie kommt mit einem Schlüssel statt mit einem Cookie */
+    public function dispatch(string $method, string $uri, bool $csrf = true): void
     {
         $path = '/' . trim((string) (parse_url($uri, PHP_URL_PATH) ?? '/'), '/');
         $pathFound = false;
@@ -67,7 +77,7 @@ final class Router
                 continue;
             }
 
-            if ($method === 'POST' && $route['csrf'] && !Csrf::verify($_POST['_token'] ?? null)) {
+            if ($csrf && $method === 'POST' && $route['csrf'] && !Csrf::verify($_POST['_token'] ?? null)) {
                 $this->fail(419, 'error.419');
                 return;
             }
@@ -88,12 +98,15 @@ final class Router
 
             $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
             [$class, $action] = $route['handler'];
-            if ($class !== HostedWebsiteController::class
+            if (!in_array($class, [HostedWebsiteController::class, HostedCertController::class,
+                    HostedBackupController::class, HostedCronController::class, HostedLogController::class,
+                    HostedRulesController::class, HostedGitController::class, SubdomainController::class], true)
                 && !($class === WebsiteController::class && in_array($action, ['show', 'retryCms', 'destroy'], true))
                 && str_starts_with($path, '/websites/') && isset($params['id'])) {
                 $website = (new WebsiteRepository())->find((int) $params['id']);
                 if ($website !== null && HostedSite::needsRemoteView($website)
-                    && !($class === ComposerController::class && ComposerManager::isRemote($website) && $website['status'] === 'active')) {
+                    && !(in_array($class, [ComposerController::class, PythonController::class, NodeAppController::class], true)
+                        && ComposerManager::isRemote($website) && $website['status'] === 'active')) {
                     $this->fail(404, 'error.404');
                     return;
                 }
@@ -104,6 +117,18 @@ final class Router
         }
 
         $this->fail($pathFound ? 405 : 404, $pathFound ? 'error.405' : 'error.404');
+    }
+
+    /** Gibt es diese Adresse in der Oberfläche? Für die Prüfung der App-Brücke. */
+    public function knows(string $method, string $path): bool
+    {
+        foreach ($this->routes as $route) {
+            if ($route['method'] === $method && preg_match($route['regex'], $path) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

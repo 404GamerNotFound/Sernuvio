@@ -335,10 +335,32 @@ final class SystemCheck
             return $this->result('sudo', 'sudo-Regel', self::WARN, 'sudo nicht gefunden', '');
         }
 
-        $fehlt = [];
+        // -l prüft die Berechtigung für genau dieses Kommando, ohne es zu starten. Alle
+        // zugleich: nacheinander summierte sich das auf die längste Prüfung der Seite.
+        $laeufe = [];
         foreach (self::HELPERS as $helfer) {
-            // -l prüft die Berechtigung für genau dieses Kommando, ohne es zu starten.
-            if ($this->run([$sudo, '-n', '-l', '--', '/usr/local/sbin/' . $helfer], 3)['code'] !== 0) {
+            $leitungen = [];
+            $laeufe[$helfer] = @proc_open([$sudo, '-n', '-l', '--', '/usr/local/sbin/' . $helfer],
+                [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $leitungen, null,
+                ['PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL' => 'C']);
+        }
+        $fehlt = [];
+        $ende = microtime(true) + 3;
+        foreach ($laeufe as $helfer => $lauf) {
+            $code = -1;
+            while (is_resource($lauf)) {
+                $stand = proc_get_status($lauf);
+                if (!$stand['running'] || microtime(true) > $ende) {
+                    $code = $stand['running'] ? -1 : $stand['exitcode'];
+                    if ($stand['running']) {
+                        proc_terminate($lauf, 9);
+                    }
+                    proc_close($lauf);
+                    break;
+                }
+                usleep(2000);
+            }
+            if ($code !== 0) {
                 $fehlt[] = $helfer;
             }
         }

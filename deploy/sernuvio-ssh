@@ -1,0 +1,733 @@
+#!/usr/bin/env bash
+#
+# SSH absichern, ohne sich auszusperren.
+#
+#   sernuvio-ssh --keys-only                Anmeldung nur noch mit Schlüssel
+#   sernuvio-ssh --keys-off                 diese Beschränkung aufheben
+#   sernuvio-ssh --close [--include-sftp]   SSH nur noch über WireGuard/Tailscale. Das SFTP der
+#                                           Webseiten geht weiter von außen, außer mit --include-sftp
+#   sernuvio-ssh --allow-sftp               nach --include-sftp: SFTP der Webseiten wieder von außen
+#   sernuvio-ssh --open                     wieder von überall
+#   sernuvio-ssh --confirm | --undo         Probebetrieb bestätigen | zurücknehmen
+#   sernuvio-ssh --status                   Stand als JSON
+#   sernuvio-ssh --keys                     hinterlegte Schlüssel mit letzter Anmeldung als JSON
+#   sernuvio-ssh --key-remove KONTO KENNUNG einen davon entfernen (Kennung aus --keys)
+#   sernuvio-ssh --reapply                  VPN-Regeln erneut setzen (ruft install.sh auf)
+#
+# Beweis oder Probe: Ist die laufende Sitzung selbst der Beweis, dass man danach
+# noch hereinkommt (sie läuft über das VPN bzw. wurde mit Schlüssel angemeldet),
+# gilt die Änderung sofort. Sonst gilt sie 10 Minuten auf Probe (Rückgabe 3) und
+# nimmt sich selbst zurück. Bestätigen lässt sie sich nur, solange eine NACH der
+# Änderung geöffnete SSH-Sitzung mit Terminal besteht. Verbindungen zwischen den
+# Servern eines Verbunds zählen nicht: sie haben kein Terminal.
+#
+# Die Rücknahme steckt in /etc/cron.d und übersteht damit auch einen Neustart.
+# Sie wird eingerichtet, BEVOR etwas geändert wird.
+#
+# Die Oberfläche ruft den Helfer über sudo ohne Argumente auf; in SERNUVIO_SSH steht
+# ein Wort aus der Liste unten. Von dort gilt eine Änderung immer erst auf Probe.
+set -euo pipefail
+
+MARKE=/etc/sernuvio/ssh-vpn
+PROBE=/etc/sernuvio/ssh-probe
+VORHER=/etc/sernuvio/ssh-vorher.conf
+CRON=/etc/cron.d/sernuvio-ssh
+CRON_VPN=/etc/cron.d/sernuvio-ssh-vpn
+# cron kennt sonst nur /usr/bin:/bin und fände weder ufw noch sshd
+CRON_PATH='PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+SSHD_ORDNER=/etc/ssh/sshd_config.d
+SSHD_HAUPT=/etc/ssh/sshd_config
+HEIME=/home
+ROOT_HEIM=/root
+KUNDEN=/var/lib/sernuvio/site-auth
+UFW_VORGABE=/etc/default/ufw
+SPERRE=/run/sernuvio-ssh.lock
+ENTFERNT=/etc/sernuvio/ssh-entfernte-schluessel
+KOMMENTAR=sernuvio-ssh
+PROBE_SEKUNDEN=600
+PANEL=0
+DATEI="$SSHD_ORDNER/10-sernuvio.conf"
+VPN_DATEI="$SSHD_ORDNER/11-sernuvio-vpn.conf"
+SFTP_GRUPPE=sernuvio-sftp
+
+# abbruch KENNUNG "Text": die Oberfläche bekommt die Kennung und übersetzt selbst
+abbruch() {
+    if [ "$PANEL" -eq 1 ]; then printf '{"error":"%s"}\n' "$1"; else printf 'ABBRUCH: %s\n' "$2" >&2; fi
+    exit 2
+}
+ok()      { [ "$PANEL" -eq 1 ] || printf '    ✓ %s\n' "$*"; }
+hinweis() { [ "$PANEL" -eq 1 ] || printf '    • %s\n' "$*"; }
+wahrheit() { if "$@" >/dev/null 2>&1; then echo true; else echo false; fi; }
+
+# --- Stand -------------------------------------------------------------------
+
+ufw_aktiv() { command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status | grep '^Status: active' >/dev/null; }
+cron_laeuft() { systemctl is-active --quiet cron 2>/dev/null || systemctl is-active --quiet crond 2>/dev/null; }
+ssh_ports() { sshd -T 2>/dev/null | awk '$1 == "port" {print $2}' | sort -un; }
+
+# IPv6 am Filter vorbei: ufw filtert es nicht, der Server hat aber eine Adresse
+v6_ungefiltert() {
+    grep -qsiE '^IPV6=no' "$UFW_VORGABE" && ip -o -6 addr show scope global | grep . >/dev/null
+}
+
+kunden_sftp() {
+    local datei
+    for datei in "$KUNDEN"/*/authorized_keys; do
+        if [ -s "$datei" ]; then return 0; fi
+    done
+    return 1
+}
+
+schluessel_da() {
+    local datei
+    for datei in "$ROOT_HEIM/.ssh/authorized_keys" "$HEIME"/*/.ssh/authorized_keys; do
+        if grep -qsE '^(ssh-|ecdsa-|sk-)' "$datei"; then return 0; fi
+    done
+    return 1
+}
+
+liest_ordner() {
+    [ -d "$SSHD_ORDNER" ] && grep -qsiE '^[[:space:]]*Include[[:space:]]+[^#]*/sshd_config\.d/' "$SSHD_HAUPT"
+}
+
+# Was sshd wirklich anwendet, für root von einer fremden Adresse aus. Gibt aus, was
+# für "nur mit Schlüssel" nicht stimmt. "sshd -t" prüft nur die Schreibweise: sshd
+# nimmt je Einstellung den ersten Wert, eine andere Datei kann gewinnen.
+abweichung() {
+    local werte
+    if ! werte="$(sshd -T -C user=root,host=extern.invalid,addr=203.0.113.1,laddr=203.0.113.2 2>/dev/null)"; then
+        echo sshd
+        return 0
+    fi
+    grep -qx 'passwordauthentication no' <<<"$werte" || echo PasswordAuthentication
+    grep -qx 'kbdinteractiveauthentication no' <<<"$werte" || echo KbdInteractiveAuthentication
+    grep -qxE 'permitrootlogin (no|without-password|prohibit-password|forced-commands-only)' <<<"$werte" || echo PermitRootLogin
+    grep -qx 'pubkeyauthentication yes' <<<"$werte" || echo PubkeyAuthentication
+}
+nur_schluessel() { [ -z "$(abweichung)" ]; }
+
+# --- VPN ---------------------------------------------------------------------
+
+vpn_schnittstellen() {
+    ip -o link show type wireguard 2>/dev/null | awk -F': ' '{sub(/@.*/, "", $2); print $2}'
+    if ip -o link show dev tailscale0 >/dev/null 2>&1; then echo tailscale0; fi
+}
+
+# Kommt das VPN nach einem Neustart von selbst wieder?
+startet_von_selbst() {
+    if [ "$1" = tailscale0 ]; then
+        systemctl is-enabled --quiet tailscaled
+        return
+    fi
+    systemctl is-enabled --quiet "wg-quick@$1" 2>/dev/null && return 0
+    systemctl is-enabled --quiet systemd-networkd 2>/dev/null \
+        && grep -qsE "^Name=$1\$" /etc/systemd/network/*.netdev
+}
+
+brauchbare_vpn() {
+    local wg
+    while IFS= read -r wg; do
+        if [[ "$wg" =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] && startet_von_selbst "$wg"; then echo "$wg"; fi
+    done < <(vpn_schnittstellen)
+}
+
+# --- Sitzungen ---------------------------------------------------------------
+
+# Adresse ohne Port, Klammern und v4-in-v6-Vorsatz
+nur_adresse() { sed -E 's/:[0-9]+$//; s/^\[//; s/\]$//; s/%.*$//; s/^::ffff:([0-9.]+)$/\1/' <<<"$1"; }
+verbindungen() { ss -Htnp state established | grep '"sshd' || true; }
+pids() { grep -oE '"sshd[^"]*",pid=[0-9]+' <<<"$1" | sed 's/.*=//'; }
+
+# Prozesskette dieses Skripts bis zu sshd
+vorfahren() {
+    local pid=$$
+    while [ "${pid:-0}" -gt 1 ]; do
+        echo "$pid"
+        pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" || return 0
+    done
+}
+
+# Die ss-Zeile der Verbindung, über die dieses Skript gestartet wurde
+eigene_verbindung() {
+    local kette zeile pid
+    [ "$PANEL" -eq 0 ] || return 1
+    kette=" $(vorfahren | tr '\n' ' ') "
+    while IFS= read -r zeile; do
+        while IFS= read -r pid; do
+            if [ -n "$pid" ] && [[ "$kette" == *" $pid "* ]]; then
+                echo "$zeile"
+                return 0
+            fi
+        done < <(pids "$zeile")
+    done < <(verbindungen)
+    return 1
+}
+
+# Läuft diese Verbindung über ein VPN? Beide Seiten müssen passen: die
+# angesprochene Adresse und der Rückweg.
+ueber_vpn() {
+    local lokal gegen wg weg
+    lokal="$(nur_adresse "$(awk '{print $3}' <<<"$1")")"
+    gegen="$(nur_adresse "$(awk '{print $4}' <<<"$1")")"
+    wg="$(ip -o addr show | awk -v a="$lokal" '{split($4, t, "/"); if (t[1] == a) {print $2; exit}}')"
+    weg="$(ip -o route get "$gegen" 2>/dev/null | sed -nE 's/.* dev ([^ ]+).*/\1/p' | sed -n 1p)"
+    [ -n "$wg" ] && [ "$wg" = "$weg" ] && brauchbare_vpn | grep -Fx -- "$wg" >/dev/null
+}
+
+mit_schluessel_angemeldet() {
+    local gegen port
+    gegen="$(awk '{print $4}' <<<"$1")"
+    port="${gegen##*:}"
+    gegen="$(nur_adresse "$gegen")"
+    journalctl -q --no-pager -b -t sshd -t sshd-session 2>/dev/null \
+        | grep -F 'Accepted publickey for ' | grep -F " from $gegen port $port " >/dev/null
+}
+
+# Sitzungen mit Terminal, deren Verbindung nach dem Zeitpunkt $1 begann: "benutzer adresse".
+# Es zählt der älteste Prozess der Verbindung: eine, die vorher offen war und erst
+# danach ein Passwort bekam, beweist nichts.
+neue_anmeldungen() {
+    local zeile pid alter benutzer neu jetzt
+    jetzt="$(date +%s)"
+    while IFS= read -r zeile; do
+        benutzer=""; neu=1
+        while IFS= read -r pid; do
+            [ -n "$pid" ] || continue
+            alter="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')" || alter=""
+            if ! [[ "$alter" =~ ^[0-9]+$ ]] || [ $((jetzt - alter)) -le "$1" ]; then neu=0; fi
+            [ -n "$benutzer" ] || benutzer="$(ps -o args= -p "$pid" 2>/dev/null | sed -nE 's/^sshd(-session)?: ([A-Za-z0-9._-]+)@pts\/.*/\2/p')"
+        done < <(pids "$zeile")
+        if [ "$neu" -ne 1 ] || [ -z "$benutzer" ]; then continue; fi
+        if [ "$2" = vpn ] && ! ueber_vpn "$zeile"; then continue; fi
+        echo "$benutzer $(nur_adresse "$(awk '{print $4}' <<<"$zeile")")"
+    done < <(verbindungen) | sort -u
+}
+
+# --- Probebetrieb ------------------------------------------------------------
+
+probe_wert() { sed -n "s/^$1=\([a-z0-9]*\)\$/\1/p" "$PROBE" 2>/dev/null | sed -n 1p; }
+
+probe_beginnen() {
+    [ ! -f "$PROBE" ] || abbruch probe_running "Es läuft schon eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
+    cron_laeuft || abbruch no_cron "Der cron-Dienst läuft nicht. Ohne ihn gäbe es keine automatische Rücknahme."
+    rm -f "$VORHER"
+    if [ "$1" = keys ] && [ -f "$DATEI" ]; then cp -p "$DATEI" "$VORHER"; fi
+    probe_schreiben "$1"
+    printf '# Von sernuvio-ssh: nimmt eine unbestätigte SSH-Änderung zurück\n%s\n* * * * * root /usr/local/sbin/sernuvio-ssh --tick >/dev/null 2>&1\n' "$CRON_PATH" > "$CRON"
+    chmod 0644 "$CRON"
+}
+
+probe_schreiben() {
+    local jetzt
+    jetzt="$(date +%s)"
+    printf 'kind=%s\nsince=%s\nuntil=%s\n' "$1" "$jetzt" "$((jetzt + PROBE_SEKUNDEN))" > "$PROBE"
+    chmod 0644 "$PROBE"
+}
+
+probe_beenden() { rm -f "$CRON" "$PROBE" "$VORHER"; }
+
+probe_melden() {
+    ok "Gilt jetzt für $((PROBE_SEKUNDEN / 60)) Minuten auf Probe"
+    hinweis "In einem ZWEITEN Fenster neu per SSH anmelden${1:+ ($1)} und offen lassen. Dann: sudo sernuvio-ssh --confirm"
+    hinweis "Ohne Bestätigung gilt danach von selbst wieder der vorige Stand."
+    [ "$PANEL" -eq 1 ] || exit 3
+}
+
+bestaetigen() {
+    local art seit
+    [ -f "$PROBE" ] || abbruch no_probe "Es läuft keine Änderung auf Probe (vielleicht schon abgelaufen)."
+    art="$(probe_wert kind)"; seit="$(probe_wert since)"
+    if [ -z "$(neue_anmeldungen "${seit:-9999999999}" "$art")" ]; then
+        abbruch no_login "Noch keine neue SSH-Sitzung$([ "$art" != vpn ] || echo " über das VPN") gefunden. In einem zweiten Fenster anmelden, offen lassen und noch einmal bestätigen."
+    fi
+    probe_beenden
+    ok "Bestätigt, die Änderung bleibt"
+}
+
+zuruecknehmen() {
+    [ -f "$PROBE" ] || abbruch no_probe "Es läuft keine Änderung auf Probe."
+    # Erst zurücknehmen, dann aufräumen: scheitert es, versucht cron es in einer Minute wieder
+    case "$(probe_wert kind)" in
+        vpn) oeffnen ;;
+        *) schluessel_zurueck || abbruch reload "SSH ließ sich nicht neu laden." ;;
+    esac
+    probe_beenden
+    ok "Zurückgenommen, der vorige Stand gilt wieder"
+}
+
+tick() {
+    local bis
+    if [ ! -f "$PROBE" ]; then rm -f "$CRON"; return 0; fi
+    bis="$(probe_wert until)"
+    if [ "$(date +%s)" -lt "${bis:-0}" ]; then return 0; fi
+    zuruecknehmen
+    logger -t sernuvio-ssh "Unbestätigte SSH-Änderung zurückgenommen" 2>/dev/null || true
+}
+
+# --- Nur mit Schlüssel -------------------------------------------------------
+
+ssh_neu_laden() {
+    # Mit ssh.socket läuft der Dienst womöglich gerade nicht; dann liest ihn die nächste Anmeldung
+    if systemctl is-active --quiet ssh 2>/dev/null; then systemctl reload ssh; return; fi
+    if systemctl is-active --quiet sshd 2>/dev/null; then systemctl reload sshd; return; fi
+    systemctl is-active --quiet ssh.socket 2>/dev/null
+}
+
+schluessel_zurueck() {
+    if [ -f "$VORHER" ]; then cp -p "$VORHER" "$DATEI"; else rm -f "$DATEI"; fi
+    ssh_neu_laden
+}
+
+nur_schluessel_an() {
+    local zeile bewiesen=0 falsch
+    if nur_schluessel; then ok "SSH geht schon jetzt nur mit Schlüssel"; return 0; fi
+    schluessel_da || abbruch no_key "Kein SSH-Schlüssel hinterlegt. Ohne ihn käme danach niemand mehr herein."
+    liest_ordner || abbruch no_include "sshd liest $SSHD_ORDNER nicht. Bitte von Hand einstellen."
+    if zeile="$(eigene_verbindung)" && mit_schluessel_angemeldet "$zeile"; then bewiesen=1; fi
+
+    probe_beginnen keys
+    # 10-…: sshd nimmt den ersten Wert, damit gewinnt diese Datei gegen 50-cloud-init.conf
+    printf '# Von Sernuvio geschrieben (sernuvio-ssh --keys-only)\nPermitRootLogin prohibit-password\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n' > "$DATEI"
+    chmod 0644 "$DATEI"
+    if ! sshd -t 2>/dev/null; then falsch=sshd; else falsch="$(abweichung | paste -sd, -)"; fi
+    if [ -n "$falsch" ] || ! ssh_neu_laden; then
+        schluessel_zurueck || true
+        probe_beenden
+        abbruch not_effective "Nur mit Schlüssel wäre nicht wirksam (${falsch:-SSH ließ sich nicht neu laden}). Der vorige Stand gilt wieder. Dieselben Werte setzen: $(grep -lisE '^[[:space:]]*(PasswordAuthentication|KbdInteractiveAuthentication|ChallengeResponseAuthentication|PermitRootLogin|PubkeyAuthentication|Match)[[:space:]]' "$SSHD_HAUPT" "$SSHD_ORDNER"/*.conf | tr '\n' ' ')"
+    fi
+    if [ "$bewiesen" -eq 1 ]; then
+        probe_beenden
+        ok "SSH nur noch mit Schlüssel (diese Sitzung ist mit Schlüssel angemeldet)"
+    else
+        probe_schreiben keys
+        probe_melden "mit Schlüssel"
+    fi
+}
+
+nur_schluessel_aus() {
+    [ ! -f "$PROBE" ] || abbruch probe_running "Es läuft eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
+    [ -f "$DATEI" ] || abbruch not_managed "Diese Beschränkung stammt nicht von Sernuvio."
+    rm -f "$DATEI"
+    ssh_neu_laden || abbruch reload "SSH ließ sich nicht neu laden."
+    ok "Die Beschränkung auf Schlüssel ist aufgehoben"
+}
+
+# --- Nur über VPN ------------------------------------------------------------
+# Zwei Arten, je nachdem, ob Webseiten SFTP-Zugänge haben (derselbe SSH-Port):
+#
+#   full  Der Port ist von außen zu. Eigene ufw-Regeln stehen ganz oben (die erste
+#         passende gewinnt); eine spätere allgemeine Freigabe öffnet nichts mehr.
+#   sftp  Der Port bleibt offen, aber sshd lässt von außen nur die Gruppe
+#         sernuvio-sftp herein: Konten im Chroot, ohne Shell, nur mit Schlüssel.
+#         Alle anderen kommen nur über die VPN-Adresse des Servers herein. Die
+#         Adresse schützen ufw-Regeln davor, am VPN vorbei angesprochen zu werden.
+
+regeln_entfernen() {
+    local nummer
+    # Von hinten: die Nummern davor bleiben gültig
+    while IFS= read -r nummer; do
+        [ -z "$nummer" ] || ufw --force delete "$nummer" >/dev/null || return 1
+    done < <(LC_ALL=C ufw status numbered | sed -nE "s/^\[ *([0-9]+)\].*# $KOMMENTAR *\$/\1/p" | sort -rn)
+}
+
+# regeln_setzen "schnittstelle …" "port …" "gesperrte zieladresse …" (any = alle)
+regeln_setzen() {
+    local wg port ziel stand
+    regeln_entfernen || return 1
+    # Erst die Sperren, dann die Freigaben davor: jede Regel kommt an den Anfang
+    for port in $2; do
+        for ziel in $3; do
+            ufw prepend deny proto tcp to "$ziel" port "$port" comment "$KOMMENTAR" >/dev/null || return 1
+        done
+    done
+    for wg in $1; do
+        for port in $2; do
+            ufw prepend allow in on "$wg" proto tcp to any port "$port" comment "$KOMMENTAR" >/dev/null || return 1
+        done
+    done
+    stand="$(LC_ALL=C ufw status | grep "# $KOMMENTAR")" || return 1
+    for port in $2; do
+        for ziel in $3; do
+            [ "$ziel" != any ] || ziel=""
+            grep -E '[[:space:]]DENY([[:space:]]|$)' <<<"$stand" | grep -E "^${ziel:+${ziel//./\\.} }$port/tcp[[:space:]]" >/dev/null || return 1
+        done
+        for wg in $1; do
+            grep -E "^$port/tcp on $wg +ALLOW( IN)? " <<<"$stand" >/dev/null || return 1
+        done
+    done
+}
+
+# Eine allgemeine Freigabe anlegen, falls es gar keine gibt. Eine vorhandene (auch
+# eine nur für einzelne Adressen) bleibt, wie sie ist.
+freigeben() {
+    local port
+    for port in $1; do
+        LC_ALL=C ufw status | grep -v "# $KOMMENTAR" | grep -E "^($port(/tcp)?|OpenSSH)( \(v6\))? +(ALLOW|LIMIT)" >/dev/null \
+            || ufw allow "$port/tcp" >/dev/null || return 1
+    done
+}
+
+# Adressen des Servers im VPN. Fehlt einer Schnittstelle gerade ihre Adresse: Fehler.
+vpn_adressen() {
+    local wg eine
+    for wg in $1; do
+        eine="$(ip -o addr show | awk -v w="$wg" '$2 == w {split($4, t, "/"); if (t[1] !~ /^fe80:/) print t[1]}')"
+        [ -n "$eine" ] || return 1
+        echo "$eine"
+    done | sort -u
+}
+
+gruppen() { sshd -T -C "user=root,host=extern.invalid,addr=203.0.113.1,laddr=$1" 2>/dev/null | grep '^allowgroups ' || true; }
+
+# Von außen nur die SFTP-Gruppe, über das VPN weiterhin alle. Geprüft wird, was
+# sshd wirklich anwendet; eine andere Match-Regel könnte Gruppen ergänzen.
+sftp_regel_wirksam() {
+    local adresse konto werte
+    sshd -t 2>/dev/null || return 1
+    for adresse in 203.0.113.2 2001:db8::2; do
+        [ "$(gruppen "$adresse")" = "allowgroups $SFTP_GRUPPE" ] || return 1
+    done
+    for adresse in $1; do
+        [ "$(gruppen "$adresse")" != "allowgroups $SFTP_GRUPPE" ] || return 1
+    done
+    # Und die Konten der Webseiten sind wirklich eingesperrt
+    for konto in "$KUNDEN"/*/authorized_keys; do
+        [ -s "$konto" ] || continue
+        konto="$(basename "$(dirname "$konto")")"
+        werte="$(sshd -T -C "user=$konto,host=extern.invalid,addr=203.0.113.1,laddr=203.0.113.2" 2>/dev/null)" || return 1
+        grep '^forcecommand internal-sftp' <<<"$werte" >/dev/null || return 1
+        grep -E '^chrootdirectory /' <<<"$werte" >/dev/null || return 1
+        return 0
+    done
+}
+
+sftp_regel_entfernen() {
+    [ -f "$VPN_DATEI" ] || return 0
+    rm -f "$VPN_DATEI"
+    ssh_neu_laden
+}
+
+# vpn_anwenden art "schnittstelle …" "port …": setzt alles, was die Art braucht.
+# Bei einem Fehler räumt der Aufrufer mit vpn_abbauen auf.
+vpn_anwenden() {
+    local adressen='' adresse muster='*,!127.0.0.0/8,!::1'
+    if [ "$1" = sftp ]; then
+        adressen="$(vpn_adressen "$2")" || return 1
+        for adresse in $adressen; do
+            [[ "$adresse" =~ ^[0-9a-fA-F.:]+$ ]] || return 1
+            muster="$muster,!$adresse"
+        done
+        # 11-…, mit "Match all" am Ende, damit nachfolgende Zeilen nicht in den Block geraten
+        printf '# Von Sernuvio geschrieben (sernuvio-ssh --close): von außen nur SFTP der Webseiten\nMatch LocalAddress %s\n    AllowGroups %s\nMatch all\n' \
+            "$muster" "$SFTP_GRUPPE" > "$VPN_DATEI" || return 1
+        chmod 0644 "$VPN_DATEI"
+        sftp_regel_wirksam "$adressen" || return 1
+        ssh_neu_laden || return 1
+        freigeben "$3" || return 1
+        regeln_setzen "$2" "$3" "$adressen" || return 1
+        # Ändert sich die VPN-Adresse, käme sonst niemand mehr über das VPN herein
+        printf '# Von sernuvio-ssh: VPN-Adresse des Servers in der SSH-Regel aktuell halten\n%s\n*/5 * * * * root /usr/local/sbin/sernuvio-ssh --refresh >/dev/null 2>&1\n' \
+            "$CRON_PATH" > "$CRON_VPN"
+        chmod 0644 "$CRON_VPN"
+    else
+        regeln_setzen "$2" "$3" any || return 1
+        sftp_regel_entfernen || return 1
+        rm -f "$CRON_VPN"
+    fi
+    printf '# Von sernuvio-ssh geschrieben. Wieder öffnen: sernuvio-ssh --open\nmode=%s\ninterfaces=%s\nports=%s\naddresses=%s\n' \
+        "$1" "${2% }" "${3% }" "$(tr '\n' ' ' <<<"$adressen" | sed 's/ *$//')" > "$MARKE"
+    chmod 0644 "$MARKE"
+}
+
+vpn_abbauen() {
+    sftp_regel_entfernen || true
+    regeln_entfernen || true
+    rm -f "$MARKE" "$CRON_VPN"
+}
+
+marke_wert() { sed -n "s/^$1=//p" "$MARKE" 2>/dev/null | sed -n 1p; }
+
+# Ohne diese Freigabe käme nach einem Neustart keine Gegenseite mehr ins VPN
+vpn_port_oeffnen() {
+    local port
+    [ "$1" != tailscale0 ] || return 0
+    port="$(wg show "$1" listen-port 2>/dev/null || true)"
+    [[ "$port" =~ ^[1-9][0-9]*$ ]] || abbruch wg_port "Der WireGuard-Port von $1 ließ sich nicht lesen (wg show $1 listen-port)."
+    ufw allow "$port/udp" comment "WireGuard $1" >/dev/null
+    ok "WireGuard-Port $port/udp ist freigegeben"
+}
+
+schliessen() {
+    local art="$1" zeile bewiesen=0 schnittstellen ports wg
+    [ ! -f "$MARKE" ] || abbruch already_closed "SSH ist schon auf das VPN beschränkt."
+    ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv. Nur mit ufw unterstützt (Debian/Ubuntu), firewalld nicht."
+    if v6_ungefiltert; then
+        abbruch ipv6 "ufw filtert kein IPv6 (IPV6=no in $UFW_VORGABE), der Server hat aber eine IPv6-Adresse. SSH bliebe darüber offen."
+    fi
+    schnittstellen="$(brauchbare_vpn | tr '\n' ' ')"
+    [ -n "${schnittstellen// /}" ] \
+        || abbruch no_vpn "Kein WireGuard oder Tailscale gefunden, das nach einem Neustart von selbst startet (systemctl enable wg-quick@wg0 bzw. tailscaled)."
+    if [ -z "$art" ]; then
+        if kunden_sftp; then art=sftp; else art=full; fi
+    fi
+    if [ "$art" = sftp ]; then
+        liest_ordner || abbruch no_include "sshd liest $SSHD_ORDNER nicht. Bitte von Hand einstellen."
+    fi
+    if zeile="$(eigene_verbindung)" && ueber_vpn "$zeile"; then bewiesen=1; fi
+    ports="$(ssh_ports | tr '\n' ' ')"
+    if [ "$bewiesen" -eq 1 ]; then
+        # Der Port dieser Sitzung gehört dazu, auch wenn ssh.socket einen anderen benutzt
+        zeile="$(awk '{print $3}' <<<"$zeile")"
+        ports="$({ tr ' ' '\n' <<<"$ports"; echo "${zeile##*:}"; } | awk NF | sort -un | tr '\n' ' ')"
+    fi
+    [ -n "${ports// /}" ] || abbruch no_port "Die SSH-Ports ließen sich nicht lesen."
+
+    probe_beginnen vpn
+    for wg in $schnittstellen; do
+        if ! (vpn_port_oeffnen "$wg"); then probe_beenden; exit 2; fi
+    done
+    if ! vpn_anwenden "$art" "$schnittstellen" "$ports"; then
+        vpn_abbauen
+        probe_beenden
+        abbruch rules "Die Regeln für sshd oder ufw ließen sich nicht wirksam setzen. Der vorige Stand gilt wieder."
+    fi
+    if [ "$art" = sftp ]; then
+        ok "Von außen geht nur noch das SFTP der Webseiten, alles andere über ${schnittstellen% } (Port ${ports% })"
+    else
+        ok "SSH (Port ${ports% }) ist nur noch über ${schnittstellen% } erreichbar"
+    fi
+    hinweis "Alles andere, was sich per SSH anmeldet (rollout.sh, Sicherungen, Verwaltungsprogramme, übrige SSH-Konten), braucht jetzt die VPN-Adresse."
+    hinweis "Rückweg: sernuvio-ssh --open, notfalls über die Konsole des Anbieters."
+    if [ "$bewiesen" -eq 1 ]; then
+        probe_beenden
+        ok "Gilt sofort, denn diese Sitzung läuft über das VPN"
+    else
+        probe_schreiben vpn
+        probe_melden "über die VPN-Adresse des Servers"
+    fi
+}
+
+# Von "Port zu" auf "von außen nur SFTP": für Zugänge, die später dazukommen
+sftp_erlauben() {
+    [ -f "$MARKE" ] || abbruch not_closed "SSH ist nicht auf das VPN beschränkt."
+    [ "$(marke_wert mode)" = full ] || { ok "Das SFTP der Webseiten geht schon von außen"; return 0; }
+    ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv."
+    liest_ordner || abbruch no_include "sshd liest $SSHD_ORDNER nicht. Bitte von Hand einstellen."
+    # Die sshd-Regel steht, bevor der Port aufgeht
+    if ! vpn_anwenden sftp "$(marke_wert interfaces)" "$(marke_wert ports)"; then
+        vpn_anwenden full "$(marke_wert interfaces)" "$(marke_wert ports)" || vpn_abbauen
+        abbruch rules "Die Regeln für sshd oder ufw ließen sich nicht wirksam setzen."
+    fi
+    ok "Das SFTP der Webseiten geht wieder von außen, alles andere weiter nur über das VPN"
+}
+
+erneut() {
+    local art wg ports
+    [ -f "$MARKE" ] || abbruch not_closed "SSH ist nicht auf das VPN beschränkt."
+    ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv."
+    art="$(marke_wert mode)"; wg="$(marke_wert interfaces)"
+    ports="$(ssh_ports | tr '\n' ' ')"
+    [ -n "${ports// /}" ] || ports="$(marke_wert ports)"
+    [[ "$art" =~ ^(full|sftp)$ && "$wg" =~ ^[a-zA-Z0-9_.\ -]+$ && "$ports" =~ ^[0-9\ ]+$ ]] || abbruch marker "$MARKE ist nicht lesbar."
+    if ! vpn_anwenden "$art" "$wg" "$ports"; then
+        # Halb gesetzte Regeln könnten aussperren: eine Sperre ohne die Freigabe davor
+        vpn_abbauen
+        abbruch rules "Die Regeln ließen sich nicht setzen. Die Beschränkung auf das VPN ist aufgehoben."
+    fi
+    ok "SSH bleibt auf $wg beschränkt"
+}
+
+# Läuft alle fünf Minuten, solange die sshd-Regel die VPN-Adresse nennt
+auffrischen() {
+    local jetzt
+    if [ "$(marke_wert mode)" != sftp ]; then rm -f "$CRON_VPN"; return 0; fi
+    # Ist das VPN gerade weg, bleibt die Regel, wie sie ist
+    jetzt="$(vpn_adressen "$(marke_wert interfaces)")" || return 0
+    if [ "$(tr '\n' ' ' <<<"$jetzt" | sed 's/ *$//')" = "$(marke_wert addresses)" ]; then return 0; fi
+    erneut
+}
+
+oeffnen() {
+    local ports
+    sftp_regel_entfernen || abbruch reload "SSH ließ sich nicht neu laden."
+    ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv."
+    ports="$(ssh_ports)"
+    [ -n "$ports" ] || ports="$(marke_wert ports)"
+    [ -n "$ports" ] || abbruch no_port "Die SSH-Ports ließen sich nicht lesen."
+    # Erst die Freigabe, dann die Sperre weg: so bleibt immer ein Weg offen
+    freigeben "$ports" || abbruch rules "SSH ließ sich in ufw nicht freigeben."
+    regeln_entfernen || abbruch rules "Die Sperren ließen sich nicht entfernen. Prüfen: ufw status numbered"
+    rm -f "$MARKE" "$CRON_VPN"
+    if [ "$(probe_wert kind)" = vpn ]; then probe_beenden; fi
+    ok "Die Beschränkung auf das VPN ist aufgehoben"
+}
+
+# --- Stand für Oberfläche und Installer --------------------------------------
+
+stand() {
+    local vpn='' wg art='' seit bis rest=0 neue='' benutzer adresse
+    while IFS= read -r wg; do
+        if [[ "$wg" =~ ^[a-zA-Z0-9_.-]{1,15}$ ]]; then
+            vpn="$vpn${vpn:+,}{\"name\":\"$wg\",\"autostart\":$(wahrheit startet_von_selbst "$wg")}"
+        fi
+    done < <(vpn_schnittstellen)
+    if [ -f "$PROBE" ]; then
+        art="$(probe_wert kind)"; seit="$(probe_wert since)"; bis="$(probe_wert until)"
+        rest=$((${bis:-0} - $(date +%s)))
+        if [ "$rest" -lt 0 ]; then rest=0; fi
+        while read -r benutzer adresse; do
+            if [ -n "$benutzer" ] && [[ "$adresse" =~ ^[0-9a-fA-F.:]+$ ]]; then
+                neue="$neue${neue:+,}{\"user\":\"$benutzer\",\"from\":\"$adresse\"}"
+            fi
+        done < <(neue_anmeldungen "${seit:-9999999999}" "$art")
+    fi
+    printf '{"keys_only":%s,"keys_managed":%s,"has_key":%s,"reads_dir":%s,"closed":%s,"mode":"%s","ufw":%s,"ipv6_gap":%s,"cron":%s,"sftp":%s,"ports":"%s","vpn":[%s],"probe":"%s","remaining":%d,"logins":[%s]}\n' \
+        "$(wahrheit nur_schluessel)" "$(wahrheit test -f "$DATEI")" "$(wahrheit schluessel_da)" "$(wahrheit liest_ordner)" \
+        "$(wahrheit test -f "$MARKE")" "$(marke_wert mode | tr -cd '[:lower:]')" "$(wahrheit ufw_aktiv)" "$(wahrheit v6_ungefiltert)" "$(wahrheit cron_laeuft)" "$(wahrheit kunden_sftp)" \
+        "$(ssh_ports | paste -sd' ' -)" "$vpn" "$art" "$rest" "$neue"
+}
+
+# --- Hinterlegte Schlüssel ----------------------------------------------------
+# Ordner der Konten gehören den Konten. Gelesen und geschrieben wird dort deshalb nur
+# mit deren Rechten: eine Verknüpfung führte root sonst auf fremde Dateien.
+
+als() {
+    local konto="$1"
+    shift
+    if [ "$konto" = root ]; then "$@"; else runuser -u "$konto" -- "$@"; fi
+}
+
+# Konten mit Anmeldung: "name ordner". Die SFTP-Konten der Webseiten gehören nicht dazu.
+konten() {
+    getent passwd | awk -F: '($3 == 0 && $1 == "root") || ($3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|false)$/) {print $1, $6}' \
+        | grep -E '^[a-z_][a-z0-9_-]{0,31} /[^ ]*$' || true
+}
+
+ist_admin() {
+    [ "$1" = root ] || id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -xE 'sudo|wheel|admin' >/dev/null
+}
+
+# Alle Schlüssel: "konto kennung fingerabdruck eingeschränkt datei|bemerkung".
+# Die Kennung hängt an Konto, Datei und Zeile; ändert sich etwas, passt sie nicht mehr.
+schluessel_liste() {
+    local konto heim datei zeile info
+    while read -r konto heim; do
+        for datei in "$heim/.ssh/authorized_keys" "$heim/.ssh/authorized_keys2"; do
+            while IFS= read -r zeile; do
+                if [[ "$zeile" =~ ^[[:space:]]*(#|$) ]]; then continue; fi
+                info="$(ssh-keygen -lf /dev/stdin <<<"$zeile" 2>/dev/null | sed -n 1p)" || info=""
+                printf '%s %s %s %s %s|%s\n' "$konto" "$(kennung "$konto" "$datei" "$zeile")" \
+                    "$(grep -oE 'SHA256:[A-Za-z0-9+/]+' <<<"$info" || echo ungueltig)" \
+                    "$(if [[ "$zeile" =~ ^[[:space:]]*(ssh-|ecdsa-|sk-) ]]; then echo 0; else echo 1; fi)" "$datei" \
+                    "$(sed -E 's/^[0-9]+ [^ ]+ //; s/[^A-Za-z0-9@._:+() -]//g' <<<"$info" | cut -c1-100)"
+            done < <(als "$konto" cat "$datei" 2>/dev/null; echo)
+        done
+    done < <(konten)
+}
+
+kennung() { printf '%s\n%s\n%s' "$1" "$2" "$3" | sha256sum | cut -c1-32; }
+
+# Letzte Anmeldung je Konto und Schlüssel: "konto fingerabdruck zeit adresse"
+anmeldungen_mit_schluessel() {
+    # Ohne Treffer endet journalctl mit einem Fehler; das ist hier keiner
+    { journalctl -q --no-pager -o short-unix -t sshd -t sshd-session 2>/dev/null || true; } \
+        | sed -nE 's/^([0-9]+)[^ ]* .*Accepted publickey for ([^ ]+) from ([0-9a-fA-F.:]+) port [0-9]+ ssh2: [^ ]+ (SHA256:[A-Za-z0-9+\/]+).*/\2 \4 \1 \3/p' \
+        | awk '{letzte[$1 " " $2] = $3 " " $4} END {for (k in letzte) print k, letzte[k]}'
+}
+
+# Zählt ein Schlüssel als bewährter Zugang für den Betreiber? Er hat schon funktioniert,
+# gehört zu einem Verwalterkonto und ist nicht eingeschränkt (command=, from= …).
+bewaehrt() {  # konto fingerabdruck eingeschränkt anmeldungen
+    [ "$3" = 0 ] && ist_admin "$1" && grep -F "$1 $2 " <<<"$4" >/dev/null || return 1
+    [ "$1" != root ] || ! sshd -T -C user=root,host=extern.invalid,addr=203.0.113.1,laddr=203.0.113.2 2>/dev/null \
+        | grep -xE 'permitrootlogin (no|forced-commands-only)' >/dev/null
+}
+
+schluessel_stand() {
+    local liste logins konto kenn finger eng rest datei bemerkung zeit adresse bewaehrte='' aus='' namen='' andere frueh
+    liste="$(schluessel_liste)"
+    logins="$(anmeldungen_mit_schluessel)"
+    while read -r konto kenn finger eng rest; do
+        if [ -n "$konto" ] && bewaehrt "$konto" "$finger" "$eng" "$logins"; then bewaehrte="$bewaehrte$finger"$'\n'; fi
+    done <<<"$liste"
+    while read -r konto kenn finger eng rest; do
+        [ -n "$konto" ] || continue
+        datei="${rest%%|*}"; bemerkung="${rest#*|}"
+        read -r zeit adresse <<<"$(grep -F "$konto $finger " <<<"$logins" | cut -d' ' -f3- || true)" || true
+        # Derselbe Schlüssel bei einem anderen Konto ist kein zweiter Zugang
+        andere="$(grep -vxF "$finger" <<<"$bewaehrte" | grep -c . || true)"
+        aus="$aus${aus:+,}{\"user\":\"$konto\",\"id\":\"$kenn\",\"fingerprint\":\"$finger\",\"comment\":\"$bemerkung\",\"file\":\"$(basename "$datei")\",\"restricted\":$(wahrheit test "$eng" = 1),\"last\":${zeit:-0},\"from\":\"${adresse:-}\",\"removable\":$(wahrheit test "$andere" -gt 0)}"
+    done <<<"$liste"
+    while read -r konto rest; do
+        [ -n "$konto" ] || continue
+        namen="$namen${namen:+,}{\"name\":\"$konto\",\"admin\":$(wahrheit ist_admin "$konto"),\"password\":$(if [ "$(passwd -S "$konto" 2>/dev/null | awk '{print substr($2, 1, 1)}')" = P ]; then echo true; else echo false; fi)}"
+    done < <(konten)
+    frueh="$(journalctl -q --no-pager -o short-unix 2>/dev/null | sed -nE '1{s/^([0-9]+).*/\1/p;q;}' || true)"
+    printf '{"keys":[%s],"accounts":[%s],"log_since":%s}\n' "$aus" "$namen" "${frueh:-0}"
+}
+
+schluessel_entfernen() {
+    local konto="$1" kenn="$2" stand datei zeile rest='' gefunden=''
+    [[ "$konto" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$kenn" =~ ^[0-9a-f]{32}$ ]] || abbruch request "Ungültige Angabe."
+    [ ! -f "$PROBE" ] || abbruch probe_running "Es läuft eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
+    stand="$(schluessel_liste | grep -E "^$konto $kenn " | sed -n 1p)" || true
+    [ -n "$stand" ] || abbruch key_gone "Diesen Schlüssel gibt es nicht mehr."
+    if ! schluessel_stand | grep -F "\"id\":\"$kenn\"" | sed -E "s/.*\"id\":\"$kenn\"([^}]*)\}.*/\1/" | grep -F '"removable":true' >/dev/null; then
+        abbruch key_last "Mit keinem anderen Schlüssel eines Verwalterkontos gab es laut Protokoll schon eine Anmeldung. Zuerst mit einem anderen Schlüssel anmelden."
+    fi
+    datei="$(cut -d' ' -f5- <<<"$stand")"; datei="${datei%%|*}"
+    while IFS= read -r zeile || [ -n "$zeile" ]; do
+        if [ -z "$gefunden" ] && [ "$(kennung "$konto" "$datei" "$zeile")" = "$kenn" ]; then gefunden="$zeile"; else rest="$rest$zeile"$'\n'; fi
+    done < <(als "$konto" cat "$datei")
+    [ -n "$gefunden" ] || abbruch key_gone "Diesen Schlüssel gibt es nicht mehr."
+    # Zum Zurückholen von Hand
+    (umask 077; printf '# %s %s %s\n%s\n' "$(date '+%Y-%m-%d %H:%M')" "$konto" "$datei" "$gefunden" >> "$ENTFERNT")
+    # shellcheck disable=SC2016  # $1 gehört der inneren Shell
+    printf '%s' "$rest" | als "$konto" sh -c 'umask 077; cat > "$1.sernuvio" && mv "$1.sernuvio" "$1"' sh "$datei" \
+        || abbruch key_write "Die Datei ließ sich nicht schreiben: $datei"
+    ok "Schlüssel von $konto entfernt (Kopie in $ENTFERNT)"
+}
+
+# --- Aufruf ------------------------------------------------------------------
+
+[ "$(id -u)" -eq 0 ] || abbruch root "Bitte als root ausführen."
+if [ $# -eq 0 ] && [ -n "${SERNUVIO_SSH:-}" ]; then
+    PANEL=1
+    case "$SERNUVIO_SSH" in
+        key-remove:*) IFS=: read -r _ konto_arg kenn_arg <<<"$SERNUVIO_SSH"; set -- --key-remove "$konto_arg" "$kenn_arg" ;;
+        keys|status|keys-only|keys-off|close|close-sftp|allow-sftp|open|confirm|undo) set -- "--$SERNUVIO_SSH" ;;
+        *) abbruch request "Ungültiger Auftrag." ;;
+    esac
+fi
+unset SERNUVIO_SSH
+if [ "${1:-}" = --close-sftp ]; then set -- --close --include-sftp; fi
+
+# sshd -T braucht den Ordner; mit ssh.socket fehlt er, solange niemand angemeldet ist
+install -d -m 0755 /run/sshd 2>/dev/null || true
+if [ "${1:-}" != --status ] && [ "${1:-}" != --keys ]; then
+    exec 9>"$SPERRE"
+    flock -w 30 9 || abbruch busy "Ein anderer Lauf ist noch nicht fertig."
+fi
+
+case "${1:-}" in
+    --keys-only) nur_schluessel_an ;;
+    --keys-off) nur_schluessel_aus ;;
+    --close)
+        case "${2:-}" in
+            '') schliessen '' ;;
+            --include-sftp) schliessen full ;;
+            *) abbruch request "Unbekannter Schalter: $2" ;;
+        esac ;;
+    --allow-sftp) sftp_erlauben ;;
+    --open) oeffnen ;;
+    --confirm) bestaetigen ;;
+    --undo) zuruecknehmen ;;
+    --tick) tick ;;
+    --reapply) erneut ;;
+    --refresh) auffrischen ;;
+    --status) stand; exit 0 ;;
+    --keys) schluessel_stand; exit 0 ;;
+    --key-remove) schluessel_entfernen "${2:-}" "${3:-}" ;;
+    *) sed -n '3,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac
+if [ "$PANEL" -eq 1 ]; then stand; fi

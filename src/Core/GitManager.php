@@ -150,12 +150,42 @@ final class GitManager
         return $base . '/' . $domain;
     }
 
-    /** Der nackte Klon. Liegt neben dem Dokumentenverzeichnis, nicht darin. */
+    /**
+     * Der nackte Klon. Liegt neben dem Dokumentenverzeichnis, nicht darin.
+     *
+     * Bei isolierten Webseiten (alle auf Hosting-Knoten) gibt es kein
+     * `<vhost_root>/<domain>`, in das die Oberfläche schreiben dürfte, und im
+     * Jail darf er nicht liegen: dort käme der Kunde per SFTP an `.git` samt
+     * Zugangsdaten im Verlauf. Der Klon liegt dann im `storage/` des Panels,
+     * je Webseite nach ID — gehört dem Panel-Benutzer und ist nie öffentlich.
+     */
     public function repoDir(array $website): string
     {
+        if (SiteIsolation::enabled($website)) {
+            return self::isolatedCloneRoot() . '/' . (int) $website['id'] . '/repo.git';
+        }
+
         $sub = trim((string) App::config('git.clone_dir', 'git'), '/');
 
         return self::websiteDir((string) $website['domain']) . '/' . $sub . '/repo.git';
+    }
+
+    /** Ablage der Klone isolierter Webseiten. */
+    public static function isolatedCloneRoot(): string
+    {
+        return App::root() . '/storage/git-clones';
+    }
+
+    /**
+     * Wo ein eigenes Ziel liegen darf, für Prüfung und Hinweis. Isoliert ist
+     * das das Dokumentenverzeichnis (das Jail der Webseite), sonst der Ordner
+     * der Webseite unter dem vHost-Stamm.
+     */
+    public function targetBase(array $website): string
+    {
+        return SiteIsolation::enabled($website)
+            ? rtrim((string) $website['document_root'], '/')
+            : self::websiteDir((string) $website['domain']);
     }
 
     public function isCloned(array $website): bool
@@ -197,7 +227,14 @@ final class GitManager
             return true;
         }
 
-        $dir = rtrim(self::websiteDir((string) $website['domain']), '/');
+        // Isoliert: nur innerhalb des eigenen Dokumentenverzeichnisses. Dort
+        // legt das Panel Dateien mit Gruppe und Standard-ACL der Webseite an
+        // (setgid, `default:` aus sernuvio-site-isolation), sie gehören also
+        // zur Webseite, auch wenn der Panel-Benutzer sie schreibt.
+        $dir = rtrim($this->targetBase($website), '/');
+        if (SiteIsolation::enabled($website)) {
+            return $dir !== '' && str_starts_with($path, $dir . '/') && !str_contains($path, '/../');
+        }
 
         return $path === $dir || str_starts_with($path, $dir . '/');
     }
@@ -1043,8 +1080,9 @@ final class GitManager
             return true;
         }
 
-        // Sicherheitsnetz: nur im Ordner der Webseite löschen
-        $root = realpath(self::websiteDir((string) $website['domain']));
+        // Sicherheitsnetz: nur im Ordner der Webseite löschen, bei isolierten
+        // Webseiten nur in der Ablage der Klone
+        $root = realpath(SiteIsolation::enabled($website) ? self::isolatedCloneRoot() : self::websiteDir((string) $website['domain']));
         $real = realpath($dir);
 
         if ($root === false || $real === false || !str_starts_with($real, rtrim($root, '/') . '/')) {

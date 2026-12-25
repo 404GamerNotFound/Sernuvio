@@ -190,6 +190,12 @@ function placeholders(): array
         '%hostgroup%' => '[^\s"<>]+',
         // Regeldatei von ModSecurity: genau diese eine Datei, kein Platzhalter für andere Pfade
         '%waf%' => '\/etc\/sernuvio\/modsec\/sernuvio-(?:detect|block)\.conf',
+        // Port einer Node.js-Anwendung auf 127.0.0.1; zusätzlich durch isNodePort() eingegrenzt
+        '%port%' => '([0-9]{4,5})',
+        // gesperrte Adresse oder gesperrtes Netz (BotBlocker::network): IPv4 oder IPv6, wahlweise mit Präfix
+        '%cidr%' => '[0-9a-fA-F:.]{2,39}(?:/[0-9]{1,3})?',
+        // Muster der gesperrten User-Agents: (?:name|name) aus Buchstaben, Ziffern, _ - und maskiertem Punkt
+        '%agents%' => '\\(\\?:[A-Za-z0-9_|\\\\.-]{1,4000}\\)',
     ];
 }
 
@@ -206,7 +212,7 @@ function compileRule(string $vorlage): array
     $namen = array_keys($platzhalter);
     $art = null;
 
-    foreach (['%path%' => 'path', '%logpath%' => 'log', '%socket%' => 'socket', '%waf%' => 'waf'] as $name => $bezeichnung) {
+    foreach (['%path%' => 'path', '%logpath%' => 'log', '%socket%' => 'socket', '%waf%' => 'waf', '%port%' => 'port'] as $name => $bezeichnung) {
         if (str_contains($vorlage, $name)) {
             $art = $bezeichnung;
         }
@@ -214,7 +220,8 @@ function compileRule(string $vorlage): array
 
     // Fehlerseiten-Ordner: nur ein Ordner namens "errors" unterhalb einer
     // erlaubten Basis (siehe isErrorDir)
-    if (str_starts_with($vorlage, 'alias %path%/') || str_starts_with($vorlage, 'Alias "/.sernuvio-errors/"')) {
+    if (str_starts_with($vorlage, 'alias %path%/') || str_starts_with($vorlage, 'Alias "/.sernuvio-errors/"')
+        || str_starts_with($vorlage, 'Alias "/robots.txt"')) {
         $art = 'errdir';
     }
 
@@ -311,6 +318,78 @@ function nginxTemplates(): array
         'internal;',
         'alias %path%/404.html;',
         'alias %path%/503.html;',
+
+        // Node.js-Anwendung: Weitergabe an 127.0.0.1 und einen Port aus node.ini
+        'proxy_pass http://127.0.0.1:%port%;',
+        'proxy_http_version 1.1;',
+        'proxy_set_header Host $host;',
+        'proxy_set_header X-Real-IP $remote_addr;',
+        'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;',
+        'proxy_set_header X-Forwarded-Proto $scheme;',
+        'proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;',
+        'proxy_set_header Upgrade $http_upgrade;',
+        'proxy_set_header Connection "upgrade";',
+        'proxy_read_timeout 300s;',
+        'proxy_redirect off;',
+
+        // IP- und Bot-Sperre je Webseite
+        'deny %cidr%;',
+        'if ($http_user_agent ~* "%agents%") { return 403; }',
+
+        // robots.txt aus dem Fehlerseiten-Ordner und X-Robots-Tag
+        'location = /robots.txt {',
+        'alias %path%/robots.txt;',
+        'add_header X-Robots-Tag "noindex, nofollow" always;',
+
+        // Sicherheits-Header je Webseite (Core\SecurityHeaders, feste Vorlagen)
+        'add_header X-Content-Type-Options "nosniff" always;',
+        'add_header X-Frame-Options "SAMEORIGIN" always;',
+        'add_header X-Frame-Options "DENY" always;',
+        'add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
+        'add_header Referrer-Policy "no-referrer" always;',
+        'add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()" always;',
+        'add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" always;',
+        'add_header Cross-Origin-Opener-Policy "same-origin" always;',
+        'add_header Content-Security-Policy "upgrade-insecure-requests; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'" always;',
+        'add_header Strict-Transport-Security "max-age=31536000" always;',
+        'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;',
+
+        // WordPress-Härtung je Webseite (Core\WordPress::forVhost)
+        'if ($uri ~* ^/(?:wp-config(?:-sample)?\.php|readme\.html|license\.txt)$) { return 404; }',
+        'if ($uri ~* ^/wp-content/uploads/.*\.(?:php[0-9]?|phtml|phar)(?:/|$)) { return 404; }',
+        'if ($uri ~* ^/wp-includes/[^/]+\.php$) { return 404; }',
+        'if ($uri ~* ^/xmlrpc\.php$) { return 403; }',
+
+        // Seiten-Cache je Webseite (Core\PageCache); die Zone legt install.sh in conf.d an
+        'set $sv_nocache 0;',
+        'if ($request_method !~ ^(GET|HEAD)$) { set $sv_nocache 1; }',
+        'if ($query_string != "") { set $sv_nocache 1; }',
+        'if ($http_cookie ~* "(wordpress_logged_in|wp-postpass|comment_author|woocommerce_items_in_cart|woocommerce_cart_hash|PHPSESSID|SESS[a-f0-9]+)") { set $sv_nocache 1; }',
+        'if ($request_uri ~* "(/wp-admin/|/wp-login\.php|/xmlrpc\.php|/wp-json/|/wp-cron\.php|/feed/|sitemap(_index)?\.xml|/cart/|/checkout/|/my-account/|/warenkorb/|/kasse/|/mein-konto/)") { set $sv_nocache 1; }',
+        'fastcgi_cache sernuvio;',
+        'fastcgi_cache_key "$scheme$request_method$host$request_uri:%num%";',
+        'fastcgi_cache_valid 200 301 302 %num%m;',
+        'fastcgi_cache_bypass $sv_nocache;',
+        'fastcgi_no_cache $sv_nocache;',
+        'fastcgi_cache_use_stale error timeout updating http_500 http_503;',
+        'fastcgi_cache_lock on;',
+        'add_header X-Cache $upstream_cache_status;',
+
+        // Vorschau ohne DNS (Core\SitePreview): Weitergabe an die Webseite selbst auf 127.0.0.1
+        'proxy_pass https://127.0.0.1;',
+        'proxy_pass http://127.0.0.1;',
+        'proxy_set_header Host %host%;',
+        'proxy_ssl_server_name on;',
+        'proxy_ssl_name %host%;',
+        'proxy_set_header Accept-Encoding "";',
+        'proxy_redirect https://%host%/ /;',
+        'proxy_redirect http://%host%/ /;',
+        'sub_filter_once off;',
+        'sub_filter_types text/css text/xml application/javascript application/json application/rss+xml;',
+        'sub_filter "https://%host%" "$scheme://$host";',
+        'sub_filter "http://%host%" "$scheme://$host";',
+        'sub_filter "https:\/\/%host%" "$scheme:\/\/$host";',
+        'sub_filter "http:\/\/%host%" "$scheme:\/\/$host";',
     ];
 }
 
@@ -381,7 +460,92 @@ function apacheTemplates(): array
         'SecRuleEngine DetectionOnly',
         'SecRuleEngine On',
         'SecRuleEngine Off',
+
+        // Node.js-Anwendung: Weitergabe über mod_rewrite an 127.0.0.1 und einen Port aus node.ini
+        '<Location "/">',
+        'RewriteRule "^%quoted%(/|$)" "%url%" [R=%status%,L]',
+        'ProxyPreserveHost On',
+        'RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"',
+        'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/acme-challenge|sernuvio-errors)/|robots\.txt$)',
+        'RewriteCond %{HTTP:Upgrade} =websocket [NC]',
+        'RewriteRule ^/?(.*)$ ws://127.0.0.1:%port%/$1 [P,L]',
+        'RewriteRule ^/?(.*)$ http://127.0.0.1:%port%/$1 [P,L]',
+        'ProxyPassReverse / http://127.0.0.1:%port%/',
+
+        // IP- und Bot-Sperre je Webseite
+        'RewriteCond expr "-R \'%cidr%\'"',
+        'RewriteCond expr "-R \'%cidr%\'" [OR]',
+        'RewriteRule ^ - [F]',
+        'RewriteCond %{HTTP_USER_AGENT} "%agents%" [NC]',
+
+        // robots.txt aus dem Fehlerseiten-Ordner und X-Robots-Tag
+        'Alias "/robots.txt" "%path%/robots.txt"',
+        'Header always set X-Robots-Tag "noindex, nofollow"',
+
+        // Sicherheits-Header je Webseite (Core\SecurityHeaders, feste Vorlagen)
+        'Header always set X-Content-Type-Options "nosniff"',
+        'Header always set X-Frame-Options "SAMEORIGIN"',
+        'Header always set X-Frame-Options "DENY"',
+        'Header always set Referrer-Policy "strict-origin-when-cross-origin"',
+        'Header always set Referrer-Policy "no-referrer"',
+        'Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"',
+        'Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"',
+        'Header always set Cross-Origin-Opener-Policy "same-origin"',
+        'Header always set Content-Security-Policy "upgrade-insecure-requests; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'"',
+        'Header always set Strict-Transport-Security "max-age=31536000"',
+        'Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"',
+
+        // WordPress-Härtung je Webseite (Core\WordPress::forVhost)
+        'RewriteRule "^/?(?:wp-config(?:-sample)?\.php|readme\.html|license\.txt)$" - [R=404,L,NC]',
+        'RewriteRule "^/?wp-content/uploads/.*\.(?:php[0-9]?|phtml|phar)(?:/|$)" - [R=404,L,NC]',
+        'RewriteRule "^/?wp-includes/[^/]+\.php$" - [R=404,L,NC]',
+        'RewriteRule "^/?xmlrpc\.php$" - [F,L,NC]',
+
+        // Vorschau ohne DNS (Core\SitePreview): Weitergabe an die Webseite selbst auf 127.0.0.1
+        'SSLProxyEngine on',
+        'SSLProxyVerify none',
+        'SSLProxyCheckPeerName off',
+        'SSLProxyCheckPeerCN off',
+        'RequestHeader set Host "%host%"',
+        'RequestHeader unset Accept-Encoding',
+        'ProxyPass / https://127.0.0.1/',
+        'ProxyPass / http://127.0.0.1/',
+        'ProxyPassReverse / https://%host%/',
+        'ProxyPassReverse / http://%host%/',
+        'AddOutputFilterByType SUBSTITUTE text/html text/css text/xml application/javascript application/json',
+        'Substitute "s|https://%host%|https://%host%|ni"',
+        'Substitute "s|https://%host%|http://%host%|ni"',
+        'Substitute "s|http://%host%|https://%host%|ni"',
+        'Substitute "s|http://%host%|http://%host%|ni"',
     ];
+}
+
+const NODE_SETTINGS = '/etc/sernuvio/node.ini';
+
+/**
+ * Ein Port, an den eine Webseite weiterreichen darf: nur aus dem Bereich der
+ * Node.js-Anwendungen. Sonst ließe sich über die eigene Konfiguration jeder
+ * Dienst auf 127.0.0.1 von außen erreichbar machen — eine Datenbank, ein
+ * Verwaltungsport. Der Bereich steht in derselben root-eigenen Datei, die
+ * auch sernuvio-node liest; fehlt sie, gilt die Vorgabe 31000–31999.
+ */
+function isNodePort(int $port): bool
+{
+    $min = 31000;
+    $max = 31999;
+    $stat = @lstat(NODE_SETTINGS);
+    if ($stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0 && is_file(NODE_SETTINGS)) {
+        $werte = @parse_ini_file(NODE_SETTINGS, false, INI_SCANNER_RAW);
+        if (is_array($werte)) {
+            $min = (int) ($werte['port_min'] ?? $min);
+            $max = (int) ($werte['port_max'] ?? $max);
+        }
+    }
+    if ($min < 1024 || $max > 65535 || $min > $max) {
+        return false;
+    }
+
+    return $port >= $min && $port <= $max;
 }
 
 function isSafePath(string $pfad): bool
@@ -577,6 +741,9 @@ function checkContent(string $content, array $config): ?string
                         : 'Fehlerseiten-Ordner außerhalb der erlaubten Orte (log_bases in ' . CONFIG_FILE . ')',
                     // fester Pfad aus placeholders(), kein Freitext
                     'waf' => null,
+                    'port' => isNodePort((int) $pfad)
+                        ? null
+                        : 'Port außerhalb des Bereichs für Node.js-Anwendungen (port_min/port_max in ' . NODE_SETTINGS . ')',
                     default => isSafePath($pfad) ? null : 'Pfad nicht erlaubt',
                 };
 

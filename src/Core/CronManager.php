@@ -344,9 +344,19 @@ final class CronManager
         ];
     }
 
+    /** Höchstens so vielen Umleitungen wird gefolgt, jede einzeln geprüft. */
+    private const MAX_REDIRECTS = 3;
+
     /**
      * Eine Adresse der eigenen Webseite abrufen. Alles ab 400 gilt als
      * fehlgeschlagen, der Rest der Antwort landet gekürzt im Verlauf.
+     *
+     * Umleitungen folgt der Abruf nicht von selbst: jedes Ziel muss wieder eine
+     * Adresse der eigenen Webseite sein (url(), also nur http/https, eigene
+     * Hostnamen, kein Port, keine Zugangsdaten). Vorher folgte cURL jeder
+     * Umleitung — eine Seite der Webseite, die auf http://127.0.0.1:8081/ oder
+     * 169.254.169.254 umleitet, hätte interne Dienste des Servers abfragen und
+     * deren Antwort im Verlauf der Aufgabe sichtbar machen können (SSRF).
      *
      * @return array{status: string, exit_code: ?int, duration_ms: int, output: string}
      */
@@ -354,81 +364,128 @@ final class CronManager
     {
         $url = (string) $this->url($task, $website);
         $agent = 'Sernuvio-Cron/' . App::config('version', '0');
+        $ende = microtime(true) + $timeout;
+        $weg = [];
 
-        if (function_exists('curl_init')) {
-            $handle = curl_init($url);
-            if ($handle === false) {
+        for ($sprung = 0; $sprung <= self::MAX_REDIRECTS; $sprung++) {
+            $weg[] = $url;
+            $rest = max(1, (int) ceil($ende - microtime(true)));
+            $antwort = function_exists('curl_init')
+                ? $this->requestCurl($url, $agent, $rest)
+                : $this->requestStream($url, $agent, $rest);
+
+            if ($antwort['error'] !== null) {
                 return ['status' => self::STATUS_FAILED, 'exit_code' => null, 'duration_ms' => 0,
-                    'output' => 'Die Adresse ließ sich nicht aufrufen.'];
+                    'output' => implode(' → ', $weg) . "\n" . $antwort['error']];
             }
 
-            curl_setopt_array($handle, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS => 3,
-                CURLOPT_TIMEOUT => $timeout,
-                CURLOPT_CONNECTTIMEOUT => min(30, $timeout),
-                CURLOPT_USERAGENT => $agent,
-            ]);
-
-            // Nur http und https, auch bei Umleitungen. Die Schreibweise mit
-            // Zeichenkette gibt es erst ab curl 7.85, deshalb beide Wege.
-            if (defined('CURLOPT_PROTOCOLS_STR')) {
-                @curl_setopt($handle, CURLOPT_PROTOCOLS_STR, 'http,https');
-                @curl_setopt($handle, CURLOPT_REDIR_PROTOCOLS_STR, 'http,https');
-            } elseif (defined('CURLPROTO_HTTP')) {
-                @curl_setopt($handle, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-                @curl_setopt($handle, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-            }
-
-            $body = curl_exec($handle);
-            $code = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-            $error = curl_error($handle);
-            curl_close($handle);
-
-            if ($body === false) {
-                return ['status' => self::STATUS_FAILED, 'exit_code' => null, 'duration_ms' => 0,
-                    'output' => $url . "\n" . ($error !== '' ? $error : 'Die Adresse war nicht erreichbar.')];
+            $code = $antwort['code'];
+            if ($code >= 300 && $code < 400 && $antwort['location'] !== '') {
+                $naechste = $this->url(['target' => self::absolute($antwort['location'], $url)], $website);
+                if ($naechste === null) {
+                    return ['status' => self::STATUS_FAILED, 'exit_code' => $code, 'duration_ms' => 0,
+                        'output' => implode(' → ', $weg) . ' → HTTP ' . $code . "\n"
+                            . 'Umleitung auf eine Adresse außerhalb der Webseite wird nicht verfolgt: '
+                            . mb_substr($antwort['location'], 0, 200)];
+                }
+                $url = $naechste;
+                continue;
             }
 
             return [
                 'status' => $code >= 400 || $code === 0 ? self::STATUS_FAILED : self::STATUS_OK,
                 'exit_code' => $code,
                 'duration_ms' => 0,
-                'output' => $url . ' → HTTP ' . $code . "\n" . (string) $body,
+                'output' => implode(' → ', $weg) . ' → HTTP ' . $code . "\n" . $antwort['body'],
             ];
         }
 
-        // Ohne cURL: über die Streams von PHP
+        return ['status' => self::STATUS_FAILED, 'exit_code' => null, 'duration_ms' => 0,
+            'output' => implode(' → ', $weg) . "\nZu viele Umleitungen."];
+    }
+
+    /** Ein Abruf ohne Umleitungen über cURL. @return array{code: int, body: string, location: string, error: ?string} */
+    private function requestCurl(string $url, string $agent, int $timeout): array
+    {
+        $handle = curl_init($url);
+        if ($handle === false) {
+            return ['code' => 0, 'body' => '', 'location' => '', 'error' => 'Die Adresse ließ sich nicht aufrufen.'];
+        }
+
+        curl_setopt_array($handle, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_CONNECTTIMEOUT => min(30, $timeout),
+            CURLOPT_USERAGENT => $agent,
+        ]);
+
+        // Nur http und https. Die Schreibweise mit Zeichenkette gibt es erst ab curl 7.85.
+        if (defined('CURLOPT_PROTOCOLS_STR')) {
+            @curl_setopt($handle, CURLOPT_PROTOCOLS_STR, 'http,https');
+        } elseif (defined('CURLPROTO_HTTP')) {
+            @curl_setopt($handle, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        }
+
+        $body = curl_exec($handle);
+        $code = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+        $location = (string) (curl_getinfo($handle, CURLINFO_REDIRECT_URL) ?: '');
+        $error = curl_error($handle);
+        curl_close($handle);
+
+        if ($body === false) {
+            return ['code' => 0, 'body' => '', 'location' => '',
+                'error' => $error !== '' ? $error : 'Die Adresse war nicht erreichbar.'];
+        }
+
+        return ['code' => $code, 'body' => (string) $body, 'location' => $location, 'error' => null];
+    }
+
+    /** Ein Abruf ohne Umleitungen über die Streams von PHP. @return array{code: int, body: string, location: string, error: ?string} */
+    private function requestStream(string $url, string $agent, int $timeout): array
+    {
         $context = stream_context_create(['http' => [
             'method' => 'GET',
             'timeout' => $timeout,
             'ignore_errors' => true,
-            'follow_location' => 1,
-            'max_redirects' => 3,
+            'follow_location' => 0,
+            'max_redirects' => 0,
             'user_agent' => $agent,
         ]]);
 
         $body = @file_get_contents($url, false, $context);
         $code = 0;
+        $location = '';
 
         foreach ($http_response_header ?? [] as $header) {
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', $header, $match) === 1) {
                 $code = (int) $match[1];
+            } elseif (preg_match('#^Location:\s*(\S+)#i', $header, $match) === 1) {
+                $location = $match[1];
             }
         }
 
         if ($body === false) {
-            return ['status' => self::STATUS_FAILED, 'exit_code' => null, 'duration_ms' => 0,
-                'output' => $url . "\nDie Adresse war nicht erreichbar."];
+            return ['code' => 0, 'body' => '', 'location' => '', 'error' => 'Die Adresse war nicht erreichbar.'];
         }
 
-        return [
-            'status' => $code >= 400 || $code === 0 ? self::STATUS_FAILED : self::STATUS_OK,
-            'exit_code' => $code,
-            'duration_ms' => 0,
-            'output' => $url . ' → HTTP ' . $code . "\n" . $body,
-        ];
+        return ['code' => $code, 'body' => $body, 'location' => $location, 'error' => null];
+    }
+
+    /** Ziel einer Umleitung als vollständige Adresse; relative Angaben gegen die bisherige Adresse. */
+    private static function absolute(string $location, string $base): string
+    {
+        if (preg_match('#^[a-z][a-z0-9+.-]*:#i', $location) === 1 || str_starts_with($location, '//')) {
+            return $location;
+        }
+        $teile = parse_url($base);
+        $anfang = ($teile['scheme'] ?? 'http') . '://' . ($teile['host'] ?? '');
+        if (str_starts_with($location, '/')) {
+            return $anfang . $location;
+        }
+        $pfad = (string) ($teile['path'] ?? '/');
+
+        return $anfang . substr($pfad, 0, (int) strrpos($pfad, '/') + 1) . $location;
     }
 
     private function statusFor(int $code): string

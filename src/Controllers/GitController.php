@@ -3,23 +3,22 @@ declare(strict_types=1);
 
 namespace Sernuvio\Controllers;
 
-use RuntimeException;
-use Sernuvio\Core\AuditLog;
-use Sernuvio\Core\Crypto;
 use Sernuvio\Core\FeatureAccess;
 use Sernuvio\Core\Flash;
+use Sernuvio\Core\GitActions;
 use Sernuvio\Core\GitManager;
 use Sernuvio\Core\GitWebhook;
-use Sernuvio\Core\Hosting;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\GitRepository;
 use Sernuvio\Repositories\WebsiteRepository;
-use Throwable;
 
 /**
  * Git-Anbindung einer Webseite: verbinden, holen, veröffentlichen.
+ *
+ * Was die Knöpfe tun, steht in Core\GitActions; dieselben Schritte laufen für
+ * Webseiten auf einem Hosting-Knoten dort über HostedGit.
  *
  * Alles läuft im Hintergrund über Aufträge, weil Klonen je nach Repository
  * und Leitung dauert. Nur die Zugangsprüfung antwortet sofort.
@@ -34,174 +33,28 @@ final class GitController
             return;
         }
 
-        $websiteId = (int) $website['id'];
-        $back = '/websites/' . $websiteId . '#sv-git';
-
-        $url = Input::text('url');
-        $branch = Input::text('branch') ?: 'main';
-        $mode = Input::text('auth_mode');
-        $username = Input::text('username');
-        $target = Input::text('target_path');
-        $keySource = Input::text('key_source');
-        $secretInput = Input::raw('secret');
-
-        if (!GitManager::isValidUrl($url)) {
-            Flash::set('error', t('flash.git_url_invalid'));
-            Response::redirect($back);
-        }
-
-        if (!GitManager::isValidBranch($branch)) {
-            Flash::set('error', t('flash.git_branch_invalid'));
-            Response::redirect($back);
-        }
-
-        if (!in_array($mode, GitManager::AUTH_MODES, true)) {
-            Flash::set('error', t('flash.git_auth_invalid'));
-            Response::redirect($back);
-        }
-
-        if (!GitManager::authFitsUrl($mode, $url)) {
-            Flash::set('error', $mode === 'token' ? t('flash.git_token_needs_https') : t('flash.git_key_needs_ssh'));
-            Response::redirect($back);
-        }
-
-        $git = new GitManager();
-
-        // Leeres Ziel heißt: Dokumentenverzeichnis. Ein eigenes Ziel muss im
-        // Ordner der Webseite liegen, sonst wäre es ein Schreibrecht nach außen.
-        if ($target !== '') {
-            $target = '/' . trim($target, '/');
-            if (!$git->isAllowedTarget($target, $website)) {
-                Flash::set('error', t('flash.git_target_invalid', [
-                    'dir' => GitManager::websiteDir((string) $website['domain']),
-                ]));
-                Response::redirect($back);
-            }
-        }
-
-        $repositories = new GitRepository();
-        $existing = $repositories->findWithSecretForWebsite($websiteId);
-
-        try {
-            $secret = null;
-            $publicKey = null;
-
-            if ($mode === 'none') {
-                $secret = '';
-                $publicKey = '';
-            }
-
-            if ($mode === 'token') {
-                if ($secretInput !== '') {
-                    $secret = Crypto::encrypt($secretInput);
-                } elseif ($existing === null || (string) $existing['auth_mode'] !== 'token'
-                    || (string) $existing['secret_encrypted'] === '') {
-                    Flash::set('error', t('flash.git_token_missing'));
-                    Response::redirect($back);
-                }
-
-                $publicKey = '';
-            }
-
-            if ($mode === 'key') {
-                if ($keySource === 'own') {
-                    // Eigener Schlüssel: der öffentliche Teil lässt sich daraus ableiten
-                    if ($secretInput === '') {
-                        if ($existing === null || (string) $existing['auth_mode'] !== 'key'
-                            || (string) $existing['secret_encrypted'] === '') {
-                            Flash::set('error', t('flash.git_key_missing'));
-                            Response::redirect($back);
-                        }
-                    } else {
-                        if (!str_contains($secretInput, 'PRIVATE KEY')) {
-                            Flash::set('error', t('flash.git_key_invalid'));
-                            Response::redirect($back);
-                        }
-
-                        $secret = Crypto::encrypt($secretInput);
-                        $publicKey = '';
-                    }
-                } elseif ($existing === null || (string) $existing['auth_mode'] !== 'key'
-                    || (string) $existing['public_key'] === '') {
-                    // Neuer Schlüssel von Sernuvio
-                    $pair = $git->generateKeyPair((string) $website['domain']);
-                    $secret = Crypto::encrypt($pair['private']);
-                    $publicKey = $pair['public'];
-                }
-            }
-
-            if ($existing === null) {
-                $repositories->create(
-                    $websiteId,
-                    $url,
-                    $branch,
-                    $mode,
-                    $username,
-                    $secret ?? '',
-                    $publicKey ?? '',
-                    $target
-                );
-
-                AuditLog::record('git_connected', (string) $website['domain']);
-                Flash::set('success', t('flash.git_connected'));
-                Response::redirect($back);
-            }
-
-            $id = (int) $existing['id'];
-            $urlChanged = (string) $existing['url'] !== $url;
-
-            $repositories->update($id, $url, $branch, $mode, $username, $target, $secret, $publicKey);
-
-            // Eine andere Adresse passt nicht zum vorhandenen Klon. Lieber weg
-            // damit, als später mit einem fremden Verlauf zu arbeiten.
-            if ($urlChanged && $git->isCloned($website)) {
-                $git->removeClone($website);
-                $repositories->resetState($id);
-                Flash::set('success', t('flash.git_url_changed'));
-                Response::redirect($back);
-            }
-
-            Flash::set('success', t('flash.git_saved'));
-        } catch (RuntimeException $exception) {
-            Flash::set('error', $exception->getMessage());
-        } catch (Throwable) {
-            Flash::set('error', t('flash.git_failed'));
-        }
-
-        Response::redirect($back);
+        GitActions::flash(GitActions::save($website, [
+            'url' => Input::text('url'),
+            'branch' => Input::text('branch'),
+            'auth_mode' => Input::text('auth_mode'),
+            'username' => Input::text('username'),
+            'target_path' => Input::text('target_path'),
+            'key_source' => Input::text('key_source'),
+            'secret' => Input::raw('secret'),
+        ]));
+        Response::redirect(self::back($website));
     }
 
     /** Erzeugt einen neuen Deploy-Key. Der alte wird damit unbrauchbar. */
     public function newKey(array $params = []): void
     {
-        [$website, $repository, $repositories] = $this->open($params);
+        [$website, $repository] = $this->open($params);
         if ($website === null) {
             return;
         }
 
-        $back = '/websites/' . (int) $website['id'] . '#sv-git';
-
-        try {
-            $git = new GitManager();
-            $pair = $git->generateKeyPair((string) $website['domain']);
-
-            $repositories->update(
-                (int) $repository['id'],
-                (string) $repository['url'],
-                (string) $repository['branch'],
-                'key',
-                (string) $repository['username'],
-                (string) $repository['target_path'],
-                Crypto::encrypt($pair['private']),
-                $pair['public']
-            );
-
-            Flash::set('success', t('flash.git_key_created'));
-        } catch (RuntimeException $exception) {
-            Flash::set('error', $exception->getMessage());
-        }
-
-        Response::redirect($back);
+        GitActions::flash(GitActions::newKey($website, $repository));
+        Response::redirect(self::back($website));
     }
 
     /** Prüft Erreichbarkeit und Zugang, ohne etwas zu verändern. */
@@ -212,25 +65,8 @@ final class GitController
             return;
         }
 
-        $back = '/websites/' . (int) $website['id'] . '#sv-git';
-
-        try {
-            $result = (new GitManager())->probe($repository);
-
-            if ($result['ok']) {
-                Flash::set('success', t('flash.git_probe_ok', ['count' => count($result['branches'])]));
-                if ($result['branches'] !== []) {
-                    Flash::set('output', implode(', ', array_slice($result['branches'], 0, 40)));
-                }
-            } else {
-                Flash::set('error', t('flash.git_probe_failed'));
-                Flash::set('output', $result['output']);
-            }
-        } catch (RuntimeException $exception) {
-            Flash::set('error', $exception->getMessage());
-        }
-
-        Response::redirect($back);
+        GitActions::flash(GitActions::probe($repository));
+        Response::redirect(self::back($website));
     }
 
     /**
@@ -265,15 +101,8 @@ final class GitController
             return;
         }
 
-        $id = (int) $repository['id'];
-        $geheimnis = GitWebhook::newSecret();
-        (new GitRepository())->setWebhookSecret($id, Crypto::encrypt($geheimnis));
-
-        Flash::set('info', t('flash.git_webhook_created', [
-            'url' => GitWebhook::url($id),
-            'secret' => $geheimnis,
-        ]));
-        Response::redirect('/websites/' . (int) $website['id'] . '#sv-git');
+        GitActions::flash(GitActions::webhook($repository, GitWebhook::url((int) $repository['id'])));
+        Response::redirect(self::back($website));
     }
 
     /** Schalter: nach jedem Veröffentlichen composer install einreihen. */
@@ -284,10 +113,8 @@ final class GitController
             return;
         }
 
-        $an = Input::bool('enabled');
-        (new GitRepository())->setComposerAfterDeploy((int) $repository['id'], $an);
-        Flash::set('success', t($an ? 'git.composer_on' : 'git.composer_off'));
-        Response::redirect('/websites/' . (int) $website['id'] . '#sv-git');
+        GitActions::flash(GitActions::composer($repository, Input::bool('enabled')));
+        Response::redirect(self::back($website));
     }
 
     private function queue(array $params, ?string $action): void
@@ -297,68 +124,25 @@ final class GitController
             return;
         }
 
-        $back = '/websites/' . (int) $website['id'] . '#sv-git';
-        $git = new GitManager();
-        $id = (int) $repository['id'];
-
-        if ($git->hasUnfinishedJob($id)) {
-            Flash::set('error', t('flash.git_busy'));
-            Response::redirect($back);
-        }
-
-        $cloned = $git->isCloned($website);
-
-        if ($action === null) {
-            $action = $cloned ? 'update' : 'clone';
-        }
-
-        if (!$cloned && $action !== 'clone') {
-            Flash::set('error', t('flash.git_not_cloned'));
-            Response::redirect($back);
-        }
-
-        try {
-            $git->createJob($action, $id);
-            $git->startWorker();
-            Flash::set('success', t('flash.git_job_' . $action));
-        } catch (RuntimeException $exception) {
-            Flash::set('error', $exception->getMessage());
-        }
-
-        Response::redirect($back);
+        GitActions::flash(GitActions::queue($website, $repository, $action));
+        Response::redirect(self::back($website));
     }
 
     /** Trennt die Verbindung. Das Veröffentlichte bleibt im Verzeichnis liegen. */
     public function destroy(array $params = []): void
     {
-        [$website, $repository, $repositories] = $this->open($params);
+        [$website, $repository] = $this->open($params);
         if ($website === null) {
             return;
         }
 
-        $back = '/websites/' . (int) $website['id'] . '#sv-git';
-        $git = new GitManager();
+        GitActions::flash(GitActions::destroy($website, $repository, Input::bool('remove_clone')));
+        Response::redirect(self::back($website));
+    }
 
-        if ($git->hasUnfinishedJob((int) $repository['id'])) {
-            Flash::set('error', t('flash.git_busy'));
-            Response::redirect($back);
-        }
-
-        $removed = true;
-        if (Input::bool('remove_clone') && $git->isCloned($website)) {
-            $removed = $git->removeClone($website);
-        }
-
-        $repositories->delete((int) $repository['id']);
-
-        if ($removed) {
-            AuditLog::record('git_removed', (string) $website['domain']);
-        }
-        Flash::set($removed ? 'success' : 'error', $removed
-            ? t('flash.git_disconnected')
-            : t('flash.git_clone_not_removed'));
-
-        Response::redirect($back);
+    private static function back(array $website): string
+    {
+        return '/websites/' . (int) $website['id'] . '#sv-git';
     }
 
     /**

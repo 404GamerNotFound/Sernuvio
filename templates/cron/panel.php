@@ -9,12 +9,16 @@
  * @var string $crontabLine
  * @var string $timezone
  * @var bool $busy
+ * @var string $base     Ziel der Formulare; für Webseiten auf einem Hosting-Knoten
+ *                       /websites/{id}/hosting/cron (HostedCronController)
+ * @var bool $onlyUrl    nur Adressen anbieten (isolierte Webseiten, also alle auf Knoten)
  */
 use Sernuvio\Core\CronManager;
 use Sernuvio\Core\View;
 
 $id = (int) $website['id'];
-$base = '/websites/' . $id . '/cron';
+$base ??= '/websites/' . $id . '/cron';
+$onlyUrl ??= false;
 
 $badge = [
     CronManager::STATUS_OK => ['success', 'cron.status_ok'],
@@ -169,6 +173,7 @@ $badge = [
                                 'website' => $website,
                                 'task' => $task,
                                 'action' => $base . '/' . $taskId,
+                                'onlyUrl' => $onlyUrl,
                             ]) ?>
                         </div>
                     </div>
@@ -191,6 +196,7 @@ $badge = [
                 'website' => $website,
                 'task' => null,
                 'action' => $base,
+                'onlyUrl' => $onlyUrl,
             ]) ?>
         </div>
     </div>

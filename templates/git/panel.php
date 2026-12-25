@@ -12,13 +12,15 @@
  * @var bool $busy
  * @var ?string $gitVersion                null = git liegt nicht vor
  * @var string $targetPath
- * @var string $websiteDir
+ * @var string $websiteDir             wo ein eigenes Ziel liegen darf (GitManager::targetBase())
+ * @var string $base                   Ziel der Formulare; für Webseiten auf einem Hosting-Knoten
+ *                                     /websites/{id}/hosting/git (HostedGitController)
  */
 use Sernuvio\Core\GitManager;
 use Sernuvio\Core\SiteIsolation;
 
 $id = (int) $website['id'];
-$base = '/websites/' . $id . '/git';
+$base ??= '/websites/' . $id . '/git';
 
 $jobBadge = [
     GitManager::JOB_PENDING => ['secondary', 'settings.job_pending'],

@@ -1,0 +1,297 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Serverschutz aus der Oberfläche: Fail2ban und automatische Sicherheitsupdates.
+ *
+ * Aufträge (JSON in SERNUVIO_PROTECT, höchstens 16 KB):
+ *   {"action":"status"}
+ *   {"action":"unban","ip":"203.0.113.5"}
+ *   {"action":"fail2ban","bantime":"1h","findtime":"10m","maxretry":5,"ignore":["203.0.113.0/24"]}
+ *   {"action":"updates","enabled":true}
+ *
+ * WAS ER NICHT KANN: eine Sperrregel abschalten, eine Aktion, einen Filter oder
+ * einen Pfad setzen. Zeiten kommen aus einer festen Liste, Zahlen haben Grenzen,
+ * Ausnahmen sind Adressen und enge Netze. Geschrieben werden nur zwei eigene
+ * Dateien mit festem Inhalt.
+ *
+ * Fail2ban liest jail.d/*.local nach jail.d/*.conf. Die eigene Datei überstimmt
+ * deshalb die Vorgaben aus install.sh, ohne sie zu ändern. `ignoreip` wird dabei
+ * ersetzt, nicht ergänzt; darum schreibt der Helfer die Ausnahmen aus install.sh
+ * (Loopback, VPN) immer mit. install.sh ruft ihn mit --refresh auf, wenn sie sich
+ * geändert haben. Über sudo sind keine Argumente erlaubt.
+ */
+
+const REQUEST = 'SERNUVIO_PROTECT';
+const TIMES = ['10m', '30m', '1h', '6h', '1d', '1w'];
+const MAX_IGNORE = 50;
+
+$basis = getenv('SERNUVIO_PROTECT_TEST') ?: '';
+define('ROOT', function_exists('posix_geteuid') && posix_geteuid() === 0 ? '' : $basis);
+const BASE_JAIL = '/etc/fail2ban/jail.d/sernuvio.conf';
+const OWN_JAIL = '/etc/fail2ban/jail.d/sernuvio-panel.local';
+const APT_FILE = '/etc/apt/apt.conf.d/52sernuvio-auto-upgrades';
+const UPDATES_OFF = '/etc/sernuvio/auto-updates-off';
+
+/** Fehler als Kennung; die Oberfläche übersetzt sie (protect.error.*). */
+function fail(string $kennung): never
+{
+    fwrite(STDOUT, json_encode(['error' => $kennung]) . "\n");
+    exit(1);
+}
+
+/** @param list<string> $args @return array{0: int, 1: string} */
+function run(array $args): array
+{
+    $prozess = @proc_open($args, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null,
+        ['PATH' => (ROOT !== '' ? ROOT . '/bin:' : '') . '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root']);
+    if (!is_resource($prozess)) {
+        return [127, ''];
+    }
+    $ausgabe = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($prozess), $ausgabe];
+}
+
+function program(string $name): ?string
+{
+    foreach (ROOT !== '' ? [ROOT . '/bin/'] : ['/usr/bin/', '/usr/sbin/', '/bin/', '/sbin/'] as $ordner) {
+        if (is_executable($ordner . $name)) {
+            return $ordner . $name;
+        }
+    }
+
+    return null;
+}
+
+/** Adresse oder enges Netz in fester Schreibweise, sonst null. */
+function network(mixed $wert, bool $nurAdresse = false): ?string
+{
+    if (!is_string($wert) || strlen($wert) > 50) {
+        return null;
+    }
+    $teile = explode('/', $wert);
+    $bin = count($teile) <= 2 ? @inet_pton($teile[0]) : false;
+    if ($bin === false) {
+        return null;
+    }
+    $adresse = (string) inet_ntop($bin);
+    if (!isset($teile[1])) {
+        return $adresse;
+    }
+    $bits = strlen($bin) * 8;
+    if ($nurAdresse || preg_match('/^\d{1,3}$/D', $teile[1]) !== 1 || (int) $teile[1] > $bits || (int) $teile[1] < ($bits === 32 ? 16 : 48)) {
+        return null;
+    }
+
+    return (int) $teile[1] === $bits ? $adresse : $adresse . '/' . (int) $teile[1];
+}
+
+/** Werte aus dem Abschnitt [DEFAULT] einer Jail-Datei. @return array<string, string> */
+function defaults(string $datei): array
+{
+    $werte = [];
+    $drin = false;
+    foreach (is_file($datei) ? (file($datei, FILE_IGNORE_NEW_LINES) ?: []) : [] as $zeile) {
+        if (preg_match('/^\s*\[(.+)\]\s*$/', $zeile, $m) === 1) {
+            $drin = $m[1] === 'DEFAULT';
+        } elseif ($drin && preg_match('/^([a-z]+)\s*=\s*(.*?)\s*$/', $zeile, $m) === 1) {
+            $werte[$m[1]] = $m[2];
+        } elseif (preg_match('/^# ausnahmen:\s*(.*?)\s*$/', $zeile, $m) === 1) {
+            $werte['ausnahmen'] = $m[1];
+        }
+    }
+
+    return $werte;
+}
+
+/** @return list<string> */
+function words(string $text): array
+{
+    return preg_split('/[\s,]+/', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+}
+
+/** @param list<string> $eigene */
+function jailFile(string $bantime, string $findtime, int $maxretry, array $eigene): string
+{
+    $fest = array_filter(words(defaults(ROOT . BASE_JAIL)['ignoreip'] ?? ''),
+        static fn (string $w): bool => preg_match('/^[0-9a-fA-F:.]+(\/\d{1,3})?$/D', $w) === 1);
+    $alle = array_values(array_unique(['127.0.0.1/8', '::1', ...$fest, ...$eigene]));
+
+    return "# Von der Sernuvio-Oberfläche geschrieben. Änderungen von Hand gehen verloren.\n"
+        . '# ausnahmen: ' . implode(' ', $eigene) . "\n"
+        . "[DEFAULT]\nbantime = $bantime\nfindtime = $findtime\nmaxretry = $maxretry\nignoreip = " . implode(' ', $alle) . "\n";
+}
+
+function put(string $datei, string $inhalt): bool
+{
+    $neu = $datei . '.neu';
+    if (@file_put_contents($neu, $inhalt) !== strlen($inhalt) || !chmod($neu, 0644) || !rename($neu, $datei)) {
+        @unlink($neu);
+        return false;
+    }
+
+    return true;
+}
+
+/** Schreibt die eigene Jail-Datei, prüft die ganze Konfiguration und nimmt sie bei einem Fehler zurück. */
+function applyJail(string $inhalt, string $client): void
+{
+    $datei = ROOT . OWN_JAIL;
+    $vorher = is_file($datei) ? (string) file_get_contents($datei) : null;
+    if (!put($datei, $inhalt)) {
+        fail('write');
+    }
+    $fehler = run([$client, '-t'])[0] !== 0 ? 'config' : (run([$client, 'reload'])[0] !== 0 ? 'reload' : '');
+    if ($fehler !== '') {
+        $vorher === null ? @unlink($datei) : put($datei, $vorher);
+        run([$client, 'reload']);
+        fail($fehler);
+    }
+}
+
+/** @return ?bool null, wenn die Technik dafür nicht installiert ist */
+function updatesOn(): ?bool
+{
+    if (program('unattended-upgrade') !== null && ($apt = program('apt-config')) !== null) {
+        return preg_match("/^W='([1-9]\d*|always)'/m", run([$apt, 'shell', 'W', 'APT::Periodic::Unattended-Upgrade'])[1]) === 1;
+    }
+    if (is_file(ROOT . '/etc/dnf/automatic.conf') && ($ctl = program('systemctl')) !== null) {
+        return trim(run([$ctl, 'is-enabled', 'dnf-automatic.timer'])[1]) === 'enabled';
+    }
+
+    return null;
+}
+
+/** @return array<string, mixed> */
+function status(?string $client): array
+{
+    $jails = [];
+    $laeuft = false;
+    if ($client !== null) {
+        [$code, $text] = run([$client, 'status']);
+        $laeuft = $code === 0;
+        if ($laeuft && preg_match('/Jail list:\s*(.*)$/m', $text, $m) === 1) {
+            foreach (words($m[1]) as $name) {
+                if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $name) !== 1) {
+                    continue;
+                }
+                $stand = run([$client, 'status', $name])[1];
+                $zahl = static fn (string $feld): int => preg_match('/' . $feld . ':\s*(\d+)/', $stand, $z) === 1 ? (int) $z[1] : 0;
+                $ips = preg_match('/Banned IP list:[ \t]*(.*)$/m', $stand, $z) === 1 ? words($z[1]) : [];
+                $jails[] = ['name' => $name, 'failed' => $zahl('Currently failed'), 'banned' => $zahl('Currently banned'),
+                    'total' => $zahl('Total banned'), 'ips' => array_slice($ips, 0, 500)];
+            }
+        }
+    }
+    $fest = defaults(ROOT . BASE_JAIL);
+    $eigen = defaults(ROOT . OWN_JAIL);
+
+    return [
+        'installed' => $client !== null,
+        'running' => $laeuft,
+        'jails' => $jails,
+        'bantime' => $eigen['bantime'] ?? $fest['bantime'] ?? '',
+        'findtime' => $eigen['findtime'] ?? $fest['findtime'] ?? '',
+        'maxretry' => (int) ($eigen['maxretry'] ?? $fest['maxretry'] ?? 0),
+        'ignore' => words($eigen['ausnahmen'] ?? ''),
+        'ignore_base' => words($fest['ignoreip'] ?? ''),
+        'updates' => updatesOn(),
+        'reboot' => is_file(ROOT . '/run/reboot-required'),
+    ];
+}
+
+if (ROOT === '' && (!function_exists('posix_geteuid') || posix_geteuid() !== 0)) {
+    fail('root');
+}
+
+$client = program('fail2ban-client');
+
+if (($argv[1] ?? '') === '--refresh') {
+    $eigen = defaults(ROOT . OWN_JAIL);
+    if ($client !== null && in_array($eigen['bantime'] ?? '', TIMES, true) && in_array($eigen['findtime'] ?? '', TIMES, true)) {
+        $ausnahmen = array_values(array_filter(array_map(network(...), words($eigen['ausnahmen'] ?? ''))));
+        put(ROOT . OWN_JAIL, jailFile($eigen['bantime'], $eigen['findtime'], max(3, min(20, (int) ($eigen['maxretry'] ?? 5))), $ausnahmen));
+    }
+    exit(0);
+}
+
+$roh = (string) getenv(REQUEST);
+putenv(REQUEST);
+$auftrag = strlen($roh) <= 16384 ? json_decode($roh, true) : null;
+if (!is_array($auftrag) || $argc > 1) {
+    fail('request');
+}
+
+// Zwei Aufträge gleichzeitig schrieben dieselbe Datei
+$sperre = @fopen(ROOT . '/run/sernuvio-protect.lock', 'c');
+if ($sperre === false || !flock($sperre, LOCK_EX)) {
+    fail('write');
+}
+
+switch ($auftrag['action'] ?? '') {
+    case 'status':
+        break;
+
+    case 'unban':
+        $ip = network($auftrag['ip'] ?? null, true);
+        if ($ip === null) {
+            fail('request');
+        }
+        if ($client === null || run([$client, 'status'])[0] !== 0) {
+            fail('not_running');
+        }
+        if (run([$client, 'unban', $ip])[0] !== 0) {
+            fail('unban');
+        }
+        break;
+
+    case 'fail2ban':
+        $versuche = $auftrag['maxretry'] ?? null;
+        $liste = $auftrag['ignore'] ?? null;
+        if (!in_array($auftrag['bantime'] ?? null, TIMES, true) || !in_array($auftrag['findtime'] ?? null, TIMES, true)
+            || !is_int($versuche) || $versuche < 3 || $versuche > 20 || !is_array($liste) || count($liste) > MAX_IGNORE) {
+            fail('request');
+        }
+        $ausnahmen = [];
+        foreach ($liste as $eintrag) {
+            $ausnahmen[] = network($eintrag) ?? fail('network');
+        }
+        if ($client === null || run([$client, 'status'])[0] !== 0) {
+            fail('not_running');
+        }
+        applyJail(jailFile($auftrag['bantime'], $auftrag['findtime'], $versuche, array_values(array_unique($ausnahmen))), $client);
+        break;
+
+    case 'updates':
+        $an = $auftrag['enabled'] ?? null;
+        if (!is_bool($an)) {
+            fail('request');
+        }
+        if (updatesOn() === null) {
+            fail('no_updates');
+        }
+        if (program('unattended-upgrade') !== null) {
+            $wert = $an ? '1' : '0';
+            if (!put(ROOT . APT_FILE, "// Von Sernuvio geschrieben. Nur Sicherheitsupdates, wie in 50unattended-upgrades vorgegeben.\n"
+                . "APT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"$wert\";\nAPT::Periodic::AutocleanInterval \"7\";\n")) {
+                fail('write');
+            }
+        } else {
+            run([(string) program('systemctl'), $an ? 'enable' : 'disable', '--now', 'dnf-automatic.timer']);
+        }
+        // Merkzettel für install.sh: ein neuer Lauf schaltet sie sonst wieder ein
+        $an ? @unlink(ROOT . UPDATES_OFF) : put(ROOT . UPDATES_OFF, "Im Panel abgeschaltet.\n");
+        // Eine spätere Datei des Betreibers kann gewinnen; dann nicht „erledigt" melden
+        if (updatesOn() !== $an) {
+            fail('not_effective');
+        }
+        break;
+
+    default:
+        fail('request');
+}
+
+fwrite(STDOUT, json_encode(status($client), JSON_UNESCAPED_SLASHES) . "\n");

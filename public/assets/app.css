@@ -821,3 +821,128 @@ details[open] > .sv-row .sv-row-arrow {
     white-space: pre-wrap;
     word-break: break-word;
 }
+
+/* Detailseite einer Webseite, schmale Bildschirme: die Bereiche als wischbare
+   Zeile über dem Inhalt. Ab Desktop-Breite stehen sie in der Hauptleiste
+   (.sv-subnav) und diese Zeile ist ausgeblendet (d-lg-none). */
+.sv-site-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: .25rem;
+    padding-bottom: .25rem;
+    padding-right: 2rem;
+    scrollbar-width: thin;
+    /* Hinweis, dass die Zeile weitergeht */
+    -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+    mask-image: linear-gradient(to right, #000 85%, transparent);
+}
+
+.sv-site-nav .nav-link {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    white-space: nowrap;
+    padding: .4rem .7rem;
+    font-size: .875rem;
+    color: var(--bs-body-color);
+    border-radius: var(--bs-border-radius-sm);
+}
+
+.sv-site-nav .nav-link .bi { color: var(--bs-secondary-color); flex-shrink: 0; }
+.sv-site-nav .nav-link:hover { background: var(--bs-tertiary-bg); }
+.sv-site-nav .nav-link.active { background: var(--sv-brand); color: #fff; }
+.sv-site-nav .nav-link.active .bi { color: inherit; }
+
+/* Hauptleiste: die Bereiche der geöffneten Webseite unter „Webseiten“ */
+.sv-nav-link.sv-nav-parent { color: #fff; }
+.sv-nav-link.sv-nav-parent .bi { color: #8aa2ff; opacity: 1; }
+
+.sv-subnav {
+    margin: .125rem 0 .5rem 1.25rem;
+    padding-left: .625rem;
+    border-left: 1px solid rgba(255, 255, 255, .1);
+}
+
+.sv-subnav-site {
+    display: block;
+    padding: .375rem .75rem .25rem;
+    font-size: .8125rem;
+    font-weight: 600;
+    color: #fff;
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sv-subnav-site:hover { color: #c9d4ff; }
+.sv-subnav .nav { flex-wrap: nowrap; }
+
+.sv-nav-link.sv-subnav-link {
+    gap: .55rem;
+    padding: .3rem .75rem;
+    font-size: .8125rem;
+    border-radius: .375rem;
+}
+
+.sv-nav-link.sv-subnav-link .bi { flex: 0 0 14px; width: 14px; height: 14px; opacity: .75; }
+.sv-nav-link.sv-subnav-link.active { background: var(--sv-sidebar-active); color: #fff; font-weight: 500; }
+.sv-nav-link.sv-subnav-link.active .bi { color: #8aa2ff; opacity: 1; }
+.sv-nav-link.sv-subnav-link.disabled { opacity: .45; cursor: not-allowed; }
+.sv-nav-link.sv-subnav-link.disabled:hover { background: none; color: var(--sv-sidebar-fg); }
+.sv-subnav-lock { width: 11px !important; height: 11px !important; flex: 0 0 11px !important; }
+
+.sv-subnav-divider {
+    height: 1px;
+    margin: .3rem .75rem;
+    background: rgba(255, 255, 255, .07);
+}
+
+.sv-subnav-badge {
+    min-width: 1.25rem;
+    padding: 0 .4rem;
+    font-size: .6875rem;
+    line-height: 1.125rem;
+    text-align: center;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .1);
+    color: var(--sv-sidebar-fg);
+}
+
+.sv-subnav-badge-warning { background: #f59f00; color: #1b1300; }
+.sv-subnav-badge-danger { background: #e03131; color: #fff; }
+.sv-subnav-badge-success { background: #2f9e44; color: #fff; }
+
+/* Kopf der Detailseite: Kennzahlen als kleine Chips unter der Domain */
+.sv-site-facts { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .5rem; }
+
+.sv-site-fact {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .15rem .55rem;
+    font-size: .8125rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 999px;
+    background: var(--sv-surface);
+    color: var(--bs-secondary-color);
+}
+
+.sv-site-fact strong { color: var(--bs-body-color); font-weight: 500; }
+.sv-site-fact .bi { width: 13px; height: 13px; }
+
+/* Steckbrief in der Übersicht: Vorschaubild rechts, klein */
+.sv-site-preview { width: 100%; max-width: 280px; }
+
+.sv-site-nav-label { flex-grow: 1; min-width: 0; }
+
+/* Ampel der Sicherheitsprüfung */
+.sv-light {
+    display: inline-block;
+    width: .85rem;
+    height: .85rem;
+    border-radius: 50%;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 2px var(--bs-body-bg), 0 0 0 3px var(--bs-border-color);
+}
+.sv-light-red, .sv-light-yellow, .sv-light-green { width: 1.4rem; height: 1.4rem; }

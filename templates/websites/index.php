@@ -55,6 +55,9 @@ use Sernuvio\Core\View;
                                     <?= e($website['name']) ?>
                                 </a>
                                 <span class="small text-secondary d-block text-truncate"><?= e($website['domain']) ?></span>
+                                <?php if (($website['parent_domain'] ?? '') !== ''): ?>
+                                    <span class="small text-secondary d-block text-truncate">↳ <?= e(t('subdomain.of', ['domain' => (string) $website['parent_domain']])) ?></span>
+                                <?php endif; ?>
                             </div>
                         </div>
 

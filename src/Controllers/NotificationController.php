@@ -133,7 +133,7 @@ final class NotificationController
         View::render('settings/notifications', [
             'title' => t('notifications.title'),
             'breadcrumb' => [
-                ['label' => t('nav.system'), 'url' => '/settings/system'],
+                ['label' => t('nav.settings'), 'url' => '/settings'],
                 ['label' => t('notifications.title')],
             ],
             'settings' => (new NotificationManager())->settings(),

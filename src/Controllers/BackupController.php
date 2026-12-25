@@ -13,6 +13,7 @@ use Sernuvio\Core\FeatureAccess;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\View;
 use Sernuvio\Repositories\BackupRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 
@@ -101,6 +102,93 @@ final class BackupController
         );
 
         $manager->start($jobId);
+
+        Flash::set('success', t('flash.backup_restore_started'));
+        Response::redirect($this->back($websiteId));
+    }
+
+    /**
+     * Eine Sicherung durchblättern: Ordner und Dateien zum Auswählen, dazu die
+     * gesicherten Datenbanken. `?dir=` ist ein Ordner im Archiv.
+     */
+    public function browse(array $params = []): void
+    {
+        [$website, $manager, $repository, $backup] = $this->openBackup($params);
+        if ($website === null || $backup === null) {
+            return;
+        }
+        $websiteId = (int) $website['id'];
+        $ordner = trim(Input::query('dir'), '/');
+        if ($ordner !== '' && !BackupManager::validRestorePath($ordner)) {
+            $ordner = '';
+        }
+
+        try {
+            $index = $manager->archiveIndex($websiteId, (string) $backup['filename']);
+        } catch (RuntimeException $e) {
+            Flash::set('error', $e->getMessage());
+            Response::redirect($this->back($websiteId));
+        }
+
+        View::render('backups/browse', [
+            'title' => t('backup.browse_title'),
+            'breadcrumb' => [
+                ['label' => t('nav.websites'), 'url' => '/websites'],
+                ['label' => (string) $website['name'], 'url' => '/websites/' . $websiteId],
+                ['label' => t('backup.browse_title')],
+            ],
+            'website' => $website,
+            'backup' => $backup,
+            'dir' => $ordner,
+            'listing' => BackupManager::browseIndex($index['entries'], $ordner),
+            'databases' => $index['databases'],
+            'busy' => $manager->isRunning($websiteId) || $repository->hasRunningJob($websiteId),
+        ]);
+    }
+
+    /** Die Auswahl aus browse() zurückholen: Dateien/Ordner und/oder einzelne Datenbanken. */
+    public function restoreSelected(array $params = []): void
+    {
+        [$website, $manager, $repository, $backup] = $this->openBackup($params);
+        if ($website === null || $backup === null) {
+            return;
+        }
+        $websiteId = (int) $website['id'];
+        $zurueck = '/websites/' . $websiteId . '/backups/' . (int) $backup['id'] . '/browse';
+
+        $pfade = array_values(array_unique(array_filter(array_map('strval', (array) ($_POST['paths'] ?? [])),
+            static fn (string $p): bool => $p !== '')));
+        $dbs = array_values(array_unique(array_map('strval', (array) ($_POST['dbs'] ?? []))));
+        if ($pfade === [] && $dbs === []) {
+            Flash::set('error', t('backup.select_nothing'));
+            Response::redirect($zurueck);
+        }
+        if (count($pfade) > BackupManager::MAX_PATHS) {
+            Flash::set('error', t('backup.select_too_many', ['max' => (string) BackupManager::MAX_PATHS]));
+            Response::redirect($zurueck);
+        }
+
+        try {
+            $index = $manager->archiveIndex($websiteId, (string) $backup['filename']);
+        } catch (RuntimeException $e) {
+            Flash::set('error', $e->getMessage());
+            Response::redirect($this->back($websiteId));
+        }
+        foreach ($pfade as $pfad) {
+            if (!BackupManager::validRestorePath($pfad) || !BackupManager::indexHas($index['entries'], $pfad)) {
+                Flash::set('error', t('backup.select_invalid'));
+                Response::redirect($zurueck);
+            }
+        }
+        $dbs = array_values(array_intersect($dbs, $index['databases']));
+
+        $this->ensureIdle($manager, $repository, $websiteId);
+        $scope = array_values(array_filter([$pfade !== [] ? 'files' : '', $dbs !== [] ? 'databases' : '']));
+        $jobId = $repository->startJob($websiteId, BackupManager::ACTION_RESTORE, $scope, 'manual', CronManager::stamp(),
+            (int) $backup['id'], false, $pfade, $dbs === [] ? null : $dbs);
+        $manager->start($jobId);
+        AuditLog::record('backup_restore_selected', (string) $website['domain'],
+            count($pfade) . ' Pfad(e), ' . count($dbs) . ' Datenbank(en)');
 
         Flash::set('success', t('flash.backup_restore_started'));
         Response::redirect($this->back($websiteId));

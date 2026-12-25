@@ -21,24 +21,6 @@ $ton = [
         <p class="text-secondary mb-0"><?= e(t('settings.system_subtitle')) ?></p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/update">
-            <?= icon('refresh') ?> <?= e(t('update.title')) ?>
-        </a>
-        <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/sync">
-            <?= icon('stack') ?> <?= e(t('website_sync.server_setup')) ?>
-        </a>
-        <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/cluster">
-            <?= icon('stack') ?> <?= e(t('cluster_setup.title')) ?>
-        </a>
-        <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/analytics">
-            <?= icon('activity') ?> <?= e(t('analytics.title')) ?>
-        </a>
-        <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/security">
-            <?= icon('security') ?> <?= e(t('security.title')) ?>
-        </a>
-        <a class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-2" href="/settings/system/notifications">
-            <?= icon('shield') ?> <?= e(t('notifications.title')) ?>
-        </a>
         <span class="badge text-bg-success-subtle text-success-emphasis">
             <?= (int) $summary[SystemCheck::OK] ?> <?= e(t('settings.state_ok')) ?>
         </span>

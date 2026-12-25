@@ -32,13 +32,21 @@ final class ProcessRunner
      * @return array{code: int, output: string}
      */
     public static function run(array $args, ?string $cwd, array $env, int $timeout,
-        int $limit = 65536, string $startFailed = 'Das Programm ließ sich nicht starten.'): array
+        int $limit = 65536, string $startFailed = 'Das Programm ließ sich nicht starten.', ?string $stdin = null): array
     {
-        $descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $descriptors = [0 => $stdin === null ? ['file', '/dev/null', 'r'] : ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         $process = @proc_open($args, $descriptors, $pipes, $cwd, $env);
 
         if (!is_resource($process)) {
             return ['code' => -1, 'output' => $startFailed];
+        }
+
+        // Der Auftrag geht vollständig hinein und die Leitung zu, bevor gelesen
+        // wird: die Helfer lesen ihn am Anfang ganz, und erst das Schließen
+        // sagt ihnen, dass er zu Ende ist.
+        if ($stdin !== null) {
+            fwrite($pipes[0], $stdin);
+            fclose($pipes[0]);
         }
 
         stream_set_blocking($pipes[1], false);
@@ -96,5 +104,23 @@ final class ProcessRunner
         }
 
         return ['code' => $code, 'output' => $output];
+    }
+
+    /**
+     * Einen root-Helfer über sudo aufrufen, den Auftrag als JSON auf stdin.
+     *
+     * Für die Helfer, die ihren Auftrag so bekommen (Mail, PHP-Pool,
+     * Isolation). Vorher stand dieselbe Strecke viermal im Code — ohne
+     * Frist, und einmal mit einer stderr-Leitung, die niemand las.
+     *
+     * @param array<string, mixed> $auftrag
+     * @return array{code: int, output: string}
+     */
+    public static function helper(string $helfer, array $auftrag, int $timeout, string $startFailed): array
+    {
+        $ergebnis = self::run(['sudo', '-n', $helfer], null, ['PATH' => '/usr/sbin:/usr/bin:/sbin:/bin'], $timeout,
+            262144, $startFailed, json_encode($auftrag, JSON_THROW_ON_ERROR));
+
+        return ['code' => $ergebnis['code'], 'output' => trim($ergebnis['output'])];
     }
 }

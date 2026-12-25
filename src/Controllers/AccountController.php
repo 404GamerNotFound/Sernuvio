@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Sernuvio\Controllers;
 
+use Sernuvio\Core\ApiTokens;
 use Sernuvio\Core\App;
+use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Crypto;
@@ -13,6 +15,7 @@ use Sernuvio\Core\Response;
 use Sernuvio\Core\Role;
 use Sernuvio\Core\SecuritySettings;
 use Sernuvio\Core\View;
+use Sernuvio\Repositories\ApiTokenRepository;
 use Sernuvio\Repositories\SessionRepository;
 use Sernuvio\Repositories\TwoFactorRepository;
 use Sernuvio\Repositories\UserRepository;
@@ -43,7 +46,82 @@ final class AccountController
             'totpSetup' => self::groupedSecret($_SESSION['totp_setup'] ?? null),
             // Die Wiederherstellungscodes gibt es nur einmal zu sehen.
             'recoveryCodes' => $this->pullRecoveryCodes(),
+            'apiTokens' => isset($user['id']) ? (new ApiTokenRepository())->forUser((int) $user['id']) : [],
+            // Ein neuer API-Schlüssel steht genau einmal da, wie die Wiederherstellungscodes
+            'apiTokenNew' => $this->pullNewApiToken(),
+            'apiBase' => App::baseUrl() . \Sernuvio\Controllers\ApiController::PREFIX,
         ]);
+    }
+
+    /**
+     * Neuen API-Schlüssel anlegen. Er handelt als dieses Konto, mit dessen Rechten;
+     * „Nur lesen" erlaubt keine Änderungen. Gespeichert wird nur sein Hash.
+     */
+    public function apiTokenCreate(array $params = []): void
+    {
+        $user = self::ownAccount();
+        $id = (int) $user['id'];
+        $name = trim(Input::text('name'));
+        $scope = Input::text('scope');
+        $days = Input::int('days');
+        if ($name === '' || mb_strlen($name) > 80 || preg_match('/[\x00-\x1f\x7f]/', $name) === 1) {
+            Flash::set('error', t('api.token_name_invalid'));
+            Response::redirect('/account#sv-api');
+        }
+        if (!in_array($scope, ApiTokens::SCOPES, true) || !in_array($days, [0, 30, 90, 365], true)) {
+            Flash::set('error', t('api.token_invalid'));
+            Response::redirect('/account#sv-api');
+        }
+        $tokens = new ApiTokenRepository();
+        if ($tokens->countForUser($id) >= ApiTokens::MAX_PER_USER) {
+            Flash::set('error', t('api.token_limit', ['count' => ApiTokens::MAX_PER_USER]));
+            Response::redirect('/account#sv-api');
+        }
+        $new = ApiTokens::generate();
+        $now = time();
+        $tokens->create($id, $name, $new['lookup'], $new['hash'], $scope, ApiTokens::expiry($days, $now), date('Y-m-d H:i:s', $now));
+        AuditLog::record('api_token_created', $name, $scope);
+        $_SESSION['api_token_new'] = ['name' => $name, 'token' => $new['token']];
+        Response::redirect('/account#sv-api');
+    }
+
+    public function apiTokenDelete(array $params = []): void
+    {
+        $user = self::ownAccount();
+        if ((new ApiTokenRepository())->delete((int) ($params['token'] ?? 0), (int) $user['id'])) {
+            AuditLog::record('api_token_deleted', (string) ($params['token'] ?? ''));
+            Flash::set('success', t('api.token_deleted'));
+        }
+        Response::redirect('/account#sv-api');
+    }
+
+    /**
+     * Terminal in der App für ein Gerät freigeben. Nur im Browser und nur mit dem eigenen
+     * Passwort: Die App selbst darf sich diese Freigabe nicht geben können.
+     */
+    public function apiTokenTerminal(array $params = []): void
+    {
+        $user = self::ownAccount();
+        $an = Input::text('allow') === '1';
+        if ($an && !Auth::confirmPassword(Input::raw('current_password'))) {
+            Flash::set('error', t('flash.account_current_wrong'));
+            Response::redirect('/account#sv-api');
+        }
+        $id = (int) ($params['token'] ?? 0);
+        if ((new ApiTokenRepository())->setTerminal($id, (int) $user['id'], $an)) {
+            AuditLog::record('api_token_terminal', (string) $id, $an ? 'on' : 'off');
+            Flash::set('success', t($an ? 'api.terminal_on' : 'api.terminal_off'));
+        }
+        Response::redirect('/account#sv-api');
+    }
+
+    /** @return ?array{name: string, token: string} */
+    private function pullNewApiToken(): ?array
+    {
+        $new = $_SESSION['api_token_new'] ?? null;
+        unset($_SESSION['api_token_new']);
+
+        return is_array($new) && is_string($new['token'] ?? null) && is_string($new['name'] ?? null) ? $new : null;
     }
 
     /** Ein neues Geheimnis für die Einrichtung erzeugen. Eingeschaltet wird erst nach der Bestätigung. */
@@ -278,7 +356,9 @@ final class AccountController
         // Sitzungszählung wird übernommen: diese Sitzung läuft weiter, jede
         // andere desselben Kontos ist damit hinfällig. Wer das alte Passwort
         // kannte und irgendwo eine Sitzung offen hat, ist draußen.
-        session_regenerate_id(true);
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
+        }
         Auth::refreshSessionVersion();
         (new SessionRepository())->deleteOthers((int) $user['id'], Auth::sessionHash() ?? '');
 

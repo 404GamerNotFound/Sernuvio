@@ -193,7 +193,8 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
         <?php else: ?>
             <p class="mb-1 text-secondary"><?= e(t('update.schedule_off')) ?></p>
         <?php endif; ?>
-        <p class="small text-secondary mb-0"><?= e(t('update.schedule_hint')) ?></p>
+        <p class="small text-secondary"><?= e(t('update.schedule_hint')) ?></p>
+        <a class="btn btn-sm sv-chip" href="/settings/options?group=updates"><?= e(t('update.schedule_change')) ?></a>
     </div>
 </section>
 

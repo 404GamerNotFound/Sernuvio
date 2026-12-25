@@ -161,6 +161,63 @@ final class Terminal
     }
 
     /**
+     * Eine Sitzung beginnen, wo auch immer sie läuft. Benutzt vom Browser und von der App.
+     * Wer darf, hat der Aufrufer vorher geprüft (allowedOnWebsite beziehungsweise Administrator).
+     *
+     * @param array<string, mixed> $user
+     * @param array<string, mixed>|null $website null für die Servershell
+     * @param int $server Hosting-Knoten für die Servershell, 0 für diesen Server
+     */
+    public static function begin(array $user, ?array $website, int $server, int $columns, int $rows): string
+    {
+        if ($website === null) {
+            return $server > 0 ? self::openAdminRemote($user, $server, $columns, $rows)
+                : self::open($user, null, $columns, $rows);
+        }
+        if (self::isRemote($website)) {
+            return self::openRemote($user, $website, $columns, $rows);
+        }
+        // Das Jail einer isolierten Webseite ist für internal-sftp gebaut und darum
+        // leer. Bei jedem Öffnen, nicht nur wenn busybox fehlt: im Jail liegen Kopien,
+        // und nach einem libc-Update trüge es sonst als Einziges noch die alte. Der
+        // Helfer überspringt, was schon stimmt. Auf einem Knoten macht er das selbst.
+        self::prepare($website);
+
+        return self::open($user, $website, $columns, $rows);
+    }
+
+    /**
+     * Sitzung bei jedem Abruf neu prüfen: Gehört sie dem Konto, und darf es noch?
+     * Wurde die Freischaltung inzwischen entzogen, endet sie hier.
+     *
+     * `site` (dieser Server) und `remote` (Knoten) zählen gleich. Prüfte man nur
+     * `site`, bekäme ein Kunde auf einem Knoten ab dem ersten Tastendruck 403.
+     *
+     * @param array<string, mixed> $user
+     * @return array{0: ?array<string, mixed>, 1: string} Sitzung, sonst null und `session` oder `revoked`
+     */
+    public static function check(string $token, array $user): array
+    {
+        $meta = self::session($token, $user);
+        if ($meta === null) {
+            return [null, 'session'];
+        }
+        if (in_array((string) $meta['mode'], ['site', 'remote'], true)) {
+            $website = (new WebsiteRepository())->find((int) $meta['website_id']);
+            $darf = $website !== null && self::allowedOnWebsite($website);
+        } else {
+            $darf = Role::isAdmin((string) ($user['role'] ?? ''));
+        }
+        if (!$darf) {
+            self::stop($token);
+
+            return [null, 'revoked'];
+        }
+
+        return [$meta, ''];
+    }
+
+    /**
      * Eine Sitzung beginnen.
      *
      * @param array<string, mixed> $user

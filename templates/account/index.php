@@ -253,3 +253,128 @@
         </div>
     </div>
 </div>
+
+<?php
+/**
+ * API-Schlüssel. Sie handeln als dieses Konto; ein neuer Schlüssel steht genau
+ * einmal da ($apiTokenNew), danach nur noch Name, Kennung und Nutzung.
+ *
+ * @var list<array<string, mixed>> $apiTokens
+ * @var ?array{name: string, token: string} $apiTokenNew
+ * @var string $apiBase
+ */
+$apiTokens ??= [];
+$apiTokenNew ??= null;
+$apiBase ??= '';
+?>
+<div class="row g-4 mt-1">
+    <div class="col-12">
+        <div class="card" id="sv-api">
+            <div class="card-header bg-transparent d-flex align-items-center gap-2">
+                <?= icon('key', 'text-secondary') ?>
+                <span class="fw-medium"><?= e(t('api.title')) ?></span>
+            </div>
+            <div class="card-body">
+                <p class="text-secondary small mb-2"><?= e(t('api.hint')) ?></p>
+                <p class="small mb-3"><?= e(t('api.base')) ?> <code class="sv-mono"><?= e($apiBase) ?></code></p>
+
+                <?php if ($apiTokenNew !== null): ?>
+                    <div class="alert alert-success" role="alert">
+                        <div class="fw-medium mb-1"><?= e(t('api.token_created', ['name' => $apiTokenNew['name']])) ?></div>
+                        <div class="d-flex align-items-start gap-2">
+                            <pre class="sv-output flex-grow-1 mb-0 text-break"><?= e($apiTokenNew['token']) ?></pre>
+                            <button type="button" class="btn btn-sm sv-chip flex-shrink-0"
+                                    data-sv-copy="<?= e($apiTokenNew['token']) ?>"
+                                    data-sv-copied="<?= e(t('common.copied')) ?>"><?= e(t('common.copy')) ?></button>
+                        </div>
+                        <div class="small mt-2"><?= e(t('api.token_once')) ?></div>
+                    </div>
+                <?php endif; ?>
+
+                <?php if ($apiTokens !== []): ?>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-3">
+                            <thead>
+                                <tr>
+                                    <th><?= e(t('api.token_name')) ?></th>
+                                    <th><?= e(t('api.token_id')) ?></th>
+                                    <th><?= e(t('api.token_scope')) ?></th>
+                                    <th><?= e(t('api.token_expires')) ?></th>
+                                    <th><?= e(t('api.token_last_used')) ?></th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($apiTokens as $token): ?>
+                                    <tr>
+                                        <td class="text-break"><?= e((string) $token['name']) ?><?php if (($token['kind'] ?? 'manual') === 'app'): ?> <span class="badge text-bg-primary"><?= e(t('api.kind_app')) ?></span><?php endif; ?></td>
+                                        <td class="sv-mono small">svt_<?= e((string) $token['lookup']) ?>_…</td>
+                                        <td><span class="badge <?= $token['scope'] === 'write' ? 'text-bg-warning' : 'text-bg-light border' ?>"><?= e(t('api.scope_' . (string) $token['scope'])) ?></span></td>
+                                        <td class="small"><?= e($token['expires_at'] === null ? t('api.never') : (string) $token['expires_at']) ?></td>
+                                        <td class="small"><?= e($token['last_used_at'] === null ? t('api.unused')
+                                            : (string) $token['last_used_at'] . ' · ' . (string) $token['last_used_ip']) ?></td>
+                                        <td class="text-end">
+                                            <?php if (($token['kind'] ?? '') === 'app' && $token['scope'] === 'write'): ?>
+                                                <?php $frei = (int) ($token['terminal'] ?? 0) === 1; ?>
+                                                <details class="d-inline-block text-start me-1">
+                                                    <summary class="btn btn-sm sv-chip"><?= e(t('api.terminal')) ?>:
+                                                        <?= e(t($frei ? 'api.terminal_state_on' : 'api.terminal_state_off')) ?></summary>
+                                                    <form method="post" action="/account/api-tokens/<?= (int) $token['id'] ?>/terminal" class="mt-2">
+                                                        <?= csrf_field() ?>
+                                                        <input type="hidden" name="allow" value="<?= $frei ? '0' : '1' ?>">
+                                                        <?php if (!$frei): ?>
+                                                            <p class="small text-secondary mb-2"><?= e(t('api.terminal_hint')) ?></p>
+                                                            <input type="password" class="form-control form-control-sm mb-2" name="current_password" required
+                                                                   autocomplete="current-password" aria-label="<?= e(t('api.terminal_password')) ?>"
+                                                                   placeholder="<?= e(t('api.terminal_password')) ?>">
+                                                        <?php endif; ?>
+                                                        <button type="submit" class="btn btn-sm <?= $frei ? 'btn-outline-danger' : 'btn-primary' ?>"><?= e(t($frei ? 'api.terminal_deny' : 'api.terminal_allow')) ?></button>
+                                                    </form>
+                                                </details>
+                                            <?php endif; ?>
+                                            <form method="post" action="/account/api-tokens/<?= (int) $token['id'] ?>/delete" class="d-inline"
+                                                  data-sv-confirm="<?= e(t('api.token_delete_confirm')) ?>">
+                                                <?= csrf_field() ?>
+                                                <button type="submit" class="btn btn-sm btn-outline-danger"><?= e(t('common.delete')) ?></button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+
+                <form method="post" action="/account/api-tokens" class="row g-2 align-items-end">
+                    <?= csrf_field() ?>
+                    <div class="col-md-4">
+                        <label class="form-label" for="sv-api-name"><?= e(t('api.token_name')) ?></label>
+                        <input type="text" class="form-control" id="sv-api-name" name="name" maxlength="80" required
+                               placeholder="<?= e(t('api.token_name_placeholder')) ?>">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="sv-api-scope"><?= e(t('api.token_scope')) ?></label>
+                        <select class="form-select" id="sv-api-scope" name="scope">
+                            <option value="read"><?= e(t('api.scope_read')) ?></option>
+                            <option value="write"><?= e(t('api.scope_write')) ?></option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="sv-api-days"><?= e(t('api.token_expires')) ?></label>
+                        <select class="form-select" id="sv-api-days" name="days">
+                            <option value="90"><?= e(t('api.days', ['days' => 90])) ?></option>
+                            <option value="30"><?= e(t('api.days', ['days' => 30])) ?></option>
+                            <option value="365"><?= e(t('api.days', ['days' => 365])) ?></option>
+                            <option value="0"><?= e(t('api.never')) ?></option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <button type="submit" class="btn btn-primary w-100"><?= e(t('api.token_create')) ?></button>
+                    </div>
+                </form>
+                <p class="small text-secondary mt-3 mb-0"><?= e(t('api.mcp_hint')) ?></p>
+                <p class="small text-secondary mt-2 mb-0"><?= e(t('api.app_hint')) ?></p>
+            </div>
+        </div>
+    </div>
+</div>

@@ -4,10 +4,10 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use RuntimeException;
-use Sernuvio\Core\Crypto;
+use Sernuvio\Core\ClusterHosting;
 use Sernuvio\Core\GitManager;
 use Sernuvio\Core\GitWebhook;
-use Sernuvio\Repositories\GitRepository;
+use Sernuvio\Core\HostedSite;
 use Sernuvio\Repositories\WebsiteRepository;
 
 /**
@@ -18,61 +18,53 @@ use Sernuvio\Repositories\WebsiteRepository;
  */
 final class GitWebhookController
 {
-    private const MAX_BODY = 1048576;
-
     public function receive(array $params = []): void
     {
         if (!GitManager::isEnabled()) {
             $this->answer(404, 'disabled');
         }
 
-        $id = (int) ($params['id'] ?? 0);
-        $repositories = new GitRepository();
-        $verschluesselt = $repositories->webhookSecret($id);
-        if ($verschluesselt === null || $verschluesselt === '') {
+        $body = (string) file_get_contents('php://input', false, null, 0, GitWebhook::MAX_BODY + 1);
+        [$status, $text] = GitWebhook::handle((int) ($params['id'] ?? 0), $body,
+            (string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? ''), (string) ($_SERVER['HTTP_X_GITHUB_EVENT'] ?? ''));
+        $this->answer($status, $text);
+    }
+
+    /**
+     * Webhook für eine Webseite auf einem Hosting-Knoten. Geheimnis und Klon
+     * liegen dort; der Hauptserver reicht den Aufruf über die signierte Leitung
+     * weiter und gibt die Antwort des Knotens zurück. Vorher nur, was ohne
+     * Geheimnis geht: Webseite auf einem Knoten, Größe, Form der Signatur.
+     */
+    public function receiveHosted(array $params = []): void
+    {
+        if (!GitManager::isEnabled()) {
+            $this->answer(404, 'disabled');
+        }
+        $site = (new WebsiteRepository())->find((int) ($params['id'] ?? 0));
+        if ($site === null || $site['hosting_server_id'] === null || $site['status'] !== 'active'
+            || !HostedSite::validKey($site['hosting_key'] ?? null)) {
             $this->answer(404, 'not found');
         }
-
-        $body = (string) file_get_contents('php://input', false, null, 0, self::MAX_BODY + 1);
-        if (strlen($body) > self::MAX_BODY) {
+        $body = (string) file_get_contents('php://input', false, null, 0, GitWebhook::MAX_BODY + 1);
+        if (strlen($body) > GitWebhook::MAX_BODY) {
             $this->answer(413, 'too large');
         }
-
-        $signatur = (string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? '');
-        if (!GitWebhook::signatureValid($body, $signatur, Crypto::decrypt($verschluesselt))) {
+        $signature = (string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? '');
+        if (preg_match('/^sha256=[a-f0-9]{64}$/D', $signature) !== 1) {
             $this->answer(403, 'invalid signature');
         }
-
-        $ereignis = (string) ($_SERVER['HTTP_X_GITHUB_EVENT'] ?? '');
-        if ($ereignis === 'ping') {
-            $this->answer(200, 'pong');
-        }
-        if ($ereignis !== 'push') {
-            $this->answer(202, 'ignored event');
-        }
-
-        $repository = $repositories->find($id);
-        if ($repository === null || GitWebhook::pushedBranch($body) !== (string) $repository['branch']) {
-            $this->answer(202, 'ignored branch');
-        }
-
-        $website = (new WebsiteRepository())->find((int) $repository['website_id']);
-        $git = new GitManager();
-        if ($website === null || !$git->isCloned($website)) {
-            $this->answer(409, 'not cloned');
-        }
-        if ($git->hasUnfinishedJob($id)) {
-            $this->answer(409, 'busy');
-        }
-
+        $event = (string) ($_SERVER['HTTP_X_GITHUB_EVENT'] ?? '');
         try {
-            $git->createJob('update', $id);
-            $git->startWorker();
+            $answer = ClusterHosting::request($site, 'git-webhook', ['body' => base64_encode($body),
+                'signature' => $signature, 'event' => substr($event, 0, 40)], 4, 20);
         } catch (RuntimeException) {
-            $this->answer(503, 'worker unavailable');
+            $this->answer(502, 'node unavailable');
         }
-
-        $this->answer(202, 'queued');
+        $status = $answer['status'] ?? 502;
+        $text = $answer['text'] ?? '';
+        $this->answer(is_int($status) && $status >= 200 && $status < 600 ? $status : 502,
+            is_string($text) && preg_match('/^[a-z ]{1,40}$/D', $text) === 1 ? $text : 'node error');
     }
 
     private function answer(int $status, string $text): never

@@ -501,6 +501,12 @@ return [
         'min_password_length' => 6,
     ],
 
+    // Push-Mitteilungen der iOS-App über einen eigenen Versanddienst (Quelltext im
+    // Repository der App, Ordner relay/). Leer heißt: aus, die App fragt dann selbst nach.
+    'push' => [
+        'relay_url' => getenv('SERNUVIO_PUSH_RELAY') ?: '',
+    ],
+
     // Anmeldedienst je Webseite: eine Webseite lässt ihre Besucher mit dem
     // Sernuvio-Konto anmelden (OpenID Connect).
     'login_server' => [
@@ -568,6 +574,19 @@ return [
         // wirklich setzt — sonst kann sich jeder eine Adresse ausdenken und
         // die Sperre damit umgehen.
         'trust_forwarded_for' => false,
+
+        // Sitzungen der Oberfläche enden nach so vielen Minuten ohne Aktivität
+        // und spätestens so viele Tage nach der Anmeldung. 0 schaltet ab.
+        // Vorher galt eine Sitzung bis zu 30 Tage ohne Aktivität weiter.
+        'session_idle_minutes' => 720,
+        'session_max_days' => 14,
+
+        // Anmeldung von Apps (iOS-App) über POST /api/v1/auth/login. Die App
+        // erhält einen eigenen API-Schlüssel, der nach app_token_days abläuft
+        // und mit jedem Passwortwechsel endet. false schaltet den Weg ab;
+        // von Hand angelegte Schlüssel bleiben davon unberührt.
+        'app_login' => true,
+        'app_token_days' => 90,
 
         // Trägt das Sitzungs-Cookie das Merkmal `secure`?
         //

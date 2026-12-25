@@ -52,6 +52,7 @@
                 <div class="card mb-4">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <span class="fw-semibold"><?= e($aktiv) ?></span>
+                        <a class="btn btn-sm btn-outline-secondary ms-auto me-2" href="/dns/diagnose?domain=<?= e(rawurlencode(rtrim($aktiv, '.'))) ?>"><?= e(t('dnsdiag.run')) ?></a>
                         <form method="post" action="/dns/zones/delete" class="m-0">
                             <?= csrf_field() ?>
                             <input type="hidden" name="zone" value="<?= e($aktiv) ?>">

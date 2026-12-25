@@ -1,6 +1,6 @@
 # Sernuvio
 
-Webapp zur Hosting-Verwaltung als Alternative zu Plesk. Sie verwaltet Webseiten, FTP- und
+Selbst gehostete Webapp zur Hosting-Verwaltung. Sie verwaltet Webseiten, FTP- und
 SSH-Zugänge samt Zuweisung an Benutzer, erzeugt die Webserver-Konfiguration je Webseite,
 installiert PHP-Versionen und Erweiterungen nach, verwaltet MySQL-Datenbanken, holt
 Let's-Encrypt-Zertifikate und bringt einen Dateimanager mit.

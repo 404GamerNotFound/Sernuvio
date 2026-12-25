@@ -10,16 +10,15 @@ use Sernuvio\Core\CmsInstaller;
 use Sernuvio\Core\Database;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\HostedDatabases;
-use Sernuvio\Core\HostedFiles;
 use Sernuvio\Core\HostedSite;
 use Sernuvio\Core\Hosting;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\PlanManager;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\SiteFiles;
 use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\HostedDatabaseRepository;
-use Sernuvio\Repositories\UsageRepository;
 use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 use Throwable;
@@ -166,9 +165,9 @@ final class HostedWebsiteController
         if ($filesAvailable && $tab === 'files') {
             try {
                 $this->prepareRemote($site);
-                $listing = $this->fileRequest($site, 'list', ['path' => $path]);
+                $listing = SiteFiles::request($site, 'list', ['path' => $path]);
                 if ($edit !== '') {
-                    $contents = $this->fileRequest($site, 'read', ['path' => $edit])['content'] ?? null;
+                    $contents = SiteFiles::request($site, 'read', ['path' => $edit])['content'] ?? null;
                 }
             } catch (RuntimeException $failure) {
                 $error = $failure->getMessage();
@@ -200,7 +199,45 @@ final class HostedWebsiteController
             }
         }
 
-        return [
+        // Reiter, deren Arbeit auf dem Knoten geschieht. Erfragt wird nur der
+        // geöffnete: jeder Abruf ist ein Auftrag an den Knoten.
+        $remoteTabs = [
+            'ssl' => HostedCertController::available($site),
+            'backups' => HostedBackupController::available($site),
+            'cron' => HostedCronController::available($site),
+            // Kein Reiter, eine eigene Seite; der Eintrag schaltet die Kachel frei
+            'logs' => HostedLogController::available($site),
+            'protected' => HostedRulesController::protectionAvailable($site),
+            'routing' => HostedRulesController::routingAvailable($site),
+            'git' => HostedGitController::available($site),
+        ];
+        $remote = ['ssl' => null, 'sslError' => null, 'sslReadonly' => true,
+            'backups' => null, 'backupsError' => null, 'backupsReadonly' => true,
+            'cron' => null, 'cronError' => null,
+            'protected' => null, 'protectedError' => null, 'protectedReadonly' => true,
+            'routing' => null, 'routingError' => null,
+            'git' => null, 'gitError' => null, 'gitReadonly' => true];
+        if ($remoteTabs['ssl'] && $tab === 'ssl') {
+            $remote = HostedCertController::panel($site) + $remote;
+        }
+        if ($remoteTabs['backups'] && $tab === 'backups') {
+            $remote = HostedBackupController::panel($site) + $remote;
+        }
+        if ($remoteTabs['cron'] && $tab === 'cron') {
+            $remote = HostedCronController::panel($site) + $remote;
+        }
+        if ($remoteTabs['protected'] && $tab === 'protected') {
+            $remote = HostedRulesController::protectionPanel($site) + $remote;
+        }
+        if ($remoteTabs['git'] && $tab === 'git') {
+            $remote = HostedGitController::panel($site) + $remote;
+        }
+        if ($remoteTabs['routing'] && $tab === 'routing') {
+            $remote = HostedRulesController::routingPanel($site) + $remote;
+        }
+
+        return $remote + [
+            'remoteTabs' => $remoteTabs,
             'title' => (string) $site['name'],
             'website' => $site, 'node' => $node, 'path' => $path,
             'entries' => $listing['entries'], 'parent' => $listing['parent'],
@@ -344,17 +381,11 @@ final class HostedWebsiteController
         $input = ['path' => $path, 'name' => Input::text('name')];
         try {
             $this->prepareRemote($site);
-            if (!in_array($operation, ['create-file', 'create-directory', 'save', 'delete', 'rename', 'upload'], true)) {
-                throw new RuntimeException(t('hosting.invalid_request'));
-            }
-            $growth = 0;
             if ($operation === 'save') {
                 $input['content'] = Input::raw('contents');
                 if (strlen($input['content']) > ClusterHosting::MAX_FILE) {
                     throw new RuntimeException(t('hosting.file_too_large'));
                 }
-                $old = $this->fileRequest($site, 'read', ['path' => $path])['content'] ?? '';
-                $growth = max(0, strlen($input['content']) - strlen($old));
             } elseif ($operation === 'upload') {
                 $file = $_FILES['upload'] ?? [];
                 $temporary = $file['tmp_name'] ?? null;
@@ -367,40 +398,13 @@ final class HostedWebsiteController
                 }
                 $input['name'] = basename(str_replace('\\', '/', (string) $file['name']));
                 $input['contents'] = base64_encode($contents);
-                $growth = strlen($contents);
             }
-            if ($growth > 0) {
-                $this->refreshUsage($site);
-                $limit = PlanManager::withQuota($site, 'disk', $growth);
-                if ($limit !== '') {
-                    throw new RuntimeException($limit);
-                }
-            }
-            $this->fileRequest($site, $operation, $input);
-            $this->refreshUsage($site);
+            SiteFiles::change($site, $operation, $input);
             Flash::set('success', t('hosting.files_saved'));
         } catch (RuntimeException $error) {
             Flash::set('error', $error->getMessage());
         }
         Response::redirect('/websites/' . (int) $site['id'] . '?tab=files&path=' . rawurlencode($folder));
-    }
-
-    private function fileRequest(array $site, string $operation, array $input = []): array
-    {
-        return $site['hosting_server_id'] === null
-            ? HostedFiles::perform($site, $operation, $input)
-            : ClusterHosting::request($site, $operation, $input);
-    }
-
-    private function refreshUsage(array $site): void
-    {
-        $usage = $this->fileRequest($site, 'usage');
-        $repository = new UsageRepository();
-        $id = (int) $site['id'];
-        $repository->store($id, array_replace($repository->find($id) ?? [], [
-            'disk_bytes' => (int) $usage['bytes'], 'disk_files' => (int) $usage['files'],
-            'measured_at' => date('Y-m-d H:i:s'),
-        ]));
     }
 
     public function download(array $params): void
@@ -412,7 +416,7 @@ final class HostedWebsiteController
             return;
         }
         try {
-            $download = $this->fileRequest($site, 'download', ['path' => Input::query('path')]);
+            $download = SiteFiles::request($site, 'download', ['path' => Input::query('path')]);
             $content = base64_decode((string) ($download['contents'] ?? ''), true);
             if ($content === false) {
                 throw new RuntimeException(t('hosting.invalid_request'));

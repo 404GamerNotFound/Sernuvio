@@ -1,0 +1,535 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Fixed privileged operations for PHP applications with artisan (Laravel).
+ *
+ * WHY THIS EXISTS. A Laravel application needs more than a web root: after a
+ * deploy `composer install` and `artisan migrate` have to run, a queue worker
+ * keeps running in the background, and the scheduler wants a call every
+ * minute. All of that is customer code. It runs as the website's own account,
+ * never as the panel user and never as root. This helper is called as root
+ * and gives rights away before anything from the customer runs.
+ *
+ * ONLY ISOLATED WEBSITES, for the same reason as with Node.js: a process that
+ * keeps running needs an account of its own.
+ *
+ * WHAT IT DOES:
+ *
+ *   deploy    composer install, artisan migrate (optional), the caches,
+ *             storage:link, queue:restart — as the website account
+ *   artisan   one artisan command from a fixed list, as the website account
+ *   apply     write or remove the queue worker unit and the scheduler timer
+ *   restart   restart the queue worker
+ *   disable   stop and remove worker and timer
+ *   status    a JSON line with the state of worker and timer
+ *   logs      the last lines of the worker's journal
+ *
+ * WHAT IS CHECKED:
+ *
+ *   - The action and artisan commands come from fixed lists.
+ *   - Account and directory are derived from id and domain; the identity file
+ *     written by sernuvio-site-isolation must agree.
+ *   - PHP and Composer come from phpapp.ini (root-owned), the PHP version
+ *     from the request only picks one of them by a strict pattern.
+ *   - Queue names have a strict shape; the units run with NoNewPrivileges,
+ *     ProtectSystem=strict and write access only to the website's directory.
+ *
+ * The request arrives in an environment variable, like with the other helpers.
+ */
+
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const HOMES = BASE . '/phpapp-home';
+const UNIT_DIR = '/etc/systemd/system';
+const SETTINGS = '/etc/sernuvio/phpapp.ini';
+const GROUP = 'sernuvio-sftp';
+const REQUEST = 'SERNUVIO_PHPAPP';
+/** The line the panel looks for in the log; everything after it is JSON. */
+const MARKER = '@@SERNUVIO-RESULT@@ ';
+
+const ACTIONS = ['deploy', 'artisan', 'apply', 'restart', 'disable', 'status', 'logs'];
+
+/** artisan commands the panel may start, with the options it adds itself. */
+const ARTISAN = [
+    'migrate' => ['--force', '--no-interaction'],
+    'migrate:status' => [],
+    'config:cache' => [], 'config:clear' => [],
+    'route:cache' => [], 'route:clear' => [],
+    'view:cache' => [], 'view:clear' => [],
+    'cache:clear' => [],
+    'optimize' => [], 'optimize:clear' => [],
+    'storage:link' => [],
+    'queue:restart' => [],
+    'down' => [], 'up' => [],
+    'about' => [],
+];
+
+function fail(string $message): never
+{
+    fwrite(STDERR, $message . "\n");
+    exit(1);
+}
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+/** Gehören alle Verzeichnisse auf dem Weg dorthin root? */
+function rootPath(string $path): bool
+{
+    for ($dir = dirname($path); ; $dir = dirname($dir)) {
+        $stat = @lstat($dir);
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            return false;
+        }
+        if ($dir === '/' || $dir === dirname($dir)) {
+            return true;
+        }
+    }
+}
+
+/** Ein Programm, das aufgerufen werden darf — Symlinks erlaubt, solange der Weg root gehört. */
+function program(string $path): ?string
+{
+    $stat = @lstat($path);
+    if ($path === '' || $stat === false || $stat['uid'] !== 0 || !rootPath($path)) {
+        return null;
+    }
+    $ziel = realpath($path);
+    if ($ziel === false || !rootPath($ziel) || !trusted($ziel)) {
+        return null;
+    }
+
+    return $ziel;
+}
+
+/** Warteschlangen für queue:work, durch Komma getrennt. */
+function validQueues(string $queues): bool
+{
+    return $queues === '' || preg_match('/^[A-Za-z0-9_-]{1,40}(,[A-Za-z0-9_-]{1,40}){0,9}$/D', $queues) === 1;
+}
+
+function writeRootFile(string $path, string $content, int $mode): void
+{
+    $tmp = $path . '.tmp-' . bin2hex(random_bytes(4));
+    if (file_put_contents($tmp, $content, LOCK_EX) === false || !chmod($tmp, $mode)
+        || !chown($tmp, 0) || !chgrp($tmp, 0) || !rename($tmp, $path)) {
+        @unlink($tmp);
+        fail('Cannot write ' . $path);
+    }
+}
+
+/** @param list<string> $args */
+function systemctl(array $args, bool $quiet = false): int
+{
+    $ausgabe = [];
+    exec('/bin/systemctl ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $ausgabe, $code);
+    if (!$quiet && $ausgabe !== []) {
+        fwrite(STDOUT, implode("\n", $ausgabe) . "\n");
+    }
+
+    return $code;
+}
+
+/** @return array<string, mixed> */
+function unitState(string $unit): array
+{
+    $ausgabe = [];
+    exec('/bin/systemctl show ' . escapeshellarg($unit)
+        . ' -p LoadState -p ActiveState -p SubState -p MainPID -p MemoryCurrent -p NRestarts'
+        . ' -p UnitFileState -p ActiveEnterTimestamp -p Result 2>/dev/null', $ausgabe);
+    $werte = [];
+    foreach ($ausgabe as $zeile) {
+        $teile = explode('=', $zeile, 2);
+        if (count($teile) === 2) {
+            $werte[$teile[0]] = $teile[1];
+        }
+    }
+    $speicher = (string) ($werte['MemoryCurrent'] ?? '');
+
+    return [
+        'loaded' => ($werte['LoadState'] ?? '') === 'loaded',
+        'active' => (string) ($werte['ActiveState'] ?? 'unknown'),
+        'sub' => (string) ($werte['SubState'] ?? ''),
+        'pid' => (int) ($werte['MainPID'] ?? 0),
+        'memory' => ctype_digit($speicher) ? (int) $speicher : null,
+        'restarts' => (int) ($werte['NRestarts'] ?? 0),
+        'enabled' => ($werte['UnitFileState'] ?? '') === 'enabled',
+        'since' => (string) ($werte['ActiveEnterTimestamp'] ?? ''),
+        'result' => (string) ($werte['Result'] ?? ''),
+    ];
+}
+
+/**
+ * Die gemeinsamen Schutzzeilen für Worker und Planer.
+ *
+ * @return list<string>
+ */
+function hardening(string $jail, string $home): array
+{
+    return [
+        'UMask=0007',
+        'NoNewPrivileges=yes',
+        'PrivateTmp=yes',
+        'PrivateDevices=yes',
+        'ProtectSystem=strict',
+        'ProtectHome=yes',
+        'ProtectKernelTunables=yes',
+        'ProtectKernelModules=yes',
+        'ProtectKernelLogs=yes',
+        'ProtectControlGroups=yes',
+        'ProtectClock=yes',
+        'ProtectHostname=yes',
+        'RestrictSUIDSGID=yes',
+        'RestrictRealtime=yes',
+        'RestrictNamespaces=yes',
+        'LockPersonality=yes',
+        'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
+        'ReadWritePaths=' . $jail . ' ' . $home,
+        'InaccessiblePaths=-/etc/sernuvio -' . AUTH . ' -/var/www/vhosts',
+    ];
+}
+
+/**
+ * Schritte als Konto der Webseite. Ein Schritt mit "optional" bricht nicht ab.
+ *
+ * @param list<array{0: string, 1: list<string>, 2: bool}> $schritte
+ * @param array<string, mixed> $ergebnis
+ */
+function runAsSite(array $schritte, string $arbeit, string $home, string $user, int $uid, int $gid, array $ergebnis): never
+{
+    if (!posix_initgroups($user, $gid) || !posix_setgid($gid) || !posix_setuid($uid)) {
+        fail('Cannot drop privileges.');
+    }
+    if (posix_geteuid() !== $uid || posix_getuid() !== $uid) {
+        fail('Privileges were not dropped.');
+    }
+    foreach (posix_getgroups() as $gruppe) {
+        if ($gruppe === 0) {
+            fail('Privileges were not dropped.');
+        }
+    }
+    if (!chdir($arbeit)) {
+        fail('Cannot enter the application directory.');
+    }
+
+    $umgebung = [
+        'HOME=' . $home,
+        'PATH=/usr/local/bin:/usr/bin:/bin',
+        'LANG=C.UTF-8',
+        'LC_ALL=C.UTF-8',
+        'USER=' . $user,
+        'LOGNAME=' . $user,
+        'COMPOSER_HOME=' . $home . '/.composer',
+        'COMPOSER_CACHE_DIR=' . $home . '/.composer/cache',
+        'COMPOSER_NO_INTERACTION=1',
+        'TMPDIR=' . $home . '/.tmp',
+    ];
+
+    $code = 0;
+    $schrittErgebnisse = [];
+    foreach ($schritte as [$titel, $befehl, $optional]) {
+        fwrite(STDOUT, '--- ' . $titel . "\n");
+        @flush();
+        passthru('/usr/bin/env -i ' . implode(' ', array_map('escapeshellarg', $umgebung)) . ' '
+            . implode(' ', array_map('escapeshellarg', $befehl)) . ' 2>&1', $schrittCode);
+        $schrittErgebnisse[] = ['step' => $titel, 'exit' => $schrittCode];
+        if ($schrittCode !== 0 && !$optional) {
+            $code = $schrittCode;
+            break;
+        }
+        if ($schrittCode !== 0) {
+            fwrite(STDOUT, "(nicht entscheidend, weiter)\n");
+        }
+    }
+
+    echo "\n" . MARKER . json_encode($ergebnis + ['steps' => $schrittErgebnisse, 'exit' => $code],
+        JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+    exit($code);
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)
+        || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        fail('PHP application support is not installed.');
+    }
+    umask(0027);
+
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    if (!is_array($settings)) {
+        fail('PHP application support is not installed.');
+    }
+    $panel = (string) ($settings['panel_user'] ?? '');
+    if (!preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $panel) || !posix_getpwnam($panel) || $panel === 'root') {
+        fail('A separate panel user is required.');
+    }
+    $memoryMax = max(64, min(65536, (int) ($settings['memory_max'] ?? 1024)));
+
+    $raw = (string) getenv(REQUEST);
+    if ($raw === '' || strlen($raw) > 65536) {
+        fail('Missing request.');
+    }
+    $request = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+    if (!is_array($request)) {
+        fail('Invalid request.');
+    }
+    putenv(REQUEST);
+
+    $action = $request['action'] ?? '';
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    if (!is_string($action) || !in_array($action, ACTIONS, true)
+        || !is_int($id) || $id < 1
+        || !is_string($domain) || strlen($domain) > 253
+        || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)) {
+        fail('Invalid request.');
+    }
+
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $worker = 'sernuvio-phpapp-' . $user . '.service';
+    $planer = 'sernuvio-phpapp-' . $user . '-schedule';
+    $workerPath = UNIT_DIR . '/' . $worker;
+    $planerService = UNIT_DIR . '/' . $planer . '.service';
+    $planerTimer = UNIT_DIR . '/' . $planer . '.timer';
+
+    $zustand = static fn (): string => json_encode(['worker' => unitState($worker), 'scheduler' => unitState($planer . '.timer')],
+        JSON_UNESCAPED_SLASHES) ?: '{}';
+
+    // Abschalten, Zustand und Protokoll gehen auch, wenn die Webseite schon halb abgebaut ist
+    if ($action === 'disable') {
+        foreach ([$worker, $planer . '.timer'] as $unit) {
+            systemctl(['disable', '--now', $unit], true);
+        }
+        foreach ([$workerPath, $planerService, $planerTimer] as $datei) {
+            if (is_file($datei) && !is_link($datei)) {
+                unlink($datei);
+            }
+        }
+        systemctl(['daemon-reload'], true);
+        fwrite(STDOUT, $zustand() . "\n");
+        exit(0);
+    }
+    if ($action === 'status') {
+        fwrite(STDOUT, $zustand() . "\n");
+        exit(0);
+    }
+    if ($action === 'logs') {
+        $zeilen = $request['lines'] ?? 200;
+        $zeilen = is_int($zeilen) ? max(10, min(2000, $zeilen)) : 200;
+        passthru('/bin/journalctl -u ' . escapeshellarg($worker) . ' -u ' . escapeshellarg($planer . '.service')
+            . ' -n ' . $zeilen . ' --no-pager --no-hostname -o short-iso 2>&1');
+        exit(0);
+    }
+
+    $jail = JAILS . '/' . $user;
+    $site = $jail . '/site';
+    $identity = AUTH . '/' . $user . '/site.json';
+    if (!trusted(BASE, true) || !trusted(JAILS, true) || !trusted($jail, true) || !trusted($identity)) {
+        fail('The website account is unavailable. PHP applications need an isolated website.');
+    }
+    $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+    if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+        fail('Unexpected website identity.');
+    }
+    $account = posix_getpwnam($user);
+    $group = posix_getgrnam(GROUP);
+    if ($account === false || (int) $account['uid'] === 0 || $group === false
+        || ((int) $account['gid'] !== (int) $group['gid'] && !in_array($user, (array) $group['members'], true))) {
+        fail('The website account is not a managed account.');
+    }
+    if (!is_dir($site) || is_link($site)) {
+        fail('The website directory is missing.');
+    }
+    if (is_link($site . '/artisan') || !is_file($site . '/artisan')) {
+        fail('No artisan file in the website directory.');
+    }
+
+    // PHP: die Version wählt nur aus, was phpapp.ini erlaubt
+    $version = $request['php'] ?? '';
+    if (!is_string($version) || ($version !== '' && preg_match('/^[5-8]\.[0-9]$/D', $version) !== 1)) {
+        fail('Invalid PHP version.');
+    }
+    $muster = trim((string) ($settings['php_pattern'] ?? '/usr/bin/php{version}'));
+    $php = $version !== '' && str_contains($muster, '{version}')
+        ? program(str_replace('{version}', $version, $muster)) : null;
+    $php ??= program(trim((string) ($settings['php'] ?? '/usr/bin/php')));
+    if ($php === null) {
+        fail('PHP is missing, or not owned by root.');
+    }
+
+    $home = HOMES . '/' . $user;
+    if (!is_dir(HOMES) && !mkdir(HOMES, 0711, true)) {
+        fail('Cannot create ' . HOMES);
+    }
+    chown(HOMES, 0);
+    chgrp(HOMES, 0);
+    chmod(HOMES, 0711);
+    foreach ([$home, $home . '/.composer', $home . '/.tmp'] as $verzeichnis) {
+        if (is_link($verzeichnis) || (!is_dir($verzeichnis) && !mkdir($verzeichnis, 0700, true))) {
+            fail('Cannot create the application home.');
+        }
+        if (!chown($verzeichnis, (int) $account['uid']) || !chgrp($verzeichnis, (int) $account['gid'])
+            || !chmod($verzeichnis, 0700)) {
+            fail('Cannot secure the application home.');
+        }
+    }
+    $uid = (int) $account['uid'];
+    $gid = (int) $account['gid'];
+
+    if ($action === 'deploy') {
+        $schritte = [];
+        $composer = program(trim((string) ($settings['composer'] ?? '')));
+        if (is_file($site . '/composer.json')) {
+            if ($composer === null) {
+                fail('composer.json found, but Composer is not configured in ' . SETTINGS);
+            }
+            $schritte[] = ['composer install', [$php, $composer, 'install', '--no-dev', '--prefer-dist', '--no-interaction',
+                '--no-progress', '--optimize-autoloader'], false];
+        }
+        if (($request['migrate'] ?? false) === true) {
+            $schritte[] = ['artisan migrate', [$php, 'artisan', 'migrate', '--force', '--no-interaction'], false];
+        }
+        foreach (['config:cache', 'route:cache', 'view:cache'] as $befehl) {
+            $schritte[] = ['artisan ' . $befehl, [$php, 'artisan', $befehl], true];
+        }
+        if (!file_exists($site . '/public/storage')) {
+            $schritte[] = ['artisan storage:link', [$php, 'artisan', 'storage:link'], true];
+        }
+        // Der Worker beendet sich nach dem laufenden Auftrag, systemd startet ihn mit dem neuen Code
+        $schritte[] = ['artisan queue:restart', [$php, 'artisan', 'queue:restart'], true];
+        runAsSite($schritte, $site, $home, $user, $uid, $gid, ['action' => 'deploy']);
+    }
+
+    if ($action === 'artisan') {
+        $befehl = $request['command'] ?? '';
+        if (!is_string($befehl) || !isset(ARTISAN[$befehl])) {
+            fail('This artisan command is not available here.');
+        }
+        runAsSite([['artisan ' . $befehl, array_merge([$php, 'artisan', $befehl], ARTISAN[$befehl]), false]],
+            $site, $home, $user, $uid, $gid, ['action' => 'artisan', 'command' => $befehl]);
+    }
+
+    $gruppe = (string) (posix_getgrgid($gid)['name'] ?? GROUP);
+    $schutz = hardening($jail, $home);
+    $umgebung = ['Environment=HOME=' . $home, 'Environment=PATH=/usr/local/bin:/usr/bin:/bin', 'Environment=TMPDIR=/tmp'];
+
+    if ($action === 'apply') {
+        $mitWorker = ($request['worker'] ?? false) === true;
+        $mitPlaner = ($request['scheduler'] ?? false) === true;
+        $queues = is_string($request['queues'] ?? null) ? $request['queues'] : '';
+        if (!validQueues($queues)) {
+            fail('Invalid queue names.');
+        }
+        $memory = $request['memory'] ?? 256;
+        $memory = is_int($memory) ? max(64, min($memoryMax, $memory)) : min(256, $memoryMax);
+
+        if ($mitWorker) {
+            $exec = $php . ' artisan queue:work --sleep=3 --tries=3 --max-time=3600 --memory=' . max(32, $memory - 32)
+                . ($queues !== '' ? ' --queue=' . $queues : '');
+            writeRootFile($workerPath, implode("\n", array_merge([
+                '# Sernuvio: Queue-Worker für ' . $domain . '. Wird überschrieben.',
+                '[Unit]',
+                'Description=Sernuvio queue worker (' . $domain . ')',
+                'After=network.target',
+                '',
+                '[Service]',
+                'Type=simple',
+                'User=' . $user,
+                'Group=' . $gruppe,
+                'WorkingDirectory=' . $site,
+            ], $umgebung, [
+                'ExecStart=' . $exec,
+                'Restart=always',
+                'RestartSec=3',
+                'MemoryMax=' . $memory . 'M',
+                'TasksMax=128',
+            ], $schutz, [
+                'SyslogIdentifier=sernuvio-phpapp-' . $user,
+                '',
+                '[Install]',
+                'WantedBy=multi-user.target',
+                '',
+            ])), 0644);
+        } elseif (is_file($workerPath)) {
+            systemctl(['disable', '--now', $worker], true);
+            unlink($workerPath);
+        }
+
+        if ($mitPlaner) {
+            writeRootFile($planerService, implode("\n", array_merge([
+                '# Sernuvio: Laravel-Planer für ' . $domain . '. Wird überschrieben.',
+                '[Unit]',
+                'Description=Sernuvio scheduler (' . $domain . ')',
+                '',
+                '[Service]',
+                'Type=oneshot',
+                'User=' . $user,
+                'Group=' . $gruppe,
+                'WorkingDirectory=' . $site,
+            ], $umgebung, [
+                'ExecStart=' . $php . ' artisan schedule:run --no-interaction',
+                'TimeoutStartSec=900',
+                'MemoryMax=' . $memory . 'M',
+                'TasksMax=128',
+            ], $schutz, [
+                'SyslogIdentifier=sernuvio-phpapp-' . $user,
+                '',
+            ])), 0644);
+            writeRootFile($planerTimer, implode("\n", [
+                '# Sernuvio: Laravel-Planer für ' . $domain . ', jede Minute. Wird überschrieben.',
+                '[Unit]',
+                'Description=Sernuvio scheduler timer (' . $domain . ')',
+                '',
+                '[Timer]',
+                'OnCalendar=*-*-* *:*:00',
+                'AccuracySec=1s',
+                'Persistent=false',
+                '',
+                '[Install]',
+                'WantedBy=timers.target',
+                '',
+            ]), 0644);
+        } else {
+            if (is_file($planerTimer)) {
+                systemctl(['disable', '--now', $planer . '.timer'], true);
+            }
+            foreach ([$planerService, $planerTimer] as $datei) {
+                if (is_file($datei) && !is_link($datei)) {
+                    unlink($datei);
+                }
+            }
+        }
+
+        systemctl(['daemon-reload'], true);
+        $code = 0;
+        if ($mitWorker) {
+            $code = systemctl(['enable', $worker], true) | systemctl(['restart', $worker]);
+        }
+        if ($mitPlaner) {
+            $code |= systemctl(['enable', '--now', $planer . '.timer']);
+        }
+        sleep($mitWorker ? 2 : 0);
+        fwrite(STDOUT, $zustand() . "\n");
+        exit($code === 0 ? 0 : 1);
+    }
+
+    if ($action === 'restart') {
+        if (!is_file($workerPath)) {
+            fwrite(STDOUT, "No queue worker.\n" . $zustand() . "\n");
+            exit(0);
+        }
+        $code = systemctl(['restart', $worker]);
+        sleep(2);
+        fwrite(STDOUT, $zustand() . "\n");
+        exit($code);
+    }
+} catch (Throwable $error) {
+    fail($error->getMessage());
+}

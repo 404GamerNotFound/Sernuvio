@@ -5,13 +5,11 @@ namespace Sernuvio\Controllers;
 
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
-use Sernuvio\Core\Crypto;
-use Sernuvio\Core\Totp;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\LoginGuard;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\SecondFactor;
 use Sernuvio\Core\View;
-use Sernuvio\Repositories\TwoFactorRepository;
 use Sernuvio\Repositories\UserRepository;
 
 final class AuthController
@@ -43,7 +41,7 @@ final class AuthController
         }
 
         $user = (new UserRepository())->findByEmail($email);
-        if ($user === null || !password_verify($password, (string) $user['password_hash'])) {
+        if (!Auth::passwordMatches($user, $password)) {
             LoginGuard::recordFailure($email);
             AuditLog::record('login_failed', $email);
 
@@ -68,7 +66,7 @@ final class AuthController
 
         // Mit Zwei-Faktor-Anmeldung folgt erst die Abfrage des Codes. Angemeldet
         // ist das Konto erst danach.
-        if ((new TwoFactorRepository())->enabled((int) $user['id'])) {
+        if (SecondFactor::required((int) $user['id'])) {
             $_SESSION[self::PENDING] = ['user_id' => (int) $user['id'], 'email' => $email, 'at' => time()];
             Response::redirect('/login/2fa');
         }
@@ -104,19 +102,7 @@ final class AuthController
             return;
         }
 
-        $code = strtolower((string) preg_replace('/[^A-Za-z0-9]/', '', Input::text('code')));
-        $repository = new TwoFactorRepository();
-        $gueltig = false;
-
-        if (preg_match('/^\d{6}$/', $code) === 1) {
-            $geheimnis = $repository->encryptedSecret($userId);
-            $schritt = $geheimnis === null
-                ? null
-                : Totp::match(Crypto::decrypt($geheimnis), $code, $repository->lastStep($userId));
-            $gueltig = $schritt !== null && $repository->advanceStep($userId, $schritt);
-        } elseif ($code !== '') {
-            $gueltig = $repository->consumeRecoveryCode($userId, hash('sha256', $code));
-        }
+        $gueltig = SecondFactor::verify($userId, Input::text('code'));
 
         if (!$gueltig) {
             LoginGuard::recordFailure($email);

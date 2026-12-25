@@ -11,6 +11,7 @@ use Sernuvio\Core\CustomerAccess;
 use Sernuvio\Core\Crypto;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
+use Sernuvio\Core\MailActions;
 use Sernuvio\Core\MailManager;
 use Sernuvio\Core\MailQuota;
 use Sernuvio\Core\Response;
@@ -112,9 +113,9 @@ final class MailController
             Flash::set('error', t('mail.domain_exists'));
             Response::redirect('/mail');
         }
-        $this->anzahlPruefen($domain, 'max_mail_domains');
 
         try {
+            MailActions::checkCount($domain, 'max_mail_domains');
             $schluessel = MailManager::generateDkim();
             $repo->addDomain(
                 $domain,
@@ -148,66 +149,13 @@ final class MailController
 
     public function addAccount(array $params = []): void
     {
-        $repo = new MailRepository();
-        $domain = $repo->findDomain(Input::int('domain_id'));
-        $local = MailManager::localPart(Input::text('local_part'));
-        $passwort = Input::raw('password');
-
-        if ($domain === null || $local === null) {
-            Flash::set('error', t('mail.invalid_address'));
-            Response::redirect('/mail');
-        }
-        $this->erlaubt((string) $domain['domain']);
-        if (!MailManager::validPassword($passwort)) {
-            Flash::set('error', t('mail.invalid_password', ['min' => MailManager::MIN_PASSWORD]));
-            Response::redirect('/mail');
-        }
-        if ($repo->findAccountAddress((int) $domain['id'], $local) !== null) {
-            Flash::set('error', t('mail.account_exists'));
-            Response::redirect('/mail');
-        }
-        if ($repo->findAliasAddress((int) $domain['id'], $local) !== null) {
-            Flash::set('error', t('mail.alias_conflict'));
-            Response::redirect('/mail');
-        }
-
-        // Kontingent des Kontos: Anzahl und Größe. Mit Speichergrenze bekommt jedes neue
-        // Postfach eine Größe, sonst ließe sich der Speicher unbegrenzt überbuchen.
-        $groesse = 0;
-        $konto = MailQuota::accountFor((string) $domain['domain']);
-        if ($konto !== null) {
-            $belegt = MailQuota::usage((int) $konto['user']['id']);
-            $this->abbrechenBei(MailQuota::countProblem('max_mailboxes', $konto['limits'], $belegt));
-            $groesse = MailQuota::newMailboxSize($konto['limits'], $belegt);
-            if ($groesse === null) {
-                $this->abbrechenBei(['mail.quota_storage_full', ['free' => 0, 'limit' => $konto['limits']['max_mail_storage_mb']]]);
-            }
-        }
-
-        $adresse = $local . '@' . $domain['domain'];
-        $neu = $repo->addAccount((int) $domain['id'], $local, MailManager::hashPassword($passwort));
-        if ($groesse > 0) {
-            $repo->setMailboxSettings($neu, (int) $groesse, '', true);
-        }
-        AuditLog::record('mail_account_changed', $adresse);
-        $this->sync(t('mail.account_saved'));
-        Response::redirect('/mail');
+        $this->attempt(static fn (): string => MailActions::addAccount(
+            Input::int('domain_id'), Input::text('local_part'), Input::raw('password')));
     }
 
     public function deleteAccount(array $params = []): void
     {
-        $repo = new MailRepository();
-        $konto = $repo->findAccount(Input::int('id'));
-        if ($konto === null) {
-            Flash::set('error', t('mail.not_found'));
-            Response::redirect('/mail');
-        }
-
-        $this->erlaubt($this->domainName($repo, (int) $konto['domain_id']));
-        $repo->deleteAccount((int) $konto['id']);
-        AuditLog::record('mail_account_changed', $konto['local_part'] . '@' . $this->domainName($repo, (int) $konto['domain_id']));
-        $this->sync(t('mail.account_deleted'));
-        Response::redirect('/mail');
+        $this->attempt(static fn (): string => MailActions::deleteAccount(Input::int('id')));
     }
 
     /** Spamfilter, Catch-All und Weiterleitung einer Domain. */
@@ -292,85 +240,19 @@ final class MailController
     /** Abwesenheitsnotiz eines Postfachs. Leerer Text schaltet sie ab. */
     public function updateVacation(array $params = []): void
     {
-        $repo = new MailRepository();
-        $konto = $repo->findAccount(Input::int('id'));
-        if ($konto === null) {
-            Flash::set('error', t('mail.not_found'));
-            Response::redirect('/mail');
-        }
-        $domainName = $this->domainName($repo, (int) $konto['domain_id']);
-        $this->erlaubt($domainName);
-
-        $text = Input::bool('vacation_on') ? MailManager::vacationText(Input::raw('vacation_text')) : '';
-        $betreff = MailManager::vacationSubject(Input::raw('vacation_subject'));
-        if ($text === null || $betreff === null) {
-            Flash::set('error', t('mail.invalid_vacation', ['max' => MailManager::MAX_VACATION_TEXT]));
-            Response::redirect('/mail');
-        }
-        if (Input::bool('vacation_on') && $text === '') {
-            Flash::set('error', t('mail.vacation_empty'));
-            Response::redirect('/mail');
-        }
-
-        $repo->setVacation((int) $konto['id'], $betreff, $text);
-        AuditLog::record('mail_account_changed', $konto['local_part'] . '@' . $domainName);
-        $this->sync($text === '' ? t('mail.vacation_off') : t('mail.vacation_on'));
-        Response::redirect('/mail');
+        $this->attempt(static fn (): string => MailActions::setVacation(
+            Input::int('id'), Input::bool('vacation_on'), Input::raw('vacation_subject'), Input::raw('vacation_text')));
     }
 
     public function addAlias(array $params = []): void
     {
-        $repo = new MailRepository();
-        $domain = $repo->findDomain(Input::int('domain_id'));
-        $local = MailManager::localPart(Input::text('local_part'));
-        $ziel = MailManager::destination(Input::text('destination'));
-
-        if ($domain === null || $local === null) {
-            Flash::set('error', t('mail.invalid_address'));
-            Response::redirect('/mail');
-        }
-        $this->erlaubt((string) $domain['domain']);
-        if ($ziel === null) {
-            Flash::set('error', t('mail.invalid_destination'));
-            Response::redirect('/mail');
-        }
-        $quelle = $local . '@' . $domain['domain'];
-        if ($ziel === $quelle) {
-            Flash::set('error', t('mail.alias_loop'));
-            Response::redirect('/mail');
-        }
-        if ($repo->findAliasAddress((int) $domain['id'], $local) !== null
-            || $repo->findAccountAddress((int) $domain['id'], $local) !== null) {
-            Flash::set('error', t('mail.alias_exists'));
-            Response::redirect('/mail');
-        }
-        $this->anzahlPruefen((string) $domain['domain'], 'max_mail_aliases');
-
-        $repo->addAlias((int) $domain['id'], $local, $ziel);
-        AuditLog::record('mail_alias_changed', $quelle);
-        $this->sync(t('mail.alias_saved'));
-        Response::redirect('/mail');
+        $this->attempt(static fn (): string => MailActions::addAlias(
+            Input::int('domain_id'), Input::text('local_part'), Input::text('destination')));
     }
 
     public function deleteAlias(array $params = []): void
     {
-        $repo = new MailRepository();
-        $alias = null;
-        foreach ($repo->aliases() as $eintrag) {
-            if ((int) $eintrag['id'] === Input::int('id')) {
-                $alias = $eintrag;
-            }
-        }
-        if ($alias === null) {
-            Flash::set('error', t('mail.not_found'));
-            Response::redirect('/mail');
-        }
-
-        $this->erlaubt((string) $alias['domain']);
-        $repo->deleteAlias((int) $alias['id']);
-        AuditLog::record('mail_alias_changed', $alias['local_part'] . '@' . $alias['domain']);
-        $this->sync(t('mail.alias_deleted'));
-        Response::redirect('/mail');
+        $this->attempt(static fn (): string => MailActions::deleteAlias(Input::int('id')));
     }
 
     /**
@@ -388,13 +270,15 @@ final class MailController
         }
     }
 
-    /** Passt noch eine Domain, ein Postfach oder ein Alias ins Kontingent des Kontos dieser Domain? */
-    private function anzahlPruefen(string $domain, string $feld): void
+    /** @param callable(): string $vorgang liefert die Erfolgsmeldung */
+    private function attempt(callable $vorgang): never
     {
-        $konto = MailQuota::accountFor($domain);
-        if ($konto !== null) {
-            $this->abbrechenBei(MailQuota::countProblem($feld, $konto['limits'], MailQuota::usage((int) $konto['user']['id'])));
+        try {
+            Flash::set('success', $vorgang());
+        } catch (RuntimeException $e) {
+            Flash::set('error', $e->getMessage());
         }
+        Response::redirect('/mail');
     }
 
     /** @param array{0: string, 1: array<string, int|string>}|null $problem */

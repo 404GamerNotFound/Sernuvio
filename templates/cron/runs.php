@@ -5,11 +5,14 @@
  * @var array<string, mixed> $website
  * @var array<string, mixed> $task
  * @var list<array<string, mixed>> $runs
+ * @var string $base   für Webseiten auf einem Hosting-Knoten /websites/{id}/hosting/cron
+ * @var string $back   Rückweg zur Webseite
  */
 use Sernuvio\Core\CronManager;
 
 $id = (int) $website['id'];
-$back = '/websites/' . $id . '#sv-cron';
+$back ??= '/websites/' . $id . '#sv-cron';
+$base ??= '/websites/' . $id . '/cron';
 
 $badge = [
     CronManager::STATUS_OK => ['success', 'cron.status_ok'],
@@ -31,7 +34,7 @@ $laeuft = (string) ($task['running_since'] ?? '') !== '';
         </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <form method="post" action="/websites/<?= $id ?>/cron/<?= (int) $task['id'] ?>/run">
+        <form method="post" action="<?= e($base) ?>/<?= (int) $task['id'] ?>/run">
             <?= csrf_field() ?>
             <button type="submit" class="btn sv-chip d-inline-flex align-items-center gap-2" <?= $laeuft ? 'disabled' : '' ?>>
                 <?= icon('play') ?><span><?= e(t('cron.run_now')) ?></span>

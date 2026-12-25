@@ -174,10 +174,58 @@ abstract class PackageJobs
         return static::separateWebUser() && (string) ($website['document_root'] ?? '') !== '';
     }
 
+    /**
+     * Nur auf dem Server, der die Dateien hat? Dann gibt es keinen Umweg über
+     * die Hosting-Leitung, und Webseiten auf Knoten bleiben draußen.
+     */
+    protected const LOCAL_ONLY = false;
+
+    /**
+     * Läuft gerade ein Auftrag des Planers? Er hat keinen angemeldeten
+     * Benutzer; die Prüfung des Pakets macht er vorher selbst
+     * (FeatureAccess::ownerAllows). Nur über asSystem() setzen.
+     */
+    private static bool $system = false;
+
     /** @param array<string, mixed> $website */
     public static function allowedOnWebsite(array $website): bool
     {
-        return FeatureAccess::onWebsite($website, static::NAME) && static::hasAccount($website);
+        if ((static::LOCAL_ONLY && static::isRemote($website)) || !static::hasAccount($website)) {
+            return false;
+        }
+
+        return self::$system || FeatureAccess::onWebsite($website, static::NAME);
+    }
+
+    /**
+     * Einen Auftrag ohne angemeldeten Benutzer einreihen (Planer).
+     *
+     * @param array<string, mixed> $website
+     * @param array<string, mixed> $extra
+     */
+    public static function queueAsSystem(array $website, string $action, array $packages = [], array $extra = []): void
+    {
+        self::asSystem(static fn () => static::queue($website, $action, $packages, $extra));
+    }
+
+    /**
+     * Etwas ohne angemeldeten Benutzer ausführen: der Planer, und ein
+     * Hosting-Knoten für Aufträge, deren Berechtigung der Hauptserver schon
+     * geprüft hat (dort gibt es keine Anmeldung).
+     *
+     * @template T
+     * @param callable(): T $aktion
+     * @return T
+     */
+    public static function asSystem(callable $aktion): mixed
+    {
+        $vorher = self::$system;
+        self::$system = true;
+        try {
+            return $aktion();
+        } finally {
+            self::$system = $vorher;
+        }
     }
 
     /**
@@ -289,6 +337,11 @@ abstract class PackageJobs
                 // ohne Netz eine brauchbare Antwort hat.
                 static::write($id, $job + ['state' => (string) ($job['state'] ?? 'done')]);
             }
+            // Ebenso die Angaben des Knotens: Übersicht, Kachel und
+            // Sicherheitsprüfung lesen sie, ohne jedes Mal zu fragen.
+            if (is_array($antwort['info'] ?? null) && $antwort['info'] !== []) {
+                static::store($id, 'remote', $antwort['info'] + ['mirrored' => time()]);
+            }
 
             return [
                 'job' => $job,
@@ -359,18 +412,7 @@ abstract class PackageJobs
             return;
         }
 
-        // Isolierte Webseiten leitet der Helfer selbst ab; bei allen anderen
-        // muss er das Verzeichnis bekommen, weil nur das Panel es kennt.
-        $isoliert = SiteIsolation::enabled($website);
-
-        $auftrag = json_encode(static::payload($website, $job) + [
-            'action' => (string) $job['action'],
-            'scope' => $isoliert ? 'site' : 'web',
-            'id' => $id,
-            'domain' => (string) $website['domain'],
-            'root' => $isoliert ? '' : (string) ($website['document_root'] ?? ''),
-            'packages' => array_values((array) ($job['packages'] ?? [])),
-        ], JSON_THROW_ON_ERROR);
+        $auftrag = static::request($website, $job);
 
         $prozess = proc_open(['sudo', '-n', static::HELPER],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
@@ -429,6 +471,71 @@ abstract class PackageJobs
     }
 
     /**
+     * Der Auftrag an den Helfer, als JSON.
+     *
+     * Isolierte Webseiten leitet der Helfer selbst ab; bei allen anderen
+     * muss er das Verzeichnis bekommen, weil nur das Panel es kennt.
+     *
+     * @param array<string, mixed> $website
+     * @param array<string, mixed> $job
+     */
+    protected static function request(array $website, array $job): string
+    {
+        $isoliert = SiteIsolation::enabled($website);
+
+        return json_encode(static::payload($website, $job) + [
+            'action' => (string) $job['action'],
+            'scope' => $isoliert ? 'site' : 'web',
+            'id' => (int) $website['id'],
+            'domain' => (string) $website['domain'],
+            'root' => $isoliert ? '' : (string) ($website['document_root'] ?? ''),
+            'packages' => array_values((array) ($job['packages'] ?? [])),
+        ], JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * Einen kurzen Vorgang sofort ausführen, ohne Warteschlange und ohne
+     * Protokolldatei — für das, worauf jemand im Browser wartet (Anmeldung
+     * ins WordPress-Backend). Prüft dasselbe wie queue(), außer ob gerade ein
+     * anderer Vorgang läuft: ein kurzer Lesevorgang darf neben einem langen
+     * laufen.
+     *
+     * @param array<string, mixed> $website
+     * @param array<string, mixed> $extra
+     * @return array{code: int, output: string, result: ?array<string, mixed>}
+     */
+    public static function runNow(array $website, string $action, array $extra = [], int $timeout = 60): array
+    {
+        if (!in_array($action, static::actions(), true)) {
+            throw new RuntimeException(t(static::NAME . '.unknown_action'));
+        }
+        if (!static::allowedOnWebsite($website)) {
+            throw new RuntimeException(t(static::NAME . '.not_allowed'));
+        }
+        if (!static::available()) {
+            throw new RuntimeException(t(static::NAME . '.not_installed'));
+        }
+
+        $lauf = ProcessRunner::run(['sudo', '-n', static::HELPER], null,
+            [static::REQUEST_VAR => static::request($website, ['action' => $action] + $extra),
+                'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin'], $timeout, 262144, t(static::NAME . '.start_failed'));
+
+        $ergebnis = null;
+        $ausgabe = $lauf['output'];
+        $stelle = strrpos($ausgabe, static::MARKER);
+        if ($stelle !== false) {
+            $ende = strpos($ausgabe, "\n", $stelle);
+            $json = substr($ausgabe, $stelle + strlen(static::MARKER), $ende === false ? null : $ende - $stelle - strlen(static::MARKER));
+            $daten = json_decode($json, true);
+            $ergebnis = is_array($daten) ? $daten : null;
+            // Die Ergebniszeile kann Geheimes tragen (Anmeldelink): nie zurück in die Ausgabe
+            $ausgabe = rtrim(substr($ausgabe, 0, $stelle));
+        }
+
+        return ['code' => $lauf['code'], 'output' => trim($ausgabe), 'result' => $ergebnis];
+    }
+
+    /**
      * Den Arbeiter abkoppeln.
      *
      * Ein Arbeiter für beide: er bekommt mit, um welche Art Vorgang es geht.
@@ -471,6 +578,52 @@ abstract class PackageJobs
         }
 
         return $offen;
+    }
+
+    // --- Ergebnis aus dem Protokoll --------------------------------------------
+
+    /**
+     * Die Marke, hinter der ein Helfer sein Ergebnis als JSON an das
+     * Protokoll hängt (sernuvio-sitetool). Ein eigener Kanal wäre sauberer,
+     * aber das Protokoll ist der einzige Weg, der schon da ist.
+     */
+    public const MARKER = '@@SERNUVIO-RESULT@@ ';
+
+    /**
+     * Die Ergebniszeile aus dem Protokoll schneiden.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function takeResult(int $id): ?array
+    {
+        $datei = static::directory() . '/' . $id . '.log';
+        $text = (string) @file_get_contents($datei);
+        $stelle = strrpos($text, static::MARKER);
+
+        if ($stelle === false) {
+            return null;
+        }
+
+        $ende = strpos($text, "\n", $stelle);
+        $json = substr($text, $stelle + strlen(static::MARKER), $ende === false ? null : $ende - $stelle - strlen(static::MARKER));
+        @file_put_contents($datei, rtrim(substr($text, 0, $stelle)) . "\n" . ($ende === false ? '' : substr($text, $ende + 1)), LOCK_EX);
+
+        $daten = json_decode($json, true);
+
+        return is_array($daten) ? $daten : null;
+    }
+
+    /** @param array<string, mixed> $daten */
+    protected static function store(int $id, string $art, array $daten): void
+    {
+        @file_put_contents(static::directory() . '/' . $id . '.' . $art . '.json',
+            json_encode($daten, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function stored(int $id, string $art): ?array
+    {
+        return static::readJson(static::directory() . '/' . $id . '.' . $art . '.json');
     }
 
     // --- Ablage ------------------------------------------------------------

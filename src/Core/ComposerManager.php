@@ -68,7 +68,7 @@ final class ComposerManager extends PackageJobs
         return ['dev' => ($job['dev'] ?? false) === true];
     }
 
-/**
+    /**
      * Der Zustand des Projekts: was in composer.json steht und was installiert ist.
      *
      * Gelesen und nicht ausgeführt — `composer show` würde für eine reine
@@ -158,7 +158,7 @@ final class ComposerManager extends PackageJobs
         );
     }
 
-/**
+    /**
      * Composer auf diesem Server einrichten.
      *
      * Läuft an einer Anfrage und nicht im abgekoppelten Arbeiter: der
@@ -175,50 +175,16 @@ final class ComposerManager extends PackageJobs
             return ['ok' => false, 'output' => t('composer.not_installed')];
         }
 
-        $prozess = @proc_open(['sudo', '-n', self::HELPER],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
-            $leitungen, null,
+        $ergebnis = ProcessRunner::run(['sudo', '-n', self::HELPER], null,
             ['SERNUVIO_COMPOSER' => json_encode(['action' => 'provision'], JSON_THROW_ON_ERROR),
-                'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin']);
+                'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin'],
+            self::PROVISION_TIMEOUT, 262144, t('composer.start_failed'));
 
-        if (!is_resource($prozess)) {
-            return ['ok' => false, 'output' => t('composer.start_failed')];
-        }
-
-        stream_set_blocking($leitungen[1], false);
-        $ende = time() + self::PROVISION_TIMEOUT;
-        $text = '';
-        $abgebrochen = false;
-
-        while (true) {
-            $teil = fread($leitungen[1], 65536);
-
-            if (is_string($teil) && $teil !== '') {
-                $text .= $teil;
-            }
-
-            if (!proc_get_status($prozess)['running']) {
-                $text .= (string) stream_get_contents($leitungen[1]);
-                break;
-            }
-
-            if (time() > $ende) {
-                proc_terminate($prozess, SIGKILL);
-                $abgebrochen = true;
-                break;
-            }
-
-            usleep(200000);
-        }
-
-        @fclose($leitungen[1]);
-        $code = proc_close($prozess);
-
-        if ($abgebrochen) {
+        if ($ergebnis['code'] === 124) {
             return ['ok' => false, 'output' => t('composer.provision_timed_out',
-                ['minutes' => intdiv(self::PROVISION_TIMEOUT, 60)]) . "\n" . $text];
+                ['minutes' => intdiv(self::PROVISION_TIMEOUT, 60)]) . "\n" . $ergebnis['output']];
         }
 
-        return ['ok' => $code === 0 && self::binary() !== null, 'output' => trim($text)];
+        return ['ok' => $ergebnis['code'] === 0 && self::binary() !== null, 'output' => trim($ergebnis['output'])];
     }
 }

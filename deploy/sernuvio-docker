@@ -1,0 +1,377 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Fixed privileged operations for one Docker container per website, behind
+ * the web server's proxy.
+ *
+ * WHY THIS IS CAREFUL. Access to the Docker daemon is access to root. So the
+ * panel never talks to Docker itself, and this helper decides everything that
+ * matters on its own, from root-owned files:
+ *
+ *   - Which images may run at all: the list in docker.ini. A request only
+ *     picks one of them by its exact name. A panel that has been taken over
+ *     still cannot start an image the administrator did not put there.
+ *   - How it runs: as the website's account (uid:gid), all capabilities
+ *     dropped, no-new-privileges, a pids, memory and CPU limit, a read-only
+ *     root file system with a private /tmp, published only on 127.0.0.1 and
+ *     only on a port from the range of docker.ini.
+ *   - What it sees of the host: one directory, <website>/.docker-data, as
+ *     /data (a dot directory: both web server templates refuse to serve
+ *     those). Nothing else is mounted, no Docker socket, no devices.
+ *   - Without user-namespace remapping or rootless Docker it refuses to run,
+ *     unless docker.ini says require_userns = no.
+ *
+ * ONLY ISOLATED WEBSITES: the container runs as the website's own account.
+ *
+ *   start | restart   write the systemd unit and (re)start it
+ *   stop              stop and disable it; the unit stays
+ *   disable           stop it and remove unit, environment and state
+ *   pull              fetch the configured image
+ *   status            a JSON line with the state of the unit
+ *   logs              the last lines of its journal
+ */
+
+const BASE = '/var/lib/sernuvio';
+const JAILS = BASE . '/site-jails';
+const AUTH = BASE . '/site-auth';
+const STATE = BASE . '/docker-apps';
+const ENV_DIR = '/etc/sernuvio/docker-env';
+const UNIT_DIR = '/etc/systemd/system';
+const SETTINGS = '/etc/sernuvio/docker.ini';
+const GROUP = 'sernuvio-sftp';
+const REQUEST = 'SERNUVIO_DOCKER';
+
+const ACTIONS = ['start', 'restart', 'stop', 'disable', 'pull', 'status', 'logs'];
+const RESERVED = ['HOME', 'PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH'];
+
+function fail(string $message): never
+{
+    fwrite(STDERR, $message . "\n");
+    exit(1);
+}
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && $stat['uid'] === 0 && ($stat['mode'] & 0022) === 0
+        && realpath($path) === $path && ($directory ? is_dir($path) : is_file($path));
+}
+
+function writeRootFile(string $path, string $content, int $mode): void
+{
+    $tmp = $path . '.tmp-' . bin2hex(random_bytes(4));
+    if (file_put_contents($tmp, $content, LOCK_EX) === false || !chmod($tmp, $mode)
+        || !chown($tmp, 0) || !chgrp($tmp, 0) || !rename($tmp, $path)) {
+        @unlink($tmp);
+        fail('Cannot write ' . $path);
+    }
+}
+
+/** @param list<string> $args */
+function run(array $args, bool $quiet = false): int
+{
+    $ausgabe = [];
+    exec(implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $ausgabe, $code);
+    if (!$quiet && $ausgabe !== []) {
+        fwrite(STDOUT, implode("\n", $ausgabe) . "\n");
+    }
+
+    return $code;
+}
+
+/** @return array<string, mixed> */
+function unitState(string $unit, ?int $port): array
+{
+    $ausgabe = [];
+    exec('/bin/systemctl show ' . escapeshellarg($unit)
+        . ' -p LoadState -p ActiveState -p SubState -p NRestarts -p UnitFileState -p ActiveEnterTimestamp -p Result 2>/dev/null', $ausgabe);
+    $werte = [];
+    foreach ($ausgabe as $zeile) {
+        $teile = explode('=', $zeile, 2);
+        if (count($teile) === 2) {
+            $werte[$teile[0]] = $teile[1];
+        }
+    }
+
+    return [
+        'loaded' => ($werte['LoadState'] ?? '') === 'loaded',
+        'active' => (string) ($werte['ActiveState'] ?? 'unknown'),
+        'sub' => (string) ($werte['SubState'] ?? ''),
+        'restarts' => (int) ($werte['NRestarts'] ?? 0),
+        'enabled' => ($werte['UnitFileState'] ?? '') === 'enabled',
+        'since' => (string) ($werte['ActiveEnterTimestamp'] ?? ''),
+        'result' => (string) ($werte['Result'] ?? ''),
+        'port' => $port,
+    ];
+}
+
+/** Bilder aus docker.ini: durch Komma oder Leerzeichen getrennt. @return list<string> */
+function allowedImages(array $settings): array
+{
+    $liste = [];
+    foreach (preg_split('/[\s,]+/', (string) ($settings['images'] ?? '')) ?: [] as $bild) {
+        if (validImage($bild)) {
+            $liste[] = $bild;
+        }
+    }
+
+    return $liste;
+}
+
+function validImage(string $bild): bool
+{
+    return strlen($bild) <= 200 && !str_starts_with($bild, '-')
+        && preg_match('#^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]{1,5})?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$#D', $bild) === 1;
+}
+
+/** Wem gehört welcher Port? Auch die Node.js-Anwendungen zählen mit. @return array<int, string> */
+function claimedPorts(): array
+{
+    $belegt = [];
+    foreach ([STATE, BASE . '/node-apps'] as $ordner) {
+        foreach (glob($ordner . '/svs_*.json') ?: [] as $datei) {
+            if (!trusted($datei)) {
+                continue;
+            }
+            $daten = json_decode((string) file_get_contents($datei), true);
+            if (is_array($daten) && is_int($daten['port'] ?? null)) {
+                $belegt[$daten['port']] = basename($datei, '.json');
+            }
+        }
+    }
+
+    return $belegt;
+}
+
+try {
+    if ($argc !== 1 || posix_geteuid() !== 0 || !trusted(__FILE__)
+        || !trusted(dirname(SETTINGS), true) || !trusted(SETTINGS)) {
+        fail('Docker support is not installed.');
+    }
+    umask(0027);
+
+    $settings = parse_ini_file(SETTINGS, false, INI_SCANNER_RAW);
+    if (!is_array($settings)) {
+        fail('Docker support is not installed.');
+    }
+    $docker = (string) ($settings['docker'] ?? '/usr/bin/docker');
+    if (!trusted($docker) || !is_executable($docker)) {
+        fail('Docker is missing, or not owned by root.');
+    }
+    $portMin = (int) ($settings['port_min'] ?? 31000);
+    $portMax = (int) ($settings['port_max'] ?? 31999);
+    $memoryMax = max(64, min(65536, (int) ($settings['memory_max'] ?? 1024)));
+    $cpuMax = max(0.1, min(64.0, (float) ($settings['cpu_max'] ?? 1)));
+    if ($portMin < 1024 || $portMax > 65535 || $portMin > $portMax) {
+        fail('Invalid port range in ' . SETTINGS);
+    }
+
+    $raw = (string) getenv(REQUEST);
+    if ($raw === '' || strlen($raw) > 65536) {
+        fail('Missing request.');
+    }
+    $request = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+    if (!is_array($request)) {
+        fail('Invalid request.');
+    }
+    putenv(REQUEST);
+
+    $action = $request['action'] ?? '';
+    $id = $request['id'] ?? null;
+    $domain = $request['domain'] ?? null;
+    if (!is_string($action) || !in_array($action, ACTIONS, true) || !is_int($id) || $id < 1
+        || !is_string($domain) || strlen($domain) > 253
+        || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)) {
+        fail('Invalid request.');
+    }
+
+    $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
+    $name = 'sernuvio-' . $user;
+    $unit = 'sernuvio-docker-' . $user . '.service';
+    $unitPath = UNIT_DIR . '/' . $unit;
+    $envPath = ENV_DIR . '/' . $user . '.env';
+    $statePath = STATE . '/' . $user . '.json';
+
+    if ($action === 'disable') {
+        if (is_file($unitPath)) {
+            run(['/bin/systemctl', 'disable', '--now', $unit], true);
+        }
+        run([$docker, 'rm', '-f', $name], true);
+        foreach ([$unitPath, $envPath, $statePath] as $datei) {
+            if (is_file($datei) && !is_link($datei)) {
+                unlink($datei);
+            }
+        }
+        run(['/bin/systemctl', 'daemon-reload'], true);
+        fwrite(STDOUT, "Container removed.\n");
+        exit(0);
+    }
+    if ($action === 'status' || $action === 'logs') {
+        $port = null;
+        if (trusted($statePath)) {
+            $daten = json_decode((string) file_get_contents($statePath), true);
+            $port = is_array($daten) && is_int($daten['port'] ?? null) ? $daten['port'] : null;
+        }
+        if ($action === 'status') {
+            fwrite(STDOUT, json_encode(unitState($unit, $port), JSON_UNESCAPED_SLASHES) . "\n");
+            exit(0);
+        }
+        $zeilen = $request['lines'] ?? 200;
+        $zeilen = is_int($zeilen) ? max(10, min(2000, $zeilen)) : 200;
+        passthru('/bin/journalctl -u ' . escapeshellarg($unit) . ' -n ' . $zeilen . ' --no-pager --no-hostname -o short-iso 2>&1');
+        exit(0);
+    }
+    if ($action === 'stop') {
+        if (is_file($unitPath)) {
+            run(['/bin/systemctl', 'disable', '--now', $unit]);
+        }
+        fwrite(STDOUT, json_encode(unitState($unit, null), JSON_UNESCAPED_SLASHES) . "\n");
+        exit(0);
+    }
+
+    // Ab hier wird etwas gestartet oder geholt: alles prüfen
+    $app = is_array($request['app'] ?? null) ? $request['app'] : [];
+    $image = is_string($app['image'] ?? null) ? $app['image'] : '';
+    if (!in_array($image, allowedImages($settings), true)) {
+        fail('This image is not allowed on this server (docker.ini).');
+    }
+    if ($action === 'pull') {
+        exit(run([$docker, 'pull', $image]));
+    }
+
+    // Ohne User-Namespaces wäre root im Container root auf dem Wirt
+    if (strtolower((string) ($settings['require_userns'] ?? 'yes')) !== 'no') {
+        $info = [];
+        exec(escapeshellarg($docker) . ' info --format ' . escapeshellarg('{{json .SecurityOptions}}') . ' 2>/dev/null', $info);
+        $optionen = strtolower(implode('', $info));
+        if (!str_contains($optionen, 'userns') && !str_contains($optionen, 'rootless')) {
+            fail('Docker runs without user namespaces. Enable userns-remap (or rootless Docker), or set require_userns = no in ' . SETTINGS . '.');
+        }
+    }
+
+    $jail = JAILS . '/' . $user;
+    $site = $jail . '/site';
+    $identity = AUTH . '/' . $user . '/site.json';
+    if (!trusted(BASE, true) || !trusted(JAILS, true) || !trusted($jail, true) || !trusted($identity)) {
+        fail('The website account is unavailable. Docker needs an isolated website.');
+    }
+    $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+    if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false)) {
+        fail('Unexpected website identity.');
+    }
+    $account = posix_getpwnam($user);
+    $group = posix_getgrnam(GROUP);
+    if ($account === false || (int) $account['uid'] === 0 || $group === false
+        || ((int) $account['gid'] !== (int) $group['gid'] && !in_array($user, (array) $group['members'], true))) {
+        fail('The website account is not a managed account.');
+    }
+    if (!is_dir($site) || is_link($site)) {
+        fail('The website directory is missing.');
+    }
+
+    $port = $app['port'] ?? null;
+    $innen = $app['internal_port'] ?? null;
+    if (!is_int($port) || $port < $portMin || $port > $portMax) {
+        fail('Port outside the allowed range ' . $portMin . '-' . $portMax . '.');
+    }
+    if (!is_int($innen) || $innen < 1 || $innen > 65535) {
+        fail('Invalid container port.');
+    }
+    $belegt = claimedPorts();
+    if (isset($belegt[$port]) && $belegt[$port] !== $user) {
+        fail('Port ' . $port . ' belongs to another website.');
+    }
+    $memory = is_int($app['memory'] ?? null) ? max(64, min($memoryMax, $app['memory'])) : min(256, $memoryMax);
+    $cpus = is_numeric($app['cpus'] ?? null) ? max(0.1, min($cpuMax, round((float) $app['cpus'], 2))) : min(0.5, $cpuMax);
+
+    // Datenordner: dem Konto der Webseite, im Verzeichnis der Webseite
+    $daten = $site . '/.docker-data';
+    if (is_link($daten)) {
+        fail('.docker-data must not be a symbolic link.');
+    }
+    if (!is_dir($daten)) {
+        if (!mkdir($daten, 0770) || !chown($daten, (int) $account['uid']) || !chgrp($daten, (int) $account['gid'])) {
+            fail('Cannot create .docker-data.');
+        }
+    }
+
+    $env = is_array($app['env'] ?? null) ? $app['env'] : [];
+    if (count($env) > 50) {
+        fail('Too many environment variables.');
+    }
+    $envZeilen = [];
+    foreach ($env as $schluessel => $wert) {
+        if (!is_string($schluessel) || preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/D', $schluessel) !== 1
+            || in_array(strtoupper($schluessel), RESERVED, true)) {
+            fail('Invalid environment variable name.');
+        }
+        if (!is_string($wert) || strlen($wert) > 4096 || preg_match('/[\x00\r\n]/', $wert) === 1) {
+            fail('Invalid value for ' . $schluessel . '.');
+        }
+        // docker --env-file: KEY=VALUE je Zeile, ohne Anführungszeichen
+        $envZeilen[] = $schluessel . '=' . $wert;
+    }
+
+    foreach ([STATE => 0700, ENV_DIR => 0700] as $verzeichnis => $modus) {
+        if (!is_dir($verzeichnis) && !mkdir($verzeichnis, $modus, true)) {
+            fail('Cannot create ' . $verzeichnis);
+        }
+        chown($verzeichnis, 0);
+        chgrp($verzeichnis, 0);
+        chmod($verzeichnis, $modus);
+    }
+
+    $lauf = [$docker, 'run', '--rm', '--name', $name,
+        '--user', (int) $account['uid'] . ':' . (int) $account['gid'],
+        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+        '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m',
+        '--pids-limit', '256', '--memory', $memory . 'm', '--cpus', (string) $cpus,
+        '--publish', '127.0.0.1:' . $port . ':' . $innen,
+        '--env-file', $envPath,
+        '--mount', 'type=bind,source=' . $daten . ',target=/data',
+        '--log-driver', 'journald',
+        $image];
+    $unitText = implode("\n", [
+        '# Sernuvio: Docker-Container für ' . $domain . '. Wird beim nächsten Start überschrieben.',
+        '[Unit]',
+        'Description=Sernuvio container (' . $domain . ')',
+        'After=docker.service network-online.target',
+        'Requires=docker.service',
+        '',
+        '[Service]',
+        'Type=simple',
+        'ExecStartPre=-' . $docker . ' rm -f ' . $name,
+        'ExecStart=' . implode(' ', array_map(static fn (string $teil): string => preg_match('/^[A-Za-z0-9_.,:=\/@+-]+$/', $teil) === 1
+            ? $teil : '"' . addcslashes($teil, '"\\') . '"', $lauf)),
+        'ExecStop=' . $docker . ' stop -t 10 ' . $name,
+        'Restart=on-failure',
+        'RestartSec=5',
+        'StartLimitBurst=5',
+        'TimeoutStartSec=300',
+        '',
+        '[Install]',
+        'WantedBy=multi-user.target',
+        '',
+    ]);
+
+    writeRootFile($envPath, implode("\n", $envZeilen) . "\n", 0600);
+    writeRootFile($unitPath, $unitText, 0644);
+    writeRootFile($statePath, json_encode(['user' => $user, 'id' => $id, 'domain' => $domain, 'port' => $port, 'image' => $image],
+        JSON_UNESCAPED_SLASHES) . "\n", 0600);
+
+    run(['/bin/systemctl', 'daemon-reload'], true);
+    $laeuft = (unitState($unit, $port)['active'] ?? '') === 'active';
+    $code = $action === 'restart' && $laeuft ? run(['/bin/systemctl', 'restart', $unit]) : run(['/bin/systemctl', 'enable', '--now', $unit]);
+    if ($code === 0 && $action === 'restart') {
+        run(['/bin/systemctl', 'enable', $unit], true);
+    }
+    sleep(3);
+    $stand = unitState($unit, $port);
+    fwrite(STDOUT, json_encode($stand, JSON_UNESCAPED_SLASHES) . "\n");
+    exit($code === 0 && $stand['active'] === 'active' ? 0 : 1);
+} catch (Throwable $error) {
+    fail($error->getMessage());
+}

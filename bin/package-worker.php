@@ -13,20 +13,25 @@ declare(strict_types=1);
  * laufen. Composer und Python dürfen sich dagegen überschneiden: sie teilen
  * weder Verzeichnis noch Werkzeug.
  *
- * Aufruf: php bin/package-worker.php composer|python
+ * Aufruf: php bin/package-worker.php composer|python|nodejs|wordpress|malware
  */
 
 require __DIR__ . '/../vendor/autoload.php';
 
 use Sernuvio\Core\App;
 use Sernuvio\Core\ComposerManager;
+use Sernuvio\Core\MalwareScan;
+use Sernuvio\Core\NodeApps;
+use Sernuvio\Core\PhpApp;
 use Sernuvio\Core\PythonManager;
+use Sernuvio\Core\WordPress;
 use Sernuvio\Repositories\WebsiteRepository;
 
 App::init(dirname(__DIR__));
 
 /** @var array<string, class-string<Sernuvio\Core\PackageJobs>> $arten */
-$arten = ['composer' => ComposerManager::class, 'python' => PythonManager::class];
+$arten = ['composer' => ComposerManager::class, 'python' => PythonManager::class, 'nodejs' => NodeApps::class,
+    'wordpress' => WordPress::class, 'malware' => MalwareScan::class, 'phpapp' => PhpApp::class];
 $art = (string) ($argv[1] ?? '');
 
 if (!isset($arten[$art])) {
