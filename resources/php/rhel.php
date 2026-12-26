@@ -18,6 +18,7 @@ return [
 
     'fpm_service' => 'php{vs}-php-fpm',
     'cli_binary' => '/usr/bin/php{vs}',
+    'fpm_binary' => '/opt/remi/php{vs}/root/usr/sbin/php-fpm',
     'config_dir' => '/etc/opt/remi/php{vs}',
     'fpm_conf_dir' => '/etc/opt/remi/php{vs}/php.d',
     'cli_conf_dir' => '/etc/opt/remi/php{vs}/php.d',

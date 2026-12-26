@@ -1120,6 +1120,8 @@ Mit `php.auto_install` (Vorgabe an) legt der Planer einen Auftrag an, sobald ein
 
 - **Nur neuere als die neueste vorhandene und nur von php.net freigegebene** (`newVersions()`, rein, getestet). Die Quelle führt Vorabversionen schon
   Monate früher und alte Zweige noch lange. Ohne Stand von php.net kommt nichts von selbst.
+- **Installiert ist nur, was ein Programm hat** (`cli_binary`, `fpm_binary` im Profil). `/etc/php/<version>` gibt es auf manchen Servern leer auch für 5.6 bis 8.3;
+  bis 0.21.0 zählten sie als installiert und standen bei den Webseiten zur Wahl.
 - **Mit denselben Erweiterungen** wie die bisher neueste (`like` im Auftrag, der Helfer sieht in der Paketdatenbank nach). Fehlt ein Paket in der neuen
   Version (opcache steckt ab 8.5 im Kern), wird es übersprungen, statt alles scheitern zu lassen.
 - **Nichts wechselt von selbst:** `createJob()` hält `hosting.default_php_version` vorher fest, sonst zögen Webseiten ohne eigene Angabe um. Der Helfer lässt

@@ -3145,6 +3145,25 @@ pruefe('PHP: nur neue, freigegebene Versionen kommen von selbst', static functio
     gleich(['8.5', '8.6'], $neu(['8.4'], ['8.1', '8.3', '8.4', '8.6', '8.5', '8.7', '9.0']), 'ältere und noch nicht freigegebene bleiben weg');
     gleich([], $neu(['8.4', '8.6'], ['8.5', '8.6']), 'eine ausgelassene Version kommt nicht nachträglich');
     gleich([], $neu([], ['8.5']), 'ohne vorhandene Version entscheidet install.sh');
+
+    // Leere Ordner wie /etc/php/7.4 sind keine installierte Version
+    $tmp = sys_get_temp_dir() . '/sernuvio-php-' . bin2hex(random_bytes(4));
+    foreach (['etc/5.6', 'etc/7.4/mods-available', 'etc/8.3/fpm', 'etc/8.4', 'etc/8.5', 'bin'] as $ordner) {
+        mkdir($tmp . '/' . $ordner, 0700, true);
+    }
+    touch($tmp . '/bin/php8.4');
+    touch($tmp . '/bin/php-fpm8.4');
+    touch($tmp . '/bin/php8.5');
+    $m = new \Sernuvio\Core\PhpManager();
+    foreach (['debian', 'rhel'] as $name) {
+        $profil = require __DIR__ . '/../resources/php/' . $name . '.php';
+        wahr(isset($profil['cli_binary'], $profil['fpm_binary']), $name . ': Programme genannt');
+    }
+    (new ReflectionProperty($m, 'profile'))->setValue($m, ['version_glob' => $tmp . '/etc/*', 'version_pattern' => '/^\d+\.\d+$/',
+        'cli_binary' => $tmp . '/bin/php{v}', 'fpm_binary' => $tmp . '/bin/php-fpm{v}']);
+    gleich(['8.4', '8.5'], $m->installedVersions(), 'nur was es wirklich gibt');
+    gleich([true, false, false], [$m->fpmInstalled('8.4'), $m->fpmInstalled('8.5'), $m->fpmInstalled('8.3')], 'FPM');
+    exec('rm -rf ' . escapeshellarg($tmp));
 });
 pruefe('Themes: nur Links zu GitHub, nur geprüfte Werte', static function (): void {
     $t = \Sernuvio\Core\Themes::class;

@@ -19,6 +19,7 @@ return [
     // Dienst und Pfade
     'fpm_service' => 'php{v}-fpm',
     'cli_binary' => '/usr/bin/php{v}',
+    'fpm_binary' => '/usr/sbin/php-fpm{v}',
     'config_dir' => '/etc/php/{v}',
     'fpm_conf_dir' => '/etc/php/{v}/fpm/conf.d',
     'cli_conf_dir' => '/etc/php/{v}/cli/conf.d',

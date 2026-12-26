@@ -256,6 +256,12 @@ final class PhpManager
     {
         // Hier wird gefragt, nicht beim Seitenaufruf: apt-cache braucht gut eine Sekunde
         $this->availableVersions(true);
+        // Immer eine nach der anderen: Die nächste richtet sich nach den Erweiterungen der vorigen
+        foreach ($this->jobs(20) as $job) {
+            if (in_array($job['status'], [self::JOB_PENDING, self::JOB_RUNNING], true)) {
+                return '';
+            }
+        }
         $vorhanden = $this->installedVersions();
         foreach (self::newVersions($this->offeredVersions(), $vorhanden, PhpReleases::phase(...)) as $version) {
             if ($this->hasOpenJob($version)) {
@@ -382,7 +388,8 @@ final class PhpManager
 
             // Debian liefert "8.3" direkt, Remi "php83" in zwei Gruppen
             $version = count($matches) >= 3 ? $matches[1] . '.' . $matches[2] : $name;
-            if (self::isValidVersion($version)) {
+            // Ein Ordner allein heißt nichts: Pakete legen ihn auch für Versionen an, die es hier nicht gibt, oder lassen ihn zurück
+            if (self::isValidVersion($version) && (is_file($this->expand((string) $profile['cli_binary'], $version)) || $this->fpmInstalled($version))) {
                 $found[$version] = true;
             }
         }
@@ -424,12 +431,7 @@ final class PhpManager
 
     public function fpmInstalled(string $version): bool
     {
-        $profile = $this->profile();
-
-        // Debian legt je SAPI ein Verzeichnis an; Remi hat nur eines für alles
-        $fpmDir = dirname($this->expand((string) $profile['fpm_conf_dir'], $version));
-
-        return is_dir($fpmDir);
+        return is_file($this->expand((string) $this->profile()['fpm_binary'], $version));
     }
 
     /**
@@ -470,7 +472,8 @@ final class PhpManager
      * Paketnamen: der Helfer setzt die Namen selbst aus seinem Profil zusammen.
      *
      * @param list<string> $extensions
-     * @param string $like übernimmt zusätzlich die Erweiterungen dieser installierten Version
+     * @param string $like übernimmt zusätzlich die Erweiterungen dieser installierten Version. Ohne Angabe und ohne ausgewählte
+     *   Erweiterungen ist es die Vorgabe des Servers: Ein nacktes PHP ohne MySQL nützt keiner Webseite
      */
     public function createJob(string $version, array $extensions, bool $withFpm, string $like = ''): string
     {
@@ -498,8 +501,13 @@ final class PhpManager
             PanelOptions::save(['hosting.default_php_version' => Hosting::phpVersion('')]);
         }
 
+        if ($like === '' && $withFpm && $selected === []) {
+            $vorgabe = Hosting::phpVersion('');
+            $like = in_array($vorgabe, $vorhanden, true) ? $vorgabe : (string) end($vorhanden);
+        }
+
         return $this->writeJob(['version' => $version, 'extensions' => array_values(array_unique($selected)), 'fpm' => $withFpm]
-            + ($like === '' ? [] : ['like' => $like]));
+            + ($like === '' || $like === $version ? [] : ['like' => $like]));
     }
 
     /** @param array<string, mixed> $angaben */
