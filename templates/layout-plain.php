@@ -17,6 +17,7 @@ use Sernuvio\Core\View;
             <?= View::partial('partials/theme-menu') ?>
             <?= View::partial('partials/language-menu', ['alignment' => 'dropdown-menu-start']) ?>
         </div>
+        <p class="small text-center text-secondary mt-3 mb-0"><a class="link-secondary" href="<?= e(\Sernuvio\Core\License::source()) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a> · AGPL-3.0</p>
     </div>
 </div>
 <script src="<?= e(asset('/assets/vendor/bootstrap.bundle.min.js')) ?>"></script>

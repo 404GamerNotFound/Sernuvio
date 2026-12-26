@@ -14,7 +14,7 @@ final class LicenseController
 {
     public function show(): void
     {
-        View::render('settings/license', ['title' => t('license.title'), 'state' => License::state(), 'shop' => License::SHOP]);
+        View::render('settings/license', ['title' => t('license.title'), 'state' => License::state(), 'shop' => License::SHOP, 'source' => License::source()]);
     }
 
     public function activate(): void

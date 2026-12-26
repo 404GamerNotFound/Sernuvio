@@ -2675,12 +2675,22 @@ pruefe('Lizenz: Unterschrift', static function (): void {
     gleich(null, \Sernuvio\Core\License::verify(base64_encode($text), $sig));
     gleich(null, \Sernuvio\Core\License::verify('', '', $offen));
 });
-pruefe('Lizenz: gleiche Schlüssel und Texte an allen Stellen', static function (): void {
-    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-apply');
-    wahr(str_contains($helfer, "'" . \Sernuvio\Core\License::PUBLIC_KEY . "'"), 'öffentlicher Schlüssel im Helfer');
-    wahr(str_contains($helfer, '"' . trim(\Sernuvio\Core\License::CONTEXT)), 'Vorsatz im Helfer');
+pruefe('Lizenz: Open Source ist ab Werk unbegrenzt und fragt niemanden', static function (): void {
+    $s = \Sernuvio\Core\License::state();
+    gleich(['opensource', true, 0], [$s['type'], $s['usable'], $s['until']]);
+    wahr(\Sernuvio\Core\License::permits('/websites'), 'Schreiben erlaubt');
+    gleich(false, \Sernuvio\Core\License::refreshIfDue(time()));
+    \Sernuvio\Core\License::guard();
+    wahr(!str_contains((string) file_get_contents(__DIR__ . '/../config/app.php'), "'required' =>"), 'nicht eingeschaltet');
+    wahr(!str_contains((string) file_get_contents(__DIR__ . '/../deploy/sernuvio-apply'), 'license/state.json'), 'Helfer fragt nicht nach einer Lizenz');
+    wahr(str_contains((string) file_get_contents(__DIR__ . '/../LICENSE'), 'GNU AFFERO GENERAL PUBLIC LICENSE'), 'Lizenztext liegt bei');
+    foreach (['templates/partials/sidebar.php', 'templates/layout-plain.php'] as $v) {
+        wahr(str_contains((string) file_get_contents(__DIR__ . '/../' . $v), 'License::source()'), $v);
+    }
+});
+pruefe('Lizenz: Texte zu jedem Stand', static function (): void {
     $de = require __DIR__ . '/../lang/de.php';
-    foreach (['node', 'trial', 'licensed', 'pending', 'trial_expired', 'expired', 'unreachable', 'moved', 'revoked', 'unknown_key', 'too_many_moves', 'clock'] as $typ) {
+    foreach (['opensource', 'node', 'trial', 'licensed', 'pending', 'trial_expired', 'expired', 'unreachable', 'moved', 'revoked', 'unknown_key', 'too_many_moves', 'clock'] as $typ) {
         wahr(isset($de['license.type.' . $typ], $de['license.text.' . $typ]), $typ);
     }
     foreach (['trial', 'trial_expired', 'expired', 'moved', 'revoked', 'unknown_key', 'too_many_moves'] as $typ) {

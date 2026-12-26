@@ -4,9 +4,28 @@ declare(strict_types=1);
 /**
  * @var array{type: string, usable: bool, until: int, key_hint: string, checked_at: int, error: string} $state
  * @var string $shop
+ * @var string $source
  */
 $typ = $state['type'];
 $tage = $state['until'] > 0 ? max(0, (int) ceil(($state['until'] - time()) / 86400)) : 0;
+if ($typ === 'opensource'): ?>
+<div class="mb-4">
+    <h1 class="h4 mb-1"><?= e(t('license.title')) ?></h1>
+    <p class="text-secondary mb-0"><?= e(t('license.os_intro')) ?></p>
+</div>
+<div class="card" style="max-width: 44rem">
+    <div class="card-body">
+        <span class="badge text-bg-success mb-2"><?= e(t('license.type.opensource')) ?></span>
+        <p><?= e(t('license.text.opensource')) ?></p>
+        <p><?= e(t('license.os_modified')) ?></p>
+        <p><?= e(t('license.os_warranty')) ?></p>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-primary" href="<?= e($source) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a>
+            <a class="btn sv-chip" href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener"><?= e(t('license.os_text')) ?></a>
+        </div>
+    </div>
+</div>
+<?php return; endif;
 $farbe = !$state['usable'] ? 'danger' : ($typ === 'licensed' || $typ === 'node' ? 'success' : 'warning');
 ?>
 <div class="mb-4">

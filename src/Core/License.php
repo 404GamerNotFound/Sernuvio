@@ -6,7 +6,11 @@ namespace Sernuvio\Core;
 use RuntimeException;
 
 /**
- * Lizenz dieser Installation: 14 Tage Testzeit, danach ein Schlüssel von sernuvio.de.
+ * Sernuvio ist Open Source (AGPL-3.0, Datei LICENSE). Jede Installation hat von selbst eine
+ * unbegrenzte Lizenz: ohne Schlüssel, ohne Frist und ohne Anfrage an sernuvio.de.
+ *
+ * Alles Weitere gilt nur mit `license.required` in config/app.php, was heute niemand setzt:
+ * 14 Tage Testzeit, danach ein Schlüssel von sernuvio.de.
  *
  * sernuvio.de antwortet mit einer unterschriebenen Bescheinigung (Ed25519), die nur für
  * diese Installation auf diesem Server gilt und nach spätestens 14 Tagen ausläuft. Der
@@ -17,16 +21,16 @@ use RuntimeException;
  * gehören den Kunden des Betreibers. Offen bleibt auch, was der Sicherheit dient oder
  * Daten herausgibt (ALLOWED).
  *
- * Geprüft wird an mehreren Stellen, die nichts voneinander wissen: Router, REST-API,
- * die Repositories beim Anlegen (guard) und der root-Helfer sernuvio-apply, der die
- * Bescheinigung mit eigener Kopie des öffentlichen Schlüssels prüft.
+ * Gefragt wird im Router, in der REST-API und in den Repositories beim Anlegen (guard).
  */
 final class License
 {
-    /** Gegenstück liegt nur auf sernuvio.de (storage/signing.key). Auch in deploy/sernuvio-apply. */
+    /** Gegenstück liegt nur auf sernuvio.de (storage/signing.key). */
     public const PUBLIC_KEY = 'wzWSvnV8DJbChJMe/oJDIOrDbjCY93CJS1PhJ/o37lE=';
     public const CONTEXT = "sernuvio-license-v1\n";
     public const SHOP = 'https://sernuvio.de';
+    /** Wer eine veränderte Fassung anbietet, trägt unter `source_url` seine eigene Adresse ein (AGPL-3.0, Abschnitt 13). */
+    public const SOURCE = 'https://github.com/404GamerNotFound/Sernuvio';
 
     /** Ohne je eine Antwort von sernuvio.de: so lange läuft alles, damit ein Update niemanden aussperrt. */
     public const PENDING_DAYS = 7;
@@ -43,10 +47,13 @@ final class License
 
     /**
      * @return array{type: string, usable: bool, until: int, key_hint: string, install_id: string, checked_at: int, error: string}
-     *         type: node, trial, licensed, pending, trial_expired, expired, unreachable, moved, revoked, unknown_key, too_many_moves, clock
+     *         type: opensource, node, trial, licensed, pending, trial_expired, expired, unreachable, moved, revoked, unknown_key, too_many_moves, clock
      */
     public static function state(): array
     {
+        if (!self::required()) {
+            return ['type' => 'opensource', 'usable' => true, 'until' => 0, 'key_hint' => '', 'install_id' => '', 'checked_at' => 0, 'error' => ''];
+        }
         if (self::$cache !== null) {
             return self::$cache;
         }
@@ -100,6 +107,19 @@ final class License
         return ['type' => (string) $b['type'], 'usable' => true, 'until' => $bis, 'foreign' => $fremd];
     }
 
+    private static function required(): bool
+    {
+        return App::config('license.required', false) === true;
+    }
+
+    /** Adresse des Quellcodes, die jeder Benutzer der Oberfläche angeboten bekommt. */
+    public static function source(): string
+    {
+        $adresse = (string) App::config('source_url', self::SOURCE);
+
+        return str_starts_with($adresse, 'https://') ? $adresse : self::SOURCE;
+    }
+
     public static function usable(): bool
     {
         return self::state()['usable'];
@@ -147,6 +167,9 @@ final class License
     /** Schlüssel eintragen. @return string leer bei Erfolg, sonst der Grund als Text */
     public static function activate(string $key): string
     {
+        if (!self::required()) {
+            return '';
+        }
         $key = trim($key);
         if ($key === '' || strlen($key) > 60) {
             return t('license.error.unknown_key');
@@ -169,6 +192,9 @@ final class License
     /** Beim Lizenzserver nachfragen. @return string leer bei Erfolg, sonst der Grund als Text */
     public static function refresh(): string
     {
+        if (!self::required()) {
+            return '';
+        }
         self::state();
         $s = self::read();
         try {
@@ -187,7 +213,7 @@ final class License
     public static function refreshIfDue(int $now): bool
     {
         $stand = self::state();
-        if ($stand['type'] === 'node') {
+        if (in_array($stand['type'], ['opensource', 'node'], true)) {
             return false;
         }
         $s = self::read();

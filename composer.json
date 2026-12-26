@@ -2,6 +2,7 @@
     "name": "sernuvio/sernuvio",
     "description": "Webhosting-Verwaltung: Webseiten sowie FTP- und SSH-Zugänge verwalten",
     "type": "project",
+    "license": "AGPL-3.0-only",
     "require": {
         "php": ">=8.2",
         "ext-pdo": "*",

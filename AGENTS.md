@@ -357,34 +357,29 @@ in `templates/setup/`, Texte `setup.*`. Ein Test prüft, dass `install.sh` jeden
 
 ## Lizenz
 
-14 Tage Testzeit ab der ersten Antwort von sernuvio.de, danach ein Schlüssel. Server, Verkauf und Webseite liegen im eigenen Repository
-`Sernuvio-Website`. Seite `/settings/license` (`LicenseController`), `Core\License`, `bin/license.php`, Stand in `storage/license/state.json`.
+Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LICENSE`). Kein Verkauf, keine Testzeit, keine Schlüssel.
 
-- **Bescheinigung:** Der Planer fragt zweimal am Tag `POST /api/v1/license`. Die Antwort ist mit Ed25519 unterschrieben und an Kennung,
-  Prüfsumme der `machine-id` und Nonce gebunden; sie gilt höchstens 14 Tage. Der öffentliche Schlüssel steht in `License::PUBLIC_KEY` **und** in
-  `deploy/sernuvio-apply` (ein Test vergleicht). `license.server` ist frei wählbar, weil nur die Unterschrift zählt.
-- **Ohne gültige Lizenz** ist die Oberfläche schreibgeschützt. **Nie** angehalten werden Webseiten, Mail, Datenbanken, Zertifikate, geplante
-  Aufgaben und Sicherungen. Offen bleiben auch Konto, Passwörter, Updates, Sicherheit und Sichern (`License::ALLOWED`).
-- **Vier Stellen, unabhängig voneinander:** `Router::dispatch` (jeder POST mit Anmeldung), `ApiController` (402 `license_required`; die App-Brücke
-  geht durch den Router), `License::guard()` in den Repositories beim Anlegen von Webseite, Datenbank und Mail-Domain, und der root-Helfer
-  `sernuvio-apply`, der **neue** Webseiten ohne gültige Bescheinigung ablehnt. Bestehende übernimmt er immer.
-- **Hosting-Knoten** brauchen keine Lizenz (`ClusterHosting::isWorker()`). Nach einer Übernahme im HA-Verbund passt der Server nicht zur
-  Bescheinigung: eine Stunde lang gilt sie weiter, der Planer fragt alle fünf Minuten neu.
-- **Noch nie eine Antwort bekommen:** sieben Tage läuft alles (`pending`), damit ein Update niemanden aussperrt.
-- **Grenze:** Es ist PHP auf einem Server, auf dem der Kunde root ist. Wer den Code ändert, kommt daran vorbei; nur Kopieren von Dateien,
-  Zurückstellen der Uhr, ein eigener Lizenzserver oder eine Neuinstallation reichen nicht.
-- **Testzeit verlängern:** nur der Betreiber auf sernuvio.de (`/admin/testversionen`). Dafür zeigt `/settings/license` die Kennung (`install_id`).
-- In der App gibt es keinen Verweis auf den Kauf (Regel des App Store), nur die Meldung.
-- Geprüft: ganzer Ablauf gegen einen lokalen Lizenzserver, get.sh bis zum Start von `install.sh`, die Migration für sich. **Nicht geprüft:**
-  Installation und Update auf einem echten Server, `sernuvio-apply` als root.
+- **Warum kein Verkauf:** Die EU-Produkthaftung (Richtlinie 2024/2853, Art. 2 Abs. 2) nimmt freie Software nur aus, wenn sie außerhalb einer
+  Geschäftstätigkeit bereitgestellt wird. Ein Preis hebt das auf, ebenso personenbezogene Daten, die für etwas anderes als Sicherheit,
+  Kompatibilität und Interoperabilität dienen. **Deshalb nichts einbauen, was Daten sammelt, wirbt, Konten verlangt oder etwas verkauft**, ohne
+  den Betreiber ausdrücklich zu fragen. Das betrifft nicht `billing`: Damit rechnet ein Hoster mit seinen eigenen Kunden ab.
+- `License::state()` liefert immer `opensource`, unbegrenzt und ohne Anfrage an sernuvio.de. Seite `/settings/license`.
+- **Die alte Prüfung bleibt im Code** (Bescheinigung, Schreibschutz, Schlüssel) und gilt nur mit `license.required = true` in `config/app.php`.
+  Aus dem root-Helfer `sernuvio-apply` ist sie entfernt.
+- Panels bis 0.15 fragen noch; sernuvio.de antwortet jedem mit einer unbegrenzten Lizenz und speichert nichts (`sales = false` dort).
+- **Quellcode anbieten** (AGPL, Abschnitt 13): `License::source()` steht in der Seitenleiste und auf den Seiten ohne Anmeldung. Nicht entfernen.
+  Wer eine veränderte Fassung anbietet, setzt `source_url` in `config/app.php`.
+- Neue mitgelieferte Teile brauchen eine Lizenz, die zur AGPL-3.0 passt, und gehören in den Abschnitt „Lizenz“ der `README.md`.
+- **Dieses Repository ist zur Veröffentlichung bestimmt:** keine Hostnamen, IP-Adressen, Namen oder Zugänge echter Server. Betriebsnotizen
+  gehören nach `AGENTS.local.md` (nicht im Git).
 
 ## Neue Versionen des Panels
 
-GitHub (privat) → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hinweis auf der Startseite (`Alerts`).
+GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hinweis auf der Startseite (`Alerts`).
 
 1. **Release auf GitHub veröffentlichen**, Tag `v1.2.3`. `.github/workflows/release.yml` setzt die Zahl in `Core\Version` ein, lässt die Tests
    laufen und ruft `./rollout.sh package`. Angehängt werden Paket für neue Server, Updatepaket (`.run`) und `latest.json`, beide Pakete ohne
-   `AGENTS.md` und `rollout.sh` (beschreiben die eigenen Server). Die Version steht in `Core\Version`, **nicht** in `config/app.php`: Die fasst
+   `AGENTS.md` und `rollout.sh` (braucht nur, wer entwickelt). Die Version steht in `Core\Version`, **nicht** in `config/app.php`: Die fasst
    ein Update nie an.
 2. **sernuvio.de** holt das neueste Release mit einem nur lesenden Token (`Releases` im Repository `Sernuvio-Website`). Panels sprechen nie mit GitHub.
 3. **Panel:** `Core\PanelUpdate` fragt viermal am Tag nach und zeigt an. Der Knopf legt den Auftrag `panel` an; Hosting-Server bekommen ihn über
@@ -649,9 +644,7 @@ einschließlich Assets und Installationshelfern. `deploy/release-paths.sh` legt 
 Dateien zum Release gehören. Das Paket enthält insbesondere keinen Inhalt aus `storage/`,
 keine `config/app.php`, keine lokalen Konfigurationsdateien und keinen Git-Verlauf.
 
-Für NeoServer das Paket per SFTP auf die Zielserver nach `/root/sernuvio-update.run` laden.
-Das Skript **Sernuvio · Vollständiger Rollout** ist in NeoServer für die ZAP-Gruppe vorgesehen.
-Es lässt auf jeder Instanz die Vorprüfung laufen und startet das Paket nur, wenn sie erfolgreich ist.
+Das Paket per SFTP auf den Zielserver laden und dort als root starten.
 Für Rechner mit bereits funktionierendem OpenSSH-Zugang gibt es alternativ
 `./rollout.sh deploy [--dry-run] root@SERVER [root@WEITERER-SERVER …]`. Der Befehl prüft
 hinterlegte Hostschlüssel und verarbeitet die angegebenen Server nacheinander.
@@ -697,15 +690,6 @@ nicht leer ist oder schon eine Installation enthält, wird abgelehnt.
 
 Nach einem Verschieben zieht der Installer den Eintrag des Planers auf den neuen Pfad um; sonst
 zeigte er weiter auf einen Ordner, den es nicht mehr gibt, und lief still ins Leere.
-
-Der Cluster-Hauptserver verwendet seit dem 23. November 2026 `/opt/sernuvio`.
-Beim Umzug wurden die vorhandene Installation und `storage/` auf demselben Dateisystem
-verschoben. Die root-eigene Installationsmarke, Apache-vHosts, der Panel-FPM-Pool, die
-Pfadkonfiguration der Helfer und die Crontab des Panel-Benutzers verweisen direkt auf
-`/opt/sernuvio`. Die Dateiliste des Rollouts wurde für den neuen Pfad übernommen.
-Der alte Pfad `/var/www/manage.brueser.eu/current` dient als Verweis für bestehende absolute
-Pfade, etwa in gespeicherten Einträgen. Die gesicherte Panel-Datenbank und die ursprüngliche
-Dienstkonfiguration liegen root-geschützt unter `/root/sernuvio-relocation.*`.
 
 Die APT-Paketprüfung wertet die Paketkandidaten auch bei einer deutschsprachigen
 Serverinstallation zuverlässig aus. Bei der Dienstsuche gilt ein fehlender optionaler
@@ -1300,7 +1284,7 @@ einer neuen Domain: http leitet auf https um, für den Namen gibt es aber noch k
 seit dem Auffang-Server bricht der Handschlag ab (`connection`). Geprüft in Ubuntu 24.04 mit nginx: direkt,
 http→https mit Datei, https ohne Server, Umleitung auf www mit leerem Verzeichnis (404), Port 8080.
 
-**`reload_command` fehlte in cert.conf (gefunden am 28.11.2026 auf dem Live-Server).** `konf_anlegen`
+**`reload_command` fehlte in cert.conf (gefunden am 28.11.2026).** `konf_anlegen`
 kommentiert bei Apache die nginx-Zeilen aus und schaltet die auskommentierten Apache-Zeilen ein. In
 `cert.conf.example` gab es keine Apache-Zeile, also stand danach gar kein `reload_command` drin, und
 `sernuvio-cert` brach bei **jedem** Aufruf ab („Eintrag fehlt in /etc/sernuvio/cert.conf: reload_command") —
@@ -1861,13 +1845,6 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
   Anfrage erneut sendet. Lokaler Eintrag und Freigabe der Reservierung laufen in einer
   Datenbanktransaktion. Limitänderungen für Kundenserver prüfen und aktualisieren dieselbe
   Zuteilung. Eine erfolgreiche Löschung über Sernuvio gibt die Ressourcen wieder frei.
-- Am 25. November 2026 wurde das vollständige Sernuvio-Release mit `029_game_quotas.sql`
-  auf Hauptserver, Frankfurt 2, ZAP-Hosting Deutschland und ZAP-Hosting Finnland installiert.
-  Jede Instanz erhielt vor offenen Migrationen eine mit `PRAGMA quick_check` geprüfte
-  SQLite-Sicherung unter `/var/lib/sernuvio-rollouts/game-quota-schema.*/panel.sqlite`.
-  Nach dem Austausch wurden auf allen vier Instanzen das Panel mit HTTP 200, der
-  Migrationsstand, das neue Kontingentschema und der aktive Wings-Dienst geprüft.
-  Die Paketfreigabe und die vier Kontingentfelder erschienen im Browser am Hauptpanel.
 - **Verwalten** öffnet Status, Auslastung, Spieladresse und Start/Stopp/Neustart. Die Live-Konsole
   erhält je Spieleserver einen kurzlebigen Wings-Token. Browser und Download-Anfragen verwenden
   nur die erwartete TLS-Adresse des eigenen Spielhosts. In Wings `allowed_origins` um die exakte
@@ -1883,20 +1860,8 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
   können. Neue Zeitpläne erhalten einen Neustart, eine Sicherung oder einen Spielbefehl. Beim
   Anlegen bleibt der Zeitplan pausiert, bis die Aktion gespeichert wurde. Serverlöschung verlangt
   den exakten Namen. Knoten und neue Spielvorlagen werden in Pterodactyl eingerichtet.
-- Der Hauptserver erhielt die Verwaltung und `028_game_client_key.sql` nach einer geprüften
-  SQLite-Sicherung. Ein HTTPS-Testdienst prüfte die API-Aufrufe und das Rendern aller Reiter.
-  Am 25. November 2026 wurde der separate Client-Schlüssel des eingestellten Besitzerkontos
-  verschlüsselt hinterlegt. Er akzeptiert nur die öffentliche Hauptserver-Adresse und den lokalen
-  Zugriff über `127.0.0.1`. Alle vier Wings-Knoten akzeptieren die exakte Sernuvio-Origin
-  `https://194.62.29.8:8443`. TLS und die Origin-Antwort wurden auf allen vier Knoten geprüft.
-  Beim laufenden Vanilla-Minecraft-Server auf ZAP Deutschland wurden die WebSocket-Anmeldung
-  der Live-Konsole und das Laden aller Verwaltungsreiter im Browser bestätigt.
 - Pterodactyl verwendet für die Integration weiterhin das Dienstkonto aus `owner_user_id`.
   Kundenbesitzer und deren Kontingente werden auf dem Sernuvio-Hauptserver geführt.
-- Die Live-Prüfung am 25. November 2026 bestätigte 14 Spielvorlagen und vier Spielhosts im
-  Installationsformular. Sernuvio kann auf jedem Host einen freien Port für eine passende
-  Anforderung ermitteln. Der bestehende IP-beschränkte API-Schlüssel erhielt Leserechte auf
-  Knoten und Portzuweisungen.
 
 ## Installation der Spieleserver
 
@@ -1926,30 +1891,6 @@ des Servers, Panel und Wings aus den offiziellen GitHub-Releases.
   Panel-Adresse, Pterodactyl-Besitzer-ID und Standort hinterlegt. Der Client-Schlüssel muss zum
   eingetragenen Besitzerkonto gehören. Beide Schlüssel nach Möglichkeit auf die IP des
   Sernuvio-Hauptservers beschränken.
-
-### Spieleserver-Verbund vom 25. November 2026
-
-Das zentrale Pterodactyl-Panel läuft am Hauptserver unter `https://games.brueser.eu`.
-Die Sernuvio-Datenbank wurde vor `027_game_servers.sql` gesichert. Sernuvio verwendet einen auf
-seine Adresse begrenzten Application-API-Schlüssel, den `GameServerManager::saveSettings()`
-verschlüsselt speichert. Das Pterodactyl-Panel authentifiziert den Hauptknoten
-`wings-main.brueser.eu:8080` über HTTPS. Auf diesem Knoten sind 512 MiB RAM und 4 GiB Plattenplatz
-für Spiele eingetragen. Der Standort `Sernuvio` hat dort 101 zugewiesene Spielports (25565–25665).
-
-Docker und Wings laufen auf allen vier Hosts. Netcup CloudDNS veröffentlicht für `brueser.eu`
-folgende zusätzlichen A-Einträge mit der Standard-TTL der Zone. Google Public DNS und Cloudflare
-haben die drei Adressen bestätigt.
-
-| Name | IPv4 | RAM / Plattenplatz für Spiele |
-|---|---|---|
-| `wings-frankfurt.brueser.eu` | `147.189.175.28` | 1536 MiB / 8 GiB |
-| `wings-de.brueser.eu` | `134.255.234.72` | 3072 MiB / 16 GiB |
-| `wings-fi.brueser.eu` | `88.214.58.15` | 3072 MiB / 6 GiB |
-
-Das zentrale Panel hat sich bei allen vier Wings-Knoten auf Port 8080 über HTTPS authentifiziert
-und ihre Systemdaten abgerufen. Jeder Knoten hat im Standort `Sernuvio` 101 Spielport-Zuweisungen
-(25565–25665). Der Certbot-Deploy-Hook `sernuvio-wings` lädt den Dienst nach der Erneuerung
-seines Zertifikats neu.
 
 ## Git
 
@@ -4925,7 +4866,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
     Schnittstellen, ohne tentative/dadfailed), dazu 127.0.0.1 und `::1` nur mit IPv6. Ohne öffentliche
     Adresse (NAT) gelten alle nutzbaren. Dazu `local-address-nonexist-fail=no`: eine nicht bindbare
     Adresse wird übersprungen statt den Start zu verhindern (gesehen: ULA »Cannot assign requested
-    address« auf blue-alligator). Neue IP → `install.sh` erneut ausführen.
+    address«). Neue IP → `install.sh` erneut ausführen.
   - Läuft ein fremder DNS-Dienst auf allen Adressen (BIND, dnsmasq), wird nichts eingerichtet.
   - Nach dem Start wird gewartet und die API geprüft; bei Fehler steht das Journal in der Ausgabe.
   Geprüft in Ubuntu 24.04 mit PowerDNS 4.8: Start, API, Zone anlegen, geteilter DKIM-TXT-Eintrag.

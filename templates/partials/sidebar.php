@@ -153,4 +153,5 @@ $isActive = static function (array $item) use ($currentPath): bool {
 
 <div class="sv-sidebar-footer">
     <?= e(App::config('name', 'Sernuvio')) ?> <?= e(App::config('version', '')) ?>
+    <br><a class="link-secondary" href="<?= e(\Sernuvio\Core\License::source()) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a> · AGPL-3.0
 </div>

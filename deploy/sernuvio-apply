@@ -22,9 +22,6 @@ declare(strict_types=1);
 
 const CONFIG_FILE = '/etc/sernuvio/apply.conf';
 const MARKER = '# sernuvio:managed';
-// Öffentlicher Schlüssel der Lizenzantworten, dieselbe Angabe wie in src/Core/License.php
-const LICENSE_KEY = 'wzWSvnV8DJbChJMe/oJDIOrDbjCY93CJS1PhJ/o37lE=';
-const LICENSE_SINCE = '/var/lib/sernuvio/license-since';
 const FILENAME_PATTERN = '/^[a-z0-9]([a-z0-9.-]{0,251})\.conf$/';
 
 function fail(string $message): never
@@ -1056,14 +1053,6 @@ $abgelehnt = [];
 $staged = collectStaged($config['staging_dir'], $config, $abgelehnt);
 $existing = collectManaged($config['target_dir']);
 
-// Nur neue Webseiten brauchen eine Lizenz. Bestehende werden immer übernommen: Zertifikate,
-// PHP-Wechsel und Sperren sollen auch nach dem Ablauf ankommen.
-$lizenz = array_diff_key($staged, $existing) === [] ? '' : licenseProblem($config['staging_dir'], time());
-foreach ($lizenz === '' ? [] : array_keys(array_diff_key($staged, $existing)) as $name) {
-    $abgelehnt[$name] = $lizenz;
-    unset($staged[$name]);
-}
-
 foreach ($staged as $name => $content) {
     $target = $config['target_dir'] . '/' . $name;
     if (!isset($existing[$name]) && (file_exists($target) || is_link($target))) {
@@ -1116,43 +1105,6 @@ foreach ($existing as $name => $content) {
 
     info('  entfernt: ' . $name);
     $changed++;
-}
-
-/**
- * Zweite, eigenständige Prüfung der Lizenz (erste: src/Core/License.php).
- *
- * @return string leer, wenn neue Webseiten übernommen werden dürfen, sonst der Grund
- */
-function licenseProblem(string $staging, int $now): string
-{
-    // Hosting-Knoten gehören zur Lizenz ihres Hauptservers; beide Dateien schreibt nur root
-    $rolle = json_decode((string) @file_get_contents('/etc/sernuvio/cluster-login.json'), true)['mode'] ?? null;
-    if ($rolle === 'target' || ($rolle !== 'issuer' && is_file('/etc/sernuvio/sync-receiver.conf'))) {
-        return '';
-    }
-    if (!function_exists('sodium_crypto_sign_verify_detached')) {
-        return '';
-    }
-    $stand = json_decode((string) @file_get_contents(dirname($staging) . '/license/state.json'), true);
-    $text = base64_decode((string) ($stand['payload'] ?? ''), true);
-    $unterschrift = base64_decode((string) ($stand['signature'] ?? ''), true);
-    if (!is_string($text) || $text === '' || !is_string($unterschrift) || strlen($unterschrift) !== 64
-        || !sodium_crypto_sign_verify_detached($unterschrift, "sernuvio-license-v1\n" . $text, base64_decode(LICENSE_KEY))) {
-        // Noch nie eine Antwort bekommen: sieben Tage ab dem ersten Mal, von root gemerkt
-        if (!is_file(LICENSE_SINCE)) {
-            @mkdir(dirname(LICENSE_SINCE), 0755, true);
-            @touch(LICENSE_SINCE);
-        }
-
-        return $now - (int) @filemtime(LICENSE_SINCE) < 7 * 86400 ? '' : 'Neue Webseiten brauchen eine gültige Lizenz (Einstellungen, Lizenz).';
-    }
-    $b = json_decode($text, true);
-    $id = trim((string) @file_get_contents('/etc/machine-id'));
-    $server = hash('sha256', "sernuvio-install\n" . ($id !== '' ? $id : (string) gethostname()));
-
-    return in_array($b['type'] ?? '', ['trial', 'licensed'], true) && ($b['lease_until'] ?? 0) > $now
-        && ($b['issued_at'] ?? PHP_INT_MAX) <= $now + 7200 && hash_equals($server, (string) ($b['fingerprint'] ?? ''))
-        ? '' : 'Neue Webseiten brauchen eine gültige Lizenz (Einstellungen, Lizenz).';
 }
 
 /** Abgelehnte Dateien nennen und mit Fehler enden — stillschweigend geht das nicht. */

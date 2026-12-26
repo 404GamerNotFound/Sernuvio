@@ -23,7 +23,10 @@ preg_match('/^Webserver: (apache|nginx),/m', $installation, $installedWebserver)
 
 return [
     'name' => 'Sernuvio',
-    // Lizenzprüfung. Eine andere Adresse nützt nur zum Testen: Geprüft wird die Unterschrift.
+    // Quellcode dieser Fassung, für alle Benutzer verlinkt. Wer Sernuvio verändert, trägt hier seine eigene Adresse ein (AGPL-3.0).
+    'source_url' => 'https://github.com/404GamerNotFound/Sernuvio',
+
+    // Sernuvio ist Open Source und braucht keine Lizenzprüfung ('required' bleibt weg). Der Server liefert auch die Updates.
     'license' => ['server' => getenv('SERNUVIO_LICENSE_SERVER') ?: 'https://sernuvio.de'],
     'timezone' => 'Europe/Berlin',
 

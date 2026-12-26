@@ -12,7 +12,7 @@ Sernuvio-Rollout
   ./rollout.sh build [PAKET.run]
   ./rollout.sh deploy [--dry-run] root@SERVER [root@WEITERER-SERVER ...]
 
-„build“ erstellt ein Paket für vorhandene Installationen. In NeoServer das
+„build“ erstellt ein Paket für vorhandene Installationen. Das
 Paket per SFTP nach /root/sernuvio-update.run laden und als root ausführen:
 
   bash /root/sernuvio-update.run --dry-run

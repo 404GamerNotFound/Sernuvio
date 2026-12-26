@@ -5,3 +5,4 @@
 .env
 .mac.md5.tmp
 /dist/
+/AGENTS.local.md

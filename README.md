@@ -134,15 +134,21 @@ php bin/set-role.php deine@email.de admin
 
 ## Lizenz
 
-Nach der Installation läuft Sernuvio 14 Tage kostenlos. Danach brauchst du einen Lizenzschlüssel von
-[sernuvio.de](https://sernuvio.de), einzutragen unter **Einstellungen → Lizenz** oder auf dem Server:
+Sernuvio ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE) (AGPL-3.0). Du darfst es kostenlos nutzen,
+auch gewerblich, ändern und weitergeben. Ein Schlüssel oder ein Konto ist nicht nötig, jede Installation ist unbegrenzt.
 
-```bash
-sudo -u sernuvio php bin/license.php --activate SVO-…
-```
+Lässt du andere über das Netz mit einer **veränderten** Fassung arbeiten, musst du ihnen deren Quellcode anbieten. Trage dazu deine Adresse in
+`config/app.php` unter `source_url` ein; die Oberfläche verlinkt sie für alle Benutzer.
 
-Ohne Lizenz lässt sich im Panel nichts mehr ändern. Webseiten, Mail, Datenbanken, Zertifikate und Sicherungen
-laufen weiter. Der Server muss sernuvio.de über HTTPS erreichen können, mindestens einmal in 14 Tagen.
+Die Software kommt ohne Gewährleistung (Abschnitte 15 bis 17 der Lizenz). Sie wird unentgeltlich und außerhalb einer Geschäftstätigkeit
+entwickelt und bereitgestellt.
+
+Mitgeliefert werden Bootstrap, Bootstrap Icons und xterm.js, alle unter der MIT-Lizenz. Das Matomo-Plugin in `deploy/matomo-plugin/` steht unter
+der GPL ab Version 3.
+
+## Sicherheitslücken
+
+Bitte nicht als öffentliches Issue melden, sondern auf GitHub unter **Security → Report a vulnerability**.
 
 ## Webserver-Verwaltung einrichten
 
