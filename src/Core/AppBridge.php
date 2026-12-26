@@ -144,7 +144,7 @@ final class AppBridge
         '/games/{id}/backup', '/games/{id}/variable', '/games/{id}/network', '/games/{id}/schedule',
         '/games/{id}/settings', '/games/{id}/delete', '/games/{id}/download',
         '/settings/options', '/settings/protection/fail2ban', '/settings/protection/unban', '/settings/protection/updates',
-        '/settings/php/install', '/settings/system/composer', '/settings/system/ports',
+        '/settings/php/install', '/settings/php/source', '/settings/system/composer', '/settings/system/ports',
         '/settings/system/firewall', '/settings/system/firewall/{rule}/delete',
         '/settings/system/security', '/settings/system/notifications', '/settings/system/notifications/test',
     ];

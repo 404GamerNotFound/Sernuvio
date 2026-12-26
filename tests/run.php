@@ -2768,7 +2768,7 @@ pruefe('Stündliche Meldung: was, wann und wie sie aufhört', static function ()
     gleich('ubuntu 26.04', $r::os("NAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\nID=ubuntu\nID_LIKE=debian\n"));
     gleich(['debian 13', 'unknown', 'unknown'], [$r::os("ID=debian\nVERSION_ID=\"13\""), $r::os(''), $r::os('ID="$(id)"')]);
     // Kein weiteres Feld ohne Entscheidung: AGENTS.md, „Lizenz“
-    gleich(['version', 'php', 'os', 'webserver'], array_keys($r::payload()));
+    gleich([['version', 'php', 'os', 'webserver', 'servers'], $r::FIELDS], [$r::FIELDS, array_keys($r::payload())]);
     $a = \Sernuvio\Core\WebSetup::defaults([]);
     wahr($a['usage_report'], 'ab Werk an');
     $schritt = static fn (array $ein, array $fakten): array => \Sernuvio\Core\WebSetup::apply('services', $a, $ein + ['database' => 'none'], $fakten, static fn (): array => [])[0];
@@ -2804,6 +2804,13 @@ pruefe('Stündliche Meldung: was, wann und wie sie aufhört', static function ()
         $antwort = true;
         gleich([1, $id], [$lauf($t + 7200), $gesendet[0]['id']], 'gleiche Kennung');
         gleich([0, 0, 1], [$lauf($t + 7200 + 1000), $lauf($t + 7200 + 3540), $lauf($t + 7200 + 3600)], 'einmal in der Stunde');
+        // Eine ältere Fassung meldete weniger: erst wieder Zeit zum Abschalten, dann mit derselben Kennung
+        $datei = $tmp . '/storage/usage-report.json';
+        $stand = (string) file_get_contents($datei);
+        file_put_contents($datei, json_encode(array_diff_key(json_decode($stand, true), ['fields' => 1])));
+        gleich([0, 0, 1, $id], [$lauf($t + 86400), $lauf($t + 86400 + 3000), $lauf($t + 86400 + 3600), $gesendet[0]['id'] ?? null], 'neues Feld');
+        wahr($r::notice($t + 86400 * 14), 'der Hinweis steht wieder da');
+        file_put_contents($datei, $stand);
         $config = new ReflectionProperty(\Sernuvio\Core\App::class, 'config');
         $alt = $config->getValue();
         $config->setValue(null, ['usage_report' => ['enabled' => false]]);
@@ -3130,6 +3137,14 @@ pruefe('Plugins: kommen nicht über das Panel auf den Server', static function (
     foreach ((new ReflectionClass(\Sernuvio\Plugin\Plugin::class))->getMethods(ReflectionMethod::IS_PUBLIC) as $m) {
         wahr($m->isConstructor() || str_contains($doku, $m->getName() . '('), 'docs/plugins.md: ' . $m->getName());
     }
+});
+pruefe('PHP: nur neue, freigegebene Versionen kommen von selbst', static function (): void {
+    $r = \Sernuvio\Core\PhpReleases::class;
+    $stand = ['8.1' => $r::EOL, '8.3' => $r::SECURITY, '8.4' => $r::ACTIVE, '8.5' => $r::ACTIVE, '8.6' => $r::ACTIVE];
+    $neu = static fn (array $da, array $quelle): array => \Sernuvio\Core\PhpManager::newVersions($quelle, $da, static fn (string $v): string => $stand[$v] ?? $r::UNKNOWN);
+    gleich(['8.5', '8.6'], $neu(['8.4'], ['8.1', '8.3', '8.4', '8.6', '8.5', '8.7', '9.0']), 'ältere und noch nicht freigegebene bleiben weg');
+    gleich([], $neu(['8.4', '8.6'], ['8.5', '8.6']), 'eine ausgelassene Version kommt nicht nachträglich');
+    gleich([], $neu([], ['8.5']), 'ohne vorhandene Version entscheidet install.sh');
 });
 pruefe('Themes: nur Links zu GitHub, nur geprüfte Werte', static function (): void {
     $t = \Sernuvio\Core\Themes::class;

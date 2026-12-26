@@ -336,29 +336,19 @@ if (Billing::isEnabled()) {
 // Angeboten wird, was die Paketquelle hergibt; fehlt davon etwas auf dem
 // Server, legt der Planer einen Auftrag an. Höchstens einen je Takt: ein
 // apt-Lauf dauert Minuten, und drei gleichzeitig wären ein Kampf um dieselbe
-// Paketsperre. Installiert wird FPM und CLI, keine Erweiterungen — welche
-// eine Webseite braucht, weiß nur sie selbst.
+// Paketsperre. Nur neuere, freigegebene Versionen (PhpManager::newVersions).
 if (PhpManager::autoInstallEnabled()) {
     try {
-        $php = new PhpManager();
-
-        // Hier wird gefragt, nicht beim Seitenaufruf: apt-cache braucht gut
-        // eine Sekunde, und die soll niemand im Browser absitzen.
-        $php->availableVersions(true);
-
-        foreach ($php->missingVersions() as $fehlende) {
-            if ($php->hasOpenJob($fehlende)) {
-                continue;
+        $neu = (new PhpManager())->installNew($dryRun);
+        if ($neu !== '' && $dryRun) {
+            printf("PHP %s fehlt und würde installiert\n", $neu);
+        }
+        // Eine neue Version steht erst in der Auswahl, wenn der Paketindex sie kennt. Frischt ihn sonst niemand auf, dann hier
+        if (!$dryRun && $neu === '' && UpdateManager::isEnabled() && (int) @filemtime('/var/cache/apt/pkgcache.bin') < time() - 172800) {
+            $pakete = new UpdateManager();
+            if ((int) strtotime($pakete->status()['checked_at']) < time() - 172800 && $pakete->readiness()['ok'] && !$pakete->busy()) {
+                $pakete->startWorker($pakete->createJob(UpdateManager::ACTION_CHECK));
             }
-
-            if ($dryRun) {
-                printf("PHP %s fehlt und würde installiert\n", $fehlende);
-                break;
-            }
-
-            $php->createJob($fehlende, [], true);
-            $php->startWorker();
-            break;
         }
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'PHP-Versionen: ' . $fehler->getMessage() . "\n");
@@ -392,6 +382,11 @@ if (UpdateManager::isEnabled()) {
 // Seitenaufruf: ohne Internetzugang bleibt einfach der alte Stand stehen.
 if (!$dryRun && PhpReleases::isEnabled() && PhpReleases::isStale('8')) {
     PhpReleases::refresh('8');
+}
+// Führt die Paketquelle schon PHP 9, braucht auch das einen Pflegestand. Einmal je Stunde, solange php.net ihn nicht kennt
+if (!$dryRun && PhpReleases::isEnabled() && (int) date('i') === 17 && PhpReleases::isStale('9')
+    && array_filter((new PhpManager())->offeredVersions(), static fn (string $v): bool => str_starts_with($v, '9.')) !== []) {
+    PhpReleases::refresh('9');
 }
 
 // Aufgaben der Plugins, in einem eigenen Prozess

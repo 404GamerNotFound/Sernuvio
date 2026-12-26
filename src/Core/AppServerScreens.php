@@ -147,7 +147,7 @@ trait AppServerScreens
         $jobs = [];
         foreach (array_slice($d['jobs'] ?? [], 0, 5) as $j) {
             $laeuft = $laeuft || in_array($j['status'], [PhpManager::JOB_PENDING, PhpManager::JOB_RUNNING], true);
-            $jobs[] = self::item('PHP ' . (string) ($j['version'] ?? '?'), implode(', ', (array) ($j['extensions'] ?? [])) . (empty($j['fpm']) ? '' : ' + fpm')
+            $jobs[] = self::item(($j['source'] ?? false) === true ? t('phpsource.job') : 'PHP ' . (string) ($j['version'] ?? '?'), implode(', ', (array) ($j['extensions'] ?? [])) . (empty($j['fpm']) ? '' : ' + fpm')
                 . ' · ' . (string) ($j['created_at'] ?? ''), t('app.job_' . $j['status']), match ($j['status']) { 'done' => 'ok', 'failed' => 'bad', default => 'info' });
             $jobs[] = $j['status'] === 'failed' ? self::log((string) ($j['log'] ?? '')) : null;
         }
@@ -162,6 +162,8 @@ trait AppServerScreens
 
         return self::screen(t('settings.php_title'), [
             self::section(t('settings.versions'), [self::text((string) ($d['error'] ?? ''), 'bad'), ...$abschnitte]),
+            empty($d['sourceMissing']) ? null : self::section(t('phpsource.title'), [self::text(t('phpsource.text'))], t('phpsource.hint'),
+                [self::act(t('phpsource.button'), '/settings/php/source', confirm: t('phpsource.confirm'))]),
             $versionen === [] ? self::section('', [self::text(t('settings.nothing_offered'))]) : self::section(t('settings.install'), [], t('settings.install_note'),
                 self::act(t('settings.install_start'), '/settings/php/install', [], [
                     self::field('version', t('settings.version'), 'select', (string) ($d['selectedVersion'] ?? $versionen[0]),

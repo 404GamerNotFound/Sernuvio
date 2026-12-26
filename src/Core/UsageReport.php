@@ -7,7 +7,8 @@ namespace Sernuvio\Core;
  * Meldung an sernuvio.de, dass dieses Panel läuft: einmal in der Stunde, abschaltbar mit `usage_report.enabled`.
  *
  * Übertragen wird genau das, was payload() liefert, und dasselbe zeigt Einstellungen → Lizenz. Es dient
- * dazu, benutzte Versionen und Systeme mit Sicherheitsupdates zu versorgen. Keine Domains, Namen,
+ * dazu, benutzte Versionen und Systeme mit Sicherheitsupdates zu versorgen. Dazu gehört, wie viele Server
+ * zusammenarbeiten: Ihre Fassungen müssen zueinander passen. Keine Domains, Namen,
  * Adressen, Zahlen über Webseiten oder Kunden: Mehr Felder brauchen eine ausdrückliche Entscheidung
  * des Betreibers von sernuvio.de (AGENTS.md, „Lizenz“).
  *
@@ -22,17 +23,32 @@ final class UsageReport
     private const RETRY = 900;
     /** So lange steht der Hinweis auf der Startseite. */
     private const NOTICE = 14 * 86400;
+    /** Namen aus payload(); ein Test vergleicht. */
+    public const FIELDS = ['version', 'php', 'os', 'webserver', 'servers'];
 
     public static function enabled(): bool
     {
         return App::config('usage_report.enabled', true) === true && !ClusterHosting::isWorker();
     }
 
-    /** @return array{version: string, php: string, os: string, webserver: string} */
+    /** @return array{version: string, php: string, os: string, webserver: string, servers: int} */
     public static function payload(): array
     {
         return ['version' => Version::NUMBER, 'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
-            'os' => self::os((string) @file_get_contents('/etc/os-release')), 'webserver' => Hosting::webserver()];
+            'os' => self::os((string) @file_get_contents('/etc/os-release')), 'webserver' => Hosting::webserver(),
+            'servers' => self::servers()];
+    }
+
+    /** Server, die zusammenarbeiten, dieser eingeschlossen. Einzeln ist es 1. */
+    private static function servers(): int
+    {
+        try {
+            return max(1, min(999, count(ClusterOverview::servers())));
+        } catch (\Throwable $fehler) {
+            error_log('Meldung: ' . $fehler->getMessage());
+
+            return 1;
+        }
     }
 
     /** „ubuntu 26.04“ aus /etc/os-release, sonst „unknown“. */
@@ -66,8 +82,10 @@ final class UsageReport
 
             return;
         }
-        if (!isset($s['since'])) {
-            self::write(['since' => $now]);
+        $felder = implode(',', self::FIELDS);
+        // Kommt ein Feld dazu, beginnt alles von vorn: Hinweis auf der Startseite und Zeit zum Abschalten
+        if (!isset($s['since']) || ($s['fields'] ?? '') !== $felder) {
+            self::write(['since' => $now, 'fields' => $felder] + $s);
 
             return;
         }

@@ -30,6 +30,8 @@ const PROFILES = [
         'install' => 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends',
         'available' => 'apt-cache search --names-only \'^php[0-9]+\\.[0-9]+-fpm$\'',
         'available_pattern' => '/^php(\d+\.\d+)-fpm\s/m',
+        'installable' => 'DEBIAN_FRONTEND=noninteractive apt-get install -s -qq --no-install-recommends',
+        'installed' => 'dpkg-query -W -f=\'${db:Status-Status}\' %s 2>/dev/null | grep -qx installed',
     ],
     'rhel' => [
         'fpm_package' => 'php{vs}-php-fpm',
@@ -40,8 +42,20 @@ const PROFILES = [
         'install' => 'dnf install -y',
         'available' => 'dnf --quiet repoquery --queryformat \'%{name}\\n\' \'php*-php-fpm\'',
         'available_pattern' => '/^php(\d)(\d+)-php-fpm$/m',
+        'installable' => 'dnf --quiet info',
+        'installed' => 'rpm -q --quiet %s',
     ],
 ];
+
+/**
+ * Die Paketquelle, die mehrere PHP-Versionen nebeneinander führt. Debian und Ubuntu selbst liefern nur eine. Seit 2026 gilt
+ * sie für beide, das frühere PPA für Ubuntu ist eingefroren. Adresse und Schlüssel stehen fest hier, nie im Auftrag.
+ */
+const SOURCE_URL = 'https://packages.sury.org/php/';
+const SOURCE_KEY = '15058500A0235D97F5D10063B188E2B695BD4743';
+const SOURCE_FILE = '/etc/apt/sources.list.d/sernuvio-php.sources';
+const SOURCE_KEYRING = '/usr/share/keyrings/debsuryorg-archive-keyring.gpg';
+const SOURCE_UPDATES = '/etc/apt/apt.conf.d/53sernuvio-php';
 
 function fail(string $message): never
 {
@@ -198,6 +212,121 @@ function run(string $command): array
     return ['code' => $code, 'output' => implode("\n", $output)];
 }
 
+/**
+ * Fingerabdrücke der Hauptschlüssel in einer OpenPGP-Datei (RFC 4880, Schlüssel der Fassung 4).
+ *
+ * Selbst gelesen, weil gpg auf einem schlanken Debian nicht installiert ist.
+ *
+ * @return list<string>
+ */
+function keyFingerprints(string $data): array
+{
+    $found = [];
+    $length = strlen($data);
+    for ($i = 0; $i < $length;) {
+        $head = ord($data[$i++]);
+        if (($head & 0x80) === 0) {
+            return [];
+        }
+        $first = ord($data[$i] ?? "\0");
+        if (($head & 0x40) !== 0) {
+            [$tag, $size, $body] = match (true) {
+                $first < 192 => [$head & 63, 1, $first],
+                $first < 224 => [$head & 63, 2, (($first - 192) << 8) + ord($data[$i + 1] ?? "\0") + 192],
+                $first === 255 => [$head & 63, 5, (int) hexdec(bin2hex(substr($data, $i + 1, 4)))],
+                default => [0, 0, -1],
+            };
+        } else {
+            $size = [1, 2, 4, 0][$head & 3];
+            [$tag, $body] = [($head >> 2) & 15, $size === 0 ? -1 : (int) hexdec(bin2hex(substr($data, $i, $size)))];
+        }
+        $i += $size;
+        if ($body < 1 || $i + $body > $length) {
+            return [];
+        }
+        if ($tag === 6) {
+            $found[] = strtoupper(sha1("\x99" . pack('n', $body) . substr($data, $i, $body)));
+        }
+        $i += $body;
+    }
+
+    return $found;
+}
+
+/** Bindet die Paketquelle ein. Gibt den Grund zurück, wenn es nicht geht, sonst null. */
+function setupSource(callable $log): ?string
+{
+    $os = @parse_ini_file('/etc/os-release', false, INI_SCANNER_RAW) ?: [];
+    $codename = (string) ($os['VERSION_CODENAME'] ?? '');
+    if (!in_array($os['ID'] ?? '', ['debian', 'ubuntu'], true) || preg_match('/^[a-z]{3,20}$/D', $codename) !== 1) {
+        return 'Das geht nur unter Debian und Ubuntu.';
+    }
+    foreach (glob('/etc/apt/sources.list.d/*') ?: [] as $file) {
+        if ($file !== SOURCE_FILE && preg_match('/^[^#]*packages\.sury\.org\/php/m', (string) @file_get_contents($file)) === 1) {
+            $log('Die Paketquelle ist schon eingerichtet: ' . $file);
+            touch($file);
+
+            return null;
+        }
+    }
+
+    if (run('command -v curl')['code'] !== 0) {
+        $log(run(PROFILES['debian']['install'] . ' curl ca-certificates')['output']);
+    }
+    $get = 'curl -fsS --proto =https --connect-timeout 10 --max-time 60 ';
+    if (run($get . '-o /dev/null ' . escapeshellarg(SOURCE_URL . 'dists/' . $codename . '/Release'))['code'] !== 0) {
+        return 'Die Paketquelle ist nicht erreichbar oder führt ' . $codename . ' noch nicht.';
+    }
+    $key = (string) shell_exec($get . escapeshellarg(SOURCE_URL . 'apt.gpg') . ' 2>/dev/null');
+    if (keyFingerprints($key) !== [SOURCE_KEY]) {
+        return 'Der Schlüssel der Paketquelle ist nicht der erwartete. Es wurde nichts geändert.';
+    }
+
+    $keyring = is_file(SOURCE_KEYRING);
+    if (!$keyring) {
+        file_put_contents(SOURCE_KEYRING, $key);
+        chmod(SOURCE_KEYRING, 0644);
+    }
+    file_put_contents(SOURCE_FILE, "# Von Sernuvio eingerichtet: mehrere PHP-Versionen nebeneinander\nTypes: deb\nURIs: " . SOURCE_URL . "\nSuites: " . $codename
+        . "\nComponents: main\nSigned-By: " . SOURCE_KEYRING . "\n");
+    chmod(SOURCE_FILE, 0644);
+    // Ohne diese Zeile bekäme PHP von dort keine automatischen Sicherheitsupdates mehr
+    file_put_contents(SOURCE_UPDATES, "// Von Sernuvio: PHP aus packages.sury.org gehört zu den automatischen Updates\nUnattended-Upgrade::Origins-Pattern:: \"origin=deb.sury.org\";\n");
+    chmod(SOURCE_UPDATES, 0644);
+
+    $log('--- Paketliste aktualisieren');
+    $result = run('DEBIAN_FRONTEND=noninteractive apt-get update -qq -o APT::Update::Error-Mode=any');
+    $log($result['output']);
+    if ($result['code'] !== 0) {
+        array_map(unlink(...), array_merge([SOURCE_FILE, SOURCE_UPDATES], $keyring ? [] : [SOURCE_KEYRING]));
+        run(PROFILES['debian']['update']);
+
+        return 'Die Paketliste ließ sich nicht laden. Die Quelle wurde wieder entfernt.';
+    }
+    // Hält den Schlüssel künftig selbst aktuell
+    $log(run(PROFILES['debian']['install'] . ' debsuryorg-archive-keyring')['output']);
+    // Der Zeitstempel sagt der Oberfläche, dass sie die Versionen neu lesen soll
+    touch(SOURCE_FILE);
+
+    return null;
+}
+
+/**
+ * Ohne Festhalten zeigte /usr/bin/php nach der Installation auf die neue Version. Planer und Skripte der Kunden liefen dann
+ * plötzlich damit.
+ */
+function keepDefaultPhp(string $before, callable $log): void
+{
+    // PHP merkt sich Verknüpfungen, sonst sähe der Vergleich den Wechsel nicht
+    clearstatcache(true);
+    $now = (string) realpath('/usr/bin/php');
+    if ($before === '' || $before === $now || preg_match('#^/usr/bin/php\d\.\d+$#D', $before) !== 1) {
+        return;
+    }
+    $log('--- Der Befehl „php“ bleibt bei ' . $before);
+    $log(run('update-alternatives --set php ' . escapeshellarg($before))['output']);
+}
+
 // ---------------------------------------------------------------------------
 
 if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
@@ -246,6 +375,15 @@ foreach ($files as $file) {
 
     $log('Auftrag ' . $id . ' gestartet um ' . gmdate('c'));
 
+    if (($job['source'] ?? false) === true) {
+        $problem = $config['profile'] === 'debian' ? setupSource($log) : 'Das geht nur unter Debian und Ubuntu.';
+        $log($problem ?? 'Fertig um ' . gmdate('c'));
+        unlink($base . '.running');
+        touch($base . ($problem === null ? '.done' : '.failed'));
+        $handled++;
+        continue;
+    }
+
     $version = (string) ($job['version'] ?? '');
     $extensions = is_array($job['extensions'] ?? null) ? $job['extensions'] : [];
     $withFpm = (bool) ($job['fpm'] ?? false);
@@ -272,6 +410,16 @@ foreach ($files as $file) {
     }
 
     $profile = PROFILES[$config['profile']];
+    // Dieselben Erweiterungen wie eine vorhandene Version, damit Webseiten ohne Nacharbeit wechseln können
+    $like = $job['like'] ?? '';
+    if (is_string($like) && preg_match('/^\d\.\d{1,2}$/D', $like) === 1) {
+        foreach ($config['extensions'] as $extension) {
+            if (run(sprintf($profile['installed'], escapeshellarg(expand($profile['extension_package'], $like, $extension))))['code'] === 0) {
+                $extensions[] = $extension;
+            }
+        }
+    }
+
     $packages = [];
     if ($withFpm) {
         $packages[] = expand($profile['fpm_package'], $version);
@@ -300,9 +448,27 @@ foreach ($files as $file) {
         $log($result['output']);
     }
 
+    // Nicht jede Version hat jede Erweiterung als eigenes Paket (opcache steckt ab 8.5 im Kern). Eine fehlende ließe sonst alles scheitern
+    $optional = array_map(static fn (string $e): string => expand($profile['extension_package'], $version, $e), $extensions);
+    foreach (array_intersect($packages, $optional) as $i => $package) {
+        if (run($profile['installable'] . ' ' . escapeshellarg($package))['code'] !== 0) {
+            $log('Für PHP ' . $version . ' gibt es kein Paket ' . $package . ', übersprungen.');
+            unset($packages[$i]);
+        }
+    }
+    if ($packages === []) {
+        $log('Es bleibt nichts zu installieren.');
+        unlink($base . '.running');
+        touch($base . '.failed');
+        $handled++;
+        continue;
+    }
+
     $log('--- Installieren');
+    $before = (string) realpath('/usr/bin/php');
     $result = run($profile['install'] . ' ' . implode(' ', array_map('escapeshellarg', $packages)));
     $log($result['output']);
+    keepDefaultPhp($before, $log);
 
     if ($result['code'] !== 0) {
         $log('Installation fehlgeschlagen (Rückgabewert ' . $result['code'] . ').');

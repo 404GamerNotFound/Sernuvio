@@ -45,6 +45,21 @@ foreach ($jobs as $job) {
     </div>
 </div>
 
+<?php if ($sourceMissing): ?>
+    <section class="card mb-3">
+        <div class="card-body d-flex flex-wrap align-items-start justify-content-between gap-3">
+            <div class="flex-grow-1" style="flex-basis: 24rem">
+                <h2 class="h6 mb-1"><?= e(t('phpsource.title')) ?></h2>
+                <p class="mb-1"><?= e(t('phpsource.text')) ?></p>
+                <p class="small text-secondary mb-0"><?= e(t('phpsource.hint')) ?></p>
+            </div>
+            <form method="post" action="/settings/php/source" data-sv-confirm="<?= e(t('phpsource.confirm')) ?>"><?= csrf_field() ?>
+                <button type="submit" class="btn btn-primary"<?= $unfinished ? ' disabled' : '' ?>><?= e(t('phpsource.button')) ?></button>
+            </form>
+        </div>
+    </section>
+<?php endif; ?>
+
 <!-- Übersicht der Versionen -->
 <div class="card mb-3">
     <div class="card-header bg-transparent fw-medium"><?= e(t('settings.versions')) ?></div>
@@ -62,7 +77,9 @@ foreach ($jobs as $job) {
             <tbody>
             <?php foreach ($overview as $row): ?>
                 <tr>
-                    <td class="fw-medium">PHP <?= e($row['version']) ?></td>
+                    <td class="fw-medium">PHP <?= e($row['version']) ?>
+                        <?php if ((string) $row['version'] === $defaultVersion): ?><a class="badge text-bg-primary-subtle text-primary-emphasis text-decoration-none ms-1" href="/settings/options"><?= e(t('phpsource.default')) ?></a><?php endif; ?>
+                    </td>
                     <td>
                         <?php if ($row['installed']): ?>
                             <span class="badge text-bg-success-subtle text-success-emphasis"><?= e(t('settings.installed')) ?></span>
@@ -196,7 +213,7 @@ foreach ($jobs as $job) {
                 <div class="list-group-item">
                     <div class="d-flex flex-wrap align-items-center gap-2">
                         <span class="badge text-bg-<?= e($tone) ?>"><?= e(t($label)) ?></span>
-                        <span class="fw-medium">PHP <?= e($job['version'] ?? '?') ?></span>
+                        <span class="fw-medium"><?= e(($job['source'] ?? false) === true ? t('phpsource.job') : 'PHP ' . ($job['version'] ?? '?')) ?></span>
                         <span class="small text-secondary sv-mono">
                             <?= e(implode(', ', (array) ($job['extensions'] ?? []))) ?>
                             <?= !empty($job['fpm']) ? ' + fpm' : '' ?>

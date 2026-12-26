@@ -147,7 +147,7 @@ Der Quellcode jeder veröffentlichten Version liegt unter [sernuvio.de/quellcode
 
 ### Was das Panel an sernuvio.de überträgt
 
-Es fragt nach neuen Versionen und meldet einmal in der Stunde, dass es läuft: zufällige Kennung, Version, Betriebssystem, PHP-Version und Webserver. Keine
+Es fragt nach neuen Versionen und meldet einmal in der Stunde, dass es läuft: zufällige Kennung, Version, Betriebssystem, PHP-Version, Webserver und Zahl der Server im Verbund. Keine
 Domains, keine Kundendaten. Abschalten geht bei der Einrichtung (`--without-usage-report`), unter **Einstellungen → Betrieb → Allgemein** oder mit
 `php bin/settings.php --set usage_report.enabled=0`. Der Eintrag auf sernuvio.de wird dann gelöscht.
 

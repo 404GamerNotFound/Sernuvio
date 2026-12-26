@@ -432,6 +432,7 @@ $router->post('/settings/update/check', [UpdateController::class, 'check'], admi
 $router->post('/settings/update/upgrade', [UpdateController::class, 'upgrade'], admin: true);
 
 $router->get('/settings/php', [SettingsController::class, 'php'], admin: true);
+$router->post('/settings/php/source', [SettingsController::class, 'phpSource'], admin: true);
 $router->post('/settings/php/install', [SettingsController::class, 'installPhp'], admin: true);
 
 // Benutzer und Zuordnung von Zugängen

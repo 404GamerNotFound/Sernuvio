@@ -4,7 +4,9 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use RuntimeException;
+use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Flash;
+use Sernuvio\Core\Hosting;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\App;
 use Sernuvio\Core\ComposerManager;
@@ -117,6 +119,8 @@ final class SettingsController
             'support' => $support,
             'discovered' => (array) App::config('php.versions', []) === [],
             'autoInstall' => PhpManager::autoInstallEnabled(),
+            'sourceMissing' => PhpManager::sourceMissing(),
+            'defaultVersion' => Hosting::phpVersion(''),
             'error' => $error,
         ]);
     }
@@ -151,6 +155,22 @@ final class SettingsController
             static fn (string $zeile): bool => $zeile !== ''));
 
         return $zeilen === [] ? '' : mb_substr(end($zeilen), 0, 300);
+    }
+
+    /** Paketquelle mit mehreren PHP-Versionen einrichten. */
+    public function phpSource(array $params = []): void
+    {
+        try {
+            $manager = new PhpManager();
+            $manager->createSourceJob();
+            $manager->startWorker();
+            AuditLog::record('php_source', 'packages.sury.org');
+            Flash::set('success', t('phpsource.started'));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+
+        Response::redirect('/settings/php');
     }
 
     public function installPhp(array $params = []): void

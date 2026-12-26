@@ -193,7 +193,10 @@ final class PhpManager
             return null;
         }
 
-        if ((int) ($daten['fetched_at'] ?? 0) + $minuten * 60 < time()) {
+        // Gerade eine Paketquelle dazugekommen? Dann gilt der alte Stand nicht mehr
+        $quelle = self::sourceFile();
+        if ((int) ($daten['fetched_at'] ?? 0) + $minuten * 60 < time()
+            || ($quelle !== null && (int) @filemtime($quelle) >= (int) ($daten['fetched_at'] ?? 0))) {
             return null;
         }
 
@@ -225,16 +228,80 @@ final class PhpManager
     }
 
     /**
-     * Angebotene Versionen, die auf diesem Server noch fehlen.
+     * Welche Versionen der Planer von selbst installieren soll, die älteste zuerst.
      *
+     * Nur neuere als die neueste vorhandene: Eine Quelle führt auch alte Zweige, und die will niemand ungefragt. Und nur, was
+     * php.net als gepflegt nennt: Die Quelle führt Vorabversionen schon Monate vor der Freigabe.
+     *
+     * @param list<string> $offered
+     * @param list<string> $installed
+     * @param callable(string): string $phase Pflegestand eines Zweigs
      * @return list<string>
      */
-    public function missingVersions(): array
+    public static function newVersions(array $offered, array $installed, callable $phase): array
     {
-        $fehlend = array_values(array_diff($this->offeredVersions(), $this->installedVersions()));
-        usort($fehlend, 'version_compare');
+        if ($installed === []) {
+            return [];
+        }
+        usort($installed, 'version_compare');
+        $neu = array_values(array_filter($offered, static fn (string $v): bool => version_compare($v, (string) end($installed), '>')
+            && in_array($phase($v), [PhpReleases::ACTIVE, PhpReleases::SECURITY], true)));
+        usort($neu, 'version_compare');
 
-        return $fehlend;
+        return $neu;
+    }
+
+    /** Legt höchstens einen Auftrag an, mit den Erweiterungen der bisher neuesten Version. Gibt die Version zurück, sonst ''. */
+    public function installNew(bool $dryRun = false): string
+    {
+        // Hier wird gefragt, nicht beim Seitenaufruf: apt-cache braucht gut eine Sekunde
+        $this->availableVersions(true);
+        $vorhanden = $this->installedVersions();
+        foreach (self::newVersions($this->offeredVersions(), $vorhanden, PhpReleases::phase(...)) as $version) {
+            if ($this->hasOpenJob($version)) {
+                continue;
+            }
+            if (!$dryRun) {
+                $this->createJob($version, [], true, (string) end($vorhanden));
+                $this->startWorker();
+            }
+
+            return $version;
+        }
+
+        return '';
+    }
+
+    /** Datei der Paketquelle mit mehreren PHP-Versionen, null wenn sie fehlt. */
+    private static function sourceFile(): ?string
+    {
+        foreach (glob('/etc/apt/sources.list.d/*') ?: [] as $datei) {
+            if (preg_match('#^[^\#]*packages\.sury\.org/php#m', (string) @file_get_contents($datei)) === 1) {
+                return $datei;
+            }
+        }
+
+        return null;
+    }
+
+    /** Fehlt auf diesem Debian oder Ubuntu die Paketquelle, aus der neue Versionen kommen? */
+    public static function sourceMissing(): bool
+    {
+        $os = @parse_ini_file('/etc/os-release', false, INI_SCANNER_RAW) ?: [];
+
+        return App::config('php.profile', 'debian') === 'debian' && in_array($os['ID'] ?? '', ['debian', 'ubuntu'], true) && self::sourceFile() === null;
+    }
+
+    /** Auftrag, die Paketquelle einzurichten. Welche das ist, steht fest im Helfer. */
+    public function createSourceJob(): string
+    {
+        foreach ($this->jobs(20) as $job) {
+            if (($job['source'] ?? false) === true && in_array($job['status'], [self::JOB_PENDING, self::JOB_RUNNING], true)) {
+                throw new RuntimeException(t('phpsource.running'));
+            }
+        }
+
+        return $this->writeJob(['source' => true]);
     }
 
     /**
@@ -246,12 +313,13 @@ final class PhpManager
      * Ein fertiger Auftrag zählt mit. Hat er die Version trotzdem nicht
      * eingespielt, stimmt etwas anderes nicht — dann soll der Planer nicht
      * minütlich einen neuen apt-Lauf starten, sondern es dabei belassen.
+     * Ein gescheiterter zählt einen Tag lang, dann gibt es einen neuen Versuch.
      */
     public function hasOpenJob(string $version): bool
     {
         foreach ($this->jobs(50) as $job) {
             if ((string) ($job['version'] ?? '') === $version
-                && in_array((string) ($job['status'] ?? ''), [self::JOB_PENDING, self::JOB_RUNNING, self::JOB_DONE], true)) {
+                && ((string) ($job['status'] ?? '') !== self::JOB_FAILED || (int) strtotime((string) ($job['created_at'] ?? '')) > time() - 86400)) {
                 return true;
             }
         }
@@ -402,8 +470,9 @@ final class PhpManager
      * Paketnamen: der Helfer setzt die Namen selbst aus seinem Profil zusammen.
      *
      * @param list<string> $extensions
+     * @param string $like übernimmt zusätzlich die Erweiterungen dieser installierten Version
      */
-    public function createJob(string $version, array $extensions, bool $withFpm): string
+    public function createJob(string $version, array $extensions, bool $withFpm, string $like = ''): string
     {
         if (!in_array($version, $this->offeredVersions(), true)) {
             throw new RuntimeException(t('msg.diese_php_version_wird_nicht_angeboten', ['v1' => $version]));
@@ -422,6 +491,20 @@ final class PhpManager
             throw new RuntimeException(t('msg.es_wurde_nichts_zum_installieren_ausgewaeh'));
         }
 
+        // Webseiten ohne eigene Angabe nehmen die neueste Version. Sie sollen bleiben, wo sie sind, bis ein Mensch umstellt
+        $vorhanden = $this->installedVersions();
+        if ($withFpm && $vorhanden !== [] && version_compare($version, (string) end($vorhanden), '>')
+            && (string) App::config('hosting.default_php_version', '') === '') {
+            PanelOptions::save(['hosting.default_php_version' => Hosting::phpVersion('')]);
+        }
+
+        return $this->writeJob(['version' => $version, 'extensions' => array_values(array_unique($selected)), 'fpm' => $withFpm]
+            + ($like === '' ? [] : ['like' => $like]));
+    }
+
+    /** @param array<string, mixed> $angaben */
+    private function writeJob(array $angaben): string
+    {
         $directory = $this->jobsDir();
         if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {
             throw new RuntimeException(t('msg.auftragsordner_konnte_nicht_angelegt_werde', ['v1' => $directory]));
@@ -432,10 +515,7 @@ final class PhpManager
             'id' => $id,
             'created_at' => gmdate('c'),
             'profile' => (string) App::config('php.profile', 'debian'),
-            'version' => $version,
-            'extensions' => array_values(array_unique($selected)),
-            'fpm' => $withFpm,
-        ];
+        ] + $angaben;
 
         $path = $directory . '/' . $id . '.json';
         if (file_put_contents($path, json_encode($job, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) === false) {

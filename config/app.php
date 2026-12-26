@@ -180,8 +180,8 @@ return [
         // Taucht in der Paketquelle eine Version auf, die angeboten wird und
         // noch fehlt, legt der Planer von sich aus einen Installationsauftrag
         // an — höchstens einen je Durchlauf, damit nicht drei apt-Läufe
-        // gleichzeitig starten. Installiert wird FPM und CLI, keine
-        // Erweiterungen: welche eine Webseite braucht, weiß nur sie selbst.
+        // gleichzeitig starten. Nur Versionen, die neuer als die neueste
+        // vorhandene und laut php.net freigegeben sind, mit deren Erweiterungen.
         'auto_install' => true,
 
         // Positivliste der Erweiterungen. Der Helfer prüft dieselbe Liste noch

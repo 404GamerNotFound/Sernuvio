@@ -243,6 +243,8 @@ php bin/monitor.php --traffic|--prune               # nur zählen / alte Messwer
 sudo sernuvio-ssh --keys-only|--close|--open|--confirm|--undo|--status   # SSH absichern (auf dem Server)
 bash tests/ssh.sh                                    # Helfer für SSH prüfen (ändert nichts)
 bash tests/vpn.sh                                    # Helfer für das Admin-VPN prüfen (ändert nichts)
+bash tests/php-versions.sh                           # Helfer für PHP-Versionen prüfen (ändert nichts)
+sudo -u sernuvio php bin/php-source.php              # Paketquelle mit mehreren PHP-Versionen einrichten
 bash tests/protect.sh                                # Helfer für Fail2ban und Updates prüfen (ändert nichts)
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
@@ -377,8 +379,9 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
   Aus dem root-Helfer `sernuvio-apply` ist sie entfernt.
 - Panels bis 0.15 fragen noch; sernuvio.de antwortet jedem mit einer unbegrenzten Lizenz und speichert nichts (`sales = false` dort).
 - **Stündliche Meldung** (`Core\UsageReport`, `usage_report.enabled`, Vorgabe an, auf Wunsch des Betreibers): zufällige Kennung, Version, System,
-  PHP, Webserver an `POST /api/v1/report`. Zweck ist nur Sicherheit und Verträglichkeit; **keine weiteren Felder**, vor allem nichts über Webseiten
-  oder Kunden. Erst eine Stunde nach dem Start, zwei Wochen Hinweis auf der Startseite. Abschalten löscht den Eintrag dort (`off`). Knoten melden sich
+  PHP, Webserver, Zahl der Server im Verbund an `POST /api/v1/report`. Zweck ist nur Sicherheit und Verträglichkeit; **keine weiteren Felder**, vor allem nichts über Webseiten
+  oder Kunden. Erst eine Stunde nach dem Start, zwei Wochen Hinweis auf der Startseite; beides beginnt von
+  vorn, wenn `UsageReport::FIELDS` sich ändert. Abschalten löscht den Eintrag dort (`off`). Knoten melden sich
   nicht. In der Web-Einrichtung nur beim ersten Mal wählbar (`--without-usage-report`).
 - **Quellcode anbieten** (AGPL, Abschnitt 13): Er liegt unter `sernuvio.de/quellcode`, weil das Repository privat ist; `rollout.sh package` baut dafür
   `sernuvio-<version>-source.tar.gz` aus allen Dateien im Git (auch `AGENTS.md`). `License::source()` steht in der Seitenleiste und auf den Seiten ohne Anmeldung. Nicht entfernen.
@@ -1111,16 +1114,21 @@ Version an, die der Helfer anschließend ablehnt. Die Schranke verschwindet dabe
 verschiebt sich von „welche Version" zu „welches Paket aus welcher Quelle" — und das war ohnehin
 der tragende Teil, denn die Paketnamen entstehen aus dem fest eingebauten Profil.
 
-### Nachinstallieren ohne Zutun
+### Neue Versionen von selbst
 
-Mit `php.auto_install` legt der Planer selbst einen Auftrag an, sobald eine angebotene Version
-auf dem Server fehlt. **Höchstens eine je Durchlauf:** ein apt-Lauf dauert Minuten, und drei
-gleichzeitig wären ein Kampf um dieselbe Paketsperre. Installiert wird FPM und CLI, keine
-Erweiterungen — welche eine Webseite braucht, weiß nur sie selbst.
+Mit `php.auto_install` (Vorgabe an) legt der Planer einen Auftrag an, sobald eine neue Version da ist (`PhpManager::installNew()`), höchstens einen je Takt.
 
-Ein noch offener Auftrag verhindert einen zweiten für dieselbe Version. Ein *fertiger* zählt
-dabei mit: hat er die Version trotzdem nicht eingespielt, stimmt etwas anderes nicht, und dann
-soll der Planer nicht minütlich einen neuen apt-Lauf starten.
+- **Nur neuere als die neueste vorhandene und nur von php.net freigegebene** (`newVersions()`, rein, getestet). Die Quelle führt Vorabversionen schon
+  Monate früher und alte Zweige noch lange. Ohne Stand von php.net kommt nichts von selbst.
+- **Mit denselben Erweiterungen** wie die bisher neueste (`like` im Auftrag, der Helfer sieht in der Paketdatenbank nach). Fehlt ein Paket in der neuen
+  Version (opcache steckt ab 8.5 im Kern), wird es übersprungen, statt alles scheitern zu lassen.
+- **Nichts wechselt von selbst:** `createJob()` hält `hosting.default_php_version` vorher fest, sonst zögen Webseiten ohne eigene Angabe um. Der Helfer lässt
+  `/usr/bin/php` bei der alten Version (`update-alternatives`), sonst liefe der Planer plötzlich mit einem PHP ohne seine Erweiterungen.
+- Ein gescheiterter Auftrag wird nach einem Tag wiederholt. Ist der Paketindex zwei Tage alt, stößt der Planer ein Nachsehen an.
+- **Paketquelle:** Debian und Ubuntu liefern nur eine Version. Der Knopf auf der PHP-Seite (`source` im Auftrag; auf Hosting-Servern `bin/php-source.php`)
+  bindet `packages.sury.org` ein. Adresse und Fingerabdruck stehen fest im Helfer. Seit 2026 gilt sie auch für Ubuntu, das PPA `ondrej/php` ist eingefroren.
+  `53sernuvio-php` nimmt sie in unattended-upgrades auf, sonst bekäme PHP keine automatischen Sicherheitsupdates mehr. Nicht für RHEL (Remi dort von Hand).
+- Test: `bash tests/php-versions.sh` (nachgebautes apt). **Auf einem echten Server ungetestet.**
 
 ### Pflegestand der Zweige
 
@@ -5189,7 +5197,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 - Zertifikate selbst beantragen und erneuern (bisher wird nur geprüft, ob die Datei da ist)
 
 - Erweiterungen und PHP-Versionen wieder entfernen (bisher nur installieren)
-- Die Paketquellen selbst einrichten (ondrej-PPA beziehungsweise Remi)
+- Remi auf RHEL selbst einrichten (Debian und Ubuntu: Knopf auf der PHP-Seite)
 - Der Domainname
   lässt sich noch nicht ändern, weil daran der vHost, die Zertifikate und das Dokumentenverzeichnis hängen.
 - Paketierung als herunterladbares Release
