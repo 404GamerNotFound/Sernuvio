@@ -370,7 +370,7 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
 - **Die alte Prüfung bleibt im Code** (Bescheinigung, Schreibschutz, Schlüssel) und gilt nur mit `license.required = true` in `config/app.php`.
   Aus dem root-Helfer `sernuvio-apply` ist sie entfernt.
 - Panels bis 0.15 fragen noch; sernuvio.de antwortet jedem mit einer unbegrenzten Lizenz und speichert nichts (`sales = false` dort).
-- **Tägliche Meldung** (`Core\UsageReport`, `usage_report.enabled`, Vorgabe an, auf Wunsch des Betreibers): zufällige Kennung, Version, System,
+- **Stündliche Meldung** (`Core\UsageReport`, `usage_report.enabled`, Vorgabe an, auf Wunsch des Betreibers): zufällige Kennung, Version, System,
   PHP, Webserver an `POST /api/v1/report`. Zweck ist nur Sicherheit und Verträglichkeit; **keine weiteren Felder**, vor allem nichts über Webseiten
   oder Kunden. Erst eine Stunde nach dem Start, zwei Wochen Hinweis auf der Startseite. Abschalten löscht den Eintrag dort (`off`). Knoten melden sich
   nicht. In der Web-Einrichtung nur beim ersten Mal wählbar (`--without-usage-report`).

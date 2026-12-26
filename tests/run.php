@@ -2627,7 +2627,7 @@ pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static funct
     gleich(['steps' => [['title' => 'Pakete', 'errors' => 0], ['title' => 'Mail', 'errors' => 1]], 'errors' => ['Postfix startet nicht'], 'notes' => ['Hinweis']],
         \Sernuvio\Core\WebSetup::progress($log));
 });
-pruefe('Tägliche Meldung: was, wann und wie sie aufhört', static function (): void {
+pruefe('Stündliche Meldung: was, wann und wie sie aufhört', static function (): void {
     $r = \Sernuvio\Core\UsageReport::class;
     gleich('ubuntu 26.04', $r::os("NAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\nID=ubuntu\nID_LIKE=debian\n"));
     gleich(['debian 13', 'unknown', 'unknown'], [$r::os("ID=debian\nVERSION_ID=\"13\""), $r::os(''), $r::os('ID="$(id)"')]);
@@ -2667,11 +2667,11 @@ pruefe('Tägliche Meldung: was, wann und wie sie aufhört', static function (): 
         gleich(0, $lauf($t + 3700), 'nach einem Fehler nicht jede Minute');
         $antwort = true;
         gleich([1, $id], [$lauf($t + 7200), $gesendet[0]['id']], 'gleiche Kennung');
-        gleich([0, 1], [$lauf($t + 7200 + 80000), $lauf($t + 7200 + 86400)], 'einmal am Tag');
+        gleich([0, 0, 1], [$lauf($t + 7200 + 1000), $lauf($t + 7200 + 3540), $lauf($t + 7200 + 3600)], 'einmal in der Stunde');
         $config = new ReflectionProperty(\Sernuvio\Core\App::class, 'config');
         $alt = $config->getValue();
         $config->setValue(null, ['usage_report' => ['enabled' => false]]);
-        $jetzt = $t + 7200 + 86460;
+        $jetzt = $t + 7200 + 3660;
         $antwort = false;
         gleich([1, ['id' => $id, 'off' => true], 0], [$lauf($jetzt), $gesendet[0], $lauf($jetzt + 60)], 'Abschalten meldet sich gleich ab');
         $antwort = true;

@@ -28,7 +28,7 @@ return [
 
     // Sernuvio ist Open Source und braucht keine Lizenzprüfung ('required' bleibt weg). Der Server liefert auch die Updates.
     'license' => ['server' => getenv('SERNUVIO_LICENSE_SERVER') ?: 'https://sernuvio.de'],
-    // Einmal am Tag melden, dass dieses Panel läuft: zufällige Kennung, Version, System, PHP, Webserver.
+    // Einmal in der Stunde melden, dass dieses Panel läuft: zufällige Kennung, Version, System, PHP, Webserver.
     // Auch unter Einstellungen → Betrieb → Allgemein.
     'usage_report' => ['enabled' => true],
     'timezone' => 'Europe/Berlin',

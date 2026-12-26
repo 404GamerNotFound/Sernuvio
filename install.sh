@@ -189,7 +189,7 @@ Sernuvio — Einrichtung
                            Beide SSH-Schalter gelten 10 Minuten auf Probe, wenn die
                            laufende Sitzung nicht beweist, dass man noch hereinkommt.
                            Ohne Schalter fragt der Installer danach.
-  --without-usage-report   ohne tägliche Meldung an sernuvio.de (zufällige Kennung, Version,
+  --without-usage-report   ohne stündliche Meldung an sernuvio.de (zufällige Kennung, Version,
                            Betriebssystem, PHP, Webserver; keine Domains, keine Kundendaten)
   --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
   --without-mail           ohne Mail (Postfix, Dovecot, OpenDKIM, Rspamd, Sieve)
@@ -1618,12 +1618,12 @@ else
 fi
 if [ "$OHNE_MELDUNG" -eq 1 ]; then
     if sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/settings.php" --set usage_report.enabled=0 >/dev/null; then
-        ok "Tägliche Meldung an sernuvio.de abgeschaltet."
+        ok "Stündliche Meldung an sernuvio.de abgeschaltet."
     else
-        fehler "Die tägliche Meldung an sernuvio.de ließ sich nicht abschalten. Bitte unter Einstellungen → Betrieb nachholen."
+        fehler "Die stündliche Meldung an sernuvio.de ließ sich nicht abschalten. Bitte unter Einstellungen → Betrieb nachholen."
     fi
 elif [ ! -e /etc/sernuvio/installed ]; then
-    hinweis "Das Panel meldet sich einmal am Tag bei sernuvio.de (Kennung, Version, System, PHP, Webserver). Abschalten: --without-usage-report oder Einstellungen → Betrieb."
+    hinweis "Das Panel meldet sich einmal in der Stunde bei sernuvio.de (Kennung, Version, System, PHP, Webserver). Abschalten: --without-usage-report oder Einstellungen → Betrieb."
 fi
 
 # --- MySQL / MariaDB für Kundenwebseiten -----------------------------------

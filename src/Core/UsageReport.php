@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Core;
 
 /**
- * Meldung an sernuvio.de, dass dieses Panel läuft: einmal am Tag, abschaltbar mit `usage_report.enabled`.
+ * Meldung an sernuvio.de, dass dieses Panel läuft: einmal in der Stunde, abschaltbar mit `usage_report.enabled`.
  *
  * Übertragen wird genau das, was payload() liefert, und dasselbe zeigt Einstellungen → Lizenz. Es dient
  * dazu, benutzte Versionen und Systeme mit Sicherheitsupdates zu versorgen. Keine Domains, Namen,
@@ -18,8 +18,8 @@ final class UsageReport
 {
     /** Erst nach einer Stunde, damit nach Einrichtung oder Update Zeit zum Abschalten bleibt. */
     private const DELAY = 3600;
-    private const EVERY = 86400;
-    private const RETRY = 3600;
+    private const EVERY = 3600;
+    private const RETRY = 900;
     /** So lange steht der Hinweis auf der Startseite. */
     private const NOTICE = 14 * 86400;
 
