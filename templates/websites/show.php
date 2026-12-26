@@ -96,46 +96,57 @@ $enabledTasks = count(array_filter($cron['tasks'] ?? [], static fn (array $task)
 $groups = [
     ['title' => t('website.group_files'), 'icon' => 'files', 'tiles' => [
         'access' => ['icon' => 'ftp', 'title' => t('tile.connection_info'), 'tab' => 'access',
+            'short' => (string) $credentialCount,
             'note' => t('tile.credential_count', ['count' => $credentialCount])],
         'files' => ['icon' => 'files', 'title' => t('tile.file_manager'),
             'url' => $hosted !== null ? $url . '?tab=files' : ($documentRootExists ? $url . '/files' : null),
+            'short' => $fileCount === null ? '' : number_format($fileCount, 0, ',', '.'),
             'note' => $fileCount === null ? t('tile.file_manager_note') : t('tile.file_count', ['count' => $fileCount]),
             'reason' => t('website.document_root_missing')],
         'databases' => ['icon' => 'database', 'title' => t('tile.databases'), 'tab' => 'databases',
             'url' => $hosted === null ? null : $url . '?tab=databases',
+            'short' => $dbEnabled || $hosted !== null ? (string) ($hosted['databaseCount'] ?? $dbCount) : null,
             'note' => $dbEnabled || $hosted !== null
                 ? t('tile.databases_summary', ['count' => $hosted['databaseCount'] ?? $dbCount]) : t('tile.databases_off'),
             'reason' => t($isAdmin ? 'tile.databases_off' : 'tile.admin_only')],
         'usage' => ['icon' => 'activity', 'title' => t('tile.usage'), 'tab' => 'usage',
+            'short' => $usage === null ? null : bytes_text((int) $usage['usage']['disk']),
             'note' => $usage === null ? t('tile.usage_off')
                 : t('tile.usage_summary', ['disk' => bytes_text((int) $usage['usage']['disk']),
                     'traffic' => bytes_text((int) $usage['usage']['traffic'])])],
         'backups' => ['icon' => 'disk', 'title' => t('tile.backups'), 'tab' => 'backups',
             'url' => ($remoteTabs['backups'] ?? false) ? $url . '?tab=backups' : null,
+            'short' => $backups === null ? null : (string) count($backups['list']),
             'note' => $backups === null ? t('tile.backups_off')
                 : ($latestBackup === null ? t('tile.backups_free')
                     : t('tile.backups_summary', ['count' => count($backups['list']), 'date' => $latestBackup])),
             'reason' => !$isAdmin && !$darf('backups') ? t('tile.package_access') : null],
         'copy' => ['icon' => 'copy', 'title' => t('tile.site_copy'), 'url' => $copyAvailable ? $url . '/copy' : null,
+            'short' => '',
             'note' => t('tile.copy_note'), 'reason' => t($isAdmin ? 'website_copy.unavailable' : 'tile.admin_only')],
     ]],
     ['title' => t('website.group_dev'), 'icon' => 'php', 'tiles' => [
         'php' => ['icon' => 'php', 'title' => t('tile.php'), 'tab' => 'php',
+            'short' => (string) $website['php_version'] !== '' ? (string) $website['php_version'] : ($effectivePhp !== '' ? $effectivePhp : null),
             'note' => $website['php_version'] !== '' ? t('tile.php_version', ['version' => $website['php_version']])
                 : ($effectivePhp !== '' ? t('tile.php_effective', ['version' => $effectivePhp]) : t('tile.php_unset')),
             'reason' => $isAdmin || $darf('php') ? t('tile.feature_unavailable') : t('tile.package_access')],
         'webserver' => ['icon' => 'stack', 'title' => t('tile.vhost'), 'tab' => 'webserver',
+            'short' => $managed ? ucfirst($webserver) : null,
             'note' => $managed ? t('vhost.managed_short', ['server' => $webserver]) : t('vhost.unmanaged_short'),
             'reason' => $isAdmin ? null : t('tile.admin_only')],
         'logs' => ['icon' => 'logs', 'title' => t('tile.logs'), 'url' => ($remoteTabs['logs'] ?? false) ? $url . '/hosting/logs'
             : ($logsEnabled ? $url . '/logs' : null),
+            'short' => '',
             'note' => $logsEnabled ? t('tile.logs_note') : t('tile.logs_off')],
         'cron' => ['icon' => 'cron', 'title' => t('tile.cron'), 'tab' => 'cron',
             'url' => ($remoteTabs['cron'] ?? false) ? $url . '?tab=cron' : null,
+            'short' => $cron === null || $cron['tasks'] === [] ? null : $enabledTasks . ' / ' . count($cron['tasks']),
             'note' => $cron === null ? t('tile.cron_off') : ($cron['tasks'] === [] ? t('tile.cron_free')
                 : t('tile.cron_summary', ['count' => count($cron['tasks']), 'enabled' => $enabledTasks]))],
         'git' => ['icon' => 'git', 'title' => t('tile.git'), 'tab' => 'git',
             'url' => ($remoteTabs['git'] ?? false) ? $url . '?tab=git' : null,
+            'short' => $git === null || $git['repository'] === null ? null : (string) $git['repository']['branch'],
             'note' => $git === null ? t('tile.git_off') : ($git['repository'] === null ? t('tile.git_free')
                 : t('tile.git_connected', ['branch' => $git['repository']['branch']])),
             'detail' => isset($git['behind']) && $git['behind'] > 0 ? t('tile.git_behind', ['count' => $git['behind']]) : null,
@@ -188,6 +199,7 @@ $groups = [
             'reason' => !$isAdmin && !$darf('tls') ? t('tile.package_access') : t('tile.ssl_unavailable')],
         'protected' => ['icon' => 'protected', 'title' => t('tile.protected_dirs'), 'tab' => 'protected',
             'url' => ($remoteTabs['protected'] ?? false) ? $url . '?tab=protected' : null,
+            'short' => $protected === null ? null : (string) count($protected['dirs']),
             'note' => $protected === null ? t('tile.protected_off') : ($protected['dirs'] === []
                 ? t('tile.protected_free') : t('tile.protected_count', ['count' => count($protected['dirs'])])),
             'reason' => !$isAdmin && !$darf('protection') ? t('tile.package_access') : null],
@@ -257,12 +269,6 @@ unset($group);
                     <strong><?= e(t((bool) $website['ssl_enabled'] ? 'website.fact_on' : 'website.fact_off')) ?></strong></span>
                 <?php if (($hosted['node']['name'] ?? '') !== ''): ?>
                     <span class="sv-site-fact"><?= icon('stack') ?><?= e(t('website.fact_server')) ?> <strong><?= e((string) $hosted['node']['name']) ?></strong></span>
-                <?php endif; ?>
-                <?php if ($latestBackup !== null): ?>
-                    <span class="sv-site-fact"><?= icon('disk') ?><?= e(t('website.fact_backup')) ?> <strong><?= e(substr((string) $latestBackup, 0, 10)) ?></strong></span>
-                <?php endif; ?>
-                <?php if (isset($usage['usage']['disk'])): ?>
-                    <span class="sv-site-fact"><?= icon('folder') ?><?= e(t('website.fact_disk')) ?> <strong><?= e(bytes_text((int) $usage['usage']['disk'])) ?></strong></span>
                 <?php endif; ?>
                 <?php if (($uptime['available'] ?? false) && $uptime['enabled'] && $uptime['state'] !== 'unknown'): ?>
                     <a class="sv-site-fact text-decoration-none<?= $uptime['state'] === 'down' ? ' text-danger' : '' ?>" href="<?= e($localTools ? $url . '?tab=settings#sv-uptime' : '#') ?>">
@@ -699,40 +705,10 @@ WebsiteNav::publish($website, $nav);
     <!-- Verwaltung -->
     <div class="tab-pane fade<?= $manageActive ? ' show active' : '' ?>" id="sv-manage" role="tabpanel">
         <?= \Sernuvio\Core\Plugins::slot('website.overview', $website) ?>
-        <div class="card mb-3">
-            <div class="card-body d-flex flex-wrap flex-md-nowrap gap-4">
-                <dl class="sv-kv flex-grow-1 align-self-start">
-                    <?php if ($website['document_root'] !== '' && !$hostedOnly): ?>
-                        <dt><?= e(t('websites.document_root')) ?></dt>
-                        <dd class="sv-mono">
-                            <?= e(SiteIsolation::displayRoot($website)) ?>
-                            <?php if (SiteIsolation::pathIsChrooted($website)): ?>
-                                <span class="d-block small text-secondary"><?= e(t('website.path_in_session')) ?></span>
-                            <?php endif; ?>
-                        </dd>
-                    <?php endif; ?>
-                    <?php if ((string) $website['aliases'] !== ''): ?>
-                        <dt><?= e(t('website.aliases')) ?></dt>
-                        <dd class="sv-mono"><?= e($website['aliases']) ?></dd>
-                    <?php endif; ?>
-                    <dt><?= e(t('website.php_version')) ?></dt>
-                    <dd>
-                        <?php if ((string) $website['php_version'] !== ''): ?>
-                            <?= e((string) $website['php_version']) ?>
-                        <?php elseif ($effectivePhp !== ''): ?>
-                            <span class="text-secondary"><?= e(t('website.php_effective', ['version' => $effectivePhp])) ?></span>
-                        <?php else: ?>
-                            <span class="text-secondary"><?= e(t('common.not_set')) ?></span>
-                        <?php endif; ?>
-                    </dd>
-                    <dt><?= e(t('website.ssl')) ?></dt>
-                    <dd><?= (bool) $website['ssl_enabled'] ? e(t('tile.ssl_on')) : '<span class="text-secondary">' . e(t('tile.ssl_off')) . '</span>' ?></dd>
-                    <dt><?= e(t('common.created_at')) ?></dt>
-                    <dd><?= e($website['created_at']) ?></dd>
-                </dl>
-
+        <?php ob_start(); ?>
+            <div class="sv-site-card-side">
                 <?php if ($screenshot !== null): ?>
-                    <div class="sv-site-preview flex-shrink-0">
+                    <div class="mb-3">
                         <div class="sv-shot-detail">
                             <?= View::partial('partials/screenshot', [
                                 'website' => $website,
@@ -788,43 +764,34 @@ WebsiteNav::publish($website, $nav);
                         <?php endif; ?>
                     </div>
                 <?php endif; ?>
+                <dl class="sv-kv">
+                    <?php if ($website['document_root'] !== '' && !$hostedOnly): ?>
+                        <dt><?= e(t('websites.document_root')) ?></dt>
+                        <dd class="sv-mono">
+                            <?= e(SiteIsolation::displayRoot($website)) ?>
+                            <?php if (SiteIsolation::pathIsChrooted($website)): ?>
+                                <span class="d-block small text-secondary"><?= e(t('website.path_in_session')) ?></span>
+                            <?php endif; ?>
+                        </dd>
+                    <?php endif; ?>
+                    <?php if ((string) $website['aliases'] !== ''): ?>
+                        <dt><?= e(t('website.aliases')) ?></dt>
+                        <dd class="sv-mono"><?= e($website['aliases']) ?></dd>
+                    <?php endif; ?>
+                    <dt><?= e(t('common.created_at')) ?></dt>
+                    <dd><?= e(date('d.m.Y', (int) strtotime($website['created_at'] . ' UTC'))) ?></dd>
+                </dl>
             </div>
-        </div>
-
+        <?php $steckbrief = (string) ob_get_clean(); ?>
         <?php if ($hostedOnly): ?>
             <p class="small text-body-secondary"><?= e(t($website['status'] === 'active' ? 'hosting.feature_remote' : 'hosting.feature_pending')) ?></p>
         <?php endif; ?>
-        <?php foreach ($groups as $group): ?>
-            <div class="card mb-3">
-                <div class="card-header bg-transparent d-flex align-items-center gap-2">
-                    <?= icon($group['icon'], 'text-secondary') ?>
-                    <span class="fw-medium"><?= e($group['title']) ?></span>
-                </div>
-                <div class="card-body">
-                    <div class="row g-2">
-                        <?php foreach ($group['tiles'] as $tile): ?>
-                            <div class="col-12 col-sm-6 col-xl-4">
-                                <a class="sv-tile" href="<?= e($tile['href']) ?>">
-                                    <span class="<?= $tile['unavailable'] ? 'text-secondary' : 'text-primary' ?> flex-shrink-0 mt-1">
-                                        <?= icon($tile['icon']) ?>
-                                    </span>
-                                    <span class="min-w-0 flex-grow-1">
-                                        <span class="sv-tile-title"><?= e($tile['title']) ?></span>
-                                        <span class="sv-tile-note"><?= e($tile['note']) ?></span>
-                                        <?php if (isset($tile['detail'])): ?>
-                                            <span class="sv-tile-note"><?= e($tile['detail']) ?></span>
-                                        <?php endif; ?>
-                                    </span>
-                                    <span class="text-secondary align-self-center">
-                                        <?= icon($tile['unavailable'] ? 'info' : 'chevron') ?>
-                                    </span>
-                                </a>
-                            </div>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-            </div>
-        <?php endforeach; ?>
+        <?= View::partial('websites/overview', [
+            'website' => $website, 'url' => $url, 'tabs' => $tabs, 'usage' => $usage, 'uptime' => $uptime ?? null, 'backups' => $backups,
+            'cert' => $cert, 'cron' => $cron, 'git' => $git, 'malware' => $malwareInfo ?? null, 'wpUpdates' => (int) ($wpSummary['updates'] ?? 0),
+            'security' => $security, 'groups' => $groups, 'steckbrief' => $steckbrief,
+            'statistik' => \Sernuvio\Core\Analytics::available() && (int) ($website['analytics_site_id'] ?? 0) > 0,
+        ]) ?>
         <?= View::partial('websites/subdomains', ['website' => $website, 'subdomains' => $subdomains ?? [],
             'parent' => $subdomainParent ?? null, 'canAdd' => $canAddSubdomain ?? false]) ?>
     </div>

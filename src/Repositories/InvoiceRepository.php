@@ -217,6 +217,24 @@ final class InvoiceRepository extends Repository
         ) > 0;
     }
 
+    /** Alte Ereigniskennungen entfernen: Nach Tagen wiederholt kein Anbieter mehr eine Meldung. */
+    public function pruneEvents(): void
+    {
+        $this->execute("DELETE FROM payment_events WHERE received_at < datetime('now', '-365 days')");
+    }
+
+    /**
+     * Mehrere Schritte der Abrechnung als Einheit, auch über andere Repositories hinweg.
+     *
+     * @template T
+     * @param callable(): T $arbeit
+     * @return T
+     */
+    public function atomic(callable $arbeit): mixed
+    {
+        return $this->transaction($arbeit);
+    }
+
     /** @return list<array<string, mixed>> */
     public function open(int $limit = 100): array
     {

@@ -124,7 +124,7 @@ final class GitActions
 
             // Eine andere Adresse passt nicht zum vorhandenen Klon. Lieber weg
             // damit, als später mit einem fremden Verlauf zu arbeiten.
-            if ($urlChanged && $git->isCloned($website)) {
+            if ($urlChanged && ($git->isCloned($website) || $git->needsReclone($existing, $website))) {
                 $git->removeClone($website);
                 $repositories->resetState($id);
 
@@ -186,7 +186,7 @@ final class GitActions
         if ($git->hasUnfinishedJob($id)) {
             return [['error', t('flash.git_busy')]];
         }
-        $cloned = $git->isCloned($website);
+        $cloned = $git->isCloned($website) || $git->needsReclone($repository, $website);
         $action ??= $cloned ? 'update' : 'clone';
         if (!in_array($action, ['update', 'clone', 'fetch', 'deploy'], true)) {
             return [['error', t('hosting.invalid_request')]];
@@ -235,6 +235,9 @@ final class GitActions
             return [['error', t('flash.git_busy')]];
         }
         $removed = !$removeClone || !$git->isCloned($website) || $git->removeClone($website);
+        if ($removeClone) {
+            $git->removeOldClone($website);
+        }
         (new GitRepository())->delete((int) $repository['id']);
         if ($removed) {
             AuditLog::record('git_removed', (string) $website['domain']);

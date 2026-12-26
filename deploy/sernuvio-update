@@ -97,6 +97,86 @@ function requireRootOwned(string $path, string $label): void
     }
 }
 
+// --- Dateien im Auftragsordner ----------------------------------------------
+// Gleicher Block in sernuvio-update, sernuvio-php und sernuvio-cert; ein Test vergleicht.
+//
+// Der Ordner gehört der Oberfläche. Schriebe root dort unter einem bekannten Namen, genügte
+// eine Verknüpfung an dieser Stelle, und root überschriebe eine beliebige Datei. Deshalb
+// geschieht alles darin mit den Rechten der Oberfläche.
+
+/** Der Benutzer der Oberfläche, aus der root-eigenen Installationsmarke. @return ?array{name: string, uid: int, gid: int} */
+function panelAccount(): ?array
+{
+    static $konto = false;
+    if ($konto === false) {
+        $marke = (string) @file_get_contents('/etc/sernuvio/installed');
+        $name = preg_match('/^Oberflaeche: ([a-z_][a-z0-9_-]*):/m', $marke, $m) === 1 ? $m[1] : (string) getenv('SUDO_USER');
+        $eintrag = $name !== '' && $name !== 'root' && function_exists('posix_getpwnam') ? posix_getpwnam($name) : false;
+        $konto = $eintrag === false || $eintrag['uid'] === 0 ? null
+            : ['name' => $name, 'uid' => (int) $eintrag['uid'], 'gid' => (int) $eintrag['gid']];
+    }
+
+    return $konto;
+}
+
+function asPanel(callable $tun): mixed
+{
+    if (!function_exists('posix_geteuid') || posix_geteuid() !== 0 || ($konto = panelAccount()) === null) {
+        return $tun();
+    }
+    if (!posix_initgroups($konto['name'], $konto['gid']) || !posix_setegid($konto['gid']) || !posix_seteuid($konto['uid'])) {
+        fwrite(STDERR, "Die Rechte ließen sich nicht abgeben.\n");
+        exit(1);
+    }
+    try {
+        return $tun();
+    } finally {
+        posix_seteuid(0);
+        posix_setegid(0);
+        posix_initgroups('root', 0);
+    }
+}
+
+function jobWrite(string $path, string $text, bool $append = false): void
+{
+    asPanel(static function () use ($path, $text, $append): void {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        $fremd = $stat !== false && function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid();
+        // Verknüpfungen nie verfolgen. Dateien früherer Fassungen gehören noch root und werden ersetzt
+        if ($stat !== false && (is_link($path) || $fremd)) {
+            $text = $append && !is_link($path) ? @file_get_contents($path) . $text : $text;
+            @unlink($path);
+        }
+        @file_put_contents($path, $text, $append ? FILE_APPEND | LOCK_EX : LOCK_EX);
+        @chmod($path, 0644);
+    });
+}
+
+function jobMark(string $path): void
+{
+    asPanel(static function () use ($path): void {
+        if (is_link($path)) {
+            @unlink($path);
+        }
+        @touch($path);
+    });
+}
+
+function jobRemove(string $path): void
+{
+    asPanel(static fn (): bool => @unlink($path));
+}
+
+function jobRead(string $path): ?string
+{
+    $text = asPanel(static fn (): string|false => is_link($path) ? false : @file_get_contents($path));
+
+    return is_string($text) ? $text : null;
+}
+
+// --- Ende des gemeinsamen Blocks ---------------------------------------------
+
 /** @return array<string, mixed> */
 function readConfig(): array
 {
@@ -137,7 +217,8 @@ function detach(): void
     if (getenv('SERNUVIO_DETACHED') === '1' || !is_dir('/run/systemd/system') || !is_executable('/usr/bin/systemd-run')) {
         return;
     }
-    exec('/usr/bin/systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 ' . escapeshellarg(__FILE__) . ' 2>&1', $aus, $code);
+    exec('/usr/bin/systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 '
+        . escapeshellarg('--setenv=SUDO_USER=' . (string) getenv('SUDO_USER')) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $aus, $code);
     if ($code === 0) {
         exit(0);
     }
@@ -150,10 +231,10 @@ function closeOrphans(string $jobsDir): void
     foreach (glob($jobsDir . '/*.running') ?: [] as $marke) {
         $basis = substr($marke, 0, -strlen('.running'));
         if (preg_match('#/[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$#D', $basis) === 1) {
-            @file_put_contents($basis . '.log', is_file($basis . '.cancel') ? "Abgebrochen.\n" : "Dieser Lauf wurde unterbrochen.\n", FILE_APPEND | LOCK_EX);
-            touch($basis . '.failed');
-            @unlink($basis . '.cancel');
-            unlink($marke);
+            jobWrite($basis . '.log', is_file($basis . '.cancel') ? "Abgebrochen.\n" : "Dieser Lauf wurde unterbrochen.\n", true);
+            jobMark($basis . '.failed');
+            jobRemove($basis . '.cancel');
+            jobRemove($marke);
         }
     }
 }
@@ -601,7 +682,7 @@ if ($erzwungen && isset($profile['repair'])) {
 
 $statusDatei = $jobsDir . '/status.json';
 $status = [];
-$roh = @file_get_contents($statusDatei);
+$roh = jobRead($statusDatei);
 if (is_string($roh)) {
     $gelesen = json_decode($roh, true);
     $status = is_array($gelesen) ? $gelesen : [];
@@ -626,43 +707,43 @@ foreach ($auftraege as $datei) {
         continue;
     }
     if (time() - (int) @filemtime($datei) > PENDING_MAX) {
-        @file_put_contents($basis . '.log', "Der Auftrag kam nicht rechtzeitig an die Reihe.\n", FILE_APPEND | LOCK_EX);
-        touch($basis . '.failed');
+        jobWrite($basis . '.log', "Der Auftrag kam nicht rechtzeitig an die Reihe.\n", true);
+        jobMark($basis . '.failed');
         continue;
     }
 
-    $inhalt = @file_get_contents($datei);
+    $inhalt = jobRead($datei);
     $auftrag = is_string($inhalt) ? json_decode($inhalt, true) : null;
     if (!is_array($auftrag)) {
-        touch($basis . '.failed');
+        jobMark($basis . '.failed');
         continue;
     }
 
     $aktion = (string) ($auftrag['action'] ?? '');
     if (!in_array($aktion, ['check', 'upgrade', 'panel', 'games'], true)) {
-        @file_put_contents($basis . '.log', 'Unbekannte Aktion: ' . $aktion . "\n");
-        touch($basis . '.failed');
+        jobWrite($basis . '.log', "Unbekannte Aktion.\n");
+        jobMark($basis . '.failed');
         continue;
     }
 
     if (($aktion === 'upgrade' && !$config['allow_upgrade']) || ($aktion === 'panel' && !$config['allow_panel_update'])
         || ($aktion === 'games' && (!$config['allow_games'] || $config['profile'] !== 'debian'))) {
-        @file_put_contents($basis . '.log', $aktion === 'games' ? "Spieleserver einrichten geht nur unter Debian und Ubuntu und nur, wenn allow_games in update.conf an ist.\n"
+        jobWrite($basis . '.log', $aktion === 'games' ? "Spieleserver einrichten geht nur unter Debian und Ubuntu und nur, wenn allow_games in update.conf an ist.\n"
             : "Aktualisieren ist in update.conf abgeschaltet.\n");
-        touch($basis . '.failed');
+        jobMark($basis . '.failed');
         continue;
     }
 
-    touch($basis . '.running');
+    jobMark($basis . '.running');
     $protokoll = '';
     $log = static function (string $zeile) use (&$protokoll, $basis): void {
         $protokoll .= $zeile . "\n";
-        @file_put_contents($basis . '.log', substr($protokoll, 0, MAX_LOG), LOCK_EX);
+        jobWrite($basis . '.log', substr($protokoll, 0, MAX_LOG));
     };
 
     $live = static function (?string $ausgabe) use (&$protokoll, $basis): bool {
         if ($ausgabe !== null) {
-            @file_put_contents($basis . '.log', substr($protokoll . $ausgabe, 0, MAX_LOG), LOCK_EX);
+            jobWrite($basis . '.log', substr($protokoll . $ausgabe, 0, MAX_LOG));
         }
         clearstatcache(true, $basis . '.cancel');
 
@@ -675,9 +756,9 @@ foreach ($auftraege as $datei) {
         $gut = $aktion === 'games' ? installGames($auftrag, (int) $config['timeout'], $log, $live)
             : updatePanel((string) $config['release_server'], (int) $config['timeout'], $log, $live);
         $log('Beendet um ' . gmdate('c'));
-        @unlink($basis . '.running');
-        @unlink($basis . '.cancel');
-        touch($basis . ($gut ? '.done' : '.failed'));
+        jobRemove($basis . '.running');
+        jobRemove($basis . '.cancel');
+        jobMark($basis . ($gut ? '.done' : '.failed'));
         continue;
     }
 
@@ -730,16 +811,11 @@ foreach ($auftraege as $datei) {
     $status['reboot_required'] = $neustart;
     $status['profile'] = $config['profile'];
 
-    @file_put_contents(
-        $statusDatei,
-        (string) json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
-        LOCK_EX
-    );
-    @chmod($statusDatei, 0644);
+    jobWrite($statusDatei, (string) json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
-    @unlink($basis . '.running');
-    @unlink($basis . '.cancel');
-    touch($basis . ($fehlgeschlagen ? '.failed' : '.done'));
+    jobRemove($basis . '.running');
+    jobRemove($basis . '.cancel');
+    jobMark($basis . ($fehlgeschlagen ? '.failed' : '.done'));
     $log('Beendet um ' . gmdate('c'));
     $bearbeitet++;
 }

@@ -38,7 +38,7 @@ A=20260101-000000-00000a; B=20260101-000001-00000b; C=20260101-000002-00000c; D=
 
 echo 'Raus aus dem PHP-Dienst'
 mkdir -p "$T/run/systemd/system"; : > "$T/aufrufe"; echo '{"action":"upgrade"}' > "$T/jobs/$A.json"
-php "$T/helfer"; hat 'startet sich neu' "systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 $T/helfer" "$(cat "$T/aufrufe")"
+php "$T/helfer"; hat 'startet sich neu' "systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 --setenv=SUDO_USER= $T/helfer" "$(cat "$T/aufrufe")"
 hat_nicht 'und arbeitet hier nicht selbst' apt-get "$(cat "$T/aufrufe")"
 SERNUVIO_DETACHED=1 php "$T/helfer"; hat 'losgelöst läuft er durch' "$A.done" "$(ls "$T/jobs")"
 hat 'wartet auf ein anderes apt' 'DPkg::Lock::Timeout=600' "$(cat "$T/aufrufe")"

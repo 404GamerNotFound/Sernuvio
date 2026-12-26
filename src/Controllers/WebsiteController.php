@@ -169,6 +169,7 @@ final class WebsiteController
                     ['label' => (string) $website['name']],
                 ],
                 'website' => $website, 'hosted' => $hosted, 'hostedOnly' => true,
+                'uptime' => $website['status'] === 'active' && \Sernuvio\Core\UptimeMonitor::isEnabled() ? \Sernuvio\Core\UptimeMonitor::summary($website) : null,
                 'composerReady' => $website['status'] === 'active' && ComposerManager::isRemote($website)
                     && ComposerManager::allowedOnWebsite($website),
                 'composerReason' => ComposerManager::unavailableReason($website),
@@ -365,7 +366,7 @@ final class WebsiteController
 
             $git = [
                 'repository' => $repository,
-                'cloned' => $manager->isCloned($website),
+                'cloned' => $manager->isCloned($website) || ($repository !== null && $manager->needsReclone($repository, $website)),
                 'commits' => $repository === null ? [] : $manager->log($repository, $website),
                 'behind' => $repository === null ? null : $manager->behind($repository, $website),
                 'branches' => $manager->localBranches($website),
@@ -711,10 +712,6 @@ final class WebsiteController
             AuditLog::record('website_created', $domain);
 
             // Verzeichnis gleich mit anlegen, soweit die Rechte reichen
-            // Protokollordner gleich mit anlegen, damit der Webserver hineinschreiben kann
-            if (LogManager::isEnabled()) {
-                LogManager::ensureDir($domain);
-            }
 
             $rootReady = Hosting::ensureDocumentRoot($documentRoot, $domain);
             if ($managed) {

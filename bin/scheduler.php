@@ -17,6 +17,7 @@ declare(strict_types=1);
  *   php bin/scheduler.php              einen Takt abarbeiten
  *   php bin/scheduler.php --dry-run    nur zeigen, was jetzt liefe
  *   php bin/scheduler.php --task=<id>  genau eine Aufgabe sofort ausführen
+ *   php bin/scheduler.php --worker     eingereihte Aufgaben abarbeiten (ruft der Planer selbst auf)
  */
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -72,6 +73,12 @@ $now = $jetzt->setTime((int) $jetzt->format('G'), (int) $jetzt->format('i'), 0);
 // Eine einzelne Aufgabe von Hand: ohne Sperre, ohne Zeitplan, ohne Lebenszeichen
 if ($single !== null) {
     exit(fuehreAus($single, 'manual', $cron, $tasks) ? 0 : 1);
+}
+
+// Ein Arbeiter für fällige Aufgaben (CronManager::startWorkers)
+if (in_array('--worker', $argv, true)) {
+    $cron->work(static fn (int $id): bool => fuehreAus($id, 'schedule', $cron, $tasks));
+    exit(0);
 }
 
 // Nur ein Takt gleichzeitig. Dauert ein Lauf länger als eine Minute, soll der
@@ -135,7 +142,15 @@ foreach ($tasks->dueCandidates() as $task) {
         continue;
     }
 
-    fuehreAus((int) $task['id'], 'schedule', $cron, $tasks, $task);
+    $cron->enqueue((int) $task['id'], (int) $task['website_id']);
+}
+if (!$dryRun && $cron->queued() > 0 && !$cron->startWorkers()) {
+    $cron->work(static fn (int $id): bool => fuehreAus($id, 'schedule', $cron, $tasks));
+}
+
+// Nach dem Update auf 0.25: Protokolle in den root-eigenen Ordner
+if (!$dryRun && ($fehler = \Sernuvio\Core\LogManager::migrate(time())) !== '') {
+    fwrite(STDERR, 'Umzug der Protokolle: ' . $fehler . "\n");
 }
 
 // Vorschaubilder auffrischen: je Takt höchstens eines, damit der Browser den
@@ -205,7 +220,10 @@ if (MonitorManager::isEnabled() && !$dryRun) {
         // Einmal am Tag, kurz nach Mitternacht, fällt der alte Verlauf weg
         if ((int) $now->format('G') === 0 && (int) $now->format('i') < $abstand) {
             $monitor->prune();
-            \Sernuvio\Core\AuditLog::prune((int) \Sernuvio\Core\App::config('audit.keep_days', 365));
+            $tage = (int) \Sernuvio\Core\App::config('audit.keep_days', 365);
+            \Sernuvio\Core\AuditLog::prune($tage);
+            (new \Sernuvio\Repositories\TerminalRepository())->forget($tage);
+            (new InvoiceRepository())->pruneEvents();
         }
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Leistungsanzeige: ' . $fehler->getMessage() . "\n");
@@ -491,6 +509,8 @@ function fuehreAus(int $id, string $source, CronManager $cron, CronRepository $t
 
     // Die Abfrage liefert Aufgabe und Webseite in einer Zeile
     $website = [
+        // Ohne die Kennung gälte jede Webseite als nicht isoliert
+        'id' => (int) $task['website_id'],
         'domain' => (string) $task['domain'],
         'document_root' => (string) $task['document_root'],
         'php_version' => (string) ($task['php_version'] ?? ''),

@@ -366,15 +366,15 @@ Dazu gibt es einen Filter, einen Umschalter für den Zeilenumbruch und einen Kno
 Zeilen, die nach einem Fehler aussehen (`[crit]`, `[error]`, `Fatal error`, HTTP 5xx), werden rot
 hervorgehoben, Warnungen und HTTP 4xx gelb.
 
-Die Dateien liegen je Webseite neben dem Dokumentenverzeichnis:
+Die Dateien liegen je Webseite in einem eigenen Ordner:
 
 ```
-/var/www/vhosts/example.com/logs/access.log
-/var/www/vhosts/example.com/logs/error.log
+/var/log/sernuvio/example.com/access.log
+/var/log/sernuvio/example.com/error.log
 ```
 
-Das ist Absicht: in `/var/log/nginx` gehören die Dateien `root:adm` und Sernuvio dürfte sie nicht
-lesen. Ein eigener Ordner je Webseite hält den Zugriff auf das begrenzt, was zur Webseite gehört.
+Der Ordner gehört root, Sernuvio darf ihn lesen, die Webseiten nicht. Bis 0.24 lagen die Protokolle
+neben dem Dokumentenverzeichnis; der Umzug geschieht nach dem Update von selbst.
 
 **Für Webseiten, die es schon vor dieser Version gab**, schreibt der Webserver noch nach
 `/var/log`. Einmal unter **Webserver → Konfiguration erzeugen** und **Anwenden** genügt, danach
@@ -627,10 +627,10 @@ Unter **Webseite → Git** verbindest du ein entferntes Repository, holst es und
 im Dokumentenverzeichnis. Sernuvio ist dabei kein Arbeitsplatz: es wird nur geholt, nie committet
 und nie gepusht.
 
-Der Klon liegt als nacktes Repository neben dem Dokumentenverzeichnis:
+Der Klon liegt als nacktes Repository im `storage/` des Panels:
 
 ```
-/var/www/vhosts/example.com/git/repo.git     der Klon
+storage/git-clones/<nummer>/repo.git         der Klon
 /var/www/vhosts/example.com/httpdocs         die veröffentlichten Dateien, ohne .git
 ```
 

@@ -107,36 +107,11 @@ final class RobotsTxt
             if (trim($content) === '') {
                 throw new RuntimeException(t('robots.empty'));
             }
-            self::writeFile($domain, $content);
+            ErrorPageManager::put($domain, basename(self::file($domain)), $content);
         } else {
-            $datei = self::file($domain);
-            if (is_file($datei)) {
-                @unlink($datei);
-            }
+            ErrorPageManager::drop($domain, basename(self::file($domain)));
         }
         (new RobotsRepository())->save((int) $website['id'], $mode, $content, $noindex);
-    }
-
-    private static function writeFile(string $domain, string $content): void
-    {
-        $ordner = ErrorPageManager::dir($domain);
-        if (!is_dir($ordner) && !@mkdir($ordner, 02750, true) && !is_dir($ordner)) {
-            throw new RuntimeException(t('robots.write_failed', ['path' => $ordner]));
-        }
-        if (Hosting::webGroup() !== '') {
-            @chgrp($ordner, Hosting::webGroup());
-        }
-        @chmod($ordner, 02750);
-        $pfad = self::file($domain);
-        $tmp = $pfad . '.tmp';
-        if (file_put_contents($tmp, $content, LOCK_EX) === false || !rename($tmp, $pfad)) {
-            @unlink($tmp);
-            throw new RuntimeException(t('robots.write_failed', ['path' => $pfad]));
-        }
-        if (Hosting::webGroup() !== '') {
-            @chgrp($pfad, Hosting::webGroup());
-        }
-        @chmod($pfad, 0640);
     }
 
     /**

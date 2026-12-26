@@ -181,18 +181,21 @@ final class Billing
         $beginn = new DateTimeImmutable((string) $subscription['period_end']);
         $ende = self::advance($beginn, (string) $subscription['period']);
 
-        $this->vertraege->update($id, [
-            'period_start' => $beginn->format('Y-m-d H:i:s'),
-            'period_end' => $ende->format('Y-m-d H:i:s'),
-            'status' => 'active',
-        ]);
+        // Zeitraum und Rechnung gehören zusammen: Rückte nur der Zeitraum weiter, fehlte eine Rechnung für immer
+        return $this->rechnungen->atomic(function () use ($id, $beginn, $ende, $zeitpunkt): string {
+            $this->vertraege->update($id, [
+                'period_start' => $beginn->format('Y-m-d H:i:s'),
+                'period_end' => $ende->format('Y-m-d H:i:s'),
+                'status' => 'active',
+            ]);
 
-        $vertrag = $this->vertraege->find($id);
-        if ($vertrag !== null && (int) $vertrag['price_cents'] > 0) {
-            $this->invoiceFor($vertrag, $zeitpunkt);
-        }
+            $vertrag = $this->vertraege->find($id);
+            if ($vertrag !== null && (int) $vertrag['price_cents'] > 0) {
+                $this->invoiceFor($vertrag, $zeitpunkt);
+            }
 
-        return 'renewed';
+            return 'renewed';
+        });
     }
 
     /**
@@ -201,35 +204,54 @@ final class Billing
      * Doppelte Zustellung wird hier abgefangen, nicht beim Anbieter: Stripe
      * und PayPal schicken dieselbe Meldung erneut, wenn die erste Antwort
      * ausbleibt.
+     *
+     * Merken und Buchen sind eine Transaktion: Scheitert das Buchen, gilt die
+     * Meldung nicht als bekannt, und die Wiederholung des Anbieters holt es nach.
+     * Bezahlt ist eine Rechnung nur, wenn Betrag und Währung stimmen; sonst steht
+     * die Zahlung mit einem Vermerk daneben, und ein Mensch entscheidet.
      */
     public function applyEvent(\Sernuvio\Payments\PaymentEvent $ereignis): bool
     {
-        if (!$this->rechnungen->rememberEvent($ereignis->provider, $ereignis->eventId)) {
-            return false;
+        if ($this->rechnungen->find($ereignis->invoiceId) === null) {
+            error_log('Sernuvio: Zahlungsmeldung ' . $ereignis->provider . ' ' . $ereignis->eventId . ' ohne passende Rechnung.');
+
+            return false; // nicht gemerkt, damit eine erneute Zustellung noch zählt
         }
 
-        $rechnung = $this->rechnungen->find($ereignis->invoiceId);
-        if ($rechnung === null) {
-            return false;
-        }
+        return $this->rechnungen->atomic(function () use ($ereignis): bool {
+            // Zuerst schreiben: Damit hält SQLite die Sperre, bevor gelesen wird
+            if (!$this->rechnungen->rememberEvent($ereignis->provider, $ereignis->eventId)) {
+                return false;
+            }
 
-        $jetzt = new DateTimeImmutable('now');
-        $this->rechnungen->addPayment([
-            'invoice_id' => (int) $rechnung['id'],
-            'provider' => $ereignis->provider,
-            'provider_reference' => $ereignis->reference,
-            'status' => $ereignis->isSettled() ? 'settled' : $ereignis->status,
-            'amount_cents' => $ereignis->amountCents,
-            'currency' => $ereignis->currency,
-            'settled_at' => $ereignis->isSettled() ? $jetzt->format('Y-m-d H:i:s') : null,
-        ]);
+            $rechnung = $this->rechnungen->find($ereignis->invoiceId);
+            if ($rechnung === null) {
+                return false;
+            }
 
-        if ($ereignis->isSettled()) {
-            $this->rechnungen->markPaid((int) $rechnung['id'], $jetzt);
-            $this->clearPastDue((int) $rechnung['user_id']);
-        }
+            $passt = $ereignis->amountCents === (int) $rechnung['gross_cents']
+                && strcasecmp($ereignis->currency, (string) $rechnung['currency']) === 0;
+            $jetzt = new DateTimeImmutable('now');
+            $this->rechnungen->addPayment([
+                'invoice_id' => (int) $rechnung['id'],
+                'provider' => $ereignis->provider,
+                'provider_reference' => $ereignis->reference,
+                'status' => $ereignis->isSettled() ? 'settled' : $ereignis->status,
+                'amount_cents' => $ereignis->amountCents,
+                'currency' => $ereignis->currency,
+                'note' => $ereignis->isSettled() && !$passt ? t('billing.amount_mismatch') : '',
+                'settled_at' => $ereignis->isSettled() ? $jetzt->format('Y-m-d H:i:s') : null,
+            ]);
 
-        return true;
+            if ($ereignis->isSettled() && !$passt) {
+                error_log('Sernuvio: Zahlung zu Rechnung ' . $rechnung['id'] . ' weicht im Betrag ab, nicht als bezahlt gebucht.');
+            } elseif ($ereignis->isSettled()) {
+                $this->rechnungen->markPaid((int) $rechnung['id'], $jetzt);
+                $this->clearPastDue((int) $rechnung['user_id']);
+            }
+
+            return true;
+        });
     }
 
     /** Eine Zahlung von Hand verbuchen — der Weg für Überweisungen. */

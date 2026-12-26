@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by the release builder and by the self-extracting package.
 release_path() {
     [[ "$1" =~ ^[a-zA-Z0-9._/-]+$ ]] || return 1

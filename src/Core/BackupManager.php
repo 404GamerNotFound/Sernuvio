@@ -321,6 +321,13 @@ final class BackupManager
         if ($dateien && !is_dir($docroot)) {
             return $this->fehler(t('msg.das_dokumentenverzeichnis_gibt_es_nicht', ['v1' => $docroot]));
         }
+        if ($dateien) {
+            try {
+                SafeFiles::root($docroot); // nie das Panel selbst sichern, auch nicht über eine Verknüpfung
+            } catch (RuntimeException $fehler) {
+                return $this->fehler($fehler->getMessage());
+            }
+        }
 
         if ($releaseBase !== null && !str_starts_with($docroot, $releaseBase . '/releases/')) {
             return $this->fehler(t('msg.das_release_liegt_ausserhalb_des_angegeben'));
@@ -575,6 +582,9 @@ final class BackupManager
             $lauf = $this->exec([
                 $client,
                 '--defaults-extra-file=' . $zugang,
+                // Die Datei kann vom Kunden stammen: keine Befehle des Clients (\! startet Programme), keine lokalen Dateien
+                '--binary-mode',
+                '--local-infile=0',
                 '--default-character-set=utf8mb4',
                 $name,
             ], null, $this->timeout(), $datei);
@@ -1061,15 +1071,25 @@ final class BackupManager
             }
         }
 
-        if ($leeren) {
-            if (!$this->mayClear($docroot)) {
-                return t('msg.fehler_dieses_verzeichnis_darf_nicht_gelee', ['v1' => $docroot]);
-            }
-
-            $this->clearDir($docroot);
+        if ($leeren && !$this->mayClear($docroot)) {
+            return t('msg.fehler_dieses_verzeichnis_darf_nicht_gelee', ['v1' => $docroot]);
         }
 
-        $anzahl = $this->copyTree($arbeit . '/' . $ordner, $docroot);
+        // Das Ziel gehört dem Code der Webseite, und ein Archiv darf Verknüpfungen enthalten: Jeder Ordner wird
+        // betreten und geprüft, geschrieben wird nie durch eine Verknüpfung hindurch (SafeFiles).
+        try {
+            $wurzel = SafeFiles::root($docroot);
+            $quelle = $arbeit . '/' . $ordner;
+            $anzahl = SafeFiles::at($wurzel, $wurzel, static function () use ($wurzel, $quelle, $leeren): int {
+                if ($leeren) {
+                    SafeFiles::clear($wurzel);
+                }
+
+                return SafeFiles::copyHere($quelle, $wurzel);
+            });
+        } catch (RuntimeException $fehler) {
+            return t('msg.fehler_das_dokumentenverzeichnis_liess_sic', ['v1' => $docroot]) . ' ' . $fehler->getMessage();
+        }
 
         // Die Dateien kommen aus dem Archiv und tragen die Rechte, die dort
         // standen. Ohne diesen Durchgang könnte der Webserver sie nach einem
@@ -1121,6 +1141,9 @@ final class BackupManager
                 $lauf = $this->exec([
                     $client,
                     '--defaults-extra-file=' . $zugang,
+                    // Die Datei kann vom Kunden stammen: keine Befehle des Clients (\! startet Programme), keine lokalen Dateien
+                    '--binary-mode',
+                    '--local-infile=0',
                     '--default-character-set=utf8mb4',
                     $name,
                 ], null, $this->timeout(), $datei);
@@ -1361,25 +1384,6 @@ final class BackupManager
         return substr_count(rtrim($echt, '/'), '/') >= 3;
     }
 
-    private function clearDir(string $dir): void
-    {
-        foreach (scandir($dir) ?: [] as $eintrag) {
-            if ($eintrag === '.' || $eintrag === '..') {
-                continue;
-            }
-
-            $pfad = $dir . '/' . $eintrag;
-
-            if (is_link($pfad) || !is_dir($pfad)) {
-                @unlink($pfad);
-
-                continue;
-            }
-
-            $this->removeTree($pfad);
-        }
-    }
-
     public function removeTree(string $pfad): void
     {
         if ($pfad === '' || $pfad === '/' || is_link($pfad)) {
@@ -1403,51 +1407,6 @@ final class BackupManager
         }
 
         @rmdir($pfad);
-    }
-
-    /** Kopiert einen Baum und liefert die Zahl der kopierten Einträge. */
-    private function copyTree(string $von, string $nach): int
-    {
-        $anzahl = 0;
-
-        foreach (scandir($von) ?: [] as $eintrag) {
-            if ($eintrag === '.' || $eintrag === '..') {
-                continue;
-            }
-
-            $quelle = $von . '/' . $eintrag;
-            $ziel = $nach . '/' . $eintrag;
-
-            if (is_link($quelle)) {
-                $ziel_vorhanden = is_link($ziel) || file_exists($ziel);
-                if ($ziel_vorhanden) {
-                    @unlink($ziel);
-                }
-
-                @symlink((string) readlink($quelle), $ziel);
-                $anzahl++;
-
-                continue;
-            }
-
-            if (is_dir($quelle)) {
-                if (!is_dir($ziel)) {
-                    @mkdir($ziel, 0755, true);
-                }
-
-                @chmod($ziel, (int) (fileperms($quelle) & 0777));
-                $anzahl += $this->copyTree($quelle, $ziel);
-
-                continue;
-            }
-
-            if (@copy($quelle, $ziel)) {
-                @chmod($ziel, (int) (fileperms($quelle) & 0777));
-                $anzahl++;
-            }
-        }
-
-        return $anzahl;
     }
 
     /**

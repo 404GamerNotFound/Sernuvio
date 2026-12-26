@@ -215,33 +215,20 @@ final class PhpSettings
         $pfad = self::path($website);
         $gesetzt = array_filter($werte, static fn (string $w): bool => trim($w) !== '');
 
-        if ($gesetzt === []) {
-            if (is_file($pfad)) {
-                @unlink($pfad);
-            }
-
-            clearstatcache(true, $pfad);
-
+        if ($gesetzt === [] && !is_file($pfad)) {
             return true;
         }
 
-        $ordner = dirname($pfad);
-
-        if (!is_dir($ordner)) {
-            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_gibt_es_nicht', ['v1' => $ordner]));
-        }
-
-        if (file_put_contents($pfad, self::render($gesetzt), LOCK_EX) === false) {
-            throw new RuntimeException(t('msg.die_datei_liess_sich_nicht_schreiben', ['v1' => $pfad]));
-        }
-
-        // Lesbar für den Webserver, nicht beschreibbar für die Welt
-        if (Hosting::webGroup() !== '') {
-            @chgrp($pfad, Hosting::webGroup());
-        }
-
-        @chmod($pfad, 0644);
-        clearstatcache(true, $pfad);
+        // Über SafeFiles: Liegt dort eine Verknüpfung, wird sie ersetzt und nicht beschrieben
+        $wurzel = SafeFiles::root(dirname($pfad));
+        SafeFiles::at($wurzel, $wurzel, static function () use ($gesetzt, $wurzel): void {
+            if ($gesetzt === []) {
+                SafeFiles::delete(self::FILE, $wurzel);
+            } else {
+                // Lesbar für den Webserver, nicht beschreibbar für die Welt
+                SafeFiles::put(self::FILE, self::render($gesetzt), 0644);
+            }
+        });
 
         return true;
     }

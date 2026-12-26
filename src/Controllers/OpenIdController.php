@@ -227,7 +227,7 @@ final class OpenIdController
             'aud' => (string) $client['client_id'],
             'iat' => $jetzt,
             'exp' => $jetzt + WebsiteLogin::ID_TOKEN_SECONDS,
-            'auth_time' => $jetzt,
+            // Kein auth_time: Wann sich der Benutzer angemeldet hat, ist hier nicht bekannt
         ];
         if ((string) $eintrag['nonce'] !== '') {
             $angaben['nonce'] = (string) $eintrag['nonce'];

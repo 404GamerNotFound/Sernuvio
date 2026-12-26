@@ -8,11 +8,12 @@ use RuntimeException;
 /**
  * Dateiverwaltung innerhalb des Dokumentenverzeichnisses einer Webseite.
  *
- * Die gesamte Sicherheit hängt an resolve(): jeder Pfad wird über realpath()
- * aufgelöst und muss danach innerhalb des Wurzelverzeichnisses liegen. Damit
- * sind sowohl "../" als auch Symlinks, die nach außen zeigen, abgedeckt.
+ * resolve() löst jeden Pfad auf und weist alles außerhalb des Wurzelverzeichnisses
+ * ab. Gelesen und geschrieben wird danach über SafeFiles: Der Ordner wird
+ * betreten und noch einmal geprüft, denn der Code der Webseite könnte ihn
+ * zwischen Prüfung und Zugriff gegen eine Verknüpfung tauschen.
  *
- * Gearbeitet wird mit den Rechten des Webserver-Benutzers. Gehört ihm das
+ * Gearbeitet wird mit den Rechten des Panel-Benutzers. Gehört ihm das
  * Verzeichnis nicht, kann er nur lesen.
  */
 final class FileManager
@@ -21,12 +22,7 @@ final class FileManager
 
     public function __construct(string $documentRoot)
     {
-        $real = realpath($documentRoot);
-        if ($real === false || !is_dir($real)) {
-            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_gibt_es_nicht', ['v1' => $documentRoot]));
-        }
-
-        $this->root = rtrim($real, '/');
+        $this->root = SafeFiles::root($documentRoot);
     }
 
     public static function isEnabled(): bool
@@ -185,7 +181,7 @@ final class FileManager
         $limit = (int) App::config('files.max_entries', 2000);
         $entries = [];
 
-        foreach (scandir($path) ?: [] as $name) {
+        foreach (SafeFiles::at($path, $this->root, static fn (): array => scandir('.') ?: []) as $name) {
             if ($name === '.' || $name === '..') {
                 continue;
             }
@@ -249,74 +245,61 @@ final class FileManager
         return implode('/', $segments);
     }
 
-    public function isEditable(string $absolute): bool
+    /**
+     * Eine Datei zum Lesen öffnen, etwa zum Herunterladen.
+     *
+     * @return array{handle: resource, name: string, size: int}
+     */
+    public function open(string $relative): array
     {
-        if (!is_file($absolute)) {
-            return false;
-        }
+        $path = $this->resolve($relative);
+        $handle = SafeFiles::at(dirname($path), $this->root, static fn () => SafeFiles::open(basename($path)));
 
-        if (filesize($absolute) > (int) App::config('files.max_edit_bytes', 1048576)) {
-            return false;
-        }
-
-        $sample = (string) file_get_contents($absolute, false, null, 0, 8192);
-
-        // Nullbytes deuten auf eine Binärdatei hin
-        return !str_contains($sample, "\0");
+        return ['handle' => $handle, 'name' => basename($path), 'size' => (int) (fstat($handle)['size'] ?? 0)];
     }
 
     public function read(string $relative): string
     {
-        $path = $this->resolve($relative);
-        $this->assertNotManaged($path);
+        $this->assertNotManaged($this->resolve($relative));
+        $file = $this->open($relative);
+        $limit = (int) App::config('files.max_edit_bytes', 1048576);
+        $content = $file['size'] > $limit ? '' : (string) stream_get_contents($file['handle'], $limit + 1);
+        fclose($file['handle']);
 
-        if (!$this->isEditable($path)) {
+        // Nullbytes am Anfang deuten auf eine Binärdatei hin
+        if ($file['size'] > $limit || strlen($content) > $limit || str_contains(substr($content, 0, 8192), "\0")) {
             throw new RuntimeException(t('msg.diese_datei_laesst_sich_hier_nicht_bearbei'));
         }
 
-        return (string) file_get_contents($path);
+        return $content;
     }
 
     public function write(string $relative, string $content): void
     {
         $path = $this->resolve($relative);
         $this->assertNotManaged($path);
-
-        if (!is_file($path)) {
-            throw new RuntimeException(t('msg.keine_datei'));
-        }
-
-        if (file_put_contents($path, $content, LOCK_EX) === false) {
-            throw new RuntimeException(t('msg.schreiben_nicht_moeglich_fehlen_die_rechte'));
-        }
+        SafeFiles::at(dirname($path), $this->root, static fn () => SafeFiles::overwrite(basename($path), $content));
     }
 
     public function createDirectory(string $parentRelative, string $name): void
     {
-        $path = $this->resolveNew($parentRelative, $name);
-        if (file_exists($path)) {
-            throw new RuntimeException('Gibt es schon: ' . $name);
-        }
-
-        if (!mkdir($path, Hosting::dirMode())) {
-            throw new RuntimeException(t('msg.anlegen_nicht_moeglich_fehlen_die_rechte'));
-        }
-
-        Hosting::share($path);
+        $this->inParentOf($this->resolveNew($parentRelative, $name), fn () => SafeFiles::directory($name, $this->root));
     }
 
-    public function createFile(string $parentRelative, string $name): void
+    public function createFile(string $parentRelative, string $name, string $content = ''): void
     {
-        $path = $this->resolveNew($parentRelative, $name);
-        if (file_exists($path)) {
-            throw new RuntimeException('Gibt es schon: ' . $name);
-        }
+        $this->inParentOf($this->resolveNew($parentRelative, $name), static fn () => SafeFiles::create($name, $content));
+    }
 
-        if (file_put_contents($path, '') === false) {
-            throw new RuntimeException(t('msg.anlegen_nicht_moeglich_fehlen_die_rechte'));
-        }
-
-        Hosting::share($path);
+    /** Im Ordner eines neuen Eintrags arbeiten, sofern es den Eintrag noch nicht gibt, auch nicht als Verknüpfung ins Leere. */
+    private function inParentOf(string $path, callable $fn): void
+    {
+        SafeFiles::at(dirname($path), $this->root, static function () use ($path, $fn): void {
+            if (@lstat('./' . basename($path)) !== false) {
+                throw new RuntimeException('Gibt es schon: ' . basename($path));
+            }
+            $fn();
+        });
     }
 
     /** @param array<string, mixed> $upload Ein Eintrag aus $_FILES */
@@ -343,15 +326,16 @@ final class FileManager
         $this->assertValidName($name);
 
         $target = $this->resolveNew($parentRelative, $name);
-        if (!move_uploaded_file($temporary, $target)) {
+        $quelle = fopen($temporary, 'rb');
+        if ($quelle === false) {
             throw new RuntimeException(t('msg.speichern_nicht_moeglich_fehlen_die_rechte'));
         }
-
-        // Eine hochgeladene Datei trägt die Rechte der Zwischenablage, oft nur
-        // für den eigenen Benutzer. Ohne diesen Griff könnte der Webserver sie
-        // nicht ausliefern, sobald Anwendung und Webserver verschiedene
-        // Benutzer sind.
-        Hosting::share($target);
+        try {
+            // Legt die Datei daneben ab und benennt sie um; Gruppe und Rechte setzt es für den Webserver
+            SafeFiles::at(dirname($target), $this->root, static fn () => SafeFiles::put($name, $quelle));
+        } finally {
+            fclose($quelle);
+        }
 
         return $name;
     }
@@ -359,80 +343,47 @@ final class FileManager
     public function rename(string $relative, string $newName): void
     {
         $this->assertValidName($newName);
-        $path = $this->resolve($relative);
+        [$parent, $name] = $this->entry($relative, 'msg.das_dokumentenverzeichnis_selbst_laesst_si');
+        $this->assertNotManaged($parent . '/' . $newName);
 
-        if ($path === $this->root) {
-            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_selbst_laesst_si'));
-        }
-
-        $this->assertNotManaged($path);
-
-        $target = dirname($path) . '/' . $newName;
-        $this->assertInside($target);
-        $this->assertNotManaged($target);
-
-        if (file_exists($target)) {
-            throw new RuntimeException('Gibt es schon: ' . $newName);
-        }
-
-        if (!rename($path, $target)) {
-            throw new RuntimeException(t('msg.umbenennen_nicht_moeglich_fehlen_die_recht'));
-        }
+        SafeFiles::at($parent, $this->root, static function () use ($name, $newName): void {
+            if (@lstat('./' . $newName) !== false) {
+                throw new RuntimeException('Gibt es schon: ' . $newName);
+            }
+            if (!@rename('./' . $name, './' . $newName)) {
+                throw new RuntimeException(t('msg.umbenennen_nicht_moeglich_fehlen_die_recht'));
+            }
+        });
     }
 
     public function delete(string $relative): void
     {
-        $path = $this->resolve($relative);
-
-        if ($path === $this->root) {
-            throw new RuntimeException(t('msg.das_dokumentenverzeichnis_selbst_laesst_si_2'));
-        }
-
-        $this->assertNotManaged($path);
-
-        // Symlinks werden entfernt, nicht verfolgt
-        if (is_link($path)) {
-            if (!unlink($path)) {
-                throw new RuntimeException(t('msg.loeschen_nicht_moeglich'));
-            }
-
-            return;
-        }
-
-        if (is_dir($path)) {
-            if (!$this->deleteDirectory($path)) {
-                throw new RuntimeException(t('msg.loeschen_nicht_moeglich_ist_das_verzeichni'));
-            }
-
-            return;
-        }
-
-        if (!unlink($path)) {
-            throw new RuntimeException(t('msg.loeschen_nicht_moeglich_fehlen_die_rechte'));
+        [$parent, $name] = $this->entry($relative, 'msg.das_dokumentenverzeichnis_selbst_laesst_si_2');
+        $ok = SafeFiles::at($parent, $this->root, fn (): bool => SafeFiles::delete($name, $this->root));
+        if (!$ok) {
+            throw new RuntimeException(t('msg.loeschen_nicht_moeglich_ist_das_verzeichni'));
         }
     }
 
-    /** Rekursives Löschen, ohne Symlinks zu verfolgen. */
-    private function deleteDirectory(string $path): bool
+    /**
+     * Ordner und Name eines vorhandenen Eintrags. Aufgelöst wird nur der Ordner: Beim Umbenennen und Löschen ist eine
+     * Verknüpfung selbst gemeint, nicht die Datei dahinter.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function entry(string $relative, string $rootMessage): array
     {
-        foreach (scandir($path) ?: [] as $name) {
-            if ($name === '.' || $name === '..') {
-                continue;
-            }
-
-            $child = $path . '/' . $name;
-            if (is_link($child) || is_file($child)) {
-                if (!unlink($child)) {
-                    return false;
-                }
-                continue;
-            }
-
-            if (is_dir($child) && !$this->deleteDirectory($child)) {
-                return false;
-            }
+        $segments = $this->segments($relative);
+        $name = array_pop($segments);
+        if ($name === null) {
+            throw new RuntimeException(t($rootMessage));
         }
+        $parent = $this->resolve(implode('/', $segments));
+        if (@lstat($parent . '/' . $name) === false) {
+            throw new RuntimeException('Nicht gefunden: ' . $relative);
+        }
+        $this->assertNotManaged($parent . '/' . $name);
 
-        return rmdir($path);
+        return [$parent, $name];
     }
 }

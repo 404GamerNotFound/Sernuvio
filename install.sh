@@ -1553,14 +1553,11 @@ fi
 schritt "Protokolle"
 
 if [ -d /etc/logrotate.d ]; then
-    if [ -f /etc/logrotate.d/sernuvio ]; then
+    if [ -f /etc/logrotate.d/sernuvio ] && grep -qF '/var/log/sernuvio/' /etc/logrotate.d/sernuvio; then
         ok "logrotate-Eintrag besteht bereits — bleibt unverändert."
     else
-        sed "s#^/var/www/vhosts/#${VHOST_ROOT%/}/#" "$PROJEKT/deploy/sernuvio.logrotate" \
-            > /etc/logrotate.d/sernuvio
-        chown root:root /etc/logrotate.d/sernuvio
-        chmod 0644 /etc/logrotate.d/sernuvio
-        ok "logrotate-Eintrag angelegt: ${VHOST_ROOT%/}/*/logs/*.log, wöchentlich, 8 Stück."
+        install -o root -g root -m 0644 "$PROJEKT/deploy/sernuvio.logrotate" /etc/logrotate.d/sernuvio
+        ok "logrotate-Eintrag angelegt: /var/log/sernuvio/*/*.log, wöchentlich, 8 Stück."
     fi
 else
     hinweis "Kein /etc/logrotate.d — die Protokolle der Webseiten wachsen ungebremst."
@@ -2114,7 +2111,7 @@ listen.group = $WEBGRUPPE
 listen.mode = 0660
 
 pm = ondemand
-pm.max_children = 10
+pm.max_children = 20
 pm.process_idle_timeout = 60s
 pm.max_requests = 500
 
@@ -2270,7 +2267,7 @@ else
         # Ohne IPv6 auf dem Server lehnt nginx ein "listen [::]" rundweg ab —
         # und zwar die gesamte Konfiguration, nicht nur diesen einen vHost.
         if [ -f /proc/net/if_inet6 ]; then
-            LAUSCHT6="    listen [::]:$LAUSCHT${TLS_SCHALTER:-};"
+            LAUSCHT6="    listen [::]:$LAUSCHT$([ "$PANEL_TLS" -eq 1 ] && echo ' ssl');"
         else
             LAUSCHT6=""
             hinweis "Kein IPv6 auf diesem Server — der vHost lauscht nur auf IPv4."
@@ -2288,6 +2285,9 @@ else
                 panel_socket_nachziehen "$ZIEL"
                 panel_wellknown_nachziehen "$ZIEL"
                 panel_auslieferung_nachziehen "$ZIEL"
+                # shellcheck source=deploy/panel-ipv6.sh
+                . "$PROJEKT/deploy/panel-ipv6.sh"
+                panel_ipv6_tls "$ZIEL" && ok "Die Oberfläche läuft jetzt auch über IPv6 mit TLS (Sicherung: $(basename "$ZIEL").vor-ipv6-tls)"
             else
                 if [ "$PANEL_TLS" -eq 1 ]; then
                     TLS_ZEILEN="    ssl_certificate $PANEL_CERT;
@@ -2449,10 +2449,18 @@ VHOST
     fi
 fi
 
+# Aus dieser Adresse baut das Panel den Link „Passwort vergessen“. Eine eingetragene bleibt stehen
+if [ -n "$PANEL_HOST" ] && [ "${PANEL_TLS:-0}" -eq 1 ] \
+    && [ -z "$(sudo -u "$PANELUSER" "$PHPBIN" -r 'require $argv[1] . "/vendor/autoload.php"; Sernuvio\Core\App::init($argv[1]); echo Sernuvio\Core\App::config("url", "");' "$PROJEKT" 2>/dev/null)" ]; then
+    sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/settings.php" --set "url=https://$PANEL_HOST" >/dev/null \
+        && ok "Adresse der Oberfläche eingetragen: https://$PANEL_HOST"
+fi
+
 # --- Auffang-Server für Port 443 -------------------------------------------
 # Ohne ihn landet https://<neue-domain> ohne eigenes Zertifikat auf einer anderen Webseite.
 
 schritt "Auffang-Server für unbekannte Namen"
+
 # shellcheck source=deploy/default-vhost.sh
 . "$PROJEKT/deploy/default-vhost.sh"
 dv_einrichten || true

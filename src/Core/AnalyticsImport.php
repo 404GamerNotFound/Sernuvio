@@ -154,8 +154,8 @@ final class AnalyticsImport
      */
     private function readFrom(string $pfad, int $position, int $idSite, string $basis, ?int $inode): array
     {
-        $griff = @fopen($pfad, 'rb');
-        if ($griff === false) {
+        $griff = LogManager::open($pfad);
+        if ($griff === null) {
             return [0, 0];
         }
         $zeilen = 0;

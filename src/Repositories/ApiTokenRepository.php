@@ -66,6 +66,12 @@ final class ApiTokenRepository extends Repository
         );
     }
 
+    /** Alle Schlüssel eines Kontos, nach dem Zurücksetzen des Passworts. */
+    public function deleteAll(int $userId): void
+    {
+        $this->execute('DELETE FROM api_tokens WHERE user_id = ?', [$userId]);
+    }
+
     public function delete(int $id, int $userId): bool
     {
         return $this->execute('DELETE FROM api_tokens WHERE id = ? AND user_id = ?', [$id, $userId]) > 0;

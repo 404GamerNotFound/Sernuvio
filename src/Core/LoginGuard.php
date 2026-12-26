@@ -87,13 +87,25 @@ final class LoginGuard
                     return self::remaining((string) $zeile['erster'], $fenster);
                 }
             }
-        } catch (PDOException) {
+        } catch (PDOException $fehler) {
             // Fehlt die Tabelle (Migration noch nicht gelaufen), wird nicht
-            // gesperrt. Lieber ungeschützt als ausgesperrt.
-            return null;
+            // gesperrt. Lieber ungeschützt als ausgesperrt. Bei jedem anderen
+            // Fehler wäre das eine Einladung: Wer die Datenbank beschäftigt,
+            // schaltete damit die Sperre ab.
+            if (self::tableMissing($fehler)) {
+                return null;
+            }
+            error_log('Anmeldesperre nicht prüfbar: ' . $fehler->getMessage());
+
+            return 60;
         }
 
         return null;
+    }
+
+    private static function tableMissing(PDOException $fehler): bool
+    {
+        return $fehler->getCode() === '42S02' || str_contains($fehler->getMessage(), 'no such table');
     }
 
     /** Hält einen Fehlversuch fest. */
@@ -158,7 +170,10 @@ final class LoginGuard
         }
     }
 
-    /** Nach einer erfolgreichen Anmeldung sind die Zähler dieses Kontos hinfällig. */
+    /**
+     * Nach einer erfolgreichen Anmeldung sind die Zähler dieses Kontos hinfällig. Die der Adresse bleiben: Sonst
+     * setzte ein eigenes Konto die Sperre zurück, während man von derselben Stelle aus fremde durchprobiert.
+     */
     public static function clear(string $email): void
     {
         $email = self::normalize($email);
@@ -168,8 +183,8 @@ final class LoginGuard
 
         try {
             Database::connection()
-                ->prepare('DELETE FROM login_attempts WHERE email = ? OR ip = ?')
-                ->execute([$email, self::clientIp()]);
+                ->prepare('DELETE FROM login_attempts WHERE email = ?')
+                ->execute([$email]);
         } catch (PDOException) {
             // Siehe oben
         }

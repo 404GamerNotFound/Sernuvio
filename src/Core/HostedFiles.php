@@ -34,15 +34,13 @@ final class HostedFiles
             return ['content' => $files->read($path), 'parent' => $files->parentOf($path)];
         }
         if ($operation === 'download') {
-            $file = $files->resolve($path);
-            if (!is_file($file)) {
-                throw new RuntimeException(t('hosting.invalid_request'));
-            }
-            $content = file_get_contents($file, false, null, 0, ClusterHosting::MAX_FILE + 1);
+            $file = $files->open($path);
+            $content = stream_get_contents($file['handle'], ClusterHosting::MAX_FILE + 1);
+            fclose($file['handle']);
             if ($content === false || strlen($content) > ClusterHosting::MAX_FILE) {
                 throw new RuntimeException(t('hosting.file_too_large'));
             }
-            return ['name' => basename($file), 'contents' => base64_encode($content)];
+            return ['name' => $file['name'], 'contents' => base64_encode($content)];
         }
 
         $name = self::text($input, 'name');
@@ -76,20 +74,10 @@ final class HostedFiles
                     $files->write(ltrim($path . '/' . $name, '/'), $contents);
                     break;
                 }
-                $handle = @fopen($target, 'xb');
-                if ($handle === false) {
+                if (@lstat($target) !== false) {
                     throw new RuntimeException(t('hosting.file_exists'));
                 }
-                try {
-                    $ok = fwrite($handle, $contents) === strlen($contents);
-                } finally {
-                    fclose($handle);
-                }
-                if (!$ok) {
-                    @unlink($target);
-                    throw new RuntimeException(t('hosting.unavailable'));
-                }
-                Hosting::share($target);
+                $files->createFile($path, $name, $contents);
                 break;
             default:
                 throw new RuntimeException(t('hosting.invalid_request'));

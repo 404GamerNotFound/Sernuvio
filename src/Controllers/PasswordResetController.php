@@ -18,7 +18,7 @@ final class PasswordResetController
 
     public function sendLink(array $params = []): void
     {
-        PasswordReset::request(Input::text('email'));
+        PasswordReset::requestLater(Input::text('email'));
 
         // Immer dieselbe Antwort, damit sich vorhandene Konten nicht erkennen lassen.
         $this->renderForgot(t('reset.sent'));

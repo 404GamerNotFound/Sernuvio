@@ -56,6 +56,9 @@ function requireRootOwned(string $path, string $label): void
     }
 }
 
+/** Protokolle der Webseiten. Der ganze Pfad gehört root, lesen darf nur das Panel. */
+const LOG_ROOT = '/var/log/sernuvio';
+
 /** @return array<string, string> */
 function readConfig(string $path): array
 {
@@ -589,7 +592,8 @@ function isLogPath(string $pfad, array $config): bool
         return false;
     }
 
-    foreach ((array) ($config['log_bases'] ?? []) as $basis) {
+    // Der eigene Ordner von Sernuvio gilt immer (createLogDirs)
+    foreach ([LOG_ROOT, ...(array) ($config['log_bases'] ?? [])] as $basis) {
         $basis = rtrim((string) $basis, '/');
 
         if ($basis !== '' && str_starts_with($pfad, $basis . '/')) {
@@ -977,42 +981,40 @@ function createDocumentRoot(string $path, array $config): ?string
 
     // Nur die fehlenden Ebenen anlegen und auch nur diese übereignen.
     // Bereits vorhandene Verzeichnisse bleiben unangetastet.
+    //
+    // Der Webserver-Benutzer darf in der Basis schreiben. Jede Ebene wird deshalb betreten und
+    // geprüft, statt sie über ihren Namen anzusprechen: Sonst ließe sie sich zwischen Anlegen und
+    // Übereignen gegen eine Verknüpfung tauschen, und root übereignete einen fremden Ordner.
     $mode = (int) octdec(ltrim((string) $config['document_root_mode'], '0') ?: '755');
     $relative = trim(substr($path, strlen($base)), '/');
-    $current = $base;
+    $current = (string) realpath($base);
     $created = [];
+    if (!chdir($base) || getcwd() !== $current) {
+        return 'übersprungen (Basisverzeichnis nicht erreichbar): ' . $base;
+    }
 
     foreach (explode('/', $relative) as $segment) {
         $current .= '/' . $segment;
+        clearstatcache(true);
 
-        if (is_link($current)) {
+        if (is_link('./' . $segment)) {
             return 'übersprungen (Verknüpfung im Pfad): ' . $current;
         }
 
-        if (is_dir($current)) {
-            continue;
-        }
-
-        if (!mkdir($current, $mode)) {
+        $neu = !is_dir('./' . $segment);
+        if ($neu && !mkdir('./' . $segment, 0755)) {
             return 'Anlegen fehlgeschlagen: ' . $current;
         }
-
-        $created[] = $current;
-    }
-
-    foreach ($created as $directory) {
-        chmod($directory, $mode);
-        if ($config['document_root_owner'] !== '') {
-            @chown($directory, (string) $config['document_root_owner']);
+        if (!chdir('./' . $segment) || getcwd() !== $current) {
+            return 'übersprungen (Pfad hat sich geändert): ' . $current;
         }
-        if ($config['document_root_group'] !== '') {
-            @chgrp($directory, (string) $config['document_root_group']);
+        if ($neu) {
+            $created[] = $current;
         }
     }
 
     if ($created !== [] && $config['create_index']) {
-        $index = $path . '/index.html';
-        $file = @fopen($index, 'xb');
+        $file = @fopen('./index.html', 'xb');
         if ($file !== false) {
             $domain = htmlspecialchars(explode('/', $relative, 2)[0], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             fwrite($file, <<<HTML
@@ -1030,12 +1032,85 @@ h1{font-size:clamp(1.9rem,6.5vw,4.5rem);line-height:1.08;overflow-wrap:anywhere}
 HTML);
             fclose($file);
             if ($config['document_root_owner'] !== '') {
-                @chown($index, (string) $config['document_root_owner']);
+                lchown('./index.html', (string) $config['document_root_owner']);
             }
         }
     }
 
+    // Zuletzt übereignen, von innen nach außen; der Ordner ist dabei immer der, in dem wir stehen
+    foreach (array_reverse($created) as $directory) {
+        if (getcwd() !== $directory) {
+            return 'übersprungen (Pfad hat sich geändert): ' . $directory;
+        }
+        chmod('.', $mode);
+        if ($config['document_root_group'] !== '') {
+            @chgrp('.', (string) $config['document_root_group']);
+        }
+        if ($config['document_root_owner'] !== '') {
+            @chown('.', (string) $config['document_root_owner']);
+        }
+        chdir('..');
+    }
+
     return $created === [] ? null : 'angelegt: ' . $path;
+}
+
+/** Gruppe der Oberfläche, aus der root-eigenen Installationsmarke. Ältere Marken: der Ablageordner. */
+function panelGroup(string $staging): string|int
+{
+    if (preg_match('/^Oberflaeche: [a-z_][a-z0-9_-]*:([a-z_][a-z0-9_-]*)$/m', (string) @file_get_contents('/etc/sernuvio/installed'), $m) === 1) {
+        return $m[1];
+    }
+
+    return (int) filegroup($staging);
+}
+
+/** Protokollordner der übernommenen Webseiten: root schreibt, die Oberfläche liest, sonst niemand. @param array<string, string> $staged */
+function createLogDirs(array $staged, string|int $group): void
+{
+    foreach ($staged as $content) {
+        if (preg_match_all('#' . preg_quote(LOG_ROOT, '#') . '/([a-z0-9][a-z0-9.-]*)/[A-Za-z0-9._-]+\.log#', $content, $m) < 1) {
+            continue;
+        }
+        foreach (array_unique($m[1]) as $domain) {
+            $dir = LOG_ROOT . '/' . $domain;
+            if (str_contains($domain, '..')) {
+                continue;
+            }
+            if (!is_dir(LOG_ROOT)) {
+                mkdir(LOG_ROOT, 0755);
+                chmod(LOG_ROOT, 0755);
+            }
+            if (!is_dir($dir) && !mkdir($dir, 0750)) {
+                fail('Protokollordner ließ sich nicht anlegen: ' . $dir);
+            }
+            chown($dir, 0);
+            chgrp($dir, $group);
+            chmod($dir, 0750);
+        }
+    }
+}
+
+/** Wünsche der Oberfläche, ein Protokoll zu leeren (clear.access.log.example.com). @return int Zahl der Wünsche */
+function clearLogs(string $staging): int
+{
+    $anzahl = 0;
+    foreach (scandir($staging) ?: [] as $entry) {
+        if (preg_match('/^clear\.([a-z]{1,30}\.log)\.([a-z0-9][a-z0-9.-]{0,252})$/D', $entry, $m) !== 1 || str_contains($m[2], '..')) {
+            continue;
+        }
+        $anzahl++;
+        unlink($staging . '/' . $entry);
+        $datei = LOG_ROOT . '/' . $m[2] . '/' . $m[1];
+        $griff = is_file($datei) && !is_link($datei) ? fopen($datei, 'r+b') : false;
+        if ($griff !== false) {
+            ftruncate($griff, 0);
+            fclose($griff);
+            info('  geleert: ' . $datei);
+        }
+    }
+
+    return $anzahl;
 }
 
 // ---------------------------------------------------------------------------
@@ -1054,6 +1129,11 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
 requireRootOwned(__FILE__, 'Der Helfer');
 
 $config = readConfig(CONFIG_FILE);
+
+// Ein Wunsch zum Leeren wendet nichts an: Wer ein Protokoll leert, meint nicht seine offenen Änderungen
+if (clearLogs($config['staging_dir']) > 0) {
+    exit(0);
+}
 
 info('Lese ' . $config['staging_dir']);
 $abgelehnt = [];
@@ -1084,6 +1164,9 @@ if ($missing !== []) {
     fwrite(STDERR, "Fehlende Zertifikatsdateien:\n  " . implode("\n  ", $missing) . "\n");
     fail('Nichts geändert. Zertifikat besorgen oder SSL für die Webseite ausschalten.');
 }
+
+// Ohne den Ordner verweigert der Webserver den Start, und nach einem Aufräumen könnte er fehlen
+createLogDirs($staged, panelGroup($config['staging_dir']));
 
 $changed = 0;
 
@@ -1150,6 +1233,7 @@ if ($config['document_root_base'] !== '') {
             }
         }
     }
+    chdir('/');
 }
 
 info('Teste die Konfiguration: ' . $config['test_command']);

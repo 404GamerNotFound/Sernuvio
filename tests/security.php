@@ -1,0 +1,348 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Sicherheitsprüfungen gegen eine Kopie des Panels mit eigener Datenbank: php tests/security.php
+ *
+ * Nachgestellt wird, was der Code einer Webseite tun könnte: Ordner und Dateien gegen Verknüpfungen
+ * tauschen, die in das Panel zeigen. Ändert nichts am Projekt und braucht keine Sonderrechte.
+ */
+
+$projekt = dirname(__DIR__);
+$tmp = (string) realpath(sys_get_temp_dir()) . '/sernuvio-security.' . bin2hex(random_bytes(4));
+$panel = $tmp . '/panel';
+$vhosts = $tmp . '/srv/www/vhosts';
+mkdir($panel, 0755, true);
+mkdir($vhosts . '/example.com/httpdocs', 0755, true);
+foreach (['src', 'lang', 'config', 'database', 'resources', 'bin', 'templates', 'vendor'] as $teil) {
+    exec('cp -R ' . escapeshellarg($projekt . '/' . $teil) . ' ' . escapeshellarg($panel . '/' . $teil), $aus, $code);
+    $code === 0 || exit("Kopie von $teil gescheitert.\n");
+}
+mkdir($panel . '/storage');
+register_shutdown_function(static fn () => exec('rm -rf ' . escapeshellarg($tmp)));
+
+putenv('SERNUVIO_SECRET=' . str_repeat('t', 40));
+putenv('SERNUVIO_VHOST_ROOT=' . $vhosts);
+require $panel . '/vendor/autoload.php';
+
+use Sernuvio\Core\App;
+use Sernuvio\Core\BackupManager;
+use Sernuvio\Core\Billing;
+use Sernuvio\Core\CronManager;
+use Sernuvio\Core\Database;
+use Sernuvio\Core\DomainProof;
+use Sernuvio\Core\FileManager;
+use Sernuvio\Core\GitManager;
+use Sernuvio\Core\Hosting;
+use Sernuvio\Core\LoginGuard;
+use Sernuvio\Core\LogManager;
+use Sernuvio\Core\Migrator;
+use Sernuvio\Core\PasswordReset;
+use Sernuvio\Core\SafeFiles;
+use Sernuvio\Payments\PaymentEvent;
+use Sernuvio\Repositories\ApiTokenRepository;
+use Sernuvio\Repositories\CronRepository;
+use Sernuvio\Repositories\InvoiceRepository;
+use Sernuvio\Repositories\UserRepository;
+use Sernuvio\Repositories\WebsiteRepository;
+
+App::init($panel);
+(new Migrator($panel . '/database/migrations'))->run();
+App::init($panel);
+
+$gut = 0;
+$fehler = [];
+function pruefe(string $name, callable $test): void
+{
+    global $gut, $fehler;
+    $wo = getcwd();
+    try {
+        $test();
+        $gut++;
+    } catch (Throwable $e) {
+        $fehler[] = $name . ': ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')';
+    }
+    if (getcwd() !== $wo) {
+        $fehler[] = $name . ': Arbeitsverzeichnis nicht zurückgesetzt';
+        chdir((string) $wo);
+    }
+}
+function wahr(bool $ist, string $was): void
+{
+    $ist || throw new RuntimeException($was);
+}
+function gleich(mixed $soll, mixed $ist, string $was = ''): void
+{
+    $soll === $ist || throw new RuntimeException($was . ' — erwartet ' . var_export($soll, true) . ', bekommen ' . var_export($ist, true));
+}
+function wirft(callable $tun, string $was): void
+{
+    try {
+        $tun();
+    } catch (RuntimeException) {
+        return;
+    }
+    throw new RuntimeException($was);
+}
+
+$root = $vhosts . '/example.com/httpdocs';
+$geheim = $panel . '/storage/geheim.txt';
+file_put_contents($geheim, 'GEHEIM');
+$id = (new WebsiteRepository())->create('Beispiel', 'example.com', $root);
+$website = (new WebsiteRepository())->find($id);
+
+pruefe('Dokumentenverzeichnis zeigt in das Panel', static function () use ($vhosts, $panel): void {
+    symlink($panel . '/storage', $vhosts . '/boese');
+    wirft(static fn () => SafeFiles::root($vhosts . '/boese'), 'Verknüpfung in den storage angenommen');
+    wirft(static fn () => SafeFiles::root(dirname($panel)), 'Ordner über dem Panel angenommen');
+});
+
+pruefe('Dateimanager folgt keiner Verknüpfung nach außen', static function () use ($root, $panel, $geheim): void {
+    symlink($panel . '/storage', $root . '/raus');
+    symlink($geheim, $root . '/datei.txt');
+    $files = new FileManager($root);
+    wirft(static fn () => $files->read('raus/geheim.txt'), 'Lesen über Ordner');
+    wirft(static fn () => $files->read('datei.txt'), 'Lesen über Datei');
+    try {
+        $files->write('datei.txt', 'X');
+    } catch (RuntimeException) {
+    }
+    wirft(static fn () => $files->write('raus/geheim.txt', 'X'), 'Schreiben über Ordner');
+    wirft(static fn () => $files->createFile('raus', 'neu.txt', 'X'), 'Anlegen über Ordner');
+    gleich('GEHEIM', file_get_contents($geheim), 'Ziel unverändert');
+    $files->delete('raus');
+    wahr(is_file($geheim) && !is_link($root . '/raus'), 'Löschen trifft nur die Verknüpfung');
+    @unlink($root . '/datei.txt');
+});
+
+pruefe('shareTree lässt Ziele von Verknüpfungen in Ruhe', static function () use ($root, $geheim): void {
+    chmod($geheim, 0600);
+    symlink($geheim, $root . '/l');
+    Hosting::shareTree($root);
+    clearstatcache();
+    gleich(0600, fileperms($geheim) & 0777, 'Rechte des Ziels');
+    unlink($root . '/l');
+});
+
+pruefe('Git: Verknüpfung als Ziel, Klon im storage', static function () use ($tmp, $root, $panel, $website): void {
+    $quelle = $tmp . '/quelle';
+    $git = 'git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main ';
+    exec("mkdir $quelle && cd $quelle && {$git}init -q && echo eins > a.txt && echo weg > b.txt && ln -s " . escapeshellarg($panel . '/storage')
+        . " ziel && {$git}add . && {$git}commit -qm 1 2>&1", $aus, $code);
+    gleich(0, $code, 'Repository ' . implode(' ', $aus));
+    $manager = new GitManager();
+    $dir = $manager->repoDir($website);
+    wahr(str_starts_with($dir, $panel . '/storage/git-clones/'), 'Klon liegt bei der Webseite');
+    mkdir(dirname($dir), 0750, true);
+    exec("git clone -q --bare $quelle " . escapeshellarg($dir) . ' 2>&1');
+    $repo = ['id' => 1, 'branch' => 'main', 'target_path' => '', 'last_commit' => '', 'cloned_at' => 'x'];
+    $eins = $manager->deploy($repo, $website);
+    gleich(0, $eins['code'], $eins['output']);
+    gleich("eins\n", file_get_contents($root . '/a.txt'), 'veröffentlicht');
+
+    // Zweiter Stand: b.txt entfällt. Und als Zielordner die Verknüpfung aus dem Repository
+    exec("cd $quelle && {$git}rm -q b.txt && {$git}commit -qm 2 && git -C " . escapeshellarg($dir) . " fetch -q $quelle main:main 2>&1");
+    $zwei = $manager->deploy(['last_commit' => $eins['commit']] + $repo, $website);
+    gleich(0, $zwei['code'], $zwei['output']);
+    wahr(!is_file($root . '/b.txt') && is_file($root . '/a.txt'), 'gelöschte Datei entfernt');
+    $drei = $manager->deploy(['target_path' => $root . '/ziel'] + $repo, $website);
+    wahr($drei['code'] !== 0 && !is_file($panel . '/storage/a.txt'), 'durch die Verknüpfung veröffentlicht');
+    unlink($root . '/ziel');
+});
+
+pruefe('Sicherung einspielen folgt keiner Verknüpfung', static function () use ($tmp, $root, $panel, $geheim): void {
+    $arbeit = $tmp . '/restore';
+    mkdir($arbeit . '/httpdocs/sub', 0755, true);
+    file_put_contents($arbeit . '/httpdocs/sub/geheim.txt', 'aus dem Archiv');
+    file_put_contents($arbeit . '/httpdocs/neu.txt', 'neu');
+    symlink($panel . '/storage', $root . '/sub');
+    file_put_contents($root . '/alt.txt', 'alt');
+    $restore = new ReflectionMethod(BackupManager::class, 'restoreFiles');
+    $meldung = $restore->invoke(new BackupManager(), $arbeit, ['files_dir' => 'httpdocs'], $root, false);
+    gleich('GEHEIM', file_get_contents($geheim), 'Ziel unverändert, ' . $meldung);
+    gleich('aus dem Archiv', file_get_contents($root . '/sub/geheim.txt'), 'eingespielt');
+    wahr(is_file($root . '/alt.txt'), 'Bestand bleibt');
+    symlink($panel . '/storage', $root . '/weg');
+    $restore->invoke(new BackupManager(), $arbeit, ['files_dir' => 'httpdocs'], $root, true);
+    wahr(is_file($geheim) && !is_file($root . '/alt.txt') && is_file($root . '/neu.txt'), 'Leeren bleibt in der Webseite');
+});
+
+pruefe('Protokolle: root-eigener Ordner, keine Verknüpfungen', static function () use ($root, $vhosts, $geheim, $website): void {
+    gleich('/var/log/sernuvio/example.com', LogManager::dir('example.com'));
+    mkdir($vhosts . '/example.com/logs');
+    symlink($geheim, $vhosts . '/example.com/logs/access.log');
+    gleich('/var/log/sernuvio/example.com/access.log', LogManager::pathFor('example.com', 'access'), 'alter Ort nur ohne Verknüpfung');
+    gleich(null, LogManager::open($vhosts . '/example.com/logs/access.log'), 'Verknüpfung geöffnet');
+    unlink($vhosts . '/example.com/logs/access.log');
+    file_put_contents($vhosts . '/example.com/logs/access.log', "a\n");
+    gleich($vhosts . '/example.com/logs/access.log', LogManager::pathFor('example.com', 'access'), 'bis zum Umzug der alte Ort');
+});
+
+pruefe('Aufgaben: Auftrag an den Helfer', static function () use ($root, $website): void {
+    file_put_contents($root . '/job.php', '<?php');
+    $auftrag = json_decode(CronManager::scriptRequest($website, $root . '/job.php', ['--a', 'b'], ['-d', 'memory_limit=64M'], 30), true);
+    gleich(['cron-script', 'web', 'job.php', ['--a', 'b'], ['memory_limit' => '64M'], 30],
+        [$auftrag['action'], $auftrag['scope'], $auftrag['script'], $auftrag['args'], $auftrag['ini'], $auftrag['timeout']]);
+});
+
+pruefe('Aufgaben: der Helfer führt nur Skripte der Webseite aus', static function () use ($projekt, $tmp, $root, $geheim): void {
+    file_put_contents($root . '/job.php', '<?php echo getcwd(), "|", ini_get("memory_limit"), "|", implode(",", array_slice($argv, 1)); exit(3);');
+    file_put_contents($tmp . '/fremd.php', '<?php echo "fremd";');
+    symlink($tmp . '/fremd.php', $root . '/link.php');
+    file_put_contents($tmp . '/lauf.php', '<?php define("SERNUVIO_SITETOOL_TEST", true); require ' . var_export($projekt . '/deploy/sernuvio-sitetool', true) . ';
+        $l = new Lauf(PHP_BINARY, null, "128M", ' . var_export($root, true) . ', ' . var_export($tmp, true) . ', "example.com", false, null, null);
+        $a = ["script" => $argv[1], "args" => ["x", "-y"], "ini" => ["memory_limit" => "64M"], "timeout" => 20];
+        exit(cronScript($l, $a));');
+    exec(escapeshellarg(PHP_BINARY) . " $tmp/lauf.php job.php 2>&1", $aus, $code);
+    gleich(3, $code, implode(' ', $aus));
+    wahr(str_contains(implode("\n", $aus), $root . '|64M|x,-y'), 'Ordner, Grenze, Argumente: ' . implode(' ', $aus));
+    $aus = [];
+    exec(escapeshellarg(PHP_BINARY) . " $tmp/lauf.php link.php 2>&1", $aus, $code);
+    wahr($code === 1 && !str_contains(implode('', $aus), 'fremd'), 'Verknüpfung nach außen ausgeführt');
+});
+
+pruefe('Aufgaben: Warteschlange', static function () use ($id): void {
+    $cron = new CronManager();
+    $cron->enqueue(5, $id);
+    $cron->enqueue(5, $id);
+    $cron->enqueue(6, $id);
+    $cron->enqueue(7, 99);
+    $liefen = [];
+    $cron->work(static function (int $task) use (&$liefen, $cron, $id): void {
+        $liefen[] = $task;
+        if ($task === 5) {
+            $cron->enqueue(8, $id); // kommt während eines Laufs dazu
+        }
+    });
+    sort($liefen);
+    gleich([5, 6, 7, 8], $liefen, 'jede einmal');
+    gleich(0, $cron->queued());
+});
+
+pruefe('Aufgaben: ein ganzer Takt des Planers samt Arbeiter', static function () use ($panel, $root, $id): void {
+    file_put_contents($root . '/takt.php', '<?php file_put_contents(__DIR__ . "/takt.txt", "lief");');
+    $aufgabe = (new CronRepository())->create($id, 'Takt', 'script', 'takt.php', '', '* * * * *', true);
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($panel . '/bin/scheduler.php') . ' 2>&1', $aus);
+    for ($i = 0; $i < 60 && ($stand = (new CronRepository())->find($aufgabe))['last_status'] === ''; $i++) {
+        usleep(250000);
+    }
+    // Der Benutzer der Tests ist nicht der des Webservers: Ohne eingerichteten Helfer muss der Lauf scheitern, nicht ausweichen
+    gleich(['failed', null, false], [$stand['last_status'], $stand['running_since'], is_file($root . '/takt.txt')], implode(' ', $aus));
+});
+
+pruefe('Abruf: nur öffentliche und eigene Adressen', static function (): void {
+    gleich(['8.8.8.8', '192.168.1.5', '10.9.0.1'], CronManager::allowedAddresses(
+        ['8.8.8.8', '169.254.169.254', '192.168.1.5', '192.168.1.6', '10.9.0.1'], ['192.168.1.5'], ['10.9.0.0/24']));
+});
+
+pruefe('Mail-Domain: Nachweis', static function (): void {
+    $marke = DomainProof::token('example.com', 3, 's');
+    wahr($marke !== DomainProof::token('example.com', 4, 's'), 'je Konto verschieden');
+    $da = static fn (array $mx, array $ns, array $txt): bool => DomainProof::proven($mx, $ns, $txt, 'mail.host.test', ['ns1.host.test.'], $marke);
+    wahr(!$da(['10 mx.fremd.test.'], ['ns1.fremd.test.'], ['"v=spf1 -all"']), 'ohne Nachweis angenommen');
+    wahr($da(['10 mail.host.test.'], [], []) && $da([], ['NS1.host.test.'], []) && $da([], [], ['"' . $marke . '"']), 'MX, NS oder TXT');
+    wahr(!DomainProof::proven(['10 .'], [], [], '', [], $marke), 'ohne Mailnamen zählt kein MX');
+});
+
+pruefe('Anmeldesperre: ein eigener Erfolg löscht fremde Fehlversuche nicht', static function (): void {
+    $_SERVER['REMOTE_ADDR'] = '203.0.113.5';
+    LoginGuard::recordFailure('opfer@example.com');
+    LoginGuard::recordFailure('ich@example.com');
+    LoginGuard::clear('ich@example.com');
+    gleich(1, LoginGuard::recentFailures(3600)['count']);
+});
+
+pruefe('Passwort vergessen: nie mit der Adresse aus der Anfrage', static function (): void {
+    $_SERVER['HTTP_HOST'] = 'boese.test';
+    $_SERVER['HTTPS'] = 'on';
+    gleich(false, PasswordReset::available());
+});
+
+pruefe('Zurückgesetztes Konto verliert seine API-Schlüssel', static function (): void {
+    $user = (new UserRepository())->create('api@example.com', 'A', 'x', 'user');
+    $tokens = new ApiTokenRepository();
+    $tokens->create($user, 'n', 'abcdefabcdef', str_repeat('a', 64), 'read', null, '2026-01-01 00:00:00');
+    $tokens->deleteAll($user);
+    gleich([], $tokens->forUser($user));
+});
+
+pruefe('Zahlungen: falscher Betrag, doppelte und unbekannte Meldung', static function (): void {
+    $user = (new UserRepository())->create('zahler@example.com', 'Z', 'x', 'user');
+    $rechnungen = new InvoiceRepository();
+    $neu = static function () use ($rechnungen, $user): int {
+        $id = $rechnungen->createDraft(['user_id' => $user, 'gross_cents' => 1190, 'net_cents' => 1000, 'vat_cents' => 190], []);
+        $rechnungen->issue($id, new DateTimeImmutable(), 'RE-{year}-{number}');
+
+        return $id;
+    };
+    $ereignis = static fn (string $e, int $r, int $cent, string $w = 'EUR'): PaymentEvent => new PaymentEvent($e, 'stripe', $r, 'settled', $cent, $w);
+    $billing = new Billing();
+    $a = $neu();
+    wahr($billing->applyEvent($ereignis('e1', $a, 1)), 'festgehalten');
+    gleich('open', $rechnungen->find($a)['status'], 'ein Cent bezahlt keine Rechnung');
+    $billing->applyEvent($ereignis('e2', $a, 1190, 'usd'));
+    gleich('open', $rechnungen->find($a)['status'], 'andere Währung');
+    wahr($billing->applyEvent($ereignis('e3', $a, 1190, 'eur')), 'richtig');
+    gleich('paid', $rechnungen->find($a)['status']);
+    gleich(false, $billing->applyEvent($ereignis('e3', $a, 1190)), 'doppelt');
+    gleich(3, count($rechnungen->payments($a)));
+    gleich(false, $billing->applyEvent($ereignis('e4', 9999, 1190)), 'unbekannt');
+    gleich(0, (int) Database::connection()->query("SELECT COUNT(*) FROM payment_events WHERE event_id = 'e4'")->fetchColumn(), 'nicht gemerkt');
+});
+
+pruefe('root-Helfer: gemeinsamer Block gleich, Verknüpfungen im Auftragsordner', static function () use ($projekt, $tmp, $geheim): void {
+    $block = static function (string $helfer) use ($projekt): string {
+        $s = (string) file_get_contents($projekt . '/deploy/' . $helfer);
+        $a = strpos($s, '// --- Dateien im Auftragsordner');
+        $b = strpos($s, '// --- Ende des gemeinsamen Blocks');
+        wahr($a !== false && $b !== false, 'Block fehlt in ' . $helfer);
+        // Außerhalb des Blocks schreibt kein Helfer mehr selbst in den Auftragsordner
+        wahr(preg_match('/(file_put_contents|touch|chmod|unlink)\(\$(bas|marke|statusDatei)/', substr($s, $b)) !== 1, $helfer . ' schreibt am Block vorbei');
+
+        return substr($s, $a, $b - $a);
+    };
+    $einer = $block('sernuvio-update');
+    gleich($einer, $block('sernuvio-php'), 'sernuvio-php');
+    gleich($einer, $block('sernuvio-cert'), 'sernuvio-cert');
+    mkdir($tmp . '/jobs');
+    file_put_contents($tmp . '/block.php', "<?php\n" . $einer . '
+        chdir(' . var_export($tmp . '/jobs', true) . ');
+        symlink(' . var_export($geheim, true) . ', "a.log"); jobWrite(getcwd() . "/a.log", "X"); jobWrite(getcwd() . "/a.log", "Y", true);
+        symlink(' . var_export($geheim, true) . ', "b.json"); echo json_encode([jobRead(getcwd() . "/b.json"), jobRead(getcwd() . "/a.log")]);');
+    gleich([null, 'XY'], json_decode((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmp . '/block.php')), true));
+    gleich('GEHEIM', file_get_contents($geheim), 'Ziel unverändert');
+});
+
+pruefe('sernuvio-apply: Protokollordner, Leeren, Dokumentenverzeichnis', static function () use ($projekt, $tmp, $geheim): void {
+    $hier = $tmp . '/apply';
+    mkdir($hier . '/staging', 0755, true);
+    mkdir($hier . '/vhosts/tausch.test', 0755, true);
+    symlink(dirname($geheim), $hier . '/vhosts/tausch.test/httpdocs');
+    $helfer = str_replace("'/var/log/sernuvio'", var_export($hier . '/log', true), (string) file_get_contents($projekt . '/deploy/sernuvio-apply'));
+    file_put_contents($hier . '/helfer', $helfer);
+    file_put_contents($hier . '/t.php', '<?php define("SERNUVIO_APPLY_TEST", true); require "' . $hier . '/helfer";
+        ob_start();
+        createLogDirs(["a.conf" => "access_log ' . $hier . '/log/example.com/access.log;"], posix_getegid());
+        $log = "' . $hier . '/log/example.com/access.log"; file_put_contents($log, "x");
+        symlink("' . $geheim . '", "' . $hier . '/log/example.com/error.log");
+        touch("' . $hier . '/staging/clear.access.log.example.com"); touch("' . $hier . '/staging/clear.error.log.example.com");
+        $n = clearLogs("' . $hier . '/staging"); clearstatcache();
+        $c = ["document_root_base" => "' . $hier . '/vhosts", "document_root_mode" => "2775", "document_root_owner" => "", "document_root_group" => "", "create_index" => true] ;
+        $ok = createDocumentRoot("' . $hier . '/vhosts/neu.test/httpdocs", $c);
+        $boese = createDocumentRoot("' . $hier . '/vhosts/tausch.test/httpdocs/x", $c);
+        ob_end_clean();
+        echo json_encode([$n, filesize($log), substr(sprintf("%o", fileperms(dirname($log))), -4), count(scandir("' . $hier . '/staging")), $ok, $boese]);');
+    $aus = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($hier . '/t.php') . ' 2>&1');
+    $ist = json_decode($aus, true);
+    wahr(is_array($ist), $aus);
+    gleich([2, 0, '0750', 2], array_slice($ist, 0, 4), $aus);
+    wahr(is_file($hier . '/vhosts/neu.test/httpdocs/index.html'), 'Verzeichnis samt Startseite: ' . $aus);
+    wahr(!file_exists(dirname($geheim) . '/x'), 'durch die Verknüpfung angelegt: ' . $aus);
+    gleich('GEHEIM', file_get_contents($geheim), 'Protokoll-Verknüpfung geleert');
+});
+
+foreach ($fehler as $zeile) {
+    echo '  FEHLER ' . $zeile . "\n";
+}
+printf("%d Sicherheitsprüfungen, %d fehlgeschlagen\n", $gut + count($fehler), count($fehler));
+exit($fehler === [] ? 0 : 1);

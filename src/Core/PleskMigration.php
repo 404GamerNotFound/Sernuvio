@@ -238,9 +238,6 @@ final class PleskMigration
                 $repository->updateQuotas($id, $quotas);
             }
         }
-        if (LogManager::isEnabled()) {
-            LogManager::ensureDir($domain);
-        }
         Hosting::ensureDocumentRoot($documentRoot, $domain);
         $website = $repository->find($id) ?? throw new RuntimeException(t('flash.website_not_found'));
         if ($managed) {

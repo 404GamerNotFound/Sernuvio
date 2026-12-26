@@ -203,6 +203,86 @@ function run(string $command): array
     return ['code' => $code, 'output' => implode("\n", $output)];
 }
 
+// --- Dateien im Auftragsordner ----------------------------------------------
+// Gleicher Block in sernuvio-update, sernuvio-php und sernuvio-cert; ein Test vergleicht.
+//
+// Der Ordner gehört der Oberfläche. Schriebe root dort unter einem bekannten Namen, genügte
+// eine Verknüpfung an dieser Stelle, und root überschriebe eine beliebige Datei. Deshalb
+// geschieht alles darin mit den Rechten der Oberfläche.
+
+/** Der Benutzer der Oberfläche, aus der root-eigenen Installationsmarke. @return ?array{name: string, uid: int, gid: int} */
+function panelAccount(): ?array
+{
+    static $konto = false;
+    if ($konto === false) {
+        $marke = (string) @file_get_contents('/etc/sernuvio/installed');
+        $name = preg_match('/^Oberflaeche: ([a-z_][a-z0-9_-]*):/m', $marke, $m) === 1 ? $m[1] : (string) getenv('SUDO_USER');
+        $eintrag = $name !== '' && $name !== 'root' && function_exists('posix_getpwnam') ? posix_getpwnam($name) : false;
+        $konto = $eintrag === false || $eintrag['uid'] === 0 ? null
+            : ['name' => $name, 'uid' => (int) $eintrag['uid'], 'gid' => (int) $eintrag['gid']];
+    }
+
+    return $konto;
+}
+
+function asPanel(callable $tun): mixed
+{
+    if (!function_exists('posix_geteuid') || posix_geteuid() !== 0 || ($konto = panelAccount()) === null) {
+        return $tun();
+    }
+    if (!posix_initgroups($konto['name'], $konto['gid']) || !posix_setegid($konto['gid']) || !posix_seteuid($konto['uid'])) {
+        fwrite(STDERR, "Die Rechte ließen sich nicht abgeben.\n");
+        exit(1);
+    }
+    try {
+        return $tun();
+    } finally {
+        posix_seteuid(0);
+        posix_setegid(0);
+        posix_initgroups('root', 0);
+    }
+}
+
+function jobWrite(string $path, string $text, bool $append = false): void
+{
+    asPanel(static function () use ($path, $text, $append): void {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        $fremd = $stat !== false && function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid();
+        // Verknüpfungen nie verfolgen. Dateien früherer Fassungen gehören noch root und werden ersetzt
+        if ($stat !== false && (is_link($path) || $fremd)) {
+            $text = $append && !is_link($path) ? @file_get_contents($path) . $text : $text;
+            @unlink($path);
+        }
+        @file_put_contents($path, $text, $append ? FILE_APPEND | LOCK_EX : LOCK_EX);
+        @chmod($path, 0644);
+    });
+}
+
+function jobMark(string $path): void
+{
+    asPanel(static function () use ($path): void {
+        if (is_link($path)) {
+            @unlink($path);
+        }
+        @touch($path);
+    });
+}
+
+function jobRemove(string $path): void
+{
+    asPanel(static fn (): bool => @unlink($path));
+}
+
+function jobRead(string $path): ?string
+{
+    $text = asPanel(static fn (): string|false => is_link($path) ? false : @file_get_contents($path));
+
+    return is_string($text) ? $text : null;
+}
+
+// --- Ende des gemeinsamen Blocks ---------------------------------------------
+
 /**
  * Liest die ausgestellten Zertifikate und legt daneben Statusdateien ab, die
  * Sernuvio lesen darf. /etc/letsencrypt selbst bleibt root vorbehalten.
@@ -212,12 +292,12 @@ function run(string $command): array
 function refreshStatus(array $config): int
 {
     $directory = (string) $config['status_dir'];
-    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+    if (!is_dir($directory) && !asPanel(static fn (): bool => @mkdir($directory, 0755, true)) && !is_dir($directory)) {
         info('Statusordner konnte nicht angelegt werden: ' . $directory);
 
         return 0;
     }
-    @chmod($directory, 0755);
+    asPanel(static fn (): bool => @chmod($directory, 0755));
 
     $written = 0;
     foreach (glob(LIVE_DIR . '/*/cert.pem') ?: [] as $file) {
@@ -258,8 +338,7 @@ function refreshStatus(array $config): int
         ];
 
         $target = $directory . '/' . $name . '.json';
-        file_put_contents($target, json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
-        chmod($target, 0644);
+        jobWrite($target, (string) json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         $written++;
     }
 
@@ -417,22 +496,21 @@ foreach ($files as $file) {
         continue;
     }
 
-    $job = json_decode((string) file_get_contents($file), true);
+    $job = json_decode((string) jobRead($file), true);
     if (!is_array($job)) {
-        touch($base . '.failed');
+        jobMark($base . '.failed');
         continue;
     }
 
-    touch($base . '.running');
+    jobMark($base . '.running');
     $log = static function (string $line) use ($base): void {
-        file_put_contents($base . '.log', $line . "\n", FILE_APPEND | LOCK_EX);
-        @chmod($base . '.log', 0644);
+        jobWrite($base . '.log', $line . "\n", true);
     };
 
     $abort = static function (string $reason) use ($base, $log): void {
         $log($reason);
-        @unlink($base . '.running');
-        touch($base . '.failed');
+        jobRemove($base . '.running');
+        jobMark($base . '.failed');
     };
 
     $log('Auftrag ' . $id . ' gestartet um ' . gmdate('c'));
@@ -507,13 +585,15 @@ foreach ($files as $file) {
         }
         $datei = $ordner . '/' . $token;
         if ($fehler === null && $action === 'probe') {
+            // Lesbar über die Maske, nicht über chmod: Der Ordner kann der Webseite gehören, und chmod folgte einer
+            // Verknüpfung, die inzwischen unter diesem Namen liegt
+            umask(0022);
             $griff = @fopen($datei, 'xb');
             if ($griff === false || fwrite($griff, $wert) !== strlen($wert)) {
                 $fehler = 'Prüfdatei ließ sich nicht schreiben: ' . $datei;
             }
             if ($griff !== false) {
                 fclose($griff);
-                @chmod($datei, 0644);
             }
         } elseif ($fehler === null && is_file($datei) && !is_link($datei)) {
             @unlink($datei);
@@ -522,8 +602,8 @@ foreach ($files as $file) {
             $abort($fehler);
         } else {
             $log(($action === 'probe' ? 'Prüfdatei angelegt: ' : 'Prüfdatei entfernt: ') . $datei);
-            @unlink($base . '.running');
-            touch($base . '.done');
+            jobRemove($base . '.running');
+            jobMark($base . '.done');
         }
         $handled++;
         continue;
@@ -646,8 +726,8 @@ foreach ($files as $file) {
 
     $changed = true;
     $log('Fertig um ' . gmdate('c'));
-    @unlink($base . '.running');
-    touch($base . '.done');
+    jobRemove($base . '.running');
+    jobMark($base . '.done');
     $handled++;
 }
 

@@ -43,39 +43,24 @@ final class ErrorPageManager
 
     public static function write(string $domain, int $code, string $html): void
     {
-        $ordner = self::dir($domain);
+        self::put($domain, $code . '.html', $html);
+    }
 
-        if (!is_dir($ordner) && !@mkdir($ordner, 02750, true) && !is_dir($ordner)) {
-            throw new RuntimeException(t('msg.ordner_liess_sich_nicht_anlegen', ['v1' => $ordner]));
-        }
-
-        // Wie bei den Passwortdateien: der Webserver liest über die gemeinsame
-        // Gruppe, schreiben darf nur die Anwendung.
-        if (Hosting::webGroup() !== '') {
-            @chgrp($ordner, Hosting::webGroup());
-        }
-
-        @chmod($ordner, 02750);
-
-        $pfad = self::fileFor($domain, $code);
-
-        if (file_put_contents($pfad, $html, LOCK_EX) === false) {
-            throw new RuntimeException(t('msg.fehlerseite_liess_sich_nicht_schreiben', ['v1' => $pfad]));
-        }
-
-        if (Hosting::webGroup() !== '') {
-            @chgrp($pfad, Hosting::webGroup());
-        }
-
-        @chmod($pfad, 0640);
+    /** Eine Datei in den Ordner legen; der Webserver liest sie über die gemeinsame Gruppe. */
+    public static function put(string $domain, string $name, string $content): void
+    {
+        SafeFiles::siteFolder($domain, self::DIR, static fn () => SafeFiles::put($name, $content, 0640));
     }
 
     public static function remove(string $domain, int $code): void
     {
-        $pfad = self::fileFor($domain, $code);
+        self::drop($domain, $code . '.html');
+    }
 
-        if (is_file($pfad)) {
-            @unlink($pfad);
+    public static function drop(string $domain, string $name): void
+    {
+        if (is_file(self::dir($domain) . '/' . $name)) {
+            SafeFiles::siteFolder($domain, self::DIR, static fn (string $hier): bool => SafeFiles::delete($name, $hier));
         }
     }
 }

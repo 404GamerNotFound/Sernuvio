@@ -83,4 +83,11 @@ final class TerminalRepository extends Repository
             [\Sernuvio\Core\Terminal::MAX_SECONDS + 300]
         );
     }
+
+    /** Beendete Sitzungen, die älter sind als das Ereignisprotokoll. */
+    public function forget(int $days): void
+    {
+        $this->execute("DELETE FROM terminal_sessions WHERE closed_at IS NOT NULL AND opened_at < datetime('now', ?)",
+            ['-' . max(30, $days) . ' days']);
+    }
 }

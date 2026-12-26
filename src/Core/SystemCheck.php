@@ -101,6 +101,7 @@ final class SystemCheck
                 $this->checkDns(),
                 $this->checkMail(),
                 $this->checkWebmail(),
+                $this->checkUrl(),
                 $this->checkAnalytics(),
                 ...Plugins::checks(),
             ]
@@ -506,6 +507,16 @@ final class SystemCheck
             return $this->result('dns', t('msg.dns_server'), self::WARN, mb_substr($exception->getMessage(), 0, 160),
                 t('msg.pruefen_systemctl_status_pdns_und_journalc'));
         }
+    }
+
+    /** Ohne eingetragene Adresse gibt es keinen Link zum Zurücksetzen des Passworts (PasswordReset). */
+    private function checkUrl(): array
+    {
+        $url = trim((string) App::config('url', ''));
+
+        return $url === ''
+            ? $this->result('url', t('syscheck.url'), self::WARN, t('syscheck.url_missing'), t('syscheck.url_hint'))
+            : $this->result('url', t('syscheck.url'), self::OK, $url, '');
     }
 
     /** Mail: Helfer da, Postfix, Dovecot und OpenDKIM laufen. */

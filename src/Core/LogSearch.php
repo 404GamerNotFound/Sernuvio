@@ -59,7 +59,13 @@ final class LogSearch
     {
         $groesse = (int) filesize($path);
         $start = max(0, $groesse - self::TAIL);
-        $text = (string) file_get_contents($path, false, null, $start, self::TAIL);
+        $handle = LogManager::open($path);
+        if ($handle === null) {
+            return [[], false];
+        }
+        fseek($handle, $start);
+        $text = (string) stream_get_contents($handle, self::TAIL);
+        fclose($handle);
         $zeilen = explode("\n", $text);
         if ($start > 0) {
             array_shift($zeilen); // angeschnitten

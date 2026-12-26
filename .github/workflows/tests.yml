@@ -1,0 +1,32 @@
+# Prüfungen bei jedem Push, damit ein Fehler vor dem Release auffällt
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Syntax
+        run: |
+          git ls-files -z '*.php' | xargs -0 -n 1 -P 4 php -l > /dev/null
+          for f in $(git ls-files 'deploy/sernuvio-*' install.sh rollout.sh 'deploy/*.sh' 'tests/*.sh'); do
+            case "$(head -n 1 "$f")" in
+              *php*) php -l "$f" > /dev/null ;;
+              *bash*|*/sh|*shellcheck*) bash -n "$f" ;;
+            esac
+          done
+          shellcheck -S error install.sh rollout.sh deploy/*.sh
+      - name: Tests
+        run: |
+          composer dump-autoload --quiet
+          php bin/check-translations.php | tail -n 1
+          php tests/run.php
+          php tests/security.php
+          for t in update php-versions protect ssh vpn; do echo "== $t"; bash "tests/$t.sh"; done

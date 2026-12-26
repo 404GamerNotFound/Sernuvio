@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Sernuvio\Core;
 
+use Sernuvio\Repositories\ApiTokenRepository;
 use Sernuvio\Repositories\NotificationRepository;
 use Sernuvio\Repositories\PasswordResetRepository;
 use Sernuvio\Repositories\SessionRepository;
@@ -14,14 +15,37 @@ use Throwable;
  *
  * Die Antwort an den Besucher ist immer dieselbe, ob es ein Konto gibt oder
  * nicht. Der Versand nutzt die SMTP-Einstellungen der Benachrichtigungen; ohne
- * die und ohne öffentliche Adresse ist die Funktion abgeschaltet.
+ * die und ohne eingetragene Adresse (app.url) ist die Funktion abgeschaltet.
+ * Aus der Anfrage kommt die Adresse nie: Den Host-Header bestimmt der Absender,
+ * und der Schlüssel im Link landete sonst auf einem fremden Server.
  */
 final class PasswordReset
 {
     /** Ist ein Versand möglich, damit der Link ankommt? */
     public static function available(): bool
     {
-        return self::smtp() !== null && App::baseUrl() !== '';
+        return self::url() !== '' && self::smtp() !== null;
+    }
+
+    private static function url(): string
+    {
+        return rtrim(trim((string) App::config('url', '')), '/');
+    }
+
+    /**
+     * Dasselbe, aber erst nach der Antwort: Sonst verriete die Dauer des Versands, welche Konten es gibt.
+     */
+    public static function requestLater(string $email): void
+    {
+        register_shutdown_function(static function () use ($email): void {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+            self::request($email);
+        });
     }
 
     /** Schickt den Link, wenn das Konto existiert und das Limit nicht erreicht ist. */
@@ -41,7 +65,7 @@ final class PasswordReset
         $token = bin2hex(random_bytes(32));
         $repository->create((int) $user['id'], self::hash($token));
 
-        $url = App::baseUrl() . '/password/reset?token=' . $token;
+        $url = self::url() . '/password/reset?token=' . $token;
         try {
             Mailer::send(
                 self::smtp() ?? [],
@@ -81,6 +105,7 @@ final class PasswordReset
         $userId = (int) $konto['user_id'];
         (new UserRepository())->updatePassword($userId, $passwordHash);
         (new SessionRepository())->deleteAll($userId);
+        (new ApiTokenRepository())->deleteAll($userId);
         $repository->invalidateOpen($userId);
 
         return true;

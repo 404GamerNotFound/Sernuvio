@@ -65,10 +65,7 @@ final class FileController
         }
 
         try {
-            $absolute = $manager->resolve($this->path());
-            if (!is_file($absolute)) {
-                throw new RuntimeException(t('msg.keine_datei'));
-            }
+            $file = $manager->open($this->path());
         } catch (RuntimeException $exception) {
             Flash::set('error', $exception->getMessage());
             Response::redirect($this->back($website, $manager->parentOf($this->path())));
@@ -76,13 +73,13 @@ final class FileController
 
         header('Content-Type: application/octet-stream');
         // Dateinamen stammen vom Kunden: Anführungszeichen und Steuerzeichen nicht in den Kopf
-        $name = basename($absolute);
+        $name = $file['name'];
         header('Content-Disposition: attachment; filename="' . preg_replace('/[^\x20-\x7e]|["\\\\]/', '_', $name)
             . '"; filename*=UTF-8\'\'' . rawurlencode($name));
-        header('Content-Length: ' . (string) filesize($absolute));
+        header('Content-Length: ' . (string) $file['size']);
         header('X-Content-Type-Options: nosniff');
         header('Cache-Control: no-store');
-        readfile($absolute);
+        fpassthru($file['handle']);
         exit;
     }
 

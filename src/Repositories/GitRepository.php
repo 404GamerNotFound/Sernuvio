@@ -148,7 +148,7 @@ final class GitRepository extends Repository
     public function all(): array
     {
         return $this->fetchAll(
-            'SELECT g.id, g.website_id, g.branch, w.domain
+            'SELECT g.id, g.website_id, g.branch, g.cloned_at, w.domain
              FROM git_repositories g
              JOIN websites w ON w.id = g.website_id
              ORDER BY w.domain'

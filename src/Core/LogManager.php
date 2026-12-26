@@ -8,22 +8,25 @@ use RuntimeException;
 /**
  * Protokolle einer Webseite.
  *
- * Der Webserver schreibt sie in einen eigenen Ordner je Webseite, neben das
- * Dokumentenverzeichnis:
+ * Der Webserver schreibt sie in einen eigenen Ordner je Webseite:
  *
- *     <vhost_root>/<domain>/logs/access.log
- *     <vhost_root>/<domain>/logs/error.log
+ *     /var/log/sernuvio/<domain>/access.log
+ *     /var/log/sernuvio/<domain>/error.log
  *
- * Das ist bewusst nicht /var/log/nginx: dort gehören die Dateien root:adm und
- * der Webserver-Benutzer darf sie nicht lesen. Ihn dafür in die Gruppe adm zu
- * stecken, hieße ihm alle Systemprotokolle zu öffnen — ein zu hoher Preis für
- * eine Ansicht im Browser.
+ * Der ganze Pfad gehört root, angelegt wird er vom Helfer sernuvio-apply; das
+ * Panel darf nur lesen. Bis 0.24 lagen die Protokolle neben dem
+ * Dokumentenverzeichnis. Dort konnte der Code einer Webseite den Ordner gegen
+ * einen eigenen mit einer Verknüpfung tauschen, und der Webserver öffnet
+ * Protokolle als root. migrate() zieht bestehende Webseiten um.
  *
  * Gelesen wird nie über einen Pfad aus der Anfrage, sondern über einen
  * Schlüssel ('access', 'error'), den die Anwendung selbst auflöst.
  */
 final class LogManager
 {
+    /** Fest, weil auch sernuvio-apply nur diesen Ordner kennt. */
+    public const ROOT = '/var/log/sernuvio';
+
     public static function isEnabled(): bool
     {
         return (bool) App::config('logs.enabled', false);
@@ -32,51 +35,52 @@ final class LogManager
     /** Der Protokollordner einer Webseite. */
     public static function dir(string $domain): string
     {
-        $sub = trim((string) App::config('logs.dir', 'logs'), '/');
+        return self::ROOT . '/' . $domain;
+    }
 
-        return rtrim(GitManager::websiteDir($domain), '/') . '/' . $sub;
+    /** Wo die Protokolle bis 0.24 lagen. Gelesen wird dort nur noch, bis die Webseite umgezogen ist. */
+    private static function oldPath(string $domain, string $name): string
+    {
+        return GitManager::websiteDir($domain) . '/' . trim((string) App::config('logs.dir', 'logs'), '/') . '/' . $name;
     }
 
     /**
-     * Legt den Ordner an. Hineinschreiben wird später der Webserver als root;
-     * lesen muss ihn der Webserver-Benutzer, deshalb gehört er ihm.
+     * Ein Protokoll öffnen. Verknüpfungen werden nicht verfolgt, und die
+     * geöffnete Datei muss die sein, die im Ordner steht (SafeFiles).
+     *
+     * @return resource|null
      */
-    public static function ensureDir(string $domain): bool
+    public static function open(string $path, string $mode = 'rb')
     {
-        $dir = self::dir($domain);
+        try {
+            return SafeFiles::openPath($path, $mode);
+        } catch (RuntimeException) {
+            return null;
+        }
+    }
 
-        if (!is_dir($dir) && !@mkdir($dir, 02750, true) && !is_dir($dir)) {
-            return false;
+    /**
+     * Einmal alle Webseiten auf den neuen Protokollordner umstellen: die Webserver-Konfiguration neu schreiben und
+     * anwenden. Läuft im Planer; gelingt es nicht, nach sechs Stunden erneut.
+     *
+     * @return string Fehlermeldung, sonst leer
+     */
+    public static function migrate(int $now): string
+    {
+        if (!self::isEnabled() || SecuritySettings::get('logs_root') === 'done'
+            || trim((string) App::config('hosting.apply_command', '')) === ''
+            || $now - (int) SecuritySettings::get('logs_root_try', '0') < 21600) {
+            return '';
+        }
+        SecuritySettings::save(['logs_root_try' => (string) $now]);
+        $ergebnis = VhostManager::rewriteAll(true);
+        if ($ergebnis['ok']) {
+            SecuritySettings::save(['logs_root' => 'done']);
+
+            return '';
         }
 
-        // Der Ordner gehört der Gruppe des Webservers: er schreibt hinein,
-        // die Anwendung liest. Lesen und Betreten genügt für die Gruppe.
-        if (Hosting::webGroup() !== '') {
-            @chgrp($dir, Hosting::webGroup());
-        }
-
-        @chmod($dir, 02750);
-
-        // Die Protokolldateien gleich anlegen.
-        //
-        // Der Webserver öffnet eine vorhandene Datei und behält deren Rechte.
-        // Entstünde sie erst durch ihn, trüge sie seine Maske — und ließe
-        // sich von der Anwendung später nicht mehr leeren, weil Webserver und
-        // Anwendung verschiedene Benutzer sind. Genau daran scheiterte das
-        // Leeren des Fehlerprotokolls schon vorher: die Datei gehörte root.
-        foreach (self::keys() as $key) {
-            $pfad = self::pathFor($domain, $key);
-
-            if ($pfad === null || file_exists($pfad)) {
-                continue;
-            }
-
-            if (@file_put_contents($pfad, '') !== false) {
-                Hosting::share($pfad);
-            }
-        }
-
-        return true;
+        return $ergebnis['output'];
     }
 
     /** Die Schlüssel, die es gibt. @return list<string> */
@@ -109,7 +113,7 @@ final class LogManager
             return is_string($configured) && Hosting::isValidPath($configured) ? $configured : null;
         }
 
-        if (is_file($managed)) {
+        if ($managed !== self::dir($domain) . '/' . basename($managed) || is_file($managed)) {
             return $managed;
         }
 
@@ -152,8 +156,13 @@ final class LogManager
     {
         $path = $this->path($website, $key);
 
-        return $path !== null && $path === self::pathFor((string) ($website['domain'] ?? ''), $key)
-            && is_file($path) && !is_link($path) && is_writable($path);
+        if ($path === null || $path !== self::pathFor((string) ($website['domain'] ?? ''), $key) || !is_file($path) || is_link($path)) {
+            return false;
+        }
+
+        // Im neuen Ordner gehören die Dateien root; geleert wird über den Helfer
+        return is_writable($path) || (str_starts_with($path, self::dir((string) $website['domain']) . '/')
+            && trim((string) App::config('hosting.apply_command', '')) !== '');
     }
 
     /** Wie path(), aber nur mit der Domain. */
@@ -176,7 +185,10 @@ final class LogManager
             return null;
         }
 
-        return self::dir($domain) . '/' . $name;
+        $path = self::dir($domain) . '/' . $name;
+        $old = self::oldPath($domain, $name);
+
+        return !is_file($path) && is_file($old) && !is_link($old) ? $old : $path;
     }
 
     /**
@@ -229,7 +241,7 @@ final class LogManager
         $muster = '/^' . preg_quote($name, '/') . '\.(\d{1,3})(\.gz)?$/';
         $liste = [];
         foreach ((array) scandir($ordner) as $datei) {
-            if (preg_match($muster, $datei, $m) !== 1 || !is_file($ordner . '/' . $datei)) {
+            if (preg_match($muster, $datei, $m) !== 1 || is_link($ordner . '/' . $datei) || !is_file($ordner . '/' . $datei)) {
                 continue;
             }
             $liste[] = [
@@ -339,8 +351,8 @@ final class LogManager
             ];
         }
 
-        $handle = @fopen($pfad, 'rb');
-        if ($handle === false) {
+        $handle = self::open($pfad);
+        if ($handle === null) {
             return array_merge($leer, ['exists' => true]);
         }
 
@@ -412,8 +424,19 @@ final class LogManager
 
         // Abschneiden statt löschen: der Webserver schreibt in dieselbe Datei
         // weiter und müsste sonst erst neu geladen werden.
-        $handle = @fopen($pfad, 'r+b');
-        if ($handle === false) {
+        if (!is_writable($pfad)) {
+            // Nur ein Wunsch: Der Helfer prüft Name und Ordner selbst
+            $wunsch = Hosting::stagingDir() . '/clear.' . basename($pfad) . '.' . $website['domain'];
+            if (@file_put_contents($wunsch, '') === false) {
+                return false;
+            }
+            (new VhostManager())->apply();
+            clearstatcache(true);
+
+            return !is_file($wunsch) || !@unlink($wunsch);
+        }
+        $handle = self::open($pfad, 'r+b');
+        if ($handle === null) {
             return false;
         }
 
@@ -430,15 +453,5 @@ final class LogManager
     public static function missingHint(): string
     {
         return t('msg.der_webserver_schreibt_erst_dorthin_wenn_d');
-    }
-
-    /** @throws RuntimeException wenn der Ordner fehlt und sich nicht anlegen lässt */
-    public static function requireDir(string $domain): string
-    {
-        if (!self::ensureDir($domain)) {
-            throw new RuntimeException(t('msg.protokollordner_konnte_nicht_angelegt_werd', ['v1' => self::dir($domain)]));
-        }
-
-        return self::dir($domain);
     }
 }

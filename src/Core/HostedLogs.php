@@ -97,8 +97,8 @@ final class HostedLogs
         }
         $path = dirname((string) $active) . '/' . $found['name'];
         $size = (int) filesize($path);
-        $handle = $offset <= $size ? fopen($path, 'rb') : false;
-        if ($handle === false || fseek($handle, $offset) !== 0) {
+        $handle = $offset <= $size ? LogManager::open($path) : null;
+        if ($handle === null || fseek($handle, $offset) !== 0) {
             throw new RuntimeException(t('logs.rotated_missing'));
         }
         $data = $offset === $size ? '' : (string) fread($handle, self::CHUNK);

@@ -222,6 +222,10 @@ php_admin_value[session.save_path] = $private
 php_admin_value[upload_tmp_dir] = $private
 php_admin_flag[opcache.validate_permission] = on
 CONF;
+    // Die übrigen Webseiten liegen da, wo apply.conf sie anlegt, nicht unbedingt unter /var/www/vhosts
+    $base = trim((string) ((@parse_ini_file('/etc/sernuvio/apply.conf', false, INI_SCANNER_RAW) ?: [])['document_root_base'] ?? ''));
+    $hidden = '-/var/www/vhosts' . (preg_match('#^/[A-Za-z0-9._/-]+$#D', $base) === 1 && $base !== '/var/www/vhosts' && !str_starts_with($jail . '/', $base . '/')
+        ? ' -' . $base : '');
     $service = <<<UNIT
 [Unit]
 Description=Sernuvio website PHP-FPM $user
@@ -236,10 +240,12 @@ RuntimeDirectoryMode=0755
 UMask=0007
 ProtectSystem=strict
 ProtectHome=yes
-InaccessiblePaths=-/var/www/vhosts -/var/lib/sernuvio/site-auth -/var/lib/sernuvio/site-acme
+InaccessiblePaths=$hidden -/var/lib/sernuvio/site-auth -/var/lib/sernuvio/site-acme
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes
+TasksMax=256
+MemoryMax=60%
 ReadWritePaths=$jail/site $private $sqlite
 Restart=on-failure
 

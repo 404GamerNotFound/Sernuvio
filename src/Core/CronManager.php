@@ -299,6 +299,12 @@ final class CronManager
      * Ein PHP-Skript mit der PHP-Version der Webseite. Argumente gehen als
      * Liste an proc_open, es ist keine Shell beteiligt.
      *
+     * Das Skript ist Code des Kunden. Es läuft deshalb über den Helfer
+     * sernuvio-sitetool als Konto der Webseite, bei nicht isolierten als
+     * Webserver-Benutzer. Als Benutzer der Oberfläche käme es an den Schlüssel,
+     * die Datenbank und die root-Helfer. Direkt gestartet wird nur, wenn beide
+     * derselbe Benutzer sind (--keep-web-user): Dann gibt es nichts abzugeben.
+     *
      * @return array{status: string, exit_code: ?int, duration_ms: int, output: string}
      */
     private function runScript(array $task, array $website, int $timeout): array
@@ -325,16 +331,16 @@ final class CronManager
                 (new PhpSettingRepository())->forWebsite((int) ($task['website_id'] ?? 0))
             );
         }
+        $argumente = self::splitArguments((string) ($task['arguments'] ?? ''));
 
-        $args = array_merge(
-            [$binary],
-            $einstellungen,
-            [$script],
-            self::splitArguments((string) ($task['arguments'] ?? ''))
-        );
-
-        // Im Verzeichnis des Skripts starten: viele Anwendungen erwarten das
-        $result = $this->exec($args, dirname($script), $timeout);
+        if (!SiteIsolation::enabled($website) && self::runsAsWebUser()) {
+            // Im Verzeichnis des Skripts starten: viele Anwendungen erwarten das
+            $result = $this->exec(array_merge([$binary], $einstellungen, [$script], $argumente), dirname($script), $timeout);
+        } else {
+            $result = $this->exec(['sudo', '-n', MalwareScan::HELPER], null, $timeout + 20, [
+                MalwareScan::REQUEST_VAR => self::scriptRequest($website, $script, $argumente, $einstellungen, $timeout),
+            ]);
+        }
 
         return [
             'status' => $this->statusFor($result['code']),
@@ -342,6 +348,51 @@ final class CronManager
             'duration_ms' => 0,
             'output' => $result['output'],
         ];
+    }
+
+    /**
+     * Läuft das Panel selbst als Webserver-Benutzer? Nur dann gibt es keine Rechte abzugeben. Im Zweifel nein:
+     * Dann scheitert die Aufgabe am Helfer, statt mit den Rechten des Panels zu laufen.
+     */
+    private static function runsAsWebUser(): bool
+    {
+        $marke = (string) @file_get_contents('/etc/sernuvio/web-user');
+        $ini = @parse_ini_file('/etc/sernuvio/sitetool.ini', false, INI_SCANNER_RAW) ?: [];
+        $web = trim($marke !== '' ? $marke : (string) ($ini['web_user'] ?? ''));
+        $konto = $web !== '' && function_exists('posix_getpwnam') ? posix_getpwnam($web) : false;
+
+        return $konto !== false && $konto['uid'] !== 0 && $konto['uid'] === posix_geteuid();
+    }
+
+    /**
+     * Der Auftrag an den Helfer. Der prüft jede Angabe noch einmal.
+     *
+     * @param list<string> $argumente
+     * @param list<string> $einstellungen im Wechsel -d und name=wert
+     */
+    public static function scriptRequest(array $website, string $script, array $argumente, array $einstellungen, int $timeout): string
+    {
+        $wurzel = (string) realpath((string) $website['document_root']);
+        $ini = [];
+        foreach ($einstellungen as $eintrag) {
+            if (str_contains($eintrag, '=')) {
+                [$name, $wert] = explode('=', $eintrag, 2);
+                $ini[$name] = $wert;
+            }
+        }
+
+        return json_encode([
+            'action' => 'cron-script',
+            'id' => (int) $website['id'],
+            'domain' => (string) $website['domain'],
+            'scope' => SiteIsolation::enabled($website) ? 'site' : 'web',
+            'root' => $wurzel,
+            'script' => ltrim(substr($script, strlen($wurzel)), '/'),
+            'args' => $argumente,
+            'ini' => (object) $ini,
+            'version' => (string) ($website['php_version'] ?? ''),
+            'timeout' => $timeout,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 
     /** Höchstens so vielen Umleitungen wird gefolgt, jede einzeln geprüft. */
@@ -370,8 +421,15 @@ final class CronManager
         for ($sprung = 0; $sprung <= self::MAX_REDIRECTS; $sprung++) {
             $weg[] = $url;
             $rest = max(1, (int) ceil($ende - microtime(true)));
+            $host = (string) parse_url($url, PHP_URL_HOST);
+            $adressen = self::allowedAddresses(self::resolve($host), self::ownAddresses(),
+                array_values(array_map(strval(...), (array) App::config('cron.allowed_networks', []))));
+            if ($adressen === []) {
+                return ['status' => self::STATUS_FAILED, 'exit_code' => null, 'duration_ms' => 0,
+                    'output' => implode(' → ', $weg) . "\n" . t('cron.private_address', ['host' => $host])];
+            }
             $antwort = function_exists('curl_init')
-                ? $this->requestCurl($url, $agent, $rest)
+                ? $this->requestCurl($url, $agent, $rest, $adressen)
                 : $this->requestStream($url, $agent, $rest);
 
             if ($antwort['error'] !== null) {
@@ -402,16 +460,74 @@ final class CronManager
             'output' => implode(' → ', $weg) . "\nZu viele Umleitungen."];
     }
 
-    /** Ein Abruf ohne Umleitungen über cURL. @return array{code: int, body: string, location: string, error: ?string} */
-    private function requestCurl(string $url, string $agent, int $timeout): array
+    /**
+     * Den Namen bestimmt der Kunde über sein DNS. Zeigt er auf ein internes System, wäre der Planer der Weg
+     * dorthin. Erlaubt sind öffentliche Adressen, die dieses Servers (Webseiten hinter einem Router lösen intern
+     * oft so auf) und was in cron.allowed_networks steht, etwa das private Netz eines Verteilers.
+     *
+     * @param list<string> $addresses
+     * @param list<string> $own
+     * @param list<string> $networks
+     * @return list<string>
+     */
+    public static function allowedAddresses(array $addresses, array $own, array $networks = []): array
+    {
+        return array_values(array_filter($addresses, static fn (string $ip): bool =>
+            filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false
+            || AdminNetworks::isLoopback($ip) || in_array($ip, $own, true) || AdminNetworks::contains($ip, $networks)));
+    }
+
+    /** @return list<string> */
+    private static function resolve(string $host): array
+    {
+        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return [trim($host, '[]')];
+        }
+        $adressen = gethostbynamel($host) ?: []; // liest auch /etc/hosts
+        foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $eintrag) {
+            $adressen[] = (string) ($eintrag['ipv6'] ?? '');
+        }
+
+        return array_values(array_unique(array_filter($adressen)));
+    }
+
+    /** @return list<string> */
+    private static function ownAddresses(): array
+    {
+        $adressen = [];
+        foreach (function_exists('net_get_interfaces') ? (net_get_interfaces() ?: []) : [] as $schnittstelle) {
+            foreach ((array) ($schnittstelle['unicast'] ?? []) as $eintrag) {
+                $adressen[] = (string) ($eintrag['address'] ?? '');
+            }
+        }
+
+        return array_values(array_filter($adressen));
+    }
+
+    /** Ein Abruf ohne Umleitungen über cURL, fest an die geprüften Adressen. @param list<string> $addresses @return array{code: int, body: string, location: string, error: ?string} */
+    private function requestCurl(string $url, string $agent, int $timeout, array $addresses): array
     {
         $handle = curl_init($url);
         if ($handle === false) {
             return ['code' => 0, 'body' => '', 'location' => '', 'error' => t('msg.die_adresse_liess_sich_nicht_aufrufen')];
         }
 
+        // Gelesen wird höchstens, was aufbewahrt wird: Eine endlose Antwort füllte sonst den Speicher
+        $grenze = max(4096, (int) App::config('cron.max_output_bytes', 65536));
+        $text = '';
+        $voll = false;
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        $port = str_starts_with(strtolower($url), 'https:') ? 443 : 80;
+        $ziele = array_map(static fn (string $ip): string => str_contains($ip, ':') ? '[' . $ip . ']' : $ip, $addresses);
         curl_setopt_array($handle, [
-            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_RESOLVE => [$host . ':' . $port . ':' . implode(',', $ziele)],
+            CURLOPT_PROXY => '',
+            CURLOPT_WRITEFUNCTION => static function ($_, string $stueck) use (&$text, &$voll, $grenze): int {
+                $text .= substr($stueck, 0, $grenze + 1 - strlen($text));
+                $voll = strlen($text) > $grenze;
+
+                return $voll ? 0 : strlen($stueck);
+            },
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_TIMEOUT => $timeout,
             CURLOPT_CONNECTTIMEOUT => min(30, $timeout),
@@ -425,7 +541,7 @@ final class CronManager
             @curl_setopt($handle, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
         }
 
-        $body = curl_exec($handle);
+        $body = curl_exec($handle) === true || $voll ? $text : false;
         $code = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
         $location = (string) (curl_getinfo($handle, CURLINFO_REDIRECT_URL) ?: '');
         $error = curl_error($handle);
@@ -451,7 +567,7 @@ final class CronManager
             'user_agent' => $agent,
         ]]);
 
-        $body = @file_get_contents($url, false, $context);
+        $body = @file_get_contents($url, false, $context, 0, max(4096, (int) App::config('cron.max_output_bytes', 65536)) + 1);
         $code = 0;
         $location = '';
 
@@ -520,9 +636,9 @@ final class CronManager
      * @param list<string> $args
      * @return array{code: int, output: string}
      */
-    private function exec(array $args, ?string $cwd, int $timeout): array
+    private function exec(array $args, ?string $cwd, int $timeout, array $env = []): array
     {
-        return ProcessRunner::run($args, $cwd, [
+        return ProcessRunner::run($args, $cwd, $env + [
             'PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
             'LC_ALL' => 'C',
             'HOME' => $cwd ?? '/tmp',
@@ -607,6 +723,101 @@ final class CronManager
         if ($handle !== false) {
             pclose($handle);
         }
+    }
+
+    // --- Warteschlange ------------------------------------------------------
+    //
+    // Fällige Aufgaben laufen nicht mehr nacheinander im Takt des Planers: Eine einzige langsame hielt sonst alle
+    // anderen auf, samt Sicherungen und Meldungen. Der Planer legt je Aufgabe eine leere Datei ab und startet
+    // Arbeiter (scheduler.php --worker). Höchstens WORKERS laufen zugleich, je Webseite einer.
+
+    public const WORKERS = 6;
+
+    private function queueDir(): string
+    {
+        $dir = $this->runDir() . '/queue';
+        if (!is_dir($dir) && !@mkdir($dir, 0750) && !is_dir($dir)) {
+            throw new RuntimeException(t('msg.arbeitsverzeichnis_konnte_nicht_angelegt_w', ['v1' => $dir]));
+        }
+
+        return $dir;
+    }
+
+    /** Eine Aufgabe einreihen. Der Name macht sie eindeutig: Zweimal eingereiht läuft sie einmal. */
+    public function enqueue(int $taskId, int $websiteId): void
+    {
+        touch($this->queueDir() . '/' . $websiteId . '-' . $taskId);
+    }
+
+    public function queued(): int
+    {
+        return count(glob($this->queueDir() . '/*-*') ?: []);
+    }
+
+    /** Arbeiter starten. False, wenn das hier nicht geht; dann arbeitet der Planer die Aufgaben selbst ab. */
+    public function startWorkers(): bool
+    {
+        if (!function_exists('popen')) {
+            return false;
+        }
+        $command = escapeshellarg(App::phpCli()) . ' ' . escapeshellarg(App::root() . '/bin/scheduler.php');
+        for ($i = min(self::WORKERS, $this->queued()); $i > 0; $i--) {
+            $handle = popen($command . ' --worker > /dev/null 2>&1 &', 'r');
+            if ($handle === false) {
+                return false;
+            }
+            pclose($handle);
+        }
+
+        return true;
+    }
+
+    /** Eingereihte Aufgaben abarbeiten, bis nichts mehr zu holen ist. @param callable(int): mixed $run bekommt die Aufgabe */
+    public function work(callable $run): void
+    {
+        $platz = null;
+        for ($i = 0; $i < self::WORKERS && $platz === null; $i++) {
+            $platz = self::lock($this->runDir() . '/worker-' . $i . '.lock');
+        }
+        if ($platz === null) {
+            return;
+        }
+        do {
+            $etwas = false;
+            foreach (glob($this->queueDir() . '/*-*') ?: [] as $datei) {
+                if (preg_match('/^(\d+)-(\d+)$/D', basename($datei), $m) !== 1) {
+                    @unlink($datei);
+                    continue;
+                }
+                $webseite = self::lock($this->runDir() . '/website-' . $m[1] . '.lock');
+                if ($webseite === null) {
+                    continue; // deren Arbeiter sieht danach selbst noch einmal nach
+                }
+                // Wer die Datei entfernt, dem gehört die Aufgabe
+                if (@unlink($datei)) {
+                    $etwas = true;
+                    $run((int) $m[2]);
+                }
+                fclose($webseite);
+            }
+        } while ($etwas);
+        fclose($platz);
+    }
+
+    /** @return resource|null */
+    private static function lock(string $datei)
+    {
+        $griff = @fopen($datei, 'ce');
+        if ($griff === false) {
+            return null;
+        }
+        if (!flock($griff, LOCK_EX | LOCK_NB)) {
+            fclose($griff);
+
+            return null;
+        }
+
+        return $griff;
     }
 
     /** Die Zeile, die in die System-Crontab gehört. Steht so in der Oberfläche. */

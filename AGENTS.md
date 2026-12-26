@@ -154,6 +154,12 @@ eine Kopie, denn eine Kopie bekommt die nächste Korrektur nicht mit. Genau
 das war hier passiert: Composer und Python waren zweimal dasselbe in anderer
 Sprache, und eine Korrektur am einen ging am anderen vorbei.
 
+**`src/Core/SafeFiles.php`** — jeder Dateizugriff des Panels in einem Ordner, in dem auch die Webseite schreiben darf. Deren Code kann
+Ordner und Dateien jederzeit gegen Verknüpfungen tauschen, auch zwischen Prüfung und Zugriff; `realpath()` vorher zu fragen genügt deshalb nicht.
+`root()` prüft den Ausgangsordner (nie das Panel, nie `/etc/sernuvio`), `enter()` betritt Ordner für Ordner und prüft, wo man wirklich steht,
+gearbeitet wird mit `./name`; `open()`/`openPath()` vergleichen die geöffnete Datei mit dem Eintrag, `put()` schreibt daneben und benennt um.
+**Im Dokumentenverzeichnis, in `errors/` und `auth/` nie `fopen`, `file_put_contents`, `chmod` oder `unlink` mit ganzem Pfad.**
+
 **`src/Core/PackageJobs.php`** — die Mechanik von Composer und Python:
 einreihen, abkoppeln, root-Helfer rufen, Protokoll mitschreiben, Zustand
 beantworten, im Cluster weiterreichen. `ComposerManager` und `PythonManager`
@@ -245,6 +251,7 @@ bash tests/ssh.sh                                    # Helfer für SSH prüfen (
 bash tests/vpn.sh                                    # Helfer für das Admin-VPN prüfen (ändert nichts)
 bash tests/php-versions.sh                           # Helfer für PHP-Versionen prüfen (ändert nichts)
 sudo -u sernuvio php bin/php-source.php              # Paketquelle mit mehreren PHP-Versionen einrichten
+php tests/security.php                               # Verknüpfungen, Rechte, Zahlungen, gegen eine Kopie mit eigener Datenbank (ändert nichts)
 bash tests/update.sh                                 # Helfer für Paketupdates prüfen (ändert nichts)
 bash tests/protect.sh                                # Helfer für Fail2ban und Updates prüfen (ändert nichts)
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
@@ -442,7 +449,7 @@ Richtung und nur diese:
 |---|---|---|
 | `storage/`, Schlüssel, `mysql.json` | Panel-Benutzer | 0750 / 0640, Webserver hat keinen Zugriff |
 | `<vhost_root>` und die Webseiten darin | Webserver-Benutzer, Gruppe des Webservers | 2775 (setgid), beide schreiben |
-| `logs/` je Webseite | Panel-Benutzer, Gruppe des Webservers | 2750, Webserver schreibt die Dateien |
+| `/var/log/sernuvio/<domain>` | root, Gruppe des Panel-Benutzers | 0750, geschrieben wird nur als root |
 | `auth/*.htpasswd` | Panel-Benutzer, Gruppe des Webservers | 0640, Webserver liest |
 
 Damit das auch für neu entstehende Dateien gilt, setzt `App::init()` die Maske aus
@@ -487,9 +494,9 @@ Zugangsdaten enthalten. Der Betreiber stellt sie vor der Freigabe um. Bei Fehler
 für den Auftrag neu angelegten Ressourcen zurückgerollt. Die Kopierfunktion arbeitet auf dem
 lokalen Hosting-Server.
 
-Die Kacheln in `templates/websites/show.php` verlinken auf direkte Routen oder auf serverseitig
+Die Werkzeuge in `$groups` (`templates/websites/show.php`, angezeigt als Liste in `overview.php`) verlinken auf direkte Routen oder auf serverseitig
 ausgewählte Reiter über `?tab=…`. Ist eine Funktion für die Website oder das Konto gesperrt,
-öffnet die Kachel die Erklärung über `?feature=…`. Die Daten der Kacheln stammen aus den
+öffnet der Eintrag die Erklärung über `?feature=…`. Die Daten stammen aus den
 vorhandenen Messungen und Reitern. Dazu gehören Speicher, Monatstraffic, Sicherungsdatum,
 aktive Aufgaben, Git-Rückstand und Zertifikatsablauf. Composer verwendet auf aktiven entfernten
 Webseiten die vorhandene signierte Schnittstelle.
@@ -1618,22 +1625,21 @@ Beides läuft über `Core\BackupManager::exportDatabase()` und `importDatabase()
 
 ## Protokolle
 
-Je Webseite ein eigener Ordner, neben dem Dokumentenverzeichnis:
+Je Webseite ein eigener Ordner:
 
 ```
-<vhost_root>/<domain>/logs/access.log
-<vhost_root>/<domain>/logs/error.log
+/var/log/sernuvio/<domain>/access.log
+/var/log/sernuvio/<domain>/error.log
 ```
 
-**Warum nicht /var/log/nginx?** Dort gehören die Dateien `root:adm` und der Webserver-Benutzer darf
-sie nicht lesen. Ihn in die Gruppe `adm` zu stecken wäre der kurze Weg — und würde ihm sämtliche
-Systemprotokolle öffnen. Ein eigener Ordner je Webseite kostet eine Zeile in der vHost-Vorlage und
-hält den Zugriff auf genau das begrenzt, was zur Webseite gehört. Der Dateimanager kommt nicht
-heran, er bleibt im Dokumentenverzeichnis.
+Der ganze Pfad gehört root (0750, Gruppe der Oberfläche); der Webserver öffnet die Dateien als root, das Panel liest nur. Angelegt wird der
+Ordner von `sernuvio-apply` (`createLogDirs`), sonst startet nginx nicht. **Bis 0.24 lagen sie unter `<vhost_root>/<domain>/logs`.** Dort konnte
+Code einer Webseite den Ordner austauschen, und root schrieb, wohin eine Verknüpfung zeigte. Nicht zurückverlegen.
 
-Geschrieben wird vom Webserver als root (er öffnet die Dateien beim Start), gelesen von Sernuvio.
-Den Ordner legt Sernuvio an: beim Anlegen der Webseite und bei jedem Erzeugen der vHost-Datei —
-nginx startet nicht, wenn das Verzeichnis für seine Protokolle fehlt.
+- **Umzug:** `LogManager::migrate()` im Planer schreibt einmal alle abgelegten vHosts neu und wendet sie an (`logs_root` in `panel_settings`,
+  bei einem Fehler nach sechs Stunden erneut). Bis dahin liest `pathFor()` am alten Ort. Alte Dateien bleiben liegen.
+- **Leeren** geht über den Helfer: Das Panel legt `storage/vhosts/clear.<datei>.<domain>` ab, `sernuvio-apply` leert und wendet dabei nichts an.
+- Jedes Protokoll mit `LogManager::open()` öffnen, nie mit `fopen()`.
 
 **Gelesen wird nie über einen Pfad aus der Anfrage**, sondern über einen Schlüssel (`access`,
 `error`), den `LogManager` selbst zu einem Pfad auflöst. Was nicht in `logs.files` steht, gibt es
@@ -1664,7 +1670,7 @@ Die gedrehten Kopien im selben Ordner (`access.log.1`, `access.log.2.gz` …) li
 der Ansicht auf und bietet sie zum Herunterladen an. Gelesen wird dort nie, und ein Name wird nur angenommen,
 wenn er in dieser Liste steht (`LogManager::rotated()`, `GET /websites/{id}/logs/rotated?key=…&name=…`).
 
-**Bestandsseiten** schreiben noch nach `/var/log`, bis ihre vHost-Datei neu erzeugt und angewendet
+**Übernommene Webseiten** schreiben noch an ihren alten Ort, bis ihre vHost-Datei neu erzeugt und angewendet
 wurde. Die Ansicht sagt das, statt eine leere Fläche zu zeigen.
 
 ## Vorschaubilder
@@ -1808,8 +1814,13 @@ darf, kann damit nichts, was er nicht ohnehin über eine hochgeladene PHP-Datei 
 Einschränkung bei `url` verhindert, dass die Oberfläche als Umweg zu fremden oder internen Diensten
 dient (`169.254.169.254`, `127.0.0.1`, ein Nachbarsystem im LAN).
 
-**Rechte**: wie beim Dateimanager die des Webserver-Benutzers, kein sudo. Deshalb ist der Tab auch
-für zugeordnete Benutzer offen, nicht nur für Administratoren.
+**Rechte**: Ein Skript ist Code des Kunden und läuft über `sernuvio-sitetool` (Vorgang `cron-script`) als
+Webserver-Benutzer, **nie als Panel-Benutzer** (so war es bis 0.24; damit kam jeder Kunde an Schlüssel, Datenbank und root-Helfer).
+Direkt gestartet wird nur, wenn beide derselbe Benutzer sind. Fehlt der Helfer, scheitert der Lauf; Abhilfe ist `install.sh`.
+Eingeschaltet wird eine Aufgabe nur, wenn `CronManager::problem()` nichts findet, auch über API und Knoten.
+
+**Adressen**: Den Namen löst der Kunde auf. `allowedAddresses()` lässt nur öffentliche Adressen und die dieses Servers zu, cURL wird daran
+festgehalten. Andere private Netze stehen in `cron.allowed_networks` (config/app.php), etwa das eines Verteilers.
 
 **Ablauf eines Takts** (`bin/scheduler.php`):
 
@@ -1820,7 +1831,8 @@ für zugeordnete Benutzer offen, nicht nur für Administratoren.
 3. Fenster bestimmen: vom letzten Lebenszeichen bis jetzt, höchstens `cron.catch_up_minutes`.
    Lief der Planer eine Weile nicht, wird nachgeholt — aber je Aufgabe nur **einmal**, auch wenn
    mehrere Termine im Fenster lagen.
-4. Jede eingeschaltete Aufgabe aktiver Webseiten prüfen, Treffer ausführen.
+4. Jede eingeschaltete Aufgabe aktiver Webseiten prüfen, Treffer einreihen (`storage/cron/queue/<webseite>-<aufgabe>`) und bis zu
+   sechs Arbeiter starten (`--worker`, `CronManager::work()`), je Webseite höchstens einer zugleich. Der Takt wartet nicht darauf.
 5. Lebenszeichen schreiben.
 
 Belegt wird eine Aufgabe über `UPDATE … WHERE id = ? AND running_since IS NULL`. Die Bedingung
@@ -1970,11 +1982,14 @@ Von einem entfernten Repository holen und veröffentlichen. Bewusst kein Arbeits
 kein Push, keine Arbeitskopie im Dokumentenverzeichnis.
 
 ```
-<vhost_root>/<domain>/git/repo.git   nackter Klon, außerhalb des Dokumentenverzeichnisses
-<Zielverzeichnis>                    die veröffentlichten Dateien, ohne .git
+storage/git-clones/<website-id>/repo.git   nackter Klon, für die Webseite nicht erreichbar
+<Zielverzeichnis>                          die veröffentlichten Dateien, ohne .git
 ```
 
-Veröffentlicht wird mit `git --git-dir=… --work-tree=<ziel> checkout --force <commit> -- .`.
+Bis 0.24 lag der Klon neben dem Dokumentenverzeichnis; dort konnte die Webseite seine Einstellungen ändern, und Git startet daraus Programme als
+Panel-Benutzer. Alte Klone werden nicht übernommen, sondern beim nächsten Auftrag neu geholt (`needsReclone()`).
+
+Veröffentlicht wird mit `git --git-dir=… --work-tree=. checkout --force <commit> -- .` aus dem betretenen Zielordner (`SafeFiles::enter()`).
 Deshalb landet kein `.git` im Dokumentenverzeichnis — bei Apache wäre es über das Netz lesbar,
 weil `<FilesMatch "^\.">` nur Dateinamen trifft, nicht Verzeichnisse.
 
@@ -2424,9 +2439,8 @@ schreibt, bekommt Gruppe und ACL der Webseite; PHP der Webseite darf es ändern,
 lesen. `Hosting::shareTree()` setzt danach für isolierte Pfade nur die Modi (`02770`/`0660`).
 Genauso schreibt schon der Dateimanager auf Knoten. Geändert wurde in `GitManager`:
 
-- `repoDir()`: für isolierte Webseiten `storage/git-clones/<website-id>/repo.git` statt
-  `<vhost_root>/<domain>/git/…` — das gibt es dort nicht, und im Jail käme der Kunde per SFTP an
-  `.git`. `isolatedCloneRoot()` ist die Ablage; `removeClone()` löscht nur darin.
+- `repoDir()`: `storage/git-clones/<website-id>/repo.git`, inzwischen für alle Webseiten.
+  `cloneRoot()` ist die Ablage; `removeClone()` löscht nur darin.
 - `targetBase()`: wo ein eigenes Ziel liegen darf — isoliert das Jail, sonst der Ordner der
   Webseite. `isAllowedTarget()` lässt isoliert nur das Jail und Unterordner zu (kein `/../`).
   Die Vorlage zeigt `targetBase()` als Hinweis (`websiteDir` in `git/panel.php`).
@@ -4675,11 +4689,13 @@ Seit dem 3. Dezember 2026 gegliedert in drei Teile:
    - **Schmale Bildschirme:** zusätzlich die wischbare Zeile `.sv-site-nav` über dem Inhalt
      (`d-lg-none`), mit Ausblendung rechts als Hinweis — die Hauptleiste steckt dort hinter dem
      Menüknopf, und für jeden Bereichswechsel zwei Tipps wären zu viel.
-3. **Inhalt:** die bisherigen `tab-pane`s unverändert. Die Übersicht beginnt mit einem Steckbrief
-   (Pfad, Hostnamen, PHP, SSL, Anlage) und rechts einem kleinen Vorschaubild
-   (`.sv-site-preview`, höchstens 280 px); Neu-Aufnehmen ist ein Symbolknopf, die Seite für das
-   Vorschaubild (nur Administratoren) steht in einem aufklappbaren `<details>`. Darunter die
-   Kachelgruppen mit ihrem Stand als Schnellzugriff.
+3. **Übersicht** (`templates/websites/overview.php`, Rechnen in `Core\WebsiteOverview`, seit dem 26. Dezember 2026): Zugriffe je Tag mit Fehleranteil,
+   Vorschaubild und Eckdaten, dann Erreichbarkeit, Speicher, Sicherungen und Zertifikat, dann Hinweise und „Zuletzt passiert“, unten die Werkzeuge als Liste mit
+   ihrem Stand. **Keine Kachelwand mehr:** Das Menü steht links, hier stehen Werte.
+   - Nur gespeicherte Werte, beim Öffnen wird nichts gemessen und nichts geholt. Fehlen Daten oder Rechte (`null`), fehlt die Karte; bei Webseiten auf Knoten
+     bleiben Erreichbarkeit, Eckdaten und Werkzeuge.
+   - Grafiken: `Chart::columns()` (ohne Schrift im SVG, die stünde auf dem Handy sonst winzig da) und `Chart::ring()`.
+   - Werkzeuge kommen weiter aus `$groups` in `show.php`; `short` ist der kurze Stand rechts, sonst gilt `note`. Gesperrte stehen als eine Zeile darunter.
 
 Verworfen: eine eigene senkrechte Bereichsleiste neben dem Inhalt (erste Fassung desselben
 Tages). Drei Spalten machten den Inhalt auf Laptop-Breite eng, zwei gleich aussehende Leisten
@@ -4803,6 +4819,25 @@ und Webseite. Gefunden und behoben:
 Bekannt und bewusst so: `login_server.issuer` wird ohne Eintrag aus `HTTP_HOST` gebildet — für
 Betrieb unter mehreren Adressen eintragen. `config/app.php` gehört nicht zum Update-Paket; neue
 Schlüssel haben deshalb ihre Vorgabe im Code (`App::config(…, Vorgabe)`).
+
+### Prüfung vom 26. Dezember 2026 (Fremdprüfung von 0.24.2)
+
+Drei kritische Funde: PHP-Aufgaben liefen als Panel-Benutzer, Git folgte Verknüpfungen als Zielordner, der Webserver schrieb als root in
+Ordner der Webseiten. Behoben an den Stellen oben (Protokolle, Geplante Aufgaben, Git, `SafeFiles`). Dazu:
+
+- **root-Helfer** `sernuvio-update`, `-php`, `-cert` fassen den Auftragsordner nur mit den Rechten des Panel-Benutzers an (`asPanel()`, `jobWrite()` …).
+  Der Block ist in allen dreien gleich, ein Test vergleicht. Neue Helfer mit Auftragsordner: denselben Block.
+- **`createDocumentRoot()`** in `sernuvio-apply` betritt jede Ebene und übereignet `.`, nie einen Pfad.
+- **Mail-Domains** legen Kunden nur mit Nachweis an (`Core\DomainProof`: MX hierher, eigene Nameserver oder TXT `_sernuvio-challenge`); sonst fing ein
+  Kunde die Mail anderer Kunden an eine fremde Domain ab. Unterdomains fremder Domains lehnt `HostedWebsiteController::create()` ab. Administratoren dürfen beides.
+- **„Passwort vergessen“** gibt es nur mit eingetragener Adresse (`url`), nie aus dem Host-Header. Versand erst nach der Antwort. Ein Zurücksetzen löscht auch die API-Schlüssel.
+- **Anmeldesperre:** Eine erfolgreiche Anmeldung löscht nur die Zähler des Kontos, nicht die der Adresse. Bei einem Datenbankfehler (außer fehlender Tabelle) gilt gesperrt.
+- **Zahlungen:** Merken und Buchen sind eine Transaktion; bezahlt ist eine Rechnung nur bei passendem Betrag und passender Währung.
+- **SQL-Import** mit `--binary-mode --local-infile=0`. Isolierte PHP-Dienste haben `TasksMax=256` und `MemoryMax=60%` (gilt nach dem nächsten Vorbereiten der Webseite).
+- **IPv6:** Dem vHost der Oberfläche fehlte dort `ssl` (`deploy/panel-ipv6.sh`, auch beim Update).
+- **Bewusst so gelassen:** Webseiten des Administrators sind nicht von selbst isoliert (Hinweis in der Sicherheitsprüfung). Pterodactyl, Wings und WP-CLI kommen
+  ohne feste Version, weil sonst deren Sicherheitsupdates ausblieben. Sicherungen sind nicht verschlüsselt.
+- Geprüft mit `tests/security.php` und nachgebauten Helfern. **Nicht geprüft:** ein Lauf als root auf einem Server, samt Umzug der Protokolle.
 
 ### Wartungsmodus (18. Dezember 2026)
 

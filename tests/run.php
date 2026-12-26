@@ -2094,6 +2094,26 @@ pruefe('sernuvio-sitetool: Quarantäne verschieben und zurücklegen', static fun
     wahr(\Sernuvio\Core\MalwareScan::validFile('a/b.php') && !\Sernuvio\Core\MalwareScan::validFile('../a')
         && !\Sernuvio\Core\MalwareScan::validFile('/a'), 'validFile im Panel');
 });
+pruefe('Übersicht einer Webseite: Zahlen und Grafiken', static function (): void {
+    if (!function_exists('e')) {
+        eval('function e(mixed $w): string { return htmlspecialchars((string) $w, ENT_QUOTES); }');
+    }
+    $o = \Sernuvio\Core\WebsiteOverview::class;
+    $tage = array_map(static fn (int $i): array => ['day' => 'x', 'requests' => $i < 7 ? 10 : ($i < 14 ? 20 : 5), 'bytes' => 1, 'errors' => $i === 14 ? 1 : 0], range(0, 14));
+    $s = $o::traffic($tage);
+    gleich([215, 1, 0.5, 100, 5], [$s['requests'], $s['errors'], $s['error_rate'], $s['trend'], $s['today']], 'heute zählt nicht im Vergleich');
+    gleich([0, null, null], [$o::traffic([])['requests'], $o::traffic([])['error_rate'], $o::traffic([])['trend']], 'ohne Daten');
+    $jetzt = gmmktime(12, 30, 0, 12, 26, 2026);
+    $u = $o::uptimeFrom([['hour' => '2026-12-26 12', 'checks' => 4, 'ok' => 3, 'ms_sum' => 300], ['hour' => '2026-12-25 01', 'checks' => 2, 'ok' => 0, 'ms_sum' => 0]], $jetzt);
+    gleich([30, 75.0, 0.0, null], [count($u['days']), $u['days'][29]['percent'], $u['days'][28]['percent'], $u['days'][27]['percent']], 'ungeprüft ist nicht 0 %');
+    gleich(100.0, $u['ms'][23]);
+    $b = $o::backupDays([['created_at' => date('Y-m-d 03:00:00', $jetzt), 'size_bytes' => 5], ['created_at' => date('Y-m-d 01:00:00', $jetzt), 'size_bytes' => 9]], $jetzt);
+    gleich([14, 9, 0], [count($b), $b[13]['bytes'], $b[12]['bytes']]);
+    gleich([3, 2], array_column($o::recent([['time' => 2], ['time' => 0], ['time' => 3], ['time' => 1]], 2), 'time'), 'neueste zuerst, ohne Zeit nie');
+    $ring = \Sernuvio\Core\Chart::ring([['value' => 25, 'color' => 'red', 'title' => '<b>']], '1', 100.0);
+    wahr(str_contains($ring, 'stroke-dasharray="25.00 100"') && !str_contains($ring, '<b>'), 'Ring gegen eine Grenze, escaped');
+    wahr(!str_contains(\Sernuvio\Core\Chart::columns([['value' => 0.0, 'title' => 'a']]), 'NAN'), 'nur Nullen');
+});
 pruefe('Unterdomains: Zuordnung, Reihenfolge, Namen', static function (): void {
     gleich('example.de', \Sernuvio\Core\Subdomains::closestParent('shop.example.de', ['example.de', 'other.de']));
     gleich('shop.example.de', \Sernuvio\Core\Subdomains::closestParent('a.shop.example.de', ['example.de', 'shop.example.de']));
@@ -2136,7 +2156,7 @@ pruefe('WordPress und Schadcode-Suche: Einrichtung vollständig', static functio
     wahr(is_file(__DIR__ . '/../database/migrations/056_wordpress.sql') && is_file(__DIR__ . '/../deploy/sitetool.ini.example'), 'Migration und ini');
     gleich(\Sernuvio\Core\WordPress::actions(), array_values(array_diff(
         (function (): array { preg_match("/const ACTIONS = \[(.*?)\];/s", (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-sitetool'), $m);
-            preg_match_all("/'([a-z-]+)'/", $m[1], $n); return $n[1]; })(), \Sernuvio\Core\MalwareScan::actions())), 'Vorgänge im Panel = im Helfer');
+            preg_match_all("/'([a-z-]+)'/", $m[1], $n); return $n[1]; })(), [...\Sernuvio\Core\MalwareScan::actions(), 'cron-script'])), 'Vorgänge im Panel = im Helfer');
     wahr(is_file(__DIR__ . '/../database/migrations/057_malware_schedule.sql'), 'Migration Zeitplan');
 });
 pruefe('Seitenvorschau: Hostname stabil, eindeutig, gültig', static function (): void {

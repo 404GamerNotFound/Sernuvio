@@ -35,8 +35,8 @@ final class AccessStats
         }
 
         $groesse = (int) filesize($path);
-        $handle = fopen($path, 'rb');
-        if ($handle === false) {
+        $handle = LogManager::open($path);
+        if ($handle === null) {
             return self::fromLines([]);
         }
 

@@ -162,8 +162,8 @@ final class MonitorManager
         $legacyOffset = ($legacy['path'] ?? null) === $path ? (int) ($legacy['offset'] ?? 0) : 0;
         $offset = max(0, (int) ($position['byte_offset'] ?? $legacyOffset));
 
-        $file = @fopen($path, 'rb');
-        if ($file === false) {
+        $file = LogManager::open($path);
+        if ($file === null) {
             return $empty;
         }
 
@@ -237,8 +237,8 @@ final class MonitorManager
             return null;
         }
 
-        $file = @fopen($previousPath, 'rb');
-        if ($file === false) {
+        $file = LogManager::open($previousPath);
+        if ($file === null) {
             return null;
         }
 

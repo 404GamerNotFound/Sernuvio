@@ -119,20 +119,6 @@ final class ProtectionManager
      */
     public function writeFile(string $domain, int $dirId, array $users): string
     {
-        $ordner = self::authDir($domain);
-
-        if (!is_dir($ordner) && !@mkdir($ordner, 02750, true) && !is_dir($ordner)) {
-            throw new RuntimeException(t('msg.ordner_liess_sich_nicht_anlegen', ['v1' => $ordner]));
-        }
-
-        // Lesen muss der Webserver, schreiben die Anwendung. Beides trägt die
-        // gemeinsame Gruppe; betreten genügt dem Webserver.
-        if (Hosting::webGroup() !== '') {
-            @chgrp($ordner, Hosting::webGroup());
-        }
-
-        @chmod($ordner, 02750);
-
         $zeilen = '';
 
         foreach ($users as $user) {
@@ -148,17 +134,9 @@ final class ProtectionManager
 
         $pfad = $this->fileFor($domain, $dirId);
 
-        if (file_put_contents($pfad, $zeilen, LOCK_EX) === false) {
-            throw new RuntimeException(t('msg.passwortdatei_liess_sich_nicht_schreiben', ['v1' => $pfad]));
-        }
-
         // Der Webserver liest als sein eigener Benutzer; mehr als lesen muss
         // niemand, und außerhalb dieser beiden geht niemanden etwas an.
-        if (Hosting::webGroup() !== '') {
-            @chgrp($pfad, Hosting::webGroup());
-        }
-
-        @chmod($pfad, 0640);
+        SafeFiles::siteFolder($domain, basename(dirname($pfad)), static fn () => SafeFiles::put(basename($pfad), $zeilen, 0640));
 
         return $pfad;
     }

@@ -107,6 +107,22 @@ final class Hosting
             return;
         }
 
+        // Einen Ordner von innen anpassen: Zwischen Prüfung und Änderung könnte er sonst gegen
+        // eine Verknüpfung getauscht werden, und die Rechte eines fremden Ordners änderten sich.
+        if ($path !== '.' && is_dir($path)) {
+            $vorher = getcwd();
+            $soll = realpath(dirname($path)) . '/' . basename($path);
+            if ($vorher !== false && @chdir($path)) {
+                $jail = preg_match('#^/var/lib/sernuvio/site-jails/svs_[a-f0-9]{20}/site$#D', (string) getcwd()) === 1;
+                if (getcwd() === str_replace('//', '/', $soll) && !$jail) {
+                    self::share('.');
+                }
+                chdir($vorher);
+            }
+
+            return;
+        }
+
         if (SiteIsolation::isPath($path)) {
             if (!preg_match('#^/var/lib/sernuvio/site-jails/svs_[a-f0-9]{20}/site/?$#D', $path)) {
                 @chmod($path, is_dir($path) ? 02770 : (0660 | (fileperms($path) & 0100)));
@@ -143,50 +159,50 @@ final class Hosting
         $gruppe = $isolated ? '' : self::webGroup();
         $ok = true;
 
-        // Die eigene Wurzel mit, Verknüpfungen werden nicht verfolgt
-        $eintraege = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::SELF_FIRST
-        );
-
-        // Die Wurzel selbst zuerst
-        if ($gruppe !== '' && !@chgrp($path, $gruppe)) {
-            $ok = false;
-        }
-
-        if (!$isolated) {
-            @chmod($path, self::dirMode());
-        }
-
         $anzahl = 0;
-
-        foreach ($eintraege as $eintrag) {
-            /** @var \SplFileInfo $eintrag */
-            if ($eintrag->isLink()) {
-                continue;
-            }
-
-            if (++$anzahl > 200000) {
-                return false;
-            }
-
-            if ($isolated) {
-                self::share($eintrag->getPathname());
-                continue;
-            }
-
-            if ($gruppe !== '' && !@chgrp($eintrag->getPathname(), $gruppe)) {
-                $ok = false;
-            }
-
-            // Schreibrecht für die Gruppe, ohne sonst etwas zu verschieben:
-            // ausführbar bleibt ausführbar, nicht ausführbar bleibt es auch.
-            $rechte = @fileperms($eintrag->getPathname());
-
-            if ($rechte !== false) {
-                @chmod($eintrag->getPathname(), ($rechte & 07777) | ($eintrag->isDir() ? 02770 : 0060));
-            }
+        $wurzel = realpath($path);
+        if ($wurzel === false) {
+            return false;
         }
+
+        // Jeder Ordner wird betreten und von innen angepasst (SafeFiles), damit ein währenddessen
+        // gegen eine Verknüpfung getauschter Ordner nicht die Rechte fremder Dateien ändert.
+        $durchgang = static function (bool $oben) use (&$durchgang, &$anzahl, &$ok, $wurzel, $isolated, $gruppe): void {
+            if (!($oben && $isolated)) {
+                if ($gruppe !== '' && !@chgrp('.', $gruppe)) {
+                    $ok = false;
+                }
+                @chmod('.', $isolated ? 02770 : ($oben ? self::dirMode() : (((int) @fileperms('.') & 07777) | 02770)));
+            }
+            foreach (@scandir('.') ?: [] as $name) {
+                if ($name === '.' || $name === '..' || is_link('./' . $name)) {
+                    continue;
+                }
+                if (++$anzahl > 200000) {
+                    $ok = false;
+
+                    return;
+                }
+                if (is_dir('./' . $name)) {
+                    SafeFiles::at('./' . $name, $wurzel, static fn () => $durchgang(false));
+                    continue;
+                }
+                if ($isolated) {
+                    self::share('./' . $name);
+                    continue;
+                }
+                if ($gruppe !== '' && !@chgrp('./' . $name, $gruppe)) {
+                    $ok = false;
+                }
+                // Schreibrecht für die Gruppe, ohne sonst etwas zu verschieben:
+                // ausführbar bleibt ausführbar, nicht ausführbar bleibt es auch.
+                $rechte = @fileperms('./' . $name);
+                if ($rechte !== false) {
+                    @chmod('./' . $name, ($rechte & 07777) | 0060);
+                }
+            }
+        };
+        SafeFiles::at($wurzel, $wurzel, static fn () => $durchgang(true));
 
         return $ok;
     }

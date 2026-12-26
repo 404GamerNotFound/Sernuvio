@@ -320,6 +320,10 @@ return [
         // auf, damit die Seite nicht auf einen langen Lauf wartet.
         'scheduler_command' => $phpCli() . ' ' . __DIR__ . '/../bin/scheduler.php',
 
+        // Private Netze, aus denen "Adresse abrufen" laden darf, z. B. ['10.9.0.0/24'] für einen Verteiler.
+        // Öffentliche Adressen und die dieses Servers gehen immer.
+        'allowed_networks' => [],
+
         // Sekunden, nach denen ein Lauf abgebrochen wird
         'timeout' => 300,
 
@@ -644,10 +648,8 @@ return [
         'enabled' => true,
         'access_paths' => is_array($accessLogs) ? $accessLogs : [],
 
-        // Unterordner im Ordner der Webseite, in den der Webserver schreibt.
-        // Bewusst neben dem Dokumentenverzeichnis: so kommt der Dateimanager
-        // nicht heran, und der Webserver-Benutzer darf trotzdem lesen.
-        // /var/log/nginx gehört root:adm und ist für ihn tabu.
+        // Nur noch zum Lesen: Hier lagen die Protokolle bis 0.24, neben dem Dokumentenverzeichnis. Neue liegen unter
+        // /var/log/sernuvio/<domain>, fest auch in sernuvio-apply; der ganze Pfad gehört root.
         'dir' => 'logs',
 
         // Welche Dateien es gibt. Die Schlüssel stehen in den vHost-Vorlagen;

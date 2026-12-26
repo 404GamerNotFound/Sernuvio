@@ -261,12 +261,6 @@ final class VhostManager
 
         $config = $this->render($website);
 
-        // Den Protokollordner gibt es spätestens jetzt: der Webserver legt ihn
-        // nicht selbst an und verweigert sonst den Start.
-        if (LogManager::isEnabled()) {
-            LogManager::ensureDir((string) $website['domain']);
-        }
-
         $directory = Hosting::stagingDir();
 
         if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {
@@ -304,17 +298,20 @@ final class VhostManager
     /**
      * Alle verwalteten Webseiten dieses Servers neu schreiben und einmal
      * anwenden — nach einer Änderung, die jede betrifft (Vorschau-Domain).
+     * Mit $staged stattdessen alle, für die schon eine Datei abgelegt ist, also
+     * auch bereitgestellte Webseiten (Umzug der Protokolle).
      *
      * @return array{count: int, ok: bool, output: string}
      */
-    public static function rewriteAll(): array
+    public static function rewriteAll(bool $staged = false): array
     {
         $vhost = new self();
         $anzahl = 0;
         $fehler = [];
 
         foreach ((new \Sernuvio\Repositories\WebsiteRepository())->all() as $website) {
-            if (!(bool) $website['vhost_managed'] || HostedSite::validKey($website['hosting_key'] ?? null)) {
+            if ($staged ? ($website['hosting_server_id'] !== null || !is_file(Hosting::stagingDir() . '/' . $website['domain'] . '.conf'))
+                : (!(bool) $website['vhost_managed'] || HostedSite::validKey($website['hosting_key'] ?? null))) {
                 continue;
             }
             try {

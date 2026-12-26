@@ -359,8 +359,8 @@ mail_einrichten() {
         [ -f "/etc/postfix/$m.db" ] || postmap "/etc/postfix/$m" 2>/dev/null || true
     done
 
-    postfix check 2>/tmp/sernuvio-postfix-check || { fehler "postfix check meldet Fehler:"; sed 's/^/        /' /tmp/sernuvio-postfix-check >&2; alles_gut=1; }
-    rm -f /tmp/sernuvio-postfix-check
+    postfix check 2>/run/sernuvio-postfix-check || { fehler "postfix check meldet Fehler:"; sed 's/^/        /' /run/sernuvio-postfix-check >&2; alles_gut=1; }
+    rm -f /run/sernuvio-postfix-check
     md_dienst_starten opendkim "OpenDKIM" || alles_gut=1
     if command -v rspamd >/dev/null 2>&1; then
         md_dienst_starten rspamd "Rspamd" || alles_gut=1
@@ -510,13 +510,13 @@ RSP
     # Die Liste der Domains ohne Spamfilter schreibt der Helfer sernuvio-mail
     [ -f /etc/rspamd/local.d/settings.conf ] || echo '# Von Sernuvio geschrieben (sernuvio-mail)' > /etc/rspamd/local.d/settings.conf
 
-    if ! rspamadm configtest >/tmp/sernuvio-rspamd-test 2>&1; then
+    if ! rspamadm configtest >/run/sernuvio-rspamd-test 2>&1; then
         fehler "Rspamd-Konfiguration ungültig:"
-        tail -n 8 /tmp/sernuvio-rspamd-test | sed 's/^/        /' >&2
-        rm -f /tmp/sernuvio-rspamd-test
+        tail -n 8 /run/sernuvio-rspamd-test | sed 's/^/        /' >&2
+        rm -f /run/sernuvio-rspamd-test
         return 1
     fi
-    rm -f /tmp/sernuvio-rspamd-test
+    rm -f /run/sernuvio-rspamd-test
     if [ "$redis" -eq 1 ]; then
         ok "Rspamd: Milter auf 127.0.0.1:11332, ablehnen ab 15, Junk ab 6, Greylisting ab 4 Punkten (Redis)"
     else
@@ -642,13 +642,13 @@ DOV
     fi
 
     # Das Skript läuft als vmail und darf nicht schreiben: also vorher übersetzen
-    if command -v sievec >/dev/null 2>&1 && ! sievec /etc/dovecot/sieve/sernuvio-spam.sieve 2>/tmp/sernuvio-sievec; then
+    if command -v sievec >/dev/null 2>&1 && ! sievec /etc/dovecot/sieve/sernuvio-spam.sieve 2>/run/sernuvio-sievec; then
         fehler "Das Spam-Skript lässt sich nicht übersetzen:"
-        sed 's/^/        /' /tmp/sernuvio-sievec >&2
-        rm -f /tmp/sernuvio-sievec
+        sed 's/^/        /' /run/sernuvio-sievec >&2
+        rm -f /run/sernuvio-sievec
         return 1
     fi
-    rm -f /tmp/sernuvio-sievec
+    rm -f /run/sernuvio-sievec
     ok "Sieve: Spam nach Junk, Abwesenheitsnotizen je Postfach"
 }
 
@@ -774,14 +774,14 @@ DOV
     local skript
     for skript in sernuvio-learn-spam sernuvio-learn-ham; do
         if command -v sievec >/dev/null 2>&1 \
-            && ! sievec -x '+vnd.dovecot.pipe +vnd.dovecot.environment' "/etc/dovecot/sieve/$skript.sieve" 2>/tmp/sernuvio-sievec; then
+            && ! sievec -x '+vnd.dovecot.pipe +vnd.dovecot.environment' "/etc/dovecot/sieve/$skript.sieve" 2>/run/sernuvio-sievec; then
             fehler "Das Skript $skript lässt sich nicht übersetzen, Junk-Lernen bleibt aus:"
-            sed 's/^/        /' /tmp/sernuvio-sievec >&2
-            rm -f /tmp/sernuvio-sievec "$datei"
+            sed 's/^/        /' /run/sernuvio-sievec >&2
+            rm -f /run/sernuvio-sievec "$datei"
             return 1
         fi
     done
-    rm -f /tmp/sernuvio-sievec
+    rm -f /run/sernuvio-sievec
     ok "Junk-Lernen: in Junk verschieben lernt Spam, herausholen lernt kein Spam (rspamd)"
 }
 

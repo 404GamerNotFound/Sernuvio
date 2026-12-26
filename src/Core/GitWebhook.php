@@ -62,7 +62,7 @@ final class GitWebhook
         }
         $website = (new WebsiteRepository())->find((int) $repository['website_id']);
         $git = new GitManager();
-        if ($website === null || !$git->isCloned($website)) {
+        if ($website === null || (!$git->isCloned($website) && !$git->needsReclone($repository, $website))) {
             return [409, 'not cloned'];
         }
         if ($git->hasUnfinishedJob($repositoryId)) {

@@ -9,6 +9,7 @@ use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\CustomerAccess;
 use Sernuvio\Core\Crypto;
+use Sernuvio\Core\DomainProof;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\MailActions;
@@ -116,6 +117,7 @@ final class MailController
 
         try {
             MailActions::checkCount($domain, 'max_mail_domains');
+            DomainProof::requireForMail($domain);
             $schluessel = MailManager::generateDkim();
             $repo->addDomain(
                 $domain,

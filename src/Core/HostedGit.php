@@ -118,7 +118,7 @@ final class HostedGit
                 'composer_after_deploy' => (int) ($repository['composer_after_deploy'] ?? 0),
                 'has_secret' => (int) $repository['has_secret'], 'has_webhook' => (int) $repository['has_webhook'],
             ],
-            'cloned' => $manager->isCloned($site),
+            'cloned' => $manager->isCloned($site) || ($repository !== null && $manager->needsReclone($repository, $site)),
             'commits' => $repository === null ? [] : $manager->log($repository, $site),
             'behind' => $repository === null ? null : $manager->behind($repository, $site),
             'branches' => $manager->localBranches($site),

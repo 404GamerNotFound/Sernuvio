@@ -278,6 +278,56 @@ final class Chart
             . implode(' ', $punkte) . '" /></svg>';
     }
 
+    /**
+     * Schmale Säulen über die ganze Breite, ohne Schrift im Bild: Die Beschriftung setzt die Seite als Text daneben,
+     * sonst schrumpft sie auf dem Handy mit. Der zweite Wert liegt als Anteil unten in der Säule.
+     *
+     * @param list<array{value: float, part?: float, title: string, color?: string}> $werte
+     */
+    public static function columns(array $werte, int $hoehe = 120, string $farbe = 'var(--sv-brand)', string $teilFarbe = '#e03131'): string
+    {
+        $max = max(1.0, ...array_map(static fn (array $w): float => (float) $w['value'], $werte ?: [['value' => 0]]));
+        $svg = '<svg class="sv-columns" style="height:' . $hoehe . 'px" viewBox="0 0 ' . (count($werte) * 10) . ' 100" preserveAspectRatio="none" role="img">';
+        foreach (array_values($werte) as $i => $w) {
+            $h = (float) $w['value'] <= 0 ? 1.5 : max(3.0, (float) $w['value'] / $max * 100);
+            $teil = min($h, max(0.0, (float) ($w['part'] ?? 0)) / $max * 100);
+            // Die unsichtbare Fläche macht auch einen niedrigen Tag mit der Maus treffbar
+            $svg .= sprintf('<g><title>%s</title><rect x="%d" y="0" width="10" height="100" fill="transparent" />'
+                . '<rect x="%0.1f" y="%0.2f" width="7" height="%0.2f" fill="%s" opacity="%s" />',
+                e($w['title']), $i * 10, $i * 10 + 1.5, 100 - $h, $h, e($w['color'] ?? $farbe), (float) $w['value'] > 0 ? '.85' : '.2');
+            if ($teil > 0) {
+                $svg .= sprintf('<rect x="%0.1f" y="%0.2f" width="7" height="%0.2f" fill="%s" />', $i * 10 + 1.5, 100 - $teil, $teil, e($teilFarbe));
+            }
+            $svg .= '</g>';
+        }
+
+        return $svg . '</svg>';
+    }
+
+    /**
+     * Ring aus Anteilen, mit Text in der Mitte. Mit $ganz bleibt der Rest des Rings leer (Belegung gegen eine Grenze).
+     *
+     * @param list<array{value: float, color: string, title: string}> $teile
+     */
+    public static function ring(array $teile, string $mitte, ?float $ganz = null): string
+    {
+        $summe = array_sum(array_map(static fn (array $t): float => max(0.0, (float) $t['value']), $teile));
+        $ganz = max($ganz ?? $summe, $summe);
+        $svg = '<svg class="sv-ring" viewBox="0 0 100 100" role="img"><circle class="sv-ring-track" cx="50" cy="50" r="42" />';
+        $start = 0.0;
+        foreach ($teile as $t) {
+            $anteil = $ganz > 0 ? max(0.0, (float) $t['value']) / $ganz * 100 : 0.0;
+            if ($anteil <= 0) {
+                continue;
+            }
+            $svg .= sprintf('<circle cx="50" cy="50" r="42" pathLength="100" stroke="%s" stroke-dasharray="%0.2f 100" stroke-dashoffset="%0.2f"'
+                . ' transform="rotate(-90 50 50)"><title>%s</title></circle>', e($t['color']), $anteil, -$start, e($t['title']));
+            $start += $anteil;
+        }
+
+        return $svg . '<text x="50" y="50" text-anchor="middle" dominant-baseline="central">' . e($mitte) . '</text></svg>';
+    }
+
     // --- Innereien ---------------------------------------------------------
 
     /**

@@ -145,6 +145,10 @@ done
 if [ -f /etc/letsencrypt/renewal-hooks/deploy/sernuvio ]; then
     system_sources[/etc/letsencrypt/renewal-hooks/deploy/sernuvio]="$work/release/deploy/sernuvio-cert-hook"
 fi
+# Protokolle liegen seit 0.25 in einem root-eigenen Ordner; der alte Eintrag drehte sie in Ordnern der Webseiten
+if [ -f /etc/logrotate.d/sernuvio ] && ! grep -qF '/var/log/sernuvio/' /etc/logrotate.d/sernuvio; then
+    system_sources[/etc/logrotate.d/sernuvio]="$work/release/deploy/sernuvio.logrotate"
+fi
 # Auch die sudo-Regel: Ohne sie darf das Panel keinen Helfer starten, auch nicht den für sein nächstes Update
 if [ -d /etc/sudoers.d ]; then
     . "$work/release/deploy/sudo-rule.sh"
@@ -252,6 +256,12 @@ install_file "$work/manifest" "$previous" 0600
 trap - ERR INT TERM
 . "$work/release/deploy/wireguard-port.sh"
 wireguard_nachziehen || true
+. "$work/release/deploy/panel-ipv6.sh"
+for vhost in /etc/nginx/sites-available/sernuvio.conf /etc/nginx/conf.d/sernuvio.conf; do
+    if panel_ipv6_tls "$vhost"; then
+        if nginx -t >/dev/null 2>&1; then "$systemctl_path" reload nginx || true; else cp -p "$vhost.vor-ipv6-tls" "$vhost"; fi
+    fi
+done
 # Alte Stände aufräumen, die fünf neuesten bleiben. Klappt das nicht, ist das Update trotzdem gut.
 aeltere() { find "$1" -mindepth 1 -maxdepth 1 -type "$2" -name "$3" -printf '%T@ %p\n' 2>/dev/null | sort -rn | sed '1,5d;s/^[^ ]* //'; }
 aeltere "$state" d 'before.*' | while IFS= read -r alt; do rm -rf -- "$alt"; done || true

@@ -129,12 +129,17 @@ final class LogController
             return;
         }
 
-        $pfad = dirname((string) $aktiv) . '/' . $gefunden['name'];
+        $griff = LogManager::open(dirname((string) $aktiv) . '/' . $gefunden['name']);
+        if ($griff === null) {
+            $this->fail(404, t('logs.rotated_missing'));
+
+            return;
+        }
         header('Content-Type: application/octet-stream');
         header('Content-Length: ' . $gefunden['size']);
         header('Content-Disposition: attachment; filename="' . $gefunden['name'] . '"');
         header('X-Content-Type-Options: nosniff');
-        readfile($pfad);
+        fpassthru($griff);
         exit;
     }
 

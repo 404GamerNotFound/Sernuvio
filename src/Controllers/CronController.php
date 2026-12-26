@@ -145,6 +145,12 @@ final class CronController
         }
 
         $an = (int) $task['enabled'] !== 1;
+        // Was beim Speichern galt, muss heute nicht mehr gelten, etwa nach dem Isolieren der Webseite
+        $problem = $an ? (new CronManager())->problem($task, $website) : '';
+        if ($problem !== '') {
+            Flash::set('error', $problem);
+            Response::redirect('/websites/' . (int) $website['id'] . '#sv-cron');
+        }
         (new CronRepository())->setEnabled((int) $task['id'], $an);
 
         Flash::set('success', $an ? t('flash.cron_enabled') : t('flash.cron_disabled'));

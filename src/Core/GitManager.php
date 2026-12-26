@@ -151,29 +151,47 @@ final class GitManager
     }
 
     /**
-     * Der nackte Klon. Liegt neben dem Dokumentenverzeichnis, nicht darin.
+     * Der nackte Klon, im `storage/` des Panels nach der Kennung der Webseite.
      *
-     * Bei isolierten Webseiten (alle auf Hosting-Knoten) gibt es kein
-     * `<vhost_root>/<domain>`, in das die Oberfläche schreiben dürfte, und im
-     * Jail darf er nicht liegen: dort käme der Kunde per SFTP an `.git` samt
-     * Zugangsdaten im Verlauf. Der Klon liegt dann im `storage/` des Panels,
-     * je Webseite nach ID — gehört dem Panel-Benutzer und ist nie öffentlich.
+     * Bis 0.24 lag er bei nicht isolierten Webseiten neben dem Dokumentenverzeichnis.
+     * Dort konnte ihn der Code der Webseite austauschen, und Git liest aus dem Klon
+     * Einstellungen, die Programme starten — als Benutzer der Oberfläche.
      */
     public function repoDir(array $website): string
     {
-        if (SiteIsolation::enabled($website)) {
-            return self::isolatedCloneRoot() . '/' . (int) $website['id'] . '/repo.git';
-        }
-
-        $sub = trim((string) App::config('git.clone_dir', 'git'), '/');
-
-        return self::websiteDir((string) $website['domain']) . '/' . $sub . '/repo.git';
+        return self::cloneRoot() . '/' . (int) $website['id'] . '/repo.git';
     }
 
-    /** Ablage der Klone isolierter Webseiten. */
-    public static function isolatedCloneRoot(): string
+    /** Ablage aller Klone. */
+    public static function cloneRoot(): string
     {
         return App::root() . '/storage/git-clones';
+    }
+
+    /**
+     * Fehlt der Klon, obwohl schon einmal geholt wurde? So ist es nach dem Umzug der Klone
+     * ins `storage/`: Der alte wird nicht übernommen, sondern neu geholt (bin/git-worker.php).
+     */
+    public function needsReclone(array $repository, array $website): bool
+    {
+        return (string) ($repository['cloned_at'] ?? '') !== '' && !$this->isCloned($website);
+    }
+
+    /** Den früheren Klon neben dem Dokumentenverzeichnis entfernen. Gelesen wird er nie wieder. */
+    public function removeOldClone(array $website): void
+    {
+        $sub = trim((string) App::config('git.clone_dir', 'git'), '/');
+        $ordner = self::websiteDir((string) $website['domain']) . '/' . $sub;
+        if ($sub === '' || str_contains($sub, '/') || !is_dir($ordner . '/repo.git')) {
+            return;
+        }
+        try {
+            $wurzel = SafeFiles::root(dirname($ordner));
+            SafeFiles::enter($wurzel, $sub, static fn (): bool => SafeFiles::delete('repo.git', $wurzel));
+            SafeFiles::at($wurzel, $wurzel, static fn (): bool => @rmdir('./' . $sub));
+        } catch (RuntimeException $fehler) {
+            error_log('Sernuvio: alter Git-Klon nicht entfernt: ' . $fehler->getMessage());
+        }
     }
 
     /**
@@ -717,10 +735,6 @@ final class GitManager
             ];
         }
 
-        if (!is_dir($target) && !mkdir($target, 0755, true) && !is_dir($target)) {
-            return ['code' => 1, 'output' => t('msg.zielverzeichnis_konnte_nicht_angelegt_werd', ['v1' => $target]), 'commit' => ''];
-        }
-
         $commit = $this->resolve($dir, 'refs/heads/' . $branch);
         if ($commit === null) {
             return [
@@ -730,36 +744,45 @@ final class GitManager
             ];
         }
 
+        // Das Ziel betreten statt es zu benennen: Ein Repository darf Verknüpfungen enthalten, und über eine
+        // davon als Zielordner schrieb Git sonst außerhalb der Webseite, mit den Rechten der Oberfläche.
+        $docroot = rtrim((string) $website['document_root'], '/');
+        $basis = $target === $docroot || str_starts_with($target, $docroot . '/') ? $docroot : $this->targetBase($website);
         $log = '';
-        $previous = (string) ($repository['last_commit'] ?? '');
-
-        // Erst entfernen, was im Repository gelöscht wurde, dann schreiben.
-        if ($previous !== '' && $previous !== $commit && $this->hasCommit($dir, $previous)) {
-            $removed = $this->removedPaths($dir, $previous, $commit);
-            $count = $this->removeFromTarget($target, $removed);
-            if ($count > 0) {
-                $log .= t('msg.im_repository_geloeschte_datei_en_im_ziel', ['v1' => $count]);
+        try {
+            if (!is_dir($basis)) {
+                @mkdir($basis, 0755, true);
             }
-        }
+            $wurzel = SafeFiles::root($basis);
+            [$result, $geteilt] = SafeFiles::enter($wurzel, substr($target, strlen($basis)),
+                function (string $hier) use ($repository, $dir, $commit, $wurzel, &$log): array {
+                    // Erst entfernen, was im Repository gelöscht wurde, dann schreiben.
+                    $previous = (string) ($repository['last_commit'] ?? '');
+                    if ($previous !== '' && $previous !== $commit && $this->hasCommit($dir, $previous)) {
+                        $count = $this->removeFromTarget($hier, $this->removedPaths($dir, $previous, $commit));
+                        $log = $count > 0 ? t('msg.im_repository_geloeschte_datei_en_im_ziel', ['v1' => $count]) : '';
+                    }
+                    // Ohne eigenes Arbeitsverzeichnis erbt Git das gerade geprüfte
+                    $result = $this->exec(
+                        array_merge($this->base(), ['--git-dir=' . $dir, '--work-tree=.', 'checkout', '--force', $commit, '--', '.']),
+                        [],
+                        null,
+                        max(30, (int) App::config('git.job_timeout', 600))
+                    );
 
-        $result = $this->exec(
-            array_merge($this->base(), [
-                '--git-dir=' . $dir,
-                '--work-tree=' . $target,
-                'checkout', '--force', $commit, '--', '.',
-            ]),
-            [],
-            $target,
-            max(30, (int) App::config('git.job_timeout', 600))
-        );
+                    // Git schreibt die Dateien mit den Rechten aus dem Repository und
+                    // als der Benutzer der Anwendung. Damit der Webserver sie danach
+                    // ausliefern und ändern kann, bekommen sie die gemeinsame Gruppe.
+                    return [$result, $result['code'] !== 0 || Hosting::shareTree($hier)];
+                }, true);
+        } catch (RuntimeException $fehler) {
+            return ['code' => 1, 'output' => $fehler->getMessage(), 'commit' => ''];
+        }
 
         $output = $log . $this->scrub($result['output']);
 
         if ($result['code'] === 0) {
-            // Git schreibt die Dateien mit den Rechten aus dem Repository und
-            // als der Benutzer der Anwendung. Damit der Webserver sie danach
-            // ausliefern und ändern kann, bekommen sie die gemeinsame Gruppe.
-            if (!Hosting::shareTree($target)) {
+            if (!$geteilt) {
                 $output = t('msg.hinweis_nicht_alle_dateien_liessen_sich_d', ['v1' => rtrim($output)]);
             }
 
@@ -883,27 +906,16 @@ final class GitManager
                 continue;
             }
 
-            $full = $root . '/' . $path;
+            try {
+                $weg = SafeFiles::enter($root, dirname($path), static function () use ($path): bool {
+                    $stat = @lstat('./' . basename($path));
 
-            if (is_link($full)) {
-                if (@unlink($full)) {
-                    $count++;
-                }
-
-                continue;
+                    return $stat !== false && ($stat['mode'] & 0170000) !== 0040000 && @unlink('./' . basename($path));
+                });
+            } catch (RuntimeException) {
+                continue; // der Ordner fehlt schon oder führt hinaus
             }
-
-            if (!is_file($full)) {
-                continue;
-            }
-
-            // Der aufgelöste Pfad muss im Ziel bleiben
-            $real = realpath($full);
-            if ($real === false || ($real !== $root && !str_starts_with($real, $root . '/'))) {
-                continue;
-            }
-
-            if (@unlink($real)) {
+            if ($weg) {
                 $count++;
                 $this->removeEmptyParents($root, dirname($path));
             }
@@ -1080,9 +1092,8 @@ final class GitManager
             return true;
         }
 
-        // Sicherheitsnetz: nur im Ordner der Webseite löschen, bei isolierten
-        // Webseiten nur in der Ablage der Klone
-        $root = realpath(SiteIsolation::enabled($website) ? self::isolatedCloneRoot() : self::websiteDir((string) $website['domain']));
+        // Sicherheitsnetz: nur in der Ablage der Klone löschen
+        $root = realpath(self::cloneRoot());
         $real = realpath($dir);
 
         if ($root === false || $real === false || !str_starts_with($real, rtrim($root, '/') . '/')) {

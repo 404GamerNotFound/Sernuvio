@@ -17,8 +17,10 @@ use Sernuvio\Core\PlanManager;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\SiteFiles;
 use Sernuvio\Core\SiteIsolation;
+use Sernuvio\Core\Subdomains;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\HostedDatabaseRepository;
+use Sernuvio\Repositories\OwnershipRepository;
 use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 use Throwable;
@@ -55,6 +57,12 @@ final class HostedWebsiteController
                 throw new RuntimeException($limit);
             }
             HostedSite::assertDomainAvailable($domain);
+            // Eine Unterdomain gehört dem, dem die Domain darüber gehört
+            $namen = new OwnershipRepository();
+            $eltern = Subdomains::closestParent($domain, $namen->websiteNames(null));
+            if (!Auth::isAdmin() && $eltern !== null && !in_array($eltern, $namen->domainsOf((int) $owner['id']), true)) {
+                throw new RuntimeException(t('hosting.parent_taken', ['domain' => $eltern]));
+            }
             $key = bin2hex(random_bytes(32));
             $capabilities = $placement > 0
                 ? ClusterHosting::request(['hosting_server_id' => $placement, 'hosting_key' => $key],

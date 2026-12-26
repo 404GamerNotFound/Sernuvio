@@ -885,6 +885,9 @@ final class ApiController
             throw new ApiError(404, 'not_found', t('flash.cron_not_found'));
         }
         $an = (int) $task['enabled'] !== 1;
+        if ($an && ($problem = (new CronManager())->problem($task, $site)) !== '') {
+            throw new ApiError(409, 'unavailable', $problem);
+        }
         $repository->setEnabled($taskId, $an);
 
         return ['enabled' => $an, 'message' => $an ? t('flash.cron_enabled') : t('flash.cron_disabled')];
@@ -912,7 +915,7 @@ final class ApiController
 
         return [
             'connected' => true, 'url' => (string) $repo['url'], 'branch' => (string) $repo['branch'],
-            'cloned' => $git->isCloned($site), 'deployed_commit' => (string) ($repo['last_commit'] ?? ''),
+            'cloned' => $git->isCloned($site) || $git->needsReclone($repo, $site), 'deployed_commit' => (string) ($repo['last_commit'] ?? ''),
             'deployed_at' => (string) ($repo['last_deployed_at'] ?? ''), 'behind' => $git->behind($repo, $site),
             'busy' => $git->hasUnfinishedJob((int) $repo['id']),
         ];

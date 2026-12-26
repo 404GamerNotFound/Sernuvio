@@ -338,12 +338,93 @@ function detach(): void
     if (getenv('SERNUVIO_DETACHED') === '1' || !is_dir('/run/systemd/system') || !is_executable('/usr/bin/systemd-run')) {
         return;
     }
-    exec('/usr/bin/systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 ' . escapeshellarg(__FILE__) . ' 2>&1', $aus, $code);
+    exec('/usr/bin/systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 '
+        . escapeshellarg('--setenv=SUDO_USER=' . (string) getenv('SUDO_USER')) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $aus, $code);
     if ($code === 0) {
         exit(0);
     }
     // Lieber an Ort und Stelle arbeiten als gar nicht
 }
+
+// --- Dateien im Auftragsordner ----------------------------------------------
+// Gleicher Block in sernuvio-update, sernuvio-php und sernuvio-cert; ein Test vergleicht.
+//
+// Der Ordner gehört der Oberfläche. Schriebe root dort unter einem bekannten Namen, genügte
+// eine Verknüpfung an dieser Stelle, und root überschriebe eine beliebige Datei. Deshalb
+// geschieht alles darin mit den Rechten der Oberfläche.
+
+/** Der Benutzer der Oberfläche, aus der root-eigenen Installationsmarke. @return ?array{name: string, uid: int, gid: int} */
+function panelAccount(): ?array
+{
+    static $konto = false;
+    if ($konto === false) {
+        $marke = (string) @file_get_contents('/etc/sernuvio/installed');
+        $name = preg_match('/^Oberflaeche: ([a-z_][a-z0-9_-]*):/m', $marke, $m) === 1 ? $m[1] : (string) getenv('SUDO_USER');
+        $eintrag = $name !== '' && $name !== 'root' && function_exists('posix_getpwnam') ? posix_getpwnam($name) : false;
+        $konto = $eintrag === false || $eintrag['uid'] === 0 ? null
+            : ['name' => $name, 'uid' => (int) $eintrag['uid'], 'gid' => (int) $eintrag['gid']];
+    }
+
+    return $konto;
+}
+
+function asPanel(callable $tun): mixed
+{
+    if (!function_exists('posix_geteuid') || posix_geteuid() !== 0 || ($konto = panelAccount()) === null) {
+        return $tun();
+    }
+    if (!posix_initgroups($konto['name'], $konto['gid']) || !posix_setegid($konto['gid']) || !posix_seteuid($konto['uid'])) {
+        fwrite(STDERR, "Die Rechte ließen sich nicht abgeben.\n");
+        exit(1);
+    }
+    try {
+        return $tun();
+    } finally {
+        posix_seteuid(0);
+        posix_setegid(0);
+        posix_initgroups('root', 0);
+    }
+}
+
+function jobWrite(string $path, string $text, bool $append = false): void
+{
+    asPanel(static function () use ($path, $text, $append): void {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+        $fremd = $stat !== false && function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid();
+        // Verknüpfungen nie verfolgen. Dateien früherer Fassungen gehören noch root und werden ersetzt
+        if ($stat !== false && (is_link($path) || $fremd)) {
+            $text = $append && !is_link($path) ? @file_get_contents($path) . $text : $text;
+            @unlink($path);
+        }
+        @file_put_contents($path, $text, $append ? FILE_APPEND | LOCK_EX : LOCK_EX);
+        @chmod($path, 0644);
+    });
+}
+
+function jobMark(string $path): void
+{
+    asPanel(static function () use ($path): void {
+        if (is_link($path)) {
+            @unlink($path);
+        }
+        @touch($path);
+    });
+}
+
+function jobRemove(string $path): void
+{
+    asPanel(static fn (): bool => @unlink($path));
+}
+
+function jobRead(string $path): ?string
+{
+    $text = asPanel(static fn (): string|false => is_link($path) ? false : @file_get_contents($path));
+
+    return is_string($text) ? $text : null;
+}
+
+// --- Ende des gemeinsamen Blocks ---------------------------------------------
 
 /** Die Sperre gehört jetzt uns. Was trotzdem noch als laufend dasteht, wurde unterbrochen. */
 function closeOrphans(string $jobsDir): void
@@ -351,9 +432,9 @@ function closeOrphans(string $jobsDir): void
     foreach (glob($jobsDir . '/*.running') ?: [] as $marke) {
         $basis = substr($marke, 0, -strlen('.running'));
         if (preg_match('#/[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$#D', $basis) === 1) {
-            @file_put_contents($basis . '.log', "Dieser Lauf wurde unterbrochen.\n", FILE_APPEND | LOCK_EX);
-            touch($basis . '.failed');
-            unlink($marke);
+            jobWrite($basis . '.log', "Dieser Lauf wurde unterbrochen.\n", true);
+            jobMark($basis . '.failed');
+            jobRemove($marke);
         }
     }
 }
@@ -407,16 +488,15 @@ foreach ($files as $file) {
         continue;
     }
 
-    $job = json_decode((string) file_get_contents($file), true);
+    $job = json_decode((string) jobRead($file), true);
     if (!is_array($job)) {
-        touch($base . '.failed');
+        jobMark($base . '.failed');
         continue;
     }
 
-    touch($base . '.running');
+    jobMark($base . '.running');
     $log = static function (string $line) use ($base): void {
-        file_put_contents($base . '.log', $line . "\n", FILE_APPEND | LOCK_EX);
-        @chmod($base . '.log', 0644);
+        jobWrite($base . '.log', $line . "\n", true);
     };
 
     $log('Auftrag ' . $id . ' gestartet um ' . gmdate('c'));
@@ -424,8 +504,8 @@ foreach ($files as $file) {
     if (($job['source'] ?? false) === true) {
         $problem = $config['profile'] === 'debian' ? setupSource($log) : 'Das geht nur unter Debian und Ubuntu.';
         $log($problem ?? 'Fertig um ' . gmdate('c'));
-        unlink($base . '.running');
-        touch($base . ($problem === null ? '.done' : '.failed'));
+        jobRemove($base . '.running');
+        jobMark($base . ($problem === null ? '.done' : '.failed'));
         $handled++;
         continue;
     }
@@ -449,8 +529,8 @@ foreach ($files as $file) {
 
     if ($problem !== null) {
         $log($problem);
-        unlink($base . '.running');
-        touch($base . '.failed');
+        jobRemove($base . '.running');
+        jobMark($base . '.failed');
         $handled++;
         continue;
     }
@@ -480,8 +560,8 @@ foreach ($files as $file) {
     foreach ($packages as $package) {
         if (preg_match('/^[a-z0-9][a-z0-9.+-]{0,60}$/', $package) !== 1) {
             $log('Paketname abgelehnt: ' . $package);
-            unlink($base . '.running');
-            touch($base . '.failed');
+            jobRemove($base . '.running');
+            jobMark($base . '.failed');
             continue 2;
         }
     }
@@ -504,8 +584,8 @@ foreach ($files as $file) {
     }
     if ($packages === []) {
         $log('Es bleibt nichts zu installieren.');
-        unlink($base . '.running');
-        touch($base . '.failed');
+        jobRemove($base . '.running');
+        jobMark($base . '.failed');
         $handled++;
         continue;
     }
@@ -521,8 +601,8 @@ foreach ($files as $file) {
 
     if ($result['code'] !== 0) {
         $log('Installation fehlgeschlagen (Rückgabewert ' . $result['code'] . ').');
-        unlink($base . '.running');
-        touch($base . '.failed');
+        jobRemove($base . '.running');
+        jobMark($base . '.failed');
         $handled++;
         continue;
     }
@@ -537,8 +617,8 @@ foreach ($files as $file) {
     }
 
     $log('Fertig um ' . gmdate('c'));
-    unlink($base . '.running');
-    touch($base . '.done');
+    jobRemove($base . '.running');
+    jobMark($base . '.done');
     $handled++;
 }
 

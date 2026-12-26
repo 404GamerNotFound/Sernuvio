@@ -65,7 +65,7 @@ if (in_array('--update-all', $argv, true)) {
 
         // Was noch nie geholt wurde, wird hier nicht im Vorbeigehen geklont:
         // das erste Holen ist eine bewusste Entscheidung in der Oberfläche.
-        if (!$git->isCloned($website)) {
+        if (!$git->isCloned($website) && !$git->needsReclone($row, $website)) {
             continue;
         }
 
@@ -111,6 +111,10 @@ foreach ($git->pendingJobs() as $job) {
             'clone' => ['clone', 'deploy'],
             default => [$action],
         };
+        if ($action !== 'clone' && $git->needsReclone($repository, $website)) {
+            array_unshift($steps, 'clone');
+            $steps = array_values(array_diff($steps, ['fetch']));
+        }
         $ok = true;
 
         foreach ($steps as $step) {
@@ -138,6 +142,7 @@ foreach ($git->pendingJobs() as $job) {
 
             if ($ok && $step === 'clone') {
                 $repositories->markCloned($repositoryId);
+                $git->removeOldClone($website);
             }
 
             // Laravel-Ablauf (PhpApp) bringt composer install selbst mit; dann nicht doppelt

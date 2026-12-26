@@ -60,6 +60,13 @@ final class UptimeRepository extends Repository
         return ['checks' => (int) ($zeile['checks'] ?? 0), 'ok' => (int) ($zeile['ok'] ?? 0), 'ms_sum' => (int) ($zeile['ms_sum'] ?? 0)];
     }
 
+    /** @return list<array<string, mixed>> */
+    public function hours(int $websiteId, string $sinceHour): array
+    {
+        return $this->fetchAll('SELECT hour, checks, ok, ms_sum FROM website_uptime_hours WHERE website_id = ? AND hour >= ? ORDER BY hour',
+            [$websiteId, $sinceHour]);
+    }
+
     public function prune(string $beforeHour): void
     {
         $this->execute('DELETE FROM website_uptime_hours WHERE hour < ?', [$beforeHour]);

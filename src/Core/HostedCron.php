@@ -60,6 +60,10 @@ final class HostedCron
                 break;
             case 'cron-toggle':
                 $task = self::task($tasks, $id, $input);
+                $problem = (int) $task['enabled'] !== 1 ? $manager->problem($task, $site) : '';
+                if ($problem !== '') {
+                    throw new RuntimeException($problem);
+                }
                 $tasks->setEnabled((int) $task['id'], (int) $task['enabled'] !== 1);
                 break;
             case 'cron-run':

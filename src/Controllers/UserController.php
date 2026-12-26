@@ -168,6 +168,8 @@ final class UserController
         AuditLog::record('user_password_reset', (string) $user['email']);
         // Ein zurückgesetztes Konto ist auf allen Geräten abgemeldet, auch dem eigenen.
         (new \Sernuvio\Repositories\SessionRepository())->deleteAll($id);
+        // Auch die API-Schlüssel: Wer das Konto übernommen hatte, kann sich welche angelegt haben
+        (new \Sernuvio\Repositories\ApiTokenRepository())->deleteAll($id);
 
         Flash::set('success', t('flash.user_password_changed', ['email' => (string) $user['email']]));
         Response::redirect('/users/' . $id);

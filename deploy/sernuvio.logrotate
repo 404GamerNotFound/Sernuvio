@@ -3,14 +3,14 @@
 # Einspielen:
 #     install -o root -g root -m 0644 deploy/sernuvio.logrotate /etc/logrotate.d/sernuvio
 #
-# Den Pfad an hosting.vhost_root anpassen, falls er abweicht. Das
-# Installationsskript macht das von selbst.
+# Der Ordner gehört root (siehe LogManager). Bis 0.24 lagen die Protokolle neben den
+# Webseiten; logrotate darf dort nicht arbeiten, weil deren Code die Ordner tauschen kann.
 #
 # Ohne diesen Eintrag wachsen die Dateien unbegrenzt: der Webserver dreht sie
 # nicht von sich aus, und Sernuvio tut es bewusst auch nicht — ein Panel, das
 # ungefragt Protokolle löscht, ist eine schlechte Überraschung.
 
-/var/www/vhosts/*/logs/*.log {
+/var/log/sernuvio/*/*.log {
     weekly
     rotate 8
     missingok
@@ -18,8 +18,7 @@
     compress
     delaycompress
     sharedscripts
-    # Die gedrehten Dateien bleiben für den Webserver-Benutzer lesbar, damit
-    # sie in der Oberfläche weiterhin auftauchen können.
+    # Lesen darf nur, wer in den Ordner darf: root und die Oberfläche
     create 0644 root root
     postrotate
         if [ -x /usr/sbin/nginx ]; then
