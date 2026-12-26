@@ -291,7 +291,7 @@ final class Hosting
 
         $vorgabe = self::shortVersion((string) App::config('hosting.default_php_version', ''));
 
-        if ($vorgabe !== '' && self::isFpmSocket(self::socketFor($vorgabe))) {
+        if ($vorgabe !== '' && self::fpmAvailable($vorgabe)) {
             return $vorgabe;
         }
 
@@ -348,7 +348,7 @@ final class Hosting
         return array_values(array_unique($versionen));
     }
 
-    /** Die PHP-Version, deren gemeinsamen Dienst eine geschriebene Konfiguration benutzt. '' wenn keinen oder wenn er nicht mehr läuft. */
+    /** Die PHP-Version, deren gemeinsamen Dienst eine geschriebene Konfiguration benutzt. '' wenn keinen oder wenn es sie nicht mehr gibt. */
     public static function versionInConfig(string $config): string
     {
         $muster = (string) App::config('hosting.fpm_socket', '/run/php/php{php_version}-fpm.sock');
@@ -357,7 +357,16 @@ final class Hosting
         }
         $regex = '#' . str_replace(preg_quote('{php_version}', '#'), '(\d+\.\d+)', preg_quote($muster, '#')) . '#';
 
-        return preg_match($regex, $config, $m) === 1 && self::isFpmSocket(self::socketFor($m[1])) ? $m[1] : '';
+        return preg_match($regex, $config, $m) === 1 && self::fpmAvailable($m[1]) ? $m[1] : '';
+    }
+
+    /**
+     * Gibt es PHP-FPM in dieser Version? Der Socket allein genügt als Antwort nicht: Beim Neustart des Dienstes fehlt er einen
+     * Augenblick. Wer genau dann eine Konfiguration schrieb, stellte die Webseite auf eine andere Version um.
+     */
+    private static function fpmAvailable(string $kurzVersion): bool
+    {
+        return self::isFpmSocket(self::socketFor($kurzVersion)) || (new PhpManager())->fpmInstalled($kurzVersion);
     }
 
     private static function isFpmSocket(string $path): bool

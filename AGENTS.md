@@ -1139,6 +1139,7 @@ Mit `php.auto_install` (Vorgabe an) legt der Planer einen Auftrag an, sobald ein
 - **Lücken füllen** (`completeExtensions()`): Vor 0.21 kamen neue Versionen ohne Erweiterungen, und die nächste erbte die Lücke. Der Planer holt sie nach, höchstens
   dreimal je Version. **Beim Neuschreiben aller vHosts bleibt jede Webseite bei ihrem PHP** (`VhostManager::keepPhp()`). In 0.25.0 fehlte beides: Der Umzug der Protokolle
   stellte Webseiten ohne eigene Angabe auf ein PHP ohne SQLite um (26.12.2026).
+- **Ob es eine Version gibt, sagt nicht der Socket allein** (`Hosting::fpmAvailable()`): Beim Neustart des Dienstes fehlt er kurz, und wer dann schrieb, wechselte die Version.
 - Ein gescheiterter Auftrag wird nach einem Tag wiederholt. Ist der Paketindex zwei Tage alt, stößt der Planer ein Nachsehen an.
 - **Paketquelle:** Debian und Ubuntu liefern nur eine Version. Der Knopf auf der PHP-Seite (`source` im Auftrag; auf Hosting-Servern `bin/php-source.php`)
   bindet `packages.sury.org` ein. Adresse und Fingerabdruck stehen fest im Helfer. Seit 2026 gilt sie auch für Ubuntu, das PPA `ondrej/php` ist eingefroren.
@@ -1946,6 +1947,7 @@ auf Wunsch diesen Server als Spielhost eintragen. `Core\GameSetup`, `GameServerC
 - `ACTION_GAMES` steht mit Absicht **nicht** in `UpdateManager::ACTIONS`: Was dort steht, nimmt ein Hosting-Server vom Hauptserver an.
 - Fragen und „Prüfen“ kommen aus der Web-Einrichtung (`WebSetup::apply()`, `gameChecks()`). Meldet die Prüfung einen Fehler, startet nichts, außer mit Häkchen.
 - `gp_installieren` holt die Zertifikate **zuerst**: Daran scheitert es am ehesten, und dann ist noch nichts eingerichtet. Wiederholen geht immer; steht Pterodactyl schon, gelten sein Name und seine E-Mail.
+- **Redis zuerst** (`gp_redis`): Das Kennwort muss in der `.env` stehen, bevor `artisan` läuft. Auf Servern mit Mail hat Redis schon eins; bis 0.25.1 brach die Einrichtung dort mit NOAUTH ab.
 - Hinter einem Router erreicht der Server die eigenen Namen oft nicht. `gc_hosts` trägt sie dann in `/etc/hosts` ein (Marke `# sernuvio-spiele`).
 - Eine öffentliche Domain und Port 80 von außen bleiben nötig (Let's Encrypt). Nur Debian und Ubuntu, nicht in der App.
 - Geprüft: Helfer und `gc_hosts` mit nachgebauten Befehlen, Seiten im Browser. **Nicht geprüft:** ein echter Lauf auf einem Server.

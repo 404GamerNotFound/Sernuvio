@@ -92,7 +92,7 @@ redis_absichern() {
     else
         kennwort="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
     fi
-    if [ -z "$kennwort" ] || ! printf '%s' "$kennwort" | grep -Eq '^[A-Za-z0-9._~+=-]{16,256}$'; then
+    if [ -z "$kennwort" ] || ! printf '%s' "$kennwort" | grep -Eq '^[A-Za-z0-9._~+=-]{16,255}$'; then
         fehler "Das vorhandene Redis-Kennwort hat Zeichen, die hier nicht verarbeitet werden. Bitte von Hand anpassen."
         return 1
     fi
@@ -152,7 +152,8 @@ redis_absichern() {
                 ( cd "$RS_GP_DIR" && runuser -u pterodactyl -- "$php_bin" artisan config:cache >/dev/null 2>&1 ) || true
             fi
         fi
-        if systemctl list-unit-files pteroq.service >/dev/null 2>&1; then
+        # Bei der ersten Einrichtung gibt es den Dienst noch nicht
+        if systemctl cat pteroq.service >/dev/null 2>&1; then
             systemctl restart pteroq >/dev/null 2>&1 || true
             sleep 2
             systemctl is-active --quiet pteroq 2>/dev/null || fehler "pteroq läuft nach dem Neustart nicht: journalctl -u pteroq"

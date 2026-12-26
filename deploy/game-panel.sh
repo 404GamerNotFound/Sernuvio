@@ -155,6 +155,20 @@ gp_panel_holen() (
 
 gp_artisan() { runuser -u "$GP_USER" -- "$GP_PHP" artisan "$@"; }
 
+# Sitzungen und Warteschlange liegen in Redis: nur mit Kennwort. Es muss in der .env stehen, bevor artisan zum ersten Mal läuft:
+# Oft hat es schon jemand gesetzt (rspamd bei der Mail), und dann scheitert sonst jeder Befehl mit NOAUTH.
+gp_redis() {
+    schritt "Redis"
+    # shellcheck source=deploy/redis-secure.sh
+    . "$PROJEKT/deploy/redis-secure.sh"
+    redis_absichern && return 0
+    if rs_offen; then
+        hinweis "Redis bleibt vorerst ohne Kennwort; später: sudo bash $PROJEKT/deploy/redis-secure.sh"
+        return 0
+    fi
+    abbruch "Redis verlangt ein Kennwort, das hier nicht bekannt ist. Trage es als requirepass in die Konfiguration von Redis ein und starte erneut."
+}
+
 gp_panel_einrichten() (
     schritt "Panel einrichten"
     cd "$GP_DIR" || abbruch "$GP_DIR fehlt."
@@ -433,12 +447,9 @@ gp_installieren() {
     gp_fpm
     gp_datenbank
     gp_panel_holen
+    gp_redis
     gp_panel_einrichten
     gp_dienste
-    # Sitzungen und Warteschlange liegen in Redis: nur mit Kennwort
-    # shellcheck source=deploy/redis-secure.sh
-    . "$PROJEKT/deploy/redis-secure.sh"
-    redis_absichern || hinweis "Redis bleibt vorerst ohne Kennwort; später: sudo bash $PROJEKT/deploy/redis-secure.sh"
     gp_vhost
     ok "Panel erreichbar unter https://$GP_HOST."
 }

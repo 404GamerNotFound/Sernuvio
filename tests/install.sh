@@ -183,5 +183,44 @@ rm "$T/erreichbar"; hat "sonst kommt er dazu" spiele.example.de "$(gc spiele.exa
 touch "$T/erreichbar"; A="$(gc spiele.example.de wings.example.de)"; hat "Spielhost später auch" wings.example.de "$A"
 hat "nichts doppelt" 1 "$(gc spiele.example.de wings.example.de | grep -c spiele.example)"
 
+
+echo 'Spieleserver: vorhandenes Redis-Kennwort'
+mkdir -p "$T/r/bin" "$T/r/etc" "$T/r/gp/bootstrap/cache"
+# Redis mit Kennwort: ohne REDISCLI_AUTH kommt NOAUTH, CONFIG SET setzt es
+cat > "$T/r/bin/redis-cli" <<'S'
+#!/usr/bin/env bash
+soll="$(cat "$T/r/soll" 2>/dev/null)"
+if [ "${REDISCLI_AUTH:-}" != "$soll" ]; then echo 'NOAUTH Authentication required.'; exit 0; fi
+case "$*" in *'CONFIG SET requirepass'*) printf '%s' "${@: -1}" > "$T/r/soll"; echo OK ;; *ping*) echo PONG ;; esac
+S
+printf '#!/bin/sh\nexit 0\n' | tee "$T/r/bin/redis-server" "$T/r/bin/chown" "$T/r/bin/runuser" "$T/r/bin/php" > /dev/null
+printf '#!/bin/sh\necho "$*" >> "%s/r/dienste"\ncase "$*" in *pteroq*) exit 1 ;; esac\n' "$T" > "$T/r/bin/systemctl"
+# chmod --reference und install -o root gibt es auf dem Mac beziehungsweise ohne root nicht
+printf '#!/bin/sh\ncase "$1" in --reference*) exit 0 ;; esac\nexec /bin/chmod "$@"\n' > "$T/r/bin/chmod"
+printf '#!/bin/sh\nexit 0\n' > "$T/r/bin/install"
+/bin/chmod 0755 "$T/r/bin/"*
+mkdir "$T/r/projekt" "$T/r/projekt/deploy"
+sed "s#/etc/sernuvio#$T/r/etc#g; s#/etc/rspamd#$T/r/etc/rspamd#g; s#/etc/redis/redis.conf#$T/r/etc/redis.conf#; s#/var/www/pterodactyl#$T/r/gp#" \
+    "$PROJEKT/deploy/redis-secure.sh" > "$T/r/projekt/deploy/redis-secure.sh"
+redis_lauf() { # requirepass in der Datei, wirkliches Kennwort
+    printf 'port 6379\n%s\n' "$1" > "$T/r/etc/redis.conf"; printf '%s' "$2" > "$T/r/soll"; rm -f "$T/r/etc/redis.pass"
+    printf 'APP_KEY=x\nREDIS_PASSWORD=null\n' > "$T/r/gp/.env"
+    AUS="$(T="$T" PATH="$T/r/bin:$PATH" PROJEKT="$T/r/projekt" bash -c '
+        set -euo pipefail
+        ok() { echo "ok $1"; }; hinweis() { echo "hinweis $1"; }; fehler() { echo "fehler $1"; }; schritt() { :; }; abbruch() { echo "abbruch $1"; exit 1; }
+        '"$(sed -n '/^gp_redis() {/,/^}/p' "$PROJEKT/deploy/game-panel.sh")"'
+        gp_redis; echo weiter' 2>&1)"
+    ENVDATEI="$(cat "$T/r/gp/.env")"
+}
+K=0123456789abcdef0123456789abcdef
+redis_lauf "requirepass $K" "$K"
+hat 'steht vor dem ersten artisan in der .env' "REDIS_PASSWORD=$K" "$ENVDATEI"; hat 'Einrichtung geht weiter' weiter "$AUS"
+hat_nicht 'kein Neustart eines Dienstes, den es noch nicht gibt' 'pteroq läuft' "$AUS"; hat_nicht 'Kennwort nicht im Protokoll' "$K" "$AUS"
+redis_lauf '' ''
+hat 'ohne Kennwort wird eines gesetzt' "REDIS_PASSWORD=$(cat "$T/r/soll")" "$ENVDATEI"; hat_nicht 'nicht leer' 'REDIS_PASSWORD=null' "$ENVDATEI"
+redis_lauf '' 'unbekannt-und-anders'
+hat 'unbekanntes Kennwort: klare Meldung' 'abbruch Redis verlangt ein Kennwort' "$AUS"; hat_nicht 'und kein Weitermachen' weiter "$AUS"
+hat 'Redis kommt vor der Einrichtung' "gp_redis gp_panel_einrichten" "$(sed -n '/^gp_installieren/,/^}/p' "$PROJEKT/deploy/game-panel.sh" | tr -s ' \n' ' ')"
+
 [ "$FEHLER" -eq 0 ] && echo "Installer: alles in Ordnung"
 exit "$FEHLER"
