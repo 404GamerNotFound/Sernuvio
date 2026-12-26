@@ -207,6 +207,11 @@ return [
     'update' => [
         'enabled' => true,
 
+        // Neue Versionen von Sernuvio nachts von selbst einspielen, ab dieser
+        // Stunde. Vorher wird gesichert, bei einem Fehler kommt die alte zurück.
+        'panel_auto' => true,
+        'panel_auto_hour' => 5,
+
         'jobs_dir' => __DIR__ . '/../storage/update-jobs',
 
         // Helfer, der die Aufträge abarbeitet. Ebenfalls ohne Argumente.

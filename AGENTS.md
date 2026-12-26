@@ -396,6 +396,10 @@ GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hi
    `ClusterUpdates` zuerst. Der root-Helfer `sernuvio-update` lädt selbst von der fest eingetragenen Adresse, prüft Unterschrift und
    Prüfsumme, lehnt gleiche und ältere Versionen ab und startet das Paket mit `--migrate`.
 
+- **Automatik** (`PanelUpdate::autoIfDue()`, `update.panel_auto`, Vorgabe an): spielt eine neue Version zum nächsten Termin ein (`update.panel_auto_hour`, 5 Uhr, Minute je
+  Server verschieden), nie während einer Sicherung, höchstens dreimal je Version, und meldet das Ergebnis. Hosting-Server aktualisiert ihr Hauptserver mit. Läuft am Ende von
+  `bin/scheduler.php`, weil danach dessen Code ausgetauscht wird. **Folge:** Ein Release erreicht in der nächsten Nacht fast alle Panels. Vorher auf einem Testserver einspielen.
+- `apply-release.sh` behält die fünf neuesten Rückrollsicherungen und `storage/vor-update-*.sqlite`.
 - **Unterschrift:** `latest.json` ist mit Ed25519 unterschrieben. Der geheime Schlüssel liegt nur als GitHub-Secret `SERNUVIO_RELEASE_KEY` und beim
   Betreiber (`~/.config/sernuvio/release.key`), **nicht** auf sernuvio.de. Eine übernommene Webseite kann so keinem Panel Code unterschieben. Es
   ist ein anderer Schlüssel als der für Lizenzen. Öffentlicher Teil in `PanelUpdate::PUBLIC_KEY`, im Helfer und in `config/config.php` der Webseite.

@@ -126,6 +126,12 @@ final class UpdateManager
         return self::normalizePath(rtrim($treffer[1], '/'));
     }
 
+    /** Hat root Panel-Updates in /etc/sernuvio/update.conf abgeschaltet, versucht die Automatik es gar nicht erst. */
+    public static function panelUpdateAllowed(): bool
+    {
+        return preg_match('/^[ \t]*allow_panel_update[ \t]*=[ \t]*"?(0|no|off|false)\b/mi', (string) @file_get_contents('/etc/sernuvio/update.conf')) !== 1;
+    }
+
     /** Der Pfad des Helfers aus update.command, oder null bei einem fremden Befehl. */
     private function helperPath(string $befehl): ?string
     {

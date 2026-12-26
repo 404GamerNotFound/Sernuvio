@@ -7,6 +7,7 @@
  * @var bool $busy
  * @var list<array{id: string, action: string, created_at: string, status: string, log: string}> $jobs
  * @var array{current: string, latest: string, date: string, notes: string, available: bool, checked_at: int, error: string} $panel
+ * @var array{enabled: bool, at: int, failed: bool} $auto
  * @var array{ok: bool, reason: string, hint: string} $readiness
  * @var bool $clusterAvailable
  * @var array<int, array<string, mixed>> $clusterNodes
@@ -84,6 +85,11 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
                 <?php if ($panel['checked_at'] > 0): ?> · <?= e(t('update.checked_at', ['time' => date('d.m.Y H:i', $panel['checked_at'])])) ?><?php endif; ?>
                 <?php if ($panel['error'] !== ''): ?><br><?= e($panel['error']) ?><?php endif; ?>
             </p>
+            <p class="mb-0 mt-1 small"><?= e(match (true) {
+                $auto['failed'] => t('panel_update.auto_failed'),
+                $auto['at'] > 0 => t('panel_update.auto_at', ['time' => date('d.m.Y H:i', $auto['at'])]),
+                default => t($auto['enabled'] ? 'panel_update.auto_on' : 'panel_update.auto_off'),
+            }) ?> <a href="/settings/options?group=updates"><?= e(t('panel_update.auto_change')) ?></a></p>
             <?php if ($panel['available']): ?>
                 <?php if ($panel['notes'] !== ''): ?><div class="mt-3" style="white-space: pre-line"><?= e($panel['notes']) ?></div><?php endif; ?>
                 <p class="small text-secondary mt-3 mb-0"><?= e(t($clusterAvailable ? 'panel_update.hint_cluster' : 'panel_update.hint')) ?></p>

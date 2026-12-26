@@ -214,6 +214,24 @@ final class NotificationManager
             [t('notifications.subject_uptime_up', $params), t('notifications.body_uptime_up', $params)]);
     }
 
+    /**
+     * Ergebnis eines automatischen Panel-Updates. Jeder Lauf ist ein eigenes Ereignis (höchstens drei je
+     * Version), deshalb ohne gemerkten Zustand. $detail: Grund oder Hosting-Server, die nicht mitgemacht haben.
+     */
+    public function panelUpdate(bool $ok, string $version, string $detail): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+        $art = $ok ? ($detail === '' ? 'updated' : 'updated_partly') : 'failed';
+        $params = ['version' => $version, 'host' => gethostname() ?: 'localhost', 'detail' => $detail];
+        try {
+            $this->deliver(t('notifications.subject_panel_' . $art, $params), t('notifications.body_panel_' . $art, $params));
+        } catch (Throwable $fehler) {
+            error_log('Benachrichtigung zum Panel-Update: ' . $fehler->getMessage());
+        }
+    }
+
     /** Testmail mit den gespeicherten Einstellungen. Wirft bei Fehlern. */
     public function sendTest(): void
     {

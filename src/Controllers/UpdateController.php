@@ -5,7 +5,6 @@ namespace Sernuvio\Controllers;
 
 use RuntimeException;
 use Sernuvio\Core\App;
-use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\ClusterUpdates;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
@@ -34,6 +33,7 @@ final class UpdateController
                 ['label' => t('update.title')],
             ],
             'panel' => PanelUpdate::status(),
+            'auto' => PanelUpdate::autoInfo(time()),
             'readiness' => $manager->readiness(),
             'clusterAvailable' => ClusterUpdates::available(),
             'clusterNodes' => ClusterUpdates::available() ? ClusterUpdates::status() : [],
@@ -68,29 +68,17 @@ final class UpdateController
         Response::redirect('/settings/update');
     }
 
-    /**
-     * Das Panel aktualisieren, samt Hosting-Servern: Haupt- und Hosting-Server sprechen
-     * miteinander und sollen denselben Stand haben. Die Hosting-Server zuerst, weil der
-     * eigene Lauf PHP neu lädt.
-     */
+    /** Das Panel aktualisieren, samt Hosting-Servern (PanelUpdate::start()). */
     public function panelUpgrade(array $params = []): void
     {
-        $manager = $this->open();
-        $fehler = [];
+        $this->open();
         try {
             if (!PanelUpdate::status()['available']) {
                 throw new RuntimeException(t('panel_update.up_to_date'));
             }
-            $auftrag = $manager->createJob(UpdateManager::ACTION_PANEL);
-            foreach (ClusterUpdates::available() ? ClusterUpdates::dispatch(UpdateManager::ACTION_PANEL) : [] as $knoten) {
-                if (!$knoten['ok']) {
-                    $fehler[] = $knoten['name'] . ': ' . $knoten['message'];
-                }
-            }
-            AuditLog::record('panel_update', PanelUpdate::status()['latest']);
-            $manager->startWorker($auftrag);
+            [, $fehler] = PanelUpdate::start();
         } catch (RuntimeException $problem) {
-            $fehler[] = $problem->getMessage();
+            $fehler = [$problem->getMessage()];
         }
         Flash::set($fehler === [] ? 'success' : 'error', $fehler === [] ? t('panel_update.started') : implode(' · ', $fehler));
         Response::redirect('/settings/update');

@@ -119,6 +119,12 @@ final class BackupRepository extends Repository
         return $this->fetchOne('SELECT * FROM backup_jobs WHERE id = ?', [$id]);
     }
 
+    /** Läuft gerade irgendwo eine Sicherung oder Wiederherstellung? */
+    public function anyRunning(): bool
+    {
+        return $this->fetchOne("SELECT id FROM backup_jobs WHERE status IN ('pending', 'running') LIMIT 1") !== null;
+    }
+
     /** Der Vorgang samt der Webseite, zu der er gehört. Der Arbeiter lädt beides in einem Zug. */
     public function findJobWithWebsite(int $id): ?array
     {

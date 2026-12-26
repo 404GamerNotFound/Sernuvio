@@ -446,6 +446,15 @@ if (!$dryRun) {
     }
 }
 
+// Neue Version von Sernuvio. Ganz am Ende: Danach tauscht der Helfer den Code dieses Programms aus.
+if (!$dryRun) {
+    try {
+        \Sernuvio\Core\PanelUpdate::autoIfDue(time());
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Panel-Update: ' . $fehler->getMessage() . "\n");
+    }
+}
+
 flock($lock, LOCK_UN);
 fclose($lock);
 

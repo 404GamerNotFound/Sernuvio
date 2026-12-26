@@ -2803,6 +2803,64 @@ pruefe('Panel-Update: nur unterschriebene Angaben zählen', static function (): 
     wahr(str_contains($helfer, "RELEASE_KEY = '" . \Sernuvio\Core\PanelUpdate::PUBLIC_KEY . "'"), 'gleicher Schlüssel im Helfer');
     wahr(preg_match('/^\d+\.\d+\.\d+$/D', \Sernuvio\Core\Version::NUMBER) === 1, 'Form der Version');
 });
+pruefe('Panel-Update von selbst: einmal je Nacht, höchstens dreimal, mit Meldung', static function (): void {
+    $p = \Sernuvio\Core\PanelUpdate::class;
+    $root = new \ReflectionProperty(\Sernuvio\Core\App::class, 'root');
+    $alt = $root->isInitialized() ? $root->getValue() : null;
+    $tmp = sys_get_temp_dir() . '/sv-auto-' . bin2hex(random_bytes(4));
+    mkdir($tmp . '/storage', 0700, true);
+    $root->setValue(null, $tmp);
+    try {
+        $t = strtotime('2026-12-26 12:00:00 UTC');
+        $termin = $p::slot($t);
+        wahr($termin > $t && $termin <= $t + 86400 && $p::slot($termin) > $termin + 80000, 'nächste Nacht, danach die übernächste');
+        $starts = 0;
+        $post = [];
+        $lage = ['current' => '1.0.0', 'latest' => '1.1.0', 'available' => true];
+        $job = [\Sernuvio\Core\UpdateManager::JOB_RUNNING, ''];
+        $wartet = $an = false;
+        $lauf = static function (int $zeit) use (&$starts, &$post, &$lage, &$job, &$wartet, &$an, $p): int {
+            $vorher = $starts;
+            $p::autoIfDue($zeit, ['status' => $lage, 'enabled' => $an, 'wait' => static function () use (&$wartet): bool { return $wartet; },
+                'start' => static function () use (&$starts): array { $starts++; return ['a' . $starts, []]; },
+                'job' => static function () use (&$job): array { return $job; },
+                'notify' => static function (bool $gut, string $v, string $d) use (&$post): void { $post[] = [$gut, $v, $d]; }]);
+
+            return $starts - $vorher;
+        };
+        gleich([0, 0], [$lauf($t), $lauf($termin + 1)], 'abgeschaltet');
+        $an = true;
+        gleich([0, 0], [$lauf($t), $lauf($termin - 60)], 'erst nachts');
+        $wartet = true;
+        gleich(0, $lauf($termin + 60), 'nicht während einer Sicherung');
+        $wartet = false;
+        gleich([1, 0], [$lauf($termin + 120), $lauf($termin + 180)], 'ein Start, dann warten');
+        $job = [\Sernuvio\Core\UpdateManager::JOB_FAILED, 'Prüfsumme'];
+        $lauf($termin + 240);
+        gleich([[false, '1.1.0', 'Prüfsumme']], $post);
+        gleich([0, 1], [$lauf($termin + 300), $lauf($termin + 86400 + 120)], 'nächster Versuch erst in der Nacht darauf');
+        $lauf($termin + 86400 + 180);
+        gleich(1, $lauf($termin + 2 * 86400 + 120));
+        $lauf($termin + 2 * 86400 + 180);
+        gleich([0, 3], [$lauf($termin + 5 * 86400), count($post)], 'nach drei Versuchen Schluss');
+        $lage['latest'] = '1.2.0';
+        $t2 = $termin + 6 * 86400;
+        gleich([0, 1], [$lauf($t2), $lauf($p::slot($t2) + 5)], 'neue Version, neuer Anlauf; auch nachgeholt');
+        $job = [\Sernuvio\Core\UpdateManager::JOB_DONE, ''];
+        $lauf($p::slot($t2) + 60);
+        gleich(3, count($post), 'der laufende Durchgang kennt noch die alte Version');
+        $lage = ['current' => '1.2.0', 'latest' => '1.2.0', 'available' => false];
+        $lauf($p::slot($t2) + 120);
+        gleich([true, '1.2.0', ''], $post[3] ?? null);
+        $lauf($p::slot($t2) + 180);
+        gleich([], json_decode((string) file_get_contents($tmp . '/storage/panel-update.json'), true)['auto'], 'aufgeräumt');
+    } finally {
+        array_map('unlink', glob($tmp . '/storage/*') ?: []);
+        rmdir($tmp . '/storage');
+        rmdir($tmp);
+        $root->setValue(null, $alt ?? dirname(__DIR__));
+    }
+});
 pruefe('Paket tauscht jeden installierten Helfer aus', static function (): void {
     preg_match('/^HELFER=\(([^)]+)\)/m', (string) file_get_contents(__DIR__ . '/../install.sh'), $soll);
     preg_match('/^for helper in (.+); do/m', (string) file_get_contents(__DIR__ . '/../deploy/apply-release.sh'), $ist);

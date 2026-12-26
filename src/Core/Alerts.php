@@ -30,7 +30,8 @@ final class Alerts
     public static function collect(array $websites, bool $admin, int $userId): array
     {
         $aus = $admin && MonitorManager::isEnabled() ? self::server() : [];
-        if ($admin && ($neu = PanelUpdate::status())['available']) {
+        // Kommt die neue Version nachts von selbst, gibt es nichts zu tun
+        if ($admin && ($neu = PanelUpdate::status())['available'] && PanelUpdate::autoInfo(time())['at'] === 0) {
             $aus[] = self::alert('panel-update:' . $neu['latest'], 'low', t('panel_update.alert', ['version' => $neu['latest']]), '', '/settings/update');
         }
         $eigene = [];

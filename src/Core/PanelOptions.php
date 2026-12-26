@@ -58,6 +58,8 @@ final class PanelOptions
             'backups.keep_jobs' => ['type' => 'int', 'default' => 20, 'min' => 5, 'max' => 500],
         ],
         'updates' => [
+            'update.panel_auto' => ['type' => 'bool', 'default' => true, 'hint' => true],
+            'update.panel_auto_hour' => ['type' => 'int', 'default' => 5, 'min' => 0, 'max' => 23, 'unit' => 'hour'],
             'update.schedule' => ['type' => 'choice', 'default' => '', 'values' => ['', 'daily', 'weekly'], 'hint' => true],
             'update.schedule_weekday' => ['type' => 'choice', 'default' => 7, 'values' => ['1', '2', '3', '4', '5', '6', '7'], 'cast' => 'int'],
             'update.schedule_hour' => ['type' => 'int', 'default' => 4, 'min' => 0, 'max' => 23, 'unit' => 'hour'],
