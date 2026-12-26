@@ -57,7 +57,10 @@ final class DiscoveryManager
         }
 
         $args = preg_split('/\s+/', $command) ?: [];
-        $lauf = $this->exec($args, max(5, (int) App::config('discovery.timeout', 20)));
+        $lauf = ProcessRunner::run($args, null, [
+            'PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+            'LC_ALL' => 'C',
+        ], max(5, (int) App::config('discovery.timeout', 20)), 1048576);
 
         if ($lauf['code'] !== 0) {
             return [
@@ -212,80 +215,5 @@ final class DiscoveryManager
         }
 
         return $belegt;
-    }
-
-    /**
-     * Den Helfer aufrufen. Ohne Shell, mit Frist: hängt der Webserver beim
-     * Prüfen seiner eigenen Konfiguration, soll die Seite trotzdem antworten.
-     *
-     * @param list<string> $args
-     * @return array{code: int, output: string}
-     */
-    private function exec(array $args, int $timeout): array
-    {
-        $descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $process = @proc_open($args, $descriptors, $pipes, null, [
-            'PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-            'LC_ALL' => 'C',
-        ]);
-
-        if (!is_resource($process)) {
-            return ['code' => -1, 'output' => ''];
-        }
-
-        foreach ([1, 2] as $nummer) {
-            stream_set_blocking($pipes[$nummer], false);
-        }
-
-        $ausgabe = '';
-        $ende = microtime(true) + $timeout;
-
-        while (true) {
-            $lesen = array_filter([$pipes[1], $pipes[2]], static fn ($p) => is_resource($p) && !feof($p));
-
-            if ($lesen !== []) {
-                $schreiben = $sonst = null;
-
-                if (stream_select($lesen, $schreiben, $sonst, 1) > 0) {
-                    foreach ($lesen as $pipe) {
-                        $stueck = fread($pipe, 65536);
-
-                        if (is_string($stueck) && strlen($ausgabe) < 2097152) {
-                            $ausgabe .= $stueck;
-                        }
-                    }
-                }
-            }
-
-            $status = proc_get_status($process);
-
-            if (!$status['running']) {
-                break;
-            }
-
-            if (microtime(true) > $ende) {
-                proc_terminate($process, 9);
-                foreach ([1, 2] as $nummer) {
-                    fclose($pipes[$nummer]);
-                }
-                proc_close($process);
-
-                return ['code' => 124, 'output' => $ausgabe];
-            }
-        }
-
-        foreach ([1, 2] as $nummer) {
-            if (is_resource($pipes[$nummer])) {
-                $rest = stream_get_contents($pipes[$nummer]);
-
-                if (is_string($rest)) {
-                    $ausgabe .= $rest;
-                }
-
-                fclose($pipes[$nummer]);
-            }
-        }
-
-        return ['code' => proc_close($process), 'output' => $ausgabe];
     }
 }

@@ -42,7 +42,7 @@ final class License
     private static ?array $cache = null;
 
     /**
-     * @return array{type: string, usable: bool, until: int, key_hint: string, checked_at: int, error: string}
+     * @return array{type: string, usable: bool, until: int, key_hint: string, install_id: string, checked_at: int, error: string}
      *         type: node, trial, licensed, pending, trial_expired, expired, unreachable, moved, revoked, unknown_key, too_many_moves, clock
      */
     public static function state(): array
@@ -52,7 +52,7 @@ final class License
         }
         if (ClusterHosting::isWorker()) {
             // Hosting-Knoten gehören zur Lizenz ihres Hauptservers
-            return self::$cache = ['type' => 'node', 'usable' => true, 'until' => 0, 'key_hint' => '', 'checked_at' => 0, 'error' => ''];
+            return self::$cache = ['type' => 'node', 'usable' => true, 'until' => 0, 'key_hint' => '', 'install_id' => '', 'checked_at' => 0, 'error' => ''];
         }
         $s = self::read();
         if (!isset($s['since'])) {
@@ -65,7 +65,7 @@ final class License
         }
 
         return self::$cache = ['type' => $aus['type'], 'usable' => $aus['usable'], 'until' => $aus['until'], 'key_hint' => (string) ($b['key_hint'] ?? ''),
-            'checked_at' => (int) ($s['checked_at'] ?? 0), 'error' => (string) ($s['error'] ?? '')];
+            'install_id' => (string) ($s['install_id'] ?? ''), 'checked_at' => (int) ($s['checked_at'] ?? 0), 'error' => (string) ($s['error'] ?? '')];
     }
 
     /**

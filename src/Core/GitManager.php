@@ -415,7 +415,9 @@ final class GitManager
             }
         }
 
+        // Bis PHP 8.2 kennt proc_close() den Rückgabewert nicht mehr, wenn proc_get_status() ihn schon geholt hat
         $code = proc_close($process);
+        $code = $code === -1 ? $status['exitcode'] : $code;
 
         if ($killed) {
             return [

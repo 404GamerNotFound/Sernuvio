@@ -54,5 +54,18 @@ A="$(lauf)"
 hat "zu wenig Platz vorher gemeldet" "nur noch 1200 MB frei" "$A"
 hat "nicht zugeteilter Platz genannt" "lvextend -r -l +100%FREE /dev/mapper/ubuntu--vg-ubuntu--lv" "$A"
 
+# sudo-rs kennt requiretty nicht: Die Regel muss trotzdem durchgehen, sonst läuft kein Helfer
+{ echo "PROJEKT='$PROJEKT'; PANELUSER=sernuvio"; teil '^sudo_regel_bauen()' '^}'; echo "sudo_regel_bauen '$T/regel'; cat '$T/regel'"; } > "$T/sudo.sh"
+printf '#!/bin/sh\n! grep -q "^Defaults.*requiretty" "$2"\n' > "$T/bin/visudo"; chmod 0755 "$T/bin/visudo"
+A="$(PATH="$T/bin:$PATH" bash "$T/sudo.sh")"
+hat_nicht "sudo-rs: Zeile entfällt" "!requiretty" "$A"
+hat "sudo-rs: Helfer bleiben erlaubt" 'sernuvio ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-discover ""' "$A"
+hat "sudo-rs: Aufträge gehen durch" 'env_keep += "SERNUVIO_VPN"' "$A"
+rm "$T/bin/visudo"
+if command -v visudo >/dev/null; then
+    A="$(PATH="$T/bin:$PATH" bash "$T/sudo.sh")"
+    hat "echtes sudo: Zeile bleibt" "Defaults:sernuvio !requiretty" "$A"
+fi
+
 [ "$FEHLER" -eq 0 ] && echo "Installer: alles in Ordnung"
 exit "$FEHLER"

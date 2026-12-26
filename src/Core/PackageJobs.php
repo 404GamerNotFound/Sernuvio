@@ -438,7 +438,8 @@ abstract class PackageJobs
                 static::append($datei, $teil);
             }
 
-            if (!proc_get_status($prozess)['running']) {
+            $status = proc_get_status($prozess);
+            if (!$status['running']) {
                 $rest = (string) stream_get_contents($leitungen[1]);
 
                 if ($rest !== '') {
@@ -461,7 +462,9 @@ abstract class PackageJobs
         }
 
         @fclose($leitungen[1]);
+        // Bis PHP 8.2 kennt proc_close() den Rückgabewert nicht mehr, wenn proc_get_status() ihn schon geholt hat
         $code = proc_close($prozess);
+        $code = $code === -1 ? $status['exitcode'] : $code;
 
         static::afterRun($id);
 

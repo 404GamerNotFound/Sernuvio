@@ -176,7 +176,8 @@ final class Lauf
                 }
             }
 
-            if (!proc_get_status($prozess)['running']) {
+            $status = proc_get_status($prozess);
+            if (!$status['running']) {
                 foreach ([1, 2] as $nummer) {
                     $rest = (string) stream_get_contents($leitungen[$nummer]);
                     $text .= $rest;
@@ -199,7 +200,11 @@ final class Lauf
         fclose($leitungen[1]);
         fclose($leitungen[2]);
 
-        return ['code' => proc_close($prozess), 'output' => $text];
+        // Bis PHP 8.2 kennt proc_close() den Rückgabewert nicht mehr, wenn proc_get_status() ihn schon geholt hat
+        $code = proc_close($prozess);
+        $code = $code === -1 ? $status['exitcode'] : $code;
+
+        return ['code' => $code, 'output' => $text];
     }
 
     /**

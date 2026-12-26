@@ -4402,6 +4402,7 @@ return [
     'license.locked_customer' => 'Ahora no es posible hacer cambios. Ponte en contacto con tu proveedor.',
     'license.locked_detail' => 'Los sitios web, el correo, las bases de datos, los certificados y las copias siguen funcionando. Puedes ver todo y descargar tus datos.',
     'license.key' => 'Clave de licencia',
+    'license.install_id' => 'Identificador de este panel',
     'license.checked_at' => 'Última comprobación',
     'license.last_error' => 'Último error',
     'license.enter' => 'Introducir clave',

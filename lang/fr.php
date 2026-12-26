@@ -4215,6 +4215,7 @@ return [
     'license.locked_customer' => 'Les modifications ne sont pas possibles pour le moment. Contactez votre hébergeur.',
     'license.locked_detail' => 'Les sites web, la messagerie, les bases de données, certificats et sauvegardes continuent de fonctionner. Vous pouvez tout consulter et télécharger vos données.',
     'license.key' => 'Clé de licence',
+    'license.install_id' => 'Identifiant de ce panneau',
     'license.checked_at' => 'Dernière vérification',
     'license.last_error' => 'Dernière erreur',
     'license.enter' => 'Saisir une clé',

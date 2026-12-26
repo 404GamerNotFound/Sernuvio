@@ -24,6 +24,9 @@ $farbe = !$state['usable'] ? 'danger' : ($typ === 'licensed' || $typ === 'node' 
             <?php if ($state['key_hint'] !== ''): ?>
                 <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('license.key')) ?></dt><dd class="col-sm-8 sv-mono"><?= e($state['key_hint']) ?></dd>
             <?php endif; ?>
+            <?php if ($state['install_id'] !== ''): ?>
+                <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('license.install_id')) ?></dt><dd class="col-sm-8 sv-mono text-break"><?= e($state['install_id']) ?></dd>
+            <?php endif; ?>
             <?php if ($state['checked_at'] > 0): ?>
                 <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('license.checked_at')) ?></dt><dd class="col-sm-8"><?= e(date('d.m.Y H:i', $state['checked_at'])) ?></dd>
             <?php endif; ?>

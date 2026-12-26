@@ -4412,6 +4412,7 @@ return [
     'license.locked_customer' => 'Änderungen sind gerade nicht möglich. Bitte wende dich an deinen Anbieter.',
     'license.locked_detail' => 'Webseiten, Mail, Datenbanken, Zertifikate und Sicherungen laufen weiter. Du kannst alles ansehen und deine Daten herunterladen.',
     'license.key' => 'Lizenzschlüssel',
+    'license.install_id' => 'Kennung dieses Panels',
     'license.checked_at' => 'Zuletzt geprüft',
     'license.last_error' => 'Letzter Fehler',
     'license.enter' => 'Schlüssel eintragen',

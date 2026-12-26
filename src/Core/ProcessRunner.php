@@ -73,7 +73,8 @@ final class ProcessRunner
                 }
             }
 
-            if (!proc_get_status($process)['running']) {
+            $status = proc_get_status($process);
+            if (!$status['running']) {
                 break;
             }
 
@@ -96,7 +97,9 @@ final class ProcessRunner
             }
         }
 
+        // Bis PHP 8.2 kennt proc_close() den Rückgabewert nicht mehr, wenn proc_get_status() ihn schon geholt hat
         $code = proc_close($process);
+        $code = $code === -1 ? $status['exitcode'] : $code;
 
         if ($killed) {
             return ['code' => 124,

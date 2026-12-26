@@ -1,4 +1,4 @@
-# Sernuvio: Erlaubt dem Panel-Benutzer genau vierzehn Befehle als root.
+# Sernuvio: Erlaubt dem Panel-Benutzer genau die unten genannten Befehle als root.
 #
 # install.sh ersetzt @PANEL_USER@ und prüft die fertige Datei mit visudo.
 #
@@ -7,25 +7,9 @@
 # Alle Helfer holen sich ihre Vorgaben aus Dateien unter /etc/sernuvio/,
 # die root gehören, und nehmen deshalb keine Argumente entgegen.
 #
-Defaults!/usr/local/sbin/sernuvio-apply    !requiretty
-Defaults!/usr/local/sbin/sernuvio-php      !requiretty
-Defaults!/usr/local/sbin/sernuvio-cert     !requiretty
-Defaults!/usr/local/sbin/sernuvio-discover !requiretty
-Defaults!/usr/local/sbin/sernuvio-update   !requiretty
-Defaults!/usr/local/sbin/sernuvio-site-isolation !requiretty
-Defaults!/usr/local/sbin/sernuvio-terminal !requiretty
-Defaults!/usr/local/sbin/sernuvio-composer !requiretty
-Defaults!/usr/local/sbin/sernuvio-python   !requiretty
-Defaults!/usr/local/sbin/sernuvio-node     !requiretty
-Defaults!/usr/local/sbin/sernuvio-firewall !requiretty
-Defaults!/usr/local/sbin/sernuvio-mail     !requiretty
-Defaults!/usr/local/sbin/sernuvio-fpm-pool !requiretty
-Defaults!/usr/local/sbin/sernuvio-sitetool !requiretty
-Defaults!/usr/local/sbin/sernuvio-phpapp   !requiretty
-Defaults!/usr/local/sbin/sernuvio-docker   !requiretty
-Defaults!/usr/local/sbin/sernuvio-ssh      !requiretty
-Defaults!/usr/local/sbin/sernuvio-protect  !requiretty
-Defaults!/usr/local/sbin/sernuvio-vpn      !requiretty
+# Nur für alte Vorgaben mit requiretty. sudo-rs (Ubuntu ab 25.10) kennt die Einstellung nicht
+# und lehnt die ganze Datei ab; install.sh lässt die Zeile dort weg.
+Defaults:@PANEL_USER@ !requiretty
 
 # Der Terminal-Helfer bekommt seinen Auftrag über diese eine Variable. Sie
 # enthält Kennung, Domain und Fenstergröße der Sitzung — nichts Geheimes, und

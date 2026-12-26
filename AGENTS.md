@@ -301,6 +301,10 @@ alten Benutzer wird neu gestartet und unter dem neuen Konto geprüft.
 LVM-Platz. Endet es über `set -e`, meldet ein ERR-Trap Datei und Zeile. **Falle:** `systemctl list-unit-files` endet ohne
 Treffer mit 1; mit `pipefail` braucht so eine Zuweisung `|| true`.
 
+**sudo-rs** (Ubuntu ab 25.10) lehnt eine sudoers-Datei mit unbekannter Einstellung ganz ab. `requiretty` in unserer Regel hieß dort: kein
+einziger Helfer lief, gemeldet am 26.12.2026 beim Anlegen einer Webseite. `sudo_regel_bauen` lässt die Zeile weg, wenn `visudo` sie nicht
+annimmt. Neue `Defaults` nur, wenn beide sie kennen. Gegen sudo-rs nur am Quelltext (0.2.13) geprüft.
+
 **Beim Bauen aufgefallen, beides echte Fallen:**
 
 1. Liegt das Projekt an einer Stelle, die der Webserver-Benutzer nicht betreten darf (etwa unter
@@ -369,6 +373,7 @@ in `templates/setup/`, Texte `setup.*`. Ein Test prüft, dass `install.sh` jeden
 - **Noch nie eine Antwort bekommen:** sieben Tage läuft alles (`pending`), damit ein Update niemanden aussperrt.
 - **Grenze:** Es ist PHP auf einem Server, auf dem der Kunde root ist. Wer den Code ändert, kommt daran vorbei; nur Kopieren von Dateien,
   Zurückstellen der Uhr, ein eigener Lizenzserver oder eine Neuinstallation reichen nicht.
+- **Testzeit verlängern:** nur der Betreiber auf sernuvio.de (`/admin/testversionen`). Dafür zeigt `/settings/license` die Kennung (`install_id`).
 - In der App gibt es keinen Verweis auf den Kauf (Regel des App Store), nur die Meldung.
 - Geprüft: ganzer Ablauf gegen einen lokalen Lizenzserver, get.sh bis zum Start von `install.sh`, die Migration für sich. **Nicht geprüft:**
   Installation und Update auf einem echten Server, `sernuvio-apply` als root.

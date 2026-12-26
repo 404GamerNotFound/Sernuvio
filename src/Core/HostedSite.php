@@ -37,7 +37,8 @@ final class HostedSite
         if (DiscoveryManager::isEnabled() && $discovery->helperInstalled()) {
             $scan = $discovery->scan();
             if (!$scan['ok']) {
-                throw new RuntimeException(t('hosting.webserver_failed'));
+                // Den Grund nur Administratoren zeigen, er kann Pfade des Servers nennen
+                throw new RuntimeException(t('hosting.webserver_failed') . (Auth::isAdmin() ? ' ' . mb_substr(trim($scan['error']), 0, 500) : ''));
             }
             foreach ($scan['sites'] as $entry) {
                 if ($domain === $entry['domain'] || in_array($domain, (array) ($entry['aliases'] ?? []), true)) {

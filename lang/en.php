@@ -4402,6 +4402,7 @@ return [
     'license.locked_customer' => 'Changes are not possible right now. Please contact your provider.',
     'license.locked_detail' => 'Websites, mail, databases, certificates and backups keep running. You can view everything and download your data.',
     'license.key' => 'License key',
+    'license.install_id' => 'ID of this panel',
     'license.checked_at' => 'Last checked',
     'license.last_error' => 'Last error',
     'license.enter' => 'Enter key',
