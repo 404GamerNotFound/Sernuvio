@@ -366,11 +366,16 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
   Geschäftstätigkeit bereitgestellt wird. Ein Preis hebt das auf, ebenso personenbezogene Daten, die für etwas anderes als Sicherheit,
   Kompatibilität und Interoperabilität dienen. **Deshalb nichts einbauen, was Daten sammelt, wirbt, Konten verlangt oder etwas verkauft**, ohne
   den Betreiber ausdrücklich zu fragen. Das betrifft nicht `billing`: Damit rechnet ein Hoster mit seinen eigenen Kunden ab.
-- `License::state()` liefert immer `opensource`, unbegrenzt und ohne Anfrage an sernuvio.de. Seite `/settings/license`.
+- `License::state()` liefert immer `opensource`, unbegrenzt und ohne Lizenzabfrage. Seite `/settings/license`.
 - **Die alte Prüfung bleibt im Code** (Bescheinigung, Schreibschutz, Schlüssel) und gilt nur mit `license.required = true` in `config/app.php`.
   Aus dem root-Helfer `sernuvio-apply` ist sie entfernt.
 - Panels bis 0.15 fragen noch; sernuvio.de antwortet jedem mit einer unbegrenzten Lizenz und speichert nichts (`sales = false` dort).
-- **Quellcode anbieten** (AGPL, Abschnitt 13): `License::source()` steht in der Seitenleiste und auf den Seiten ohne Anmeldung. Nicht entfernen.
+- **Tägliche Meldung** (`Core\UsageReport`, `usage_report.enabled`, Vorgabe an, auf Wunsch des Betreibers): zufällige Kennung, Version, System,
+  PHP, Webserver an `POST /api/v1/report`. Zweck ist nur Sicherheit und Verträglichkeit; **keine weiteren Felder**, vor allem nichts über Webseiten
+  oder Kunden. Erst eine Stunde nach dem Start, zwei Wochen Hinweis auf der Startseite. Abschalten löscht den Eintrag dort (`off`). Knoten melden sich
+  nicht. In der Web-Einrichtung nur beim ersten Mal wählbar (`--without-usage-report`).
+- **Quellcode anbieten** (AGPL, Abschnitt 13): Er liegt unter `sernuvio.de/quellcode`, weil das Repository privat ist; `rollout.sh package` baut dafür
+  `sernuvio-<version>-source.tar.gz` aus allen Dateien im Git (auch `AGENTS.md`). `License::source()` steht in der Seitenleiste und auf den Seiten ohne Anmeldung. Nicht entfernen.
   Wer eine veränderte Fassung anbietet, setzt `source_url` in `config/app.php`.
 - Neue mitgelieferte Teile brauchen eine Lizenz, die zur AGPL-3.0 passt, und gehören in den Abschnitt „Lizenz“ der `README.md`.
 - **Dieses Repository ist zur Veröffentlichung bestimmt:** keine Hostnamen, IP-Adressen, Namen oder Zugänge echter Server. Betriebsnotizen

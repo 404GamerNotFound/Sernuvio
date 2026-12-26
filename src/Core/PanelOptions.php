@@ -35,6 +35,7 @@ final class PanelOptions
             'url' => ['type' => 'origin', 'default' => '', 'hint' => true],
             'timezone' => ['type' => 'timezone', 'default' => 'Europe/Berlin'],
             'cron.timezone' => ['type' => 'timezone', 'default' => '', 'empty' => true, 'env' => 'SERNUVIO_TIMEZONE', 'hint' => true],
+            'usage_report.enabled' => ['type' => 'bool', 'default' => true, 'hint' => true],
             'audit.keep_days' => ['type' => 'int', 'default' => 365, 'min' => 30, 'max' => 3650, 'unit' => 'days'],
         ],
         'login' => [

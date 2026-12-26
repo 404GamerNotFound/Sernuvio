@@ -44,5 +44,11 @@ $schalter = static fn (string $name, string $parent = ''): string => View::parti
             <?= $feld(['name' => 'ignore', 'label' => 'setup.ignore', 'value' => $a['ignore'], 'required' => false, 'hint' => 'setup.ignore_hint', 'attributes' => 'spellcheck="false"']) ?>
         </div>
     </fieldset>
+    <?php if (!$facts['installed']): ?>
+    <fieldset class="mt-4">
+        <legend class="h6"><?= e(t('usage_report.title')) ?></legend>
+        <?= $schalter('usage_report') ?>
+    </fieldset>
+    <?php endif; ?>
     <?= View::partial('setup/form', compact('step', 'csrf', 'reached')) ?>
 </form>

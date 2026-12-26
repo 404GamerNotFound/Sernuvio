@@ -5,6 +5,7 @@ declare(strict_types=1);
  * @var array{type: string, usable: bool, until: int, key_hint: string, checked_at: int, error: string} $state
  * @var string $shop
  * @var string $source
+ * @var array<string, string>|null $report was gemeldet wird, null: abgeschaltet
  */
 $typ = $state['type'];
 $tage = $state['until'] > 0 ? max(0, (int) ceil(($state['until'] - time()) / 86400)) : 0;
@@ -23,6 +24,21 @@ if ($typ === 'opensource'): ?>
             <a class="btn btn-primary" href="<?= e($source) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a>
             <a class="btn sv-chip" href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener"><?= e(t('license.os_text')) ?></a>
         </div>
+    </div>
+</div>
+<div class="card mt-4" style="max-width: 44rem">
+    <div class="card-body">
+        <h2 class="h6"><?= e(t('usage_report.title')) ?></h2>
+        <p><?= e(t($report === null ? 'usage_report.off' : 'usage_report.on')) ?></p>
+        <?php if ($report !== null): ?>
+            <dl class="row small">
+                <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('usage_report.id')) ?></dt><dd class="col-sm-8"><?= e(t('usage_report.id_text')) ?></dd>
+                <?php foreach (['version' => 'Sernuvio', 'os' => t('usage_report.os'), 'php' => 'PHP', 'webserver' => t('usage_report.webserver')] as $feld => $name): ?>
+                    <dt class="col-sm-4 fw-normal text-secondary"><?= e($name) ?></dt><dd class="col-sm-8 sv-mono"><?= e($report[$feld]) ?></dd>
+                <?php endforeach; ?>
+            </dl>
+        <?php endif; ?>
+        <a class="btn sv-chip" href="/settings/options?group=general"><?= e(t('usage_report.change')) ?></a>
     </div>
 </div>
 <?php return; endif;

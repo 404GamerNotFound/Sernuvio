@@ -20,9 +20,9 @@ Paket per SFTP nach /root/sernuvio-update.run laden und als root ausführen:
 
   ./rollout.sh package [ORDNER]
 
-„package“ baut die drei Dateien für den Download auf sernuvio.de: das Paket für
-neue Server, das Paket für bestehende (beide ohne interne Projektunterlagen)
-und latest.json. Sie gehören nach storage/releases/ der Webseite.
+„package“ baut die vier Dateien für sernuvio.de: das Paket für neue Server, das
+Paket für bestehende (beide ohne Unterlagen für Entwickler), den vollständigen
+Quellcode und latest.json. Sie gehören nach storage/releases/ der Webseite.
 
 „deploy“ baut dasselbe Paket und überträgt es über den vorhandenen OpenSSH-
 Zugang. Die Hostschlüssel müssen bereits hinterlegt sein. Ohne Hostargumente
@@ -40,7 +40,7 @@ build() {
         cd "$root"
         find bin database deploy lang public resources src templates -type f -print
         printf '%s\n' install.sh composer.json config/routes.php README.md
-        # Beschreibt die eigenen Server; hat in einem öffentlichen Paket nichts zu suchen
+        # Braucht nur, wer entwickelt; steckt im Quellarchiv
         if [ -z "${oeffentlich:-}" ]; then printf '%s\n' rollout.sh AGENTS.md; fi
         for file in LICENSE composer.lock; do
             if [ -f "$file" ]; then printf '%s\n' "$file"; fi
@@ -113,14 +113,26 @@ if [ "$mode" = package ]; then
     chmod -R u+rwX,go+rX,go-w "$work/neu/sernuvio"
     COPYFILE_DISABLE=1 tar --format=ustar -czf "$ordner/sernuvio-$version.tar.gz" -C "$work/neu" sernuvio
     chmod 0644 "$ordner/sernuvio-$version.tar.gz"
+    # Der ganze Quellcode samt Tests und Bauskripten, für sernuvio.de/quellcode (AGPL-3.0)
+    mkdir -p "$work/quelle/sernuvio-$version"
+    while IFS= read -r file; do
+        [[ "$file" =~ ^[a-zA-Z0-9._/-]+$ && "$file" != .claude/* && "$file" != *.tmp && "$file" != *.local.* && -f "$root/$file" && ! -L "$root/$file" ]] || continue
+        mkdir -p "$work/quelle/sernuvio-$version/$(dirname "$file")"
+        cp -p "$root/$file" "$work/quelle/sernuvio-$version/$file"
+    done < <(git -C "$root" ls-files)
+    [ -f "$work/quelle/sernuvio-$version/install.sh" ] || fail 'Das Quellarchiv ist leer.'
+    if grep -rqE '^[A-Za-z0-9+/]{64}$' "$work/quelle"; then fail 'Im Quellarchiv steht ein privater Schlüssel.'; fi
+    chmod -R u+rwX,go+rX,go-w "$work/quelle"
+    COPYFILE_DISABLE=1 tar --format=ustar -czf "$ordner/sernuvio-$version-source.tar.gz" -C "$work/quelle" "sernuvio-$version"
+    chmod 0644 "$ordner/sernuvio-$version-source.tar.gz"
     if [ -z "${SERNUVIO_RELEASE_KEY:-}" ] && [ -r "$HOME/.config/sernuvio/release.key" ]; then
         SERNUVIO_RELEASE_KEY="$(cat "$HOME/.config/sernuvio/release.key")"
     fi
     [ -n "${SERNUVIO_RELEASE_KEY:-}" ] || fail 'Der Schlüssel zum Unterschreiben fehlt (SERNUVIO_RELEASE_KEY oder ~/.config/sernuvio/release.key).'
     SERNUVIO_RELEASE_KEY="$SERNUVIO_RELEASE_KEY" php -r '
         [, $ordner, $v, $klasse] = $argv; $d = [];
-        foreach (["" => "tar.gz", "update_" => "run"] as $p => $endung) {
-            $f = "sernuvio-$v.$endung";
+        foreach (["" => ".tar.gz", "update_" => ".run", "source_" => "-source.tar.gz"] as $p => $endung) {
+            $f = "sernuvio-$v$endung";
             $d += [$p . "file" => $f, $p . "sha256" => hash_file("sha256", "$ordner/$f"), $p . "size" => filesize("$ordner/$f")];
         }
         $text = json_encode(["version" => $v, "date" => date("Y-m-d"), "notes" => mb_strcut(trim((string) getenv("SERNUVIO_NOTES")), 0, 8000)] + $d, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);

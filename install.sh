@@ -95,6 +95,7 @@ MIT_WEBMAIL=1
 MIT_ANALYTICS=1
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
+OHNE_MELDUNG=0
 HD_SSH_KEYS_ONLY=0
 HD_SSH_VPN_ONLY=0
 HD_SSH_SFTP=0
@@ -188,6 +189,8 @@ Sernuvio — Einrichtung
                            Beide SSH-Schalter gelten 10 Minuten auf Probe, wenn die
                            laufende Sitzung nicht beweist, dass man noch hereinkommt.
                            Ohne Schalter fragt der Installer danach.
+  --without-usage-report   ohne tägliche Meldung an sernuvio.de (zufällige Kennung, Version,
+                           Betriebssystem, PHP, Webserver; keine Domains, keine Kundendaten)
   --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
   --without-mail           ohne Mail (Postfix, Dovecot, OpenDKIM, Rspamd, Sieve)
   --without-webmail        ohne Webmail (Roundcube unter /webmail/ auf der Adresse der Oberfläche)
@@ -248,6 +251,7 @@ for arg in "$@"; do
         --without-analytics) MIT_ANALYTICS=0 ;;
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
         --without-auto-updates) HD_AUTO_UPDATES=0 ;;
+        --without-usage-report) OHNE_MELDUNG=1 ;;
         --ssh-keys-only)     HD_SSH_KEYS_ONLY=1 ;;
         --ssh-vpn-only)      HD_SSH_VPN_ONLY=1 ;;
         --ssh-include-sftp)  HD_SSH_SFTP=1 ;;
@@ -1611,6 +1615,15 @@ if sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/migrate.php"; then
     ok "Migrationen angewendet."
 else
     abbruch "Die Migrationen sind gescheitert."
+fi
+if [ "$OHNE_MELDUNG" -eq 1 ]; then
+    if sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/settings.php" --set usage_report.enabled=0 >/dev/null; then
+        ok "Tägliche Meldung an sernuvio.de abgeschaltet."
+    else
+        fehler "Die tägliche Meldung an sernuvio.de ließ sich nicht abschalten. Bitte unter Einstellungen → Betrieb nachholen."
+    fi
+elif [ ! -e /etc/sernuvio/installed ]; then
+    hinweis "Das Panel meldet sich einmal am Tag bei sernuvio.de (Kennung, Version, System, PHP, Webserver). Abschalten: --without-usage-report oder Einstellungen → Betrieb."
 fi
 
 # --- MySQL / MariaDB für Kundenwebseiten -----------------------------------

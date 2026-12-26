@@ -7,7 +7,7 @@ use RuntimeException;
 
 /**
  * Sernuvio ist Open Source (AGPL-3.0, Datei LICENSE). Jede Installation hat von selbst eine
- * unbegrenzte Lizenz: ohne Schlüssel, ohne Frist und ohne Anfrage an sernuvio.de.
+ * unbegrenzte Lizenz: ohne Schlüssel, ohne Frist und ohne Lizenzabfrage.
  *
  * Alles Weitere gilt nur mit `license.required` in config/app.php, was heute niemand setzt:
  * 14 Tage Testzeit, danach ein Schlüssel von sernuvio.de.
@@ -30,7 +30,9 @@ final class License
     public const CONTEXT = "sernuvio-license-v1\n";
     public const SHOP = 'https://sernuvio.de';
     /** Wer eine veränderte Fassung anbietet, trägt unter `source_url` seine eigene Adresse ein (AGPL-3.0, Abschnitt 13). */
-    public const SOURCE = 'https://github.com/404GamerNotFound/Sernuvio';
+    public const SOURCE = 'https://sernuvio.de/quellcode';
+    /** Vorgabe in config/app.php von 0.16.0; die Datei fasst ein Update nie an. */
+    private const OLD_SOURCE = 'https://github.com/404GamerNotFound/Sernuvio';
 
     /** Ohne je eine Antwort von sernuvio.de: so lange läuft alles, damit ein Update niemanden aussperrt. */
     public const PENDING_DAYS = 7;
@@ -117,7 +119,7 @@ final class License
     {
         $adresse = (string) App::config('source_url', self::SOURCE);
 
-        return str_starts_with($adresse, 'https://') ? $adresse : self::SOURCE;
+        return str_starts_with($adresse, 'https://') && $adresse !== self::OLD_SOURCE ? $adresse : self::SOURCE;
     }
 
     public static function usable(): bool

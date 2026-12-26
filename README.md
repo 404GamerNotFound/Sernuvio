@@ -143,12 +143,20 @@ Lässt du andere über das Netz mit einer **veränderten** Fassung arbeiten, mus
 Die Software kommt ohne Gewährleistung (Abschnitte 15 bis 17 der Lizenz). Sie wird unentgeltlich und außerhalb einer Geschäftstätigkeit
 entwickelt und bereitgestellt.
 
+Der Quellcode jeder veröffentlichten Version liegt unter [sernuvio.de/quellcode](https://sernuvio.de/quellcode).
+
+### Was das Panel an sernuvio.de überträgt
+
+Es fragt nach neuen Versionen und meldet einmal am Tag, dass es läuft: zufällige Kennung, Version, Betriebssystem, PHP-Version und Webserver. Keine
+Domains, keine Kundendaten. Abschalten geht bei der Einrichtung (`--without-usage-report`), unter **Einstellungen → Betrieb → Allgemein** oder mit
+`php bin/settings.php --set usage_report.enabled=0`. Der Eintrag auf sernuvio.de wird dann gelöscht.
+
 Mitgeliefert werden Bootstrap, Bootstrap Icons und xterm.js, alle unter der MIT-Lizenz. Das Matomo-Plugin in `deploy/matomo-plugin/` steht unter
 der GPL ab Version 3.
 
 ## Sicherheitslücken
 
-Bitte nicht als öffentliches Issue melden, sondern auf GitHub unter **Security → Report a vulnerability**.
+Bitte nicht als öffentliches Issue melden, sondern per E-Mail an die Adresse im [Impressum von sernuvio.de](https://sernuvio.de/impressum).
 
 ## Webserver-Verwaltung einrichten
 

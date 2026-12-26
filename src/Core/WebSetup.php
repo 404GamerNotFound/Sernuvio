@@ -16,7 +16,7 @@ final class WebSetup
     public const STEPS = ['check', 'account', 'server', 'services', 'games', 'review'];
 
     /** Zusagen, die der Betreiber abwählen kann, mit Vorgabe an. */
-    public const SERVICES = ['dns', 'mail', 'webmail', 'analytics', 'hardening', 'auto_updates'];
+    public const SERVICES = ['dns', 'mail', 'webmail', 'analytics', 'hardening', 'auto_updates', 'usage_report'];
 
     /**
      * @param array<string, mixed> $facts siehe SetupServer::facts()
@@ -125,7 +125,10 @@ final class WebSetup
 
         if ($step === 'services') {
             foreach (self::SERVICES as $dienst) {
-                $answers[$dienst] = $an($dienst);
+                // Auf einem eingerichteten Server steht dieser Schalter in der Oberfläche; install.sh kennt seinen Stand nicht
+                if ($dienst !== 'usage_report' || empty($facts['installed'])) {
+                    $answers[$dienst] = $an($dienst);
+                }
             }
             // Webmail ohne Mail und Updates ohne Schutz kennt install.sh nicht
             $answers['webmail'] = $answers['webmail'] && $answers['mail'];
@@ -249,8 +252,9 @@ final class WebSetup
             $aus[] = '--mysql-local';
         }
         foreach (['dns' => '--without-dns', 'mail' => '--without-mail', 'webmail' => '--without-webmail',
-            'analytics' => '--without-analytics', 'hardening' => '--without-hardening', 'auto_updates' => '--without-auto-updates'] as $feld => $schalter) {
-            if (!$a[$feld]) {
+            'analytics' => '--without-analytics', 'hardening' => '--without-hardening', 'auto_updates' => '--without-auto-updates',
+            'usage_report' => '--without-usage-report'] as $feld => $schalter) {
+            if (!($a[$feld] ?? true)) {
                 $aus[] = $schalter;
             }
         }

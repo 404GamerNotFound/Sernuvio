@@ -88,7 +88,7 @@ hat "Ergebnis nennt das Problem" "Zertifikat für spiele fehlt" "$SEITE"
 hat "Fehlerausgabe bleibt im Protokoll" "E: Meldung auf der Fehlerausgabe" "$(cat "$T/lauf/install.log")"
 hat "Ergebnis nennt die Adresse" ":18443/" "$SEITE"
 
-pruefe "Schalter" "--yes --webserver=nginx --admin-email=test@example.test --admin-name=Öl \"Q\" \$(id) --server-name=server1.example.test --panel-port=18443 --no-import-websites --mysql-local --without-dns --without-analytics --without-auto-updates --hardening-ignore=203.0.113.7 10.0.0.0/8" "$(tr '\n' ' ' < "$T/lauf/args" | sed 's/ $//')"
+pruefe "Schalter" "--yes --webserver=nginx --admin-email=test@example.test --admin-name=Öl \"Q\" \$(id) --server-name=server1.example.test --panel-port=18443 --no-import-websites --mysql-local --without-dns --without-analytics --without-auto-updates --without-usage-report --hardening-ignore=203.0.113.7 10.0.0.0/8" "$(tr '\n' ' ' < "$T/lauf/args" | sed 's/ $//')"
 pruefe "Passwort nur in der Umgebung" "1 0" "$(grep -c '^SERNUVIO_SETUP_ADMIN_PASSWORD=geheim-1234567$' "$T/lauf/env") $(grep -c geheim "$T/lauf/args")"
 hat "Ende" "Port ist wieder geschlossen" "$(c -d "_token=$TOKEN" "$U/finish")"
 sleep 1.5

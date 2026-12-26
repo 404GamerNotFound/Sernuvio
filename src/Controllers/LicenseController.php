@@ -7,6 +7,7 @@ use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\License;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\UsageReport;
 use Sernuvio\Core\View;
 
 /** Einstellungen → Lizenz: Stand ansehen, Schlüssel eintragen. */
@@ -14,7 +15,8 @@ final class LicenseController
 {
     public function show(): void
     {
-        View::render('settings/license', ['title' => t('license.title'), 'state' => License::state(), 'shop' => License::SHOP, 'source' => License::source()]);
+        View::render('settings/license', ['title' => t('license.title'), 'state' => License::state(), 'shop' => License::SHOP, 'source' => License::source(),
+            'report' => UsageReport::enabled() ? UsageReport::payload() : null]);
     }
 
     public function activate(): void

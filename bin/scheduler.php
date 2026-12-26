@@ -236,6 +236,7 @@ if (!$dryRun) {
 if (!$dryRun) {
     \Sernuvio\Core\License::refreshIfDue(time());
     \Sernuvio\Core\PanelUpdate::checkIfDue(time());
+    \Sernuvio\Core\UsageReport::runIfDue(time());
 }
 
 if (!$dryRun && (int) $now->format('i') % 5 === 0) {

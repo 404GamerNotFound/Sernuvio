@@ -2627,6 +2627,64 @@ pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static funct
     gleich(['steps' => [['title' => 'Pakete', 'errors' => 0], ['title' => 'Mail', 'errors' => 1]], 'errors' => ['Postfix startet nicht'], 'notes' => ['Hinweis']],
         \Sernuvio\Core\WebSetup::progress($log));
 });
+pruefe('Tägliche Meldung: was, wann und wie sie aufhört', static function (): void {
+    $r = \Sernuvio\Core\UsageReport::class;
+    gleich('ubuntu 26.04', $r::os("NAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\nID=ubuntu\nID_LIKE=debian\n"));
+    gleich(['debian 13', 'unknown', 'unknown'], [$r::os("ID=debian\nVERSION_ID=\"13\""), $r::os(''), $r::os('ID="$(id)"')]);
+    // Kein weiteres Feld ohne Entscheidung: AGENTS.md, „Lizenz“
+    gleich(['version', 'php', 'os', 'webserver'], array_keys($r::payload()));
+    $a = \Sernuvio\Core\WebSetup::defaults([]);
+    wahr($a['usage_report'], 'ab Werk an');
+    $schritt = static fn (array $ein, array $fakten): array => \Sernuvio\Core\WebSetup::apply('services', $a, $ein + ['database' => 'none'], $fakten, static fn (): array => [])[0];
+    wahr(in_array('--without-usage-report', \Sernuvio\Core\WebSetup::flags($schritt([], [])), true), 'abgewählt');
+    wahr(!in_array('--without-usage-report', \Sernuvio\Core\WebSetup::flags($schritt(['usage_report' => '1'], [])), true), 'angewählt');
+    wahr(!in_array('--without-usage-report', \Sernuvio\Core\WebSetup::flags($schritt([], ['installed' => true])), true), 'Reparieren ändert den Schalter nicht');
+    wahr(str_contains((string) file_get_contents(__DIR__ . '/../install.sh'), '--without-usage-report) OHNE_MELDUNG=1'), 'install.sh kennt den Schalter');
+
+    $wurzel = new ReflectionProperty(\Sernuvio\Core\App::class, 'root');
+    $vorher = $wurzel->getValue();
+    $tmp = sys_get_temp_dir() . '/sernuvio-meldung-' . bin2hex(random_bytes(4));
+    mkdir($tmp . '/storage', 0700, true);
+    $wurzel->setValue(null, $tmp);
+    $gesendet = [];
+    $antwort = true;
+    $lauf = static function (int $t) use (&$gesendet, &$antwort, $r): int {
+        $gesendet = [];
+        $r::runIfDue($t, static function (array $d) use (&$gesendet, &$antwort): bool {
+            $gesendet[] = $d;
+
+            return $antwort;
+        });
+
+        return count($gesendet);
+    };
+    try {
+        $t = 1_800_000_000;
+        gleich([0, 0], [$lauf($t), $lauf($t + 3000)], 'erst Zeit zum Abschalten');
+        $antwort = false;
+        gleich(1, $lauf($t + 3600));
+        $id = $gesendet[0]['id'];
+        gleich(0, $lauf($t + 3700), 'nach einem Fehler nicht jede Minute');
+        $antwort = true;
+        gleich([1, $id], [$lauf($t + 7200), $gesendet[0]['id']], 'gleiche Kennung');
+        gleich([0, 1], [$lauf($t + 7200 + 80000), $lauf($t + 7200 + 86400)], 'einmal am Tag');
+        $config = new ReflectionProperty(\Sernuvio\Core\App::class, 'config');
+        $alt = $config->getValue();
+        $config->setValue(null, ['usage_report' => ['enabled' => false]]);
+        $jetzt = $t + 7200 + 86460;
+        $antwort = false;
+        gleich([1, ['id' => $id, 'off' => true], 0], [$lauf($jetzt), $gesendet[0], $lauf($jetzt + 60)], 'Abschalten meldet sich gleich ab');
+        $antwort = true;
+        gleich([1, 0], [$lauf($jetzt + 3600), $lauf($jetzt + 90000)], 'dann Ruhe');
+        $config->setValue(null, $alt);
+        wahr($r::notice($t + 86400) && !$r::notice($t + 15 * 86400), 'Hinweis nur am Anfang');
+    } finally {
+        $wurzel->setValue(null, $vorher);
+        @unlink($tmp . '/storage/usage-report.json');
+        rmdir($tmp . '/storage');
+        rmdir($tmp);
+    }
+});
 pruefe('Web-Einrichtung: eingerichteter Server wird zuerst geprüft', static function (): void {
     foreach (["server {\n    listen 8443 ssl;\n    listen [::]:8443 ssl;\n    server_name _;" => ['panel_mode' => 'port', 'panel_port' => '8443'],
         "Listen 443\n<VirtualHost *:443>\n    ServerName panel.example.de" => ['panel_mode' => 'host', 'panel_host' => 'panel.example.de'], '# leer' => []] as $vhost => $soll) {
