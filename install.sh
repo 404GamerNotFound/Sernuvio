@@ -356,7 +356,7 @@ PROJEKT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # alles andere in einem gemeinsam genutzten Ordner (etwa /var/www/html) bleibt
 # liegen und wird benannt.
 PROJEKT_TEILE=(
-    install.sh rollout.sh composer.json composer.lock AGENTS.md README.md LICENSE
+    install.sh rollout.sh composer.json composer.lock AGENTS.md README.md LICENSE NOTICE
     bin config database deploy lang public resources src templates vendor storage
     .git .gitignore .gitattributes .editorconfig
 )

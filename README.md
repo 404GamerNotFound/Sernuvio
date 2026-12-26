@@ -134,11 +134,16 @@ php bin/set-role.php deine@email.de admin
 
 ## Lizenz
 
+**© 2026 Tony Brüser-Moore**
+
 Sernuvio ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE) (AGPL-3.0). Du darfst es kostenlos nutzen,
 auch gewerblich, ändern und weitergeben. Ein Schlüssel oder ein Konto ist nicht nötig, jede Installation ist unbegrenzt.
 
 Lässt du andere über das Netz mit einer **veränderten** Fassung arbeiten, musst du ihnen deren Quellcode anbieten. Trage dazu deine Adresse in
 `config/app.php` unter `source_url` ein; die Oberfläche verlinkt sie für alle Benutzer.
+
+**Namensnennung (Zusatzbedingung nach Abschnitt 7 b der AGPL-3.0):** Urheber ist Tony Brüser-Moore. Der Hinweis „© 2026 Tony Brüser-Moore“ und die
+Datei [NOTICE](NOTICE) müssen in jeder Fassung erhalten bleiben, auch in veränderten, und der Hinweis in der Oberfläche sichtbar sein.
 
 Die Software kommt ohne Gewährleistung (Abschnitte 15 bis 17 der Lizenz). Sie wird unentgeltlich und außerhalb einer Geschäftstätigkeit
 entwickelt und bereitgestellt.

@@ -19,6 +19,7 @@ if ($typ === 'opensource'): ?>
         <span class="badge text-bg-success mb-2"><?= e(t('license.type.opensource')) ?></span>
         <p><?= e(t('license.text.opensource')) ?></p>
         <p><?= e(t('license.os_modified')) ?></p>
+        <p><?= e(t('license.os_author', ['copyright' => \Sernuvio\Core\License::COPYRIGHT])) ?></p>
         <p><?= e(t('license.os_warranty')) ?></p>
         <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-primary" href="<?= e($source) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a>

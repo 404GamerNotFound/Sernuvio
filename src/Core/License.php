@@ -29,6 +29,9 @@ final class License
     public const PUBLIC_KEY = 'wzWSvnV8DJbChJMe/oJDIOrDbjCY93CJS1PhJ/o37lE=';
     public const CONTEXT = "sernuvio-license-v1\n";
     public const SHOP = 'https://sernuvio.de';
+    /** Muss in jeder Fassung sichtbar bleiben (Datei NOTICE, AGPL-3.0 Abschnitt 7 b). */
+    public const COPYRIGHT = '© 2026 Tony Brüser-Moore';
+
     /** Wer eine veränderte Fassung anbietet, trägt unter `source_url` seine eigene Adresse ein (AGPL-3.0, Abschnitt 13). */
     public const SOURCE = 'https://sernuvio.de/quellcode';
     /** Vorgabe in config/app.php von 0.16.0; die Datei fasst ein Update nie an. */

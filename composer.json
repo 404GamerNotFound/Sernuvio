@@ -3,6 +3,7 @@
     "description": "Webhosting-Verwaltung: Webseiten sowie FTP- und SSH-Zugänge verwalten",
     "type": "project",
     "license": "AGPL-3.0-only",
+    "authors": [{ "name": "Tony Brüser-Moore", "role": "Urheber" }],
     "require": {
         "php": ">=8.2",
         "ext-pdo": "*",

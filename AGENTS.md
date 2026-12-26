@@ -387,6 +387,8 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
 - **Quellcode anbieten** (AGPL, Abschnitt 13): Er liegt unter `sernuvio.de/quellcode`, weil das Repository privat ist; `rollout.sh package` baut dafür
   `sernuvio-<version>-source.tar.gz` aus allen Dateien im Git (auch `AGENTS.md`). `License::source()` steht in der Seitenleiste und auf den Seiten ohne Anmeldung. Nicht entfernen.
   Wer eine veränderte Fassung anbietet, setzt `source_url` in `config/app.php`.
+- **Namensnennung:** Urheber ist Tony Brüser-Moore. Datei `NOTICE` (Zusatzbedingung nach Abschnitt 7 b und c der AGPL) und `License::COPYRIGHT` in Seitenleiste, Seiten ohne
+  Anmeldung und `/settings/license`. Nicht entfernen; `LICENSE` bleibt der unveränderte Wortlaut. Bei Änderungen auch `sernuvio.de/lizenz` und die App anpassen.
 - Neue mitgelieferte Teile brauchen eine Lizenz, die zur AGPL-3.0 passt, und gehören in den Abschnitt „Lizenz“ der `README.md`.
 - **Dieses Repository ist zur Veröffentlichung bestimmt:** keine Hostnamen, IP-Adressen, Namen oder Zugänge echter Server. Betriebsnotizen
   gehören nach `AGENTS.local.md` (nicht im Git).

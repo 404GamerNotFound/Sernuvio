@@ -2941,8 +2941,13 @@ pruefe('Lizenz: Open Source ist ab Werk unbegrenzt und fragt niemanden', static 
     wahr(!str_contains((string) file_get_contents(__DIR__ . '/../config/app.php'), "'required' =>"), 'nicht eingeschaltet');
     wahr(!str_contains((string) file_get_contents(__DIR__ . '/../deploy/sernuvio-apply'), 'license/state.json'), 'Helfer fragt nicht nach einer Lizenz');
     wahr(str_contains((string) file_get_contents(__DIR__ . '/../LICENSE'), 'GNU AFFERO GENERAL PUBLIC LICENSE'), 'Lizenztext liegt bei');
+    wahr(str_contains((string) file_get_contents(__DIR__ . '/../NOTICE'), \Sernuvio\Core\License::COPYRIGHT), 'NOTICE nennt den Urheber');
+    foreach (['rollout.sh', 'deploy/release-paths.sh', 'install.sh'] as $v) {
+        wahr(preg_match('/LICENSE[ |]NOTICE/', (string) file_get_contents(__DIR__ . '/../' . $v)) === 1, 'NOTICE reist mit: ' . $v);
+    }
     foreach (['templates/partials/sidebar.php', 'templates/layout-plain.php'] as $v) {
         wahr(str_contains((string) file_get_contents(__DIR__ . '/../' . $v), 'License::source()'), $v);
+        wahr(str_contains((string) file_get_contents(__DIR__ . '/../' . $v), 'License::COPYRIGHT'), $v . ' nennt den Urheber');
     }
 });
 pruefe('Lizenz: Texte zu jedem Stand', static function (): void {

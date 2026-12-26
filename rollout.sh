@@ -42,7 +42,7 @@ build() {
         printf '%s\n' install.sh composer.json config/routes.php README.md
         # Braucht nur, wer entwickelt; steckt im Quellarchiv
         if [ -z "${oeffentlich:-}" ]; then printf '%s\n' rollout.sh AGENTS.md; fi
-        for file in LICENSE composer.lock; do
+        for file in LICENSE NOTICE composer.lock; do
             if [ -f "$file" ]; then printf '%s\n' "$file"; fi
         done
     ) | LC_ALL=C sort -u > "$work/candidates"

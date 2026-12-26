@@ -4331,6 +4331,7 @@ return [
     'license.type.opensource' => 'Open source',
     'license.text.opensource' => 'Illimitée et gratuite, avec toutes les fonctions. Aucune clé n’est nécessaire.',
     'license.os_modified' => 'Tu peux utiliser, modifier et partager Sernuvio. Si tu laisses d’autres personnes travailler avec une version modifiée, tu dois leur proposer son code source. L’adresse se trouve dans config/app.php, sous source_url.',
+    'license.os_author' => 'L’auteur est Tony Brüser-Moore. La mention « :copyright » doit être conservée dans toutes les versions et rester visible dans l’interface, même modifiée. La condition figure dans le fichier NOTICE.',
     'license.os_warranty' => 'Le logiciel est fourni sans garantie, dans la mesure permise par la loi. Sauvegarde régulièrement tes données.',
     'license.os_text' => 'Texte de la licence',
     'license.intro' => 'Après l\'installation, vous pouvez essayer Sernuvio gratuitement pendant 14 jours. Il vous faut ensuite une clé de licence.',
