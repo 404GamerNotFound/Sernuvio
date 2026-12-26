@@ -15,6 +15,9 @@ trait AppServerScreens
                 self::link(t('options.title'), '/settings/options', 'settings', badge: $geaendert > 0 ? t('options.changed_count', ['count' => $geaendert]) : ''),
                 self::link(t('security.title'), '/settings/system/security', 'shield'),
                 self::link(t('notifications.title'), '/settings/system/notifications', 'bell'),
+                self::link(t('themes.title'), '/settings/themes', 'palette'),
+                self::link(t('plugins.title'), '/settings/system/plugins', 'box'),
+                self::link(t('license.title'), '/settings/license', 'info'),
             ]),
             self::section(t('settings.hub_protection'), [
                 self::link(t('protect.title'), '/settings/protection', 'shield'),
@@ -23,6 +26,7 @@ trait AppServerScreens
             ]),
             self::section(t('settings.hub_server'), [
                 self::link(t('nav.servers'), '/servers', 'server'),
+                self::link(t('update.title'), '/settings/update', 'download'),
                 self::link(t('docker.title'), '/settings/system/docker', 'box'),
                 self::link(t('settings.system_title'), '/settings/system', 'ok'),
                 self::link(t('settings.php_title'), '/settings/php', 'code'),
@@ -38,7 +42,7 @@ trait AppServerScreens
             ...array_map(static fn (array $c): array => self::section($c['website'] > 0 ? (string) $c['domain']
                 : (DockerApps::isGameServer((string) $c['name']) ? t('docker.game_server') : (string) $c['name']), [
                 self::fact(t('docker.image'), (string) $c['image']),
-                self::fact(t('docker.state'), t('docker.is_' . match ($c['state']) { 'running', 'restarting' => $c['state'], default => 'stopped' }), $c['state'] === 'running' ? 'success' : 'warning'),
+                self::fact(t('docker.state'), t('docker.is_' . match ($c['state']) { 'running', 'restarting' => $c['state'], default => 'stopped' }), $c['state'] === 'running' ? 'ok' : 'warn'),
                 self::fact(t('monitor.cpu'), (string) $c['cpu'] ?: null),
                 self::fact(t('monitor.memory'), (string) $c['memory'] ?: null),
             ]), $d['overview']['containers'] ?? []),
@@ -54,11 +58,16 @@ trait AppServerScreens
                 ? bytes_text((int) $w[$k . '_used']) . ' ' . t('monitor.of_total', ['total' => bytes_text((int) $w[$k . '_total'])]) : null;
 
             return self::section($s['name'], [
-                self::fact(t('website_sync.role_' . $s['role']), ClusterOverview::stateText($s), $stand === 'stale' ? 'warning' : ''),
+                self::fact(t('website_sync.role_' . $s['role']), ClusterOverview::stateText($s), $stand === 'stale' ? 'warn' : ''),
                 self::fact(t('servers.version'), ($s['status']['version'] ?? '') ?: null),
                 self::fact(t('monitor.cpu'), isset($w['cpu_percent']) ? round((float) $w['cpu_percent'], 1) . ' %' : null),
                 self::fact(t('monitor.memory'), $belegung('mem')),
                 self::fact(t('monitor.disk'), $belegung('disk')),
+                ...(($s['presented'] ?? null) === null ? [] : [
+                    self::text(t('servers.certificate_new') . "\n" . $s['presented']['fingerprint'], 'warn'),
+                    self::button(self::act(t('servers.certificate_confirm'), '/servers/' . (int) $s['id'] . '/certificate', ['pin' => (string) $s['presented']['pin']],
+                        [self::field('current_password', t('account.current_password'), 'secure', '', t('servers.certificate_hint') . ' sudo sernuvio-panel-cert --fingerprint', required: true)], icon: 'lock')),
+                ]),
             ], implode("\n", ClusterOverview::notes($s)));
         }, $d['servers']));
     }
@@ -162,8 +171,8 @@ trait AppServerScreens
 
         return self::screen(t('settings.php_title'), [
             self::section(t('settings.versions'), [self::text((string) ($d['error'] ?? ''), 'bad'), ...$abschnitte]),
-            empty($d['sourceMissing']) ? null : self::section(t('phpsource.title'), [self::text(t('phpsource.text'))], t('phpsource.hint'),
-                [self::act(t('phpsource.button'), '/settings/php/source', confirm: t('phpsource.confirm'))]),
+            empty($d['sourceMissing']) ? null : self::section(t('phpsource.title'), [self::text(t('phpsource.text')),
+                self::button(self::act(t('phpsource.button'), '/settings/php/source', confirm: t('phpsource.confirm'), icon: 'download'))], t('phpsource.hint')),
             $versionen === [] ? self::section('', [self::text(t('settings.nothing_offered'))]) : self::section(t('settings.install'), [], t('settings.install_note'),
                 self::act(t('settings.install_start'), '/settings/php/install', [], [
                     self::field('version', t('settings.version'), 'select', (string) ($d['selectedVersion'] ?? $versionen[0]),

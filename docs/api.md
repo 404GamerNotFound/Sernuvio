@@ -63,7 +63,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | GET | `/info` | | Ohne Schlüssel: Name und API-Stand, ob Apps sich anmelden dürfen |
 | POST | `/auth/login` | | Ohne Schlüssel: Anmeldung einer App (siehe oben) |
 | DELETE | `/auth/token` | | Den eigenen Schlüssel löschen (auch mit „Nur lesen“) |
-| GET | `/me` | | Konto, Rolle, Rechte des Schlüssels |
+| GET | `/me` | | Konto, Rolle, Rechte des Schlüssels, `features`, `accent` (Farbe des Themes, sonst null) |
 | GET | `/websites` | | Webseiten des Kontos |
 | GET | `/websites/{id}` | | Eine Webseite; `screenshot` ist die Aufnahmezeit des Vorschaubilds (Unixzeit) oder `null` |
 | GET | `/websites/{id}/screenshot` | `size=klein` für die kleine Fassung | Das Vorschaubild als PNG, kein JSON. Kein MCP-Werkzeug |
@@ -144,11 +144,11 @@ sich mit jeder Version ändern.
 ```
 
 - Zeilen (`type`): `fact` (wahlweise mit `share` von 0 bis 1 als Balken), `text`, `log`, `link`, `item`
-  (mit `actions`), `action`, `chart` (`labels`, `series` aus `label` und `values`; `text` als Ersatz).
+  (mit `actions`, wahlweise `colors` als Farbmuster), `action`, `chart` (`labels`, `series` aus `label` und `values`; `text` als Ersatz).
 - `tabs` (wahlweise): Umschalter über dem Bildschirm, je Eintrag `label`, `path`, `selected`.
 - Aktion: `label`, `path`, `kind` (`post` oder `download`), `values`, `fields`, `confirm`, `style`.
 - Feld (`type`): `text`, `secure`, `number`, `toggle`, `select`, `multi`, `multiline`, `code`,
-  `code_multiline`, `email`, `url`, `file`.
+  `code_multiline`, `email`, `url`, `file`, `color` (`#rrggbb`; `own_<name>` daneben schaltet die Farbe ein).
 - `poll: true` heißt: Es läuft etwas, alle fünf Sekunden neu laden.
 - Antwort auf eine Aktion: `message`, dazu wahlweise `url` (im Browser öffnen), `screen` (einmal
   anzeigen, etwa Verbindungsdaten) und `website_id`. Eine Ablehnung kommt als 409 `rejected`.

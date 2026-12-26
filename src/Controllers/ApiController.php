@@ -43,6 +43,7 @@ use Sernuvio\Core\MaintenanceMode;
 use Sernuvio\Core\PageCache;
 use Sernuvio\Core\ServerProtect;
 use Sernuvio\Core\SiteFiles;
+use Sernuvio\Core\Themes;
 use Sernuvio\Core\UpdateManager;
 use Sernuvio\Core\RobotsTxt;
 use Sernuvio\Core\DnsLookup;
@@ -421,7 +422,10 @@ final class ApiController
             'token' => ['name' => (string) $this->token['name'], 'scope' => (string) $this->token['scope'],
                 'kind' => (string) ($this->token['kind'] ?? 'manual'), 'expires_at' => $this->token['expires_at']],
             'version' => (string) App::config('version', ''),
-            'features' => ['terminal' => $this->terminalAllowed(), 'push' => PushSender::isEnabled(), 'log_search' => LogManager::isEnabled()],
+            'features' => ['terminal' => $this->terminalAllowed(), 'push' => PushSender::isEnabled(), 'log_search' => LogManager::isEnabled(),
+                'panel_update' => Auth::isAdmin() && UpdateManager::isEnabled()],
+            // Farbe des Themes, damit die App dazu passt; null ohne Theme
+            'accent' => Themes::accent(),
         ];
     }
 

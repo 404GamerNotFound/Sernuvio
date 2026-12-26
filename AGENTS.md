@@ -107,7 +107,7 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           WordPress: WordPress (auf PackageJobs) · Schadcode: MalwareScan
                           Prüfung: SecurityAudit · Unterdomains: Subdomains
                           App-Brücke: AppBridge, AppScreens, AppDataScreens, AppWebsiteScreens, AppToolScreens,
-                          AppServerScreens, AppAccountScreens
+                          AppServerScreens, AppPanelScreens, AppAccountScreens
 src/Controllers/          Auth, Account, Dashboard, Website, Credential, Database, File, Cert,
                           Git, Cron, Screenshot, Log, Backup, Monitor, Quota,
                           Protection, PhpSetting, Discovery, User, Settings, Language,
@@ -382,7 +382,7 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
 - **Stündliche Meldung** (`Core\UsageReport`, `usage_report.enabled`, Vorgabe an, auf Wunsch des Betreibers): zufällige Kennung, Version, System,
   PHP, Webserver, Zahl der Server im Verbund an `POST /api/v1/report`. Zweck ist nur Sicherheit und Verträglichkeit; **keine weiteren Felder**, vor allem nichts über Webseiten
   oder Kunden. Erst eine Stunde nach dem Start, zwei Wochen Hinweis auf der Startseite; beides beginnt von
-  vorn, wenn `UsageReport::FIELDS` sich ändert. Abschalten löscht den Eintrag dort (`off`). Knoten melden sich
+  vorn, wenn `UsageReport::FIELDS` sich ändert; die schon bekannten Felder laufen solange weiter. Abschalten löscht den Eintrag dort (`off`). Knoten melden sich
   nicht. In der Web-Einrichtung nur beim ersten Mal wählbar (`--without-usage-report`).
 - **Quellcode anbieten** (AGPL, Abschnitt 13): Er liegt unter `sernuvio.de/quellcode`, weil das Repository privat ist; `rollout.sh package` baut dafür
   `sernuvio-<version>-source.tar.gz` aus allen Dateien im Git (auch `AGENTS.md`). `License::source()` steht in der Seitenleiste und auf den Seiten ohne Anmeldung. Nicht entfernen.
@@ -3926,7 +3926,7 @@ Dienste und volle Platte. Nur gespeicherte Stände, keine Messung und kein Netz,
 Fünfte Runde (Dezember 2026), **App-Brücke** (`GET`/`POST /panel/<Pfad der Oberfläche>`, `Core\AppBridge`): Statt
 jede Aktion für die App ein zweites Mal zu bauen, läuft der echte Router mit dem echten Controller. Nur das Ende
 ist anders: `Response` macht aus einer Weiterleitung die Flash-Meldungen als JSON, `View::render` übergibt die Daten
-der Seite an `Core\AppScreens` (Traits `AppDataScreens`, `AppWebsiteScreens`, `AppToolScreens`, `AppServerScreens`, `AppAccountScreens`),
+der Seite an `Core\AppScreens` (Traits `AppDataScreens`, `AppWebsiteScreens`, `AppToolScreens`, `AppServerScreens`, `AppPanelScreens`, `AppAccountScreens`),
 das daraus Abschnitte, Zeilen, Formulare und Aktionen macht. Die App zeigt sie mit einem einzigen Baustein. Eine
 neue Funktion braucht deshalb **kein App-Update**, nur einen Bildschirm hier. Format: `docs/api.md`.
 
@@ -3938,7 +3938,7 @@ neue Funktion braucht deshalb **kein App-Update**, nur einen Bildschirm hier. Fo
 - `AppScreens` nennt jedes Feld einzeln; nie ein Datenfeld der Vorlage ungeprüft durchreichen (Geheimnisse).
 - **Bezahlen gibt es in der App nicht** (`/billing/…/pay` fehlt in `ACTIONS`, Rechnungen nur zum Ansehen): Apple erlaubt
   Begleit-Apps für Webhosting ohne eigenen Kauf nur ohne Verweis auf einen Kauf (3.1.3(f)). Ein Test prüft das.
-- Bewusst nur im Browser: Anmeldung und 2FA-Einrichtung, API-Schlüssel, SSH, Verbund und Spiegel, Plesk-Umzug,
+- Bewusst nur im Browser: Plugins einspielen (geht nur auf dem Server), Anmeldung und 2FA-Einrichtung, API-Schlüssel, SSH, Verbund und Spiegel, Plesk-Umzug,
   Isolation, Anmeldedienst, Verbindungsdaten von Matomo, Spieleserver-Panel und Schwachstellen-Feed, Sicherungsziele, E-Mail-Adresse des Kontos.
 - Ein Passwortwechsel aus der App heraus behält genau diesen App-Schlüssel (`refreshSessionVersion`), alle anderen enden.
 - Geprüft gegen ein lokales Testpanel (Administrator, Kunde, nur lesen, fremde Webseite, Hoch- und Herunterladen).
@@ -3957,6 +3957,9 @@ Sechste Runde (25. Dezember 2026, Migration 068):
   AES-256-GCM verschlüsselt, über den Versanddienst aus `push.relay_url` (leer = aus; Quelltext im App-Repository unter
   `relay/`). Apples Schlüssel gehört nie auf ein Panel. Antwort 410 löscht das Gerät. Nie gegen Apple gelaufen.
 - `GET /me` nennt in `features`, was Panel und Anmeldung davon können.
+
+Neunte Runde (26. Dezember 2026): Panel und Hosting-Server aktualisieren, Themes samt Anpassen, Plugins, Lizenz und stündliche Meldung,
+neues Zertifikat eines Servers bestätigen (`Core\AppPanelScreens`). `GET /me` nennt mit `accent` die Farbe des Themes, lesbar auf Weiß und Schwarz.
 
 Siebte Runde (25. Dezember 2026), Bearbeiten in der App: `POST /dns/zones/{zone}/records/update` (`DnsActions::updateRecord`,
 MCP `update_dns_record`) ersetzt einen Wert in **einem** Schritt; Löschen und Anlegen ließe bei einem Fehler nichts zurück.

@@ -23,6 +23,7 @@ final class AppScreens
     use AppWebsiteScreens;
     use AppToolScreens;
     use AppServerScreens;
+    use AppPanelScreens;
     use AppAccountScreens;
     use AppDataScreens;
 

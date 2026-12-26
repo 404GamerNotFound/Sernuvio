@@ -274,28 +274,46 @@ final class Themes
         return $theme;
     }
 
+    /** @return ?array<string, mixed> das benutzte Theme mit den Anpassungen, null für das Aussehen von Sernuvio */
+    private static function current(): ?array
+    {
+        $key = self::active();
+        $eigenes = self::custom();
+        if ($key === '' && $eigenes === []) {
+            return null;
+        }
+        $theme = self::base($key);
+        try {
+            return self::customize($theme, $eigenes);
+        } catch (RuntimeException $e) {
+            // Passt die Anpassung nicht zu diesem Theme, gilt das Theme allein
+            error_log('Theme: ' . $e->getMessage());
+
+            return $theme;
+        }
+    }
+
+    /** @return ?array{light: string, dark: string} Farbe für die App, auf Weiß und auf Schwarz lesbar */
+    public static function accent(): ?array
+    {
+        $theme = self::current();
+        if ($theme === null) {
+            return null;
+        }
+        $hell = ($theme['light'] ?? $theme['dark'])['primary'];
+        $dunkel = ($theme['dark'] ?? $theme['light'])['primary'];
+
+        return ['light' => self::readable($hell, '#ffffff', 4.5), 'dark' => self::readable($dunkel, '#1c1c1e', 4.5)];
+    }
+
     /** Das <style> für den Seitenkopf, leer ohne Theme. Läuft auf jeder Seite, auch vor der Anmeldung, und wirft nie. */
     public static function head(): string
     {
         try {
             // Ohne Datenbank (Web-Einrichtung) keine anlegen
-            if (!Database::exists()) {
-                return '';
-            }
-            $key = self::active();
-            $eigenes = self::custom();
-            if ($key === '' && $eigenes === []) {
-                return '';
-            }
-            $theme = self::base($key);
-            try {
-                $theme = self::customize($theme, $eigenes);
-            } catch (RuntimeException $e) {
-                // Passt die Anpassung nicht zu diesem Theme, gilt das Theme allein
-                error_log('Theme: ' . $e->getMessage());
-            }
+            $theme = Database::exists() ? self::current() : null;
 
-            return '<style>' . self::css($theme) . '</style>';
+            return $theme === null ? '' : '<style>' . self::css($theme) . '</style>';
         } catch (\Throwable $e) {
             error_log('Theme: ' . $e->getMessage());
 

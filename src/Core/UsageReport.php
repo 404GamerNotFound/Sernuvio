@@ -83,19 +83,21 @@ final class UsageReport
             return;
         }
         $felder = implode(',', self::FIELDS);
-        // Kommt ein Feld dazu, beginnt alles von vorn: Hinweis auf der Startseite und Zeit zum Abschalten
+        // Kommt ein Feld dazu, beginnen Hinweis auf der Startseite und Zeit zum Abschalten von vorn. Was schon
+        // gemeldet wurde, läuft solange weiter, sonst sähe jedes Update wie ein Ausfall aller Panels aus
         if (!isset($s['since']) || ($s['fields'] ?? '') !== $felder) {
-            self::write(['since' => $now, 'fields' => $felder] + $s);
-
-            return;
+            $s = ['since' => $now, 'fields' => $felder, 'known' => isset($s['sent_at']) ? (string) ($s['fields'] ?? 'version,php,os,webserver') : ''] + $s;
+            self::write($s);
         }
-        if ($now - (int) $s['since'] < self::DELAY || $now - (int) ($s['sent_at'] ?? 0) < self::EVERY || $now - (int) ($s['tried_at'] ?? 0) < self::RETRY) {
+        $warten = $now - (int) $s['since'] < self::DELAY;
+        $bekannt = $warten ? array_flip(explode(',', (string) ($s['known'] ?? ''))) : array_flip(self::FIELDS);
+        if (($warten && ($s['known'] ?? '') === '') || $now - (int) ($s['sent_at'] ?? 0) < self::EVERY || $now - (int) ($s['tried_at'] ?? 0) < self::RETRY) {
             return;
         }
         $s['id'] ??= bin2hex(random_bytes(16));
         // Die Kennung steht vor dem Senden fest, sonst zählte ein Abbruch als zweites Panel
         self::write(['tried_at' => $now] + $s);
-        if ($send(['id' => $s['id']] + self::payload())) {
+        if ($send(['id' => $s['id']] + array_intersect_key(self::payload(), $bekannt))) {
             self::write(['sent_at' => $now, 'tried_at' => $now] + $s);
         }
     }

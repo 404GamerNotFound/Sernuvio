@@ -2578,6 +2578,18 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
             'eggs' => [['id' => 1, 'name' => 'Spiel']], 'nodes' => [['id' => 2, 'name' => 'Host', 'maintenance' => true]]]],
         ['php', '/settings/php', ['overview' => [['version' => '8.3', 'installed' => true, 'extensions' => ['gd']]], 'offeredVersions' => ['8.4'], 'offeredExtensions' => ['gd', 'intl'],
             'selectedVersion' => '8.4', 'support' => [], 'jobs' => [['version' => '8.4', 'status' => 'failed', 'log' => 'E', 'created_at' => 'x', 'fpm' => true]]]],
+        ['update', '/settings/update', ['panel' => ['current' => '1.0.0', 'latest' => '1.1.0', 'available' => true, 'error' => '', 'notes' => 'Neu'], 'auto' => ['enabled' => true, 'at' => 0, 'failed' => false],
+            'readiness' => ['ok' => true, 'reason' => '', 'hint' => ''], 'busy' => false, 'clusterAvailable' => true, 'nodesBehind' => [1], 'clusterNodes' => [
+                1 => ['name' => 'k1', 'reachable' => true, 'ready' => true, 'busy' => false, 'version' => '0.9.0'], 2 => ['name' => 'k2', 'reachable' => false],
+                3 => ['name' => 'k3', 'reachable' => true, 'ready' => true, 'busy' => false, 'version' => '', 'manual' => true]],
+            'status' => ['reboot_required' => true, 'pending' => [['name' => 'nginx']]], 'jobs' => [['action' => 'panel', 'created_at' => '2026-01-01', 'status' => 'failed', 'log' => 'E']]]],
+        ['themes', '/settings/themes', ['active' => 'x', 'custom' => ['accent' => '#112233'], 'themes' => ['x' => ['link' => '', 'fetched_at' => '',
+            'theme' => ['name' => 'X', 'description' => '', 'author' => '', 'version' => '1', 'dark' => \Sernuvio\Core\Themes::COLORS['dark']]]]]],
+        ['plugins', '/settings/system/plugins', ['command' => 'php plugin.php', 'plugins' => [['key' => 'demo', 'name' => 'Demo', 'version' => '1', 'author' => 'A', 'description' => 'D',
+            'enabled' => true, 'problem' => '', 'crashed' => null, 'failure' => ['text' => 'F'], 'settings' => true, 'running' => true]]]],
+        ['license', '/settings/license', ['state' => ['type' => 'opensource'], 'report' => null]],
+        ['servers', '/servers', ['servers' => [['id' => 4, 'name' => 'k1', 'local' => false, 'hosting' => true, 'role' => 'target', 'problems' => [], 'reason' => 'certificate', 'status' => null,
+            'presented' => ['pin' => 'sha256//x', 'fingerprint' => 'AA:BB']]]]],
     ];
     $spiel = ['name' => 'S', 'limits' => ['memory' => 1], 'feature_limits' => ['backups' => 1]];
     foreach (['files' => ['directory' => '/', 'files' => [['name' => 'a.zip', 'is_file' => true, 'size' => 3], ['name' => 'd', 'is_file' => false, 'size' => 0]]],
@@ -2604,6 +2616,16 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
             gleich([], $roh[1], $name . ': unübersetzt');
         }
         gleich('', (string) file_get_contents($protokoll), 'Aktionen, die auf der Liste fehlen');
+        $plugin = new class {
+            public function key(): string { return 'demo'; }
+            public function name(): string { return 'Demo'; }
+            public function label(string $text): string { return $text; }
+            public function fields(): array { return ['pw' => ['type' => 'password', 'label' => 'P'], 'an' => ['type' => 'bool', 'label' => 'A']]; }
+            public function setting(string $name): string { return $name === 'pw' ? 'streng-geheim' : '1'; }
+        };
+        $bild = $s::plugin(['plugin' => $plugin], '/settings/system/plugins/demo');
+        gleich(['s[pw]' => 'secure', 's[an]' => 'toggle'], array_column($bild['sections'][0]['form']['fields'], 'type', 'name'));
+        wahr(!str_contains((string) json_encode($bild), 'streng-geheim'), 'Passwort eines Plugins bleibt auf dem Server');
     } finally {
         $_GET = [];
         ini_set('error_log', (string) $vorherLog);
@@ -2834,11 +2856,13 @@ pruefe('Stündliche Meldung: was, wann und wie sie aufhört', static function ()
         $antwort = true;
         gleich([1, $id], [$lauf($t + 7200), $gesendet[0]['id']], 'gleiche Kennung');
         gleich([0, 0, 1], [$lauf($t + 7200 + 1000), $lauf($t + 7200 + 3540), $lauf($t + 7200 + 3600)], 'einmal in der Stunde');
-        // Eine ältere Fassung meldete weniger: erst wieder Zeit zum Abschalten, dann mit derselben Kennung
+        // Eine ältere Fassung meldete weniger: das neue Feld erst nach der Zeit zum Abschalten, mit derselben Kennung
         $datei = $tmp . '/storage/usage-report.json';
         $stand = (string) file_get_contents($datei);
         file_put_contents($datei, json_encode(array_diff_key(json_decode($stand, true), ['fields' => 1])));
-        gleich([0, 0, 1, $id], [$lauf($t + 86400), $lauf($t + 86400 + 3000), $lauf($t + 86400 + 3600), $gesendet[0]['id'] ?? null], 'neues Feld');
+        $felder = static function () use (&$gesendet): array { return array_keys($gesendet[0] ?? []); };
+        gleich([1, ['id', 'version', 'php', 'os', 'webserver']], [$lauf($t + 86400), $felder()], 'Bekanntes läuft weiter, das neue Feld noch nicht');
+        gleich([0, 1, ['id', ...$r::FIELDS], $id], [$lauf($t + 86400 + 3000), $lauf($t + 86400 + 3600), $felder(), $gesendet[0]['id'] ?? null], 'neues Feld nach der Frist');
         wahr($r::notice($t + 86400 * 14), 'der Hinweis steht wieder da');
         file_put_contents($datei, $stand);
         $config = new ReflectionProperty(\Sernuvio\Core\App::class, 'config');
