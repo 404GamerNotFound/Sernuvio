@@ -109,7 +109,19 @@ UNIT
     else
         hinweis "Der Dienst wird erst nach dem Verbinden gestartet."
     fi
-    hinweis "Spielports (Standard 25565 u. a.) müssen von außen erreichbar sein, Firewall prüfen."
+    gn_firewall
+    hinweis "Für Spieler von außen: TCP 8080 und 2022, dazu 25565 bis 25665 für TCP und UDP, auch in der Firewall des Hosters und im Router."
+}
+
+# Läuft ufw schon, sind die Ports sonst zu. Bei der vollständigen Einrichtung macht das der Serverschutz.
+gn_firewall() {
+    local p
+    command -v ufw >/dev/null 2>&1 || return 0
+    case "$(ufw status 2>/dev/null || true)" in *'Status: active'*) ;; *) return 0 ;; esac
+    for p in 8080/tcp 2022/tcp 25565:25665/tcp 25565:25665/udp; do
+        ufw allow "$p" >/dev/null || hinweis "Port $p ließ sich nicht freigeben"
+    done
+    ok "Spielports in der Firewall freigegeben."
 }
 
 gn_zertifikat() (

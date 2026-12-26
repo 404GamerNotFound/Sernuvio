@@ -173,5 +173,15 @@ hat "und hinterlässt kein Konto" "DROP USER" "$(cat "$D/sql")"
 rm "$D/abgelehnt" "$D/laeuft"; touch "$D/kaputt"
 hat "Server startet nicht: klare Meldung" "systemctl status mariadb" "$(db)"
 
+# Hinter einem Router: Erreicht der Server den eigenen Namen nicht, kommt er nach /etc/hosts
+printf '#!/bin/sh\ncase "$*" in *--resolve*) exit 0 ;; esac\n[ -e "%s/erreichbar" ]\n' "$T" > "$T/bin/curl"; chmod 0755 "$T/bin/curl"
+{ echo 'set -euo pipefail; ok() { :; }'; sed -n '/^gc_hosts()/,/^}/p' "$PROJEKT/deploy/game-connect.sh"; echo 'gc_hosts "$@"'; } > "$T/hosts.sh"
+gc() { PATH="$T/bin:$PATH" GC_HOSTS="$T/hosts" bash "$T/hosts.sh" "$@"; cat "$T/hosts"; }
+echo '127.0.0.1 localhost' > "$T/hosts"; touch "$T/erreichbar"
+hat_nicht "erreichbarer Name bleibt draußen" spiele "$(gc spiele.example.de wings.example.de)"
+rm "$T/erreichbar"; hat "sonst kommt er dazu" spiele.example.de "$(gc spiele.example.de '')"
+touch "$T/erreichbar"; A="$(gc spiele.example.de wings.example.de)"; hat "Spielhost später auch" wings.example.de "$A"
+hat "nichts doppelt" 1 "$(gc spiele.example.de wings.example.de | grep -c spiele.example)"
+
 [ "$FEHLER" -eq 0 ] && echo "Installer: alles in Ordnung"
 exit "$FEHLER"

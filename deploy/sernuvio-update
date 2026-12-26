@@ -10,8 +10,9 @@ declare(strict_types=1);
  * Auftragsordner und seine Vorgaben aus /etc/sernuvio/update.conf, einer
  * Datei, die root gehört.
  *
- * Ein Auftrag enthält genau eine Angabe: 'check', 'upgrade' oder 'panel'. Paketnamen
- * stehen nie darin. Selbst eine manipulierte Auftragsdatei kann damit nichts
+ * Ein Auftrag enthält 'check', 'upgrade', 'panel' oder 'games'. Paketnamen und Befehle
+ * stehen nie darin; bei 'games' kommen Hostnamen und eine E-Mail dazu, die hier streng
+ * geprüft werden. Selbst eine manipulierte Auftragsdatei kann damit nichts
  * Bestimmtes installieren — sie kann nur auslösen, was der Server ohnehin
  * als Aktualisierung anstehen hat.
  *
@@ -115,6 +116,7 @@ function readConfig(): array
         'timeout' => max(60, (int) ($values['timeout'] ?? 3600)),
         'allow_upgrade' => (bool) ($values['allow_upgrade'] ?? true),
         'allow_panel_update' => (bool) ($values['allow_panel_update'] ?? true),
+        'allow_games' => (bool) ($values['allow_games'] ?? true),
         'release_server' => rtrim((string) ($values['release_server'] ?? RELEASE_SERVER), '/'),
     ];
 }
@@ -373,6 +375,91 @@ function updatePanel(string $server, int $timeout, callable $log, ?callable $liv
     }
 }
 
+/** Der Ordner der Anwendung. Ausgeführt wird daraus nur, was bis zur Wurzel hinauf niemand außer root ändern kann. */
+function trustedProject(string $marker = '/etc/sernuvio/installed'): string
+{
+    requireRootOwned($marker, 'Die Installationsmarke');
+    preg_match('/^Projekt: (\/\S+)$/m', (string) file_get_contents($marker), $treffer);
+    $projekt = realpath($treffer[1] ?? '') ?: throw new RuntimeException('Der Projektordner fehlt.');
+    $pfade = [$projekt . '/install.sh', $projekt . '/deploy', ...(glob($projekt . '/deploy/*') ?: [])];
+    for ($ordner = $projekt; ; $ordner = dirname($ordner)) {
+        $pfade[] = $ordner;
+        if ($ordner === '/') {
+            break;
+        }
+    }
+    foreach ($pfade as $pfad) {
+        $stat = @lstat($pfad);
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            throw new RuntimeException('Muss root gehören und darf für niemanden sonst beschreibbar sein: ' . $pfad);
+        }
+    }
+
+    return $projekt;
+}
+
+/**
+ * Die Schalter für install.sh. Was nicht genau passt, wird abgelehnt.
+ *
+ * @param array<string, mixed> $auftrag
+ * @param string $vorhanden Inhalt von game-panel.env: Steht Pterodactyl schon, gelten sein Name und seine E-Mail
+ * @return list<string>
+ */
+function gameFlags(array $auftrag, string $vorhanden = ''): array
+{
+    $wert = static fn (string $feld): string => is_string($auftrag[$feld] ?? null) ? $auftrag[$feld] : '';
+    $host = $wert('host');
+    $mail = $wert('email');
+    if (preg_match("/^GP_HOST='([^']+)'$/m", $vorhanden, $h) === 1 && preg_match("/^GP_ADMIN_MAIL='([^']+)'$/m", $vorhanden, $m) === 1) {
+        [$host, $mail] = [$h[1], $m[1]];
+    }
+    $name = static fn (string $n): bool => strlen($n) <= 253
+        && preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/D', $n) === 1;
+    if (!$name($host) || strlen($mail) > 190 || preg_match('/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/D', $mail) !== 1) {
+        throw new RuntimeException('Name oder E-Mail für Pterodactyl ist ungültig.');
+    }
+    $schalter = ['--yes', '--games-only', '--with-game-panel', '--game-connect', '--game-panel-host=' . $host, '--game-panel-email=' . $mail];
+
+    $spielhost = $wert('node_host');
+    if ($spielhost !== '') {
+        if (!$name($spielhost) || $spielhost === $host) {
+            throw new RuntimeException('Der Name für den Spielhost ist ungültig.');
+        }
+        array_push($schalter, '--with-game-node', '--game-node-host=' . $spielhost, '--game-node-email=' . $mail);
+    }
+    $herkunft = $wert('origin');
+    if ($herkunft !== '') {
+        if (preg_match('~^https://[a-z0-9.-]{1,253}(:[0-9]{1,5})?$~D', $herkunft) !== 1) {
+            throw new RuntimeException('Die Adresse der Oberfläche ist ungültig.');
+        }
+        $schalter[] = '--game-origin=' . $herkunft;
+    }
+
+    return $schalter;
+}
+
+/**
+ * Pterodactyl einrichten und mit Sernuvio verbinden. Die Arbeit macht install.sh, wie bei der Einrichtung im Browser.
+ *
+ * @param array<string, mixed> $auftrag
+ * @param callable(string): void $log
+ */
+function installGames(array $auftrag, int $timeout, callable $log, ?callable $live = null): bool
+{
+    try {
+        $schalter = gameFlags($auftrag, (string) @file_get_contents('/etc/sernuvio/game-panel.env'));
+        $befehl = 'bash ' . escapeshellarg(trustedProject() . '/install.sh') . ' ' . implode(' ', array_map(escapeshellarg(...), $schalter));
+        $ergebnis = run($befehl, max(5400, $timeout), $live);
+        $log($ergebnis['output']);
+
+        return $ergebnis['code'] === 0;
+    } catch (RuntimeException $fehler) {
+        $log($fehler->getMessage());
+
+        return false;
+    }
+}
+
 // --- Lauf ------------------------------------------------------------------
 
 if (posix_geteuid() !== 0) {
@@ -428,14 +515,16 @@ foreach ($auftraege as $datei) {
     }
 
     $aktion = (string) ($auftrag['action'] ?? '');
-    if (!in_array($aktion, ['check', 'upgrade', 'panel'], true)) {
+    if (!in_array($aktion, ['check', 'upgrade', 'panel', 'games'], true)) {
         @file_put_contents($basis . '.log', 'Unbekannte Aktion: ' . $aktion . "\n");
         touch($basis . '.failed');
         continue;
     }
 
-    if (($aktion === 'upgrade' && !$config['allow_upgrade']) || ($aktion === 'panel' && !$config['allow_panel_update'])) {
-        @file_put_contents($basis . '.log', "Aktualisieren ist in update.conf abgeschaltet.\n");
+    if (($aktion === 'upgrade' && !$config['allow_upgrade']) || ($aktion === 'panel' && !$config['allow_panel_update'])
+        || ($aktion === 'games' && (!$config['allow_games'] || $config['profile'] !== 'debian'))) {
+        @file_put_contents($basis . '.log', $aktion === 'games' ? "Spieleserver einrichten geht nur unter Debian und Ubuntu und nur, wenn allow_games in update.conf an ist.\n"
+            : "Aktualisieren ist in update.conf abgeschaltet.\n");
         touch($basis . '.failed');
         continue;
     }
@@ -453,8 +542,9 @@ foreach ($auftraege as $datei) {
 
     $log('Auftrag ' . $id . ' (' . $aktion . ') gestartet um ' . gmdate('c'));
 
-    if ($aktion === 'panel') {
-        $gut = updatePanel((string) $config['release_server'], (int) $config['timeout'], $log, $live);
+    if ($aktion === 'panel' || $aktion === 'games') {
+        $gut = $aktion === 'games' ? installGames($auftrag, (int) $config['timeout'], $log, $live)
+            : updatePanel((string) $config['release_server'], (int) $config['timeout'], $log, $live);
         $log('Beendet um ' . gmdate('c'));
         @unlink($basis . '.running');
         touch($basis . ($gut ? '.done' : '.failed'));

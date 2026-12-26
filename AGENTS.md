@@ -1914,6 +1914,20 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
 - Pterodactyl verwendet für die Integration weiterhin das Dienstkonto aus `owner_user_id`.
   Kundenbesitzer und deren Kontingente werden auf dem Sernuvio-Hauptserver geführt.
 
+## Spieleserver mit einem Klick
+
+Karte `#game-setup` auf `/games` (nur Administratoren): Pterodactyl samt Zertifikaten auf diesem Server einrichten, mit Sernuvio verbinden und
+auf Wunsch diesen Server als Spielhost eintragen. `Core\GameSetup`, `GameServerController::setup()`, `templates/games/setup.php`.
+
+- **Kein eigener Helfer:** Ein Panel-Update tauscht nur vorhandene Helfer aus. Deshalb Auftrag `games` für `sernuvio-update`, mit `host`, `email`, `node_host`, `origin`. Der
+  Helfer prüft sie selbst (`gameFlags()`), führt `install.sh --games-only` nur aus, wenn der ganze Weg dorthin root gehört (`trustedProject()`), und lässt sich mit `allow_games = 0` abschalten.
+- `ACTION_GAMES` steht mit Absicht **nicht** in `UpdateManager::ACTIONS`: Was dort steht, nimmt ein Hosting-Server vom Hauptserver an.
+- Fragen und „Prüfen“ kommen aus der Web-Einrichtung (`WebSetup::apply()`, `gameChecks()`). Meldet die Prüfung einen Fehler, startet nichts, außer mit Häkchen.
+- `gp_installieren` holt die Zertifikate **zuerst**: Daran scheitert es am ehesten, und dann ist noch nichts eingerichtet. Wiederholen geht immer; steht Pterodactyl schon, gelten sein Name und seine E-Mail.
+- Hinter einem Router erreicht der Server die eigenen Namen oft nicht. `gc_hosts` trägt sie dann in `/etc/hosts` ein (Marke `# sernuvio-spiele`).
+- Eine öffentliche Domain und Port 80 von außen bleiben nötig (Let's Encrypt). Nur Debian und Ubuntu, nicht in der App.
+- Geprüft: Helfer und `gc_hosts` mit nachgebauten Befehlen, Seiten im Browser. **Nicht geprüft:** ein echter Lauf auf einem Server.
+
 ## Installation der Spieleserver
 
 `install.sh` installiert das Pterodactyl-Panel und Wings auf Wunsch. Auf bestehenden Hosts führt

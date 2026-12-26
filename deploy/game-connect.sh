@@ -19,11 +19,28 @@ gc_verbinden() {
         ok "Sernuvio ist schon mit einem Spieleserver-Panel verbunden."
         return 0
     fi
+    gc_hosts "$GP_HOST" "${GN_HOST:-}"
     local daten
     daten="$(gc_php keys "$GP_ADMIN_MAIL")" || abbruch "Die Schlüssel für das Spieleserver-Panel ließen sich nicht anlegen."
     printf '%s' "$daten" | gc_oberflaeche "https://$GP_HOST" \
         || abbruch "Sernuvio konnte die Verbindung zum Spieleserver-Panel nicht speichern."
     ok "Sernuvio ist mit https://$GP_HOST verbunden."
+}
+
+# Hinter einem Router zeigen die Namen auf dessen öffentliche Adresse. Viele Router leiten
+# solche Anfragen aus dem eigenen Netz nicht zurück; dann erreicht der Server sich selbst nicht.
+gc_hosts() {
+    local name datei="${GC_HOSTS:-/etc/hosts}"
+    # Steht der Name schon dort, kommt nur noch ein später eingerichteter Spielhost dazu
+    if ! grep -qE "[[:space:]]$1[[:space:]]+# sernuvio-spiele" "$datei"; then
+        curl -fsS --max-time 10 --noproxy '*' "https://$1/auth/login" -o /dev/null 2>/dev/null && return 0
+    fi
+    curl -fsS --max-time 10 --noproxy '*' --resolve "$1:443:127.0.0.1" "https://$1/auth/login" -o /dev/null 2>/dev/null || return 0
+    for name in "$@"; do
+        if [ -z "$name" ] || grep -qE "^127\.0\.0\.1([[:space:]].*)?[[:space:]]$name([[:space:]]|\$)" "$datei"; then continue; fi
+        printf '127.0.0.1\t%s\t# sernuvio-spiele\n' "$name" >> "$datei"
+        ok "$name ist von hier aus nicht erreichbar und steht jetzt in /etc/hosts."
+    done
 }
 
 # Adresse, an der die Spieler ankommen
@@ -39,7 +56,9 @@ gc_knoten() {
     platte="$(df -Pm /var/lib | awk 'NR == 2 {print int($4 / 2)}')"
     adresse="$(gc_adresse)"
     [ -n "$adresse" ] || abbruch "Die Adresse dieses Servers ließ sich nicht bestimmen."
-    if [ -n "$PANEL_HOST" ]; then herkunft="https://$PANEL_HOST"; else herkunft="https://$adresse:$PANEL_PORT"; fi
+    if [ -n "${GC_HERKUNFT:-}" ]; then herkunft="$GC_HERKUNFT"; elif [ -n "$PANEL_HOST" ]; then herkunft="https://$PANEL_HOST"; else herkunft="https://$adresse:$PANEL_PORT"; fi
+
+    gc_hosts "$GP_HOST" "$GN_HOST"
 
     tmp="$(mktemp "$GN_CONFIG_DIR/.config.XXXXXX")"
     chmod 0600 "$tmp"

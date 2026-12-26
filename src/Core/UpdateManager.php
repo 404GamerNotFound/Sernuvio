@@ -10,8 +10,9 @@ use RuntimeException;
  *
  * Die Anwendung ruft weder apt noch dnf selbst auf. Sie legt einen Auftrag
  * ab und stößt den Helfer an, der als root läuft und keine Argumente nimmt.
- * Im Auftrag steht genau eine Angabe: nachsehen oder aktualisieren. Ein
- * Paketname steht dort nie.
+ * Im Auftrag steht, was zu tun ist, nie ein Paketname oder Befehl. Nur beim
+ * Einrichten der Spieleserver kommen Hostnamen und eine E-Mail dazu; der
+ * Helfer prüft sie selbst noch einmal.
  *
  * Abgekoppelt läuft das, weil ein Upgrade Minuten dauert und dabei Dienste
  * neu startet — unter anderem PHP-FPM. Liefe es im Request, träfe es den
@@ -23,6 +24,8 @@ final class UpdateManager
     public const ACTION_UPGRADE = 'upgrade';
     /** Das Panel selbst auf die neueste Version von sernuvio.de bringen. */
     public const ACTION_PANEL = 'panel';
+    /** Spieleserver einrichten (GameSetup). Nicht in ACTIONS: Was dort steht, nimmt ein Hosting-Server auch vom Hauptserver an. */
+    public const ACTION_GAMES = 'games';
     public const ACTIONS = [self::ACTION_CHECK, self::ACTION_UPGRADE, self::ACTION_PANEL];
 
     public const JOB_PENDING = 'pending';
@@ -265,10 +268,14 @@ final class UpdateManager
         return false;
     }
 
-    /** Legt einen Auftrag an und liefert seine Kennung. */
-    public function createJob(string $action): string
+    /**
+     * Legt einen Auftrag an und liefert seine Kennung.
+     *
+     * @param array<string, string> $data nur für ACTION_GAMES
+     */
+    public function createJob(string $action, array $data = []): string
     {
-        if (!in_array($action, self::ACTIONS, true)) {
+        if (!in_array($action, self::ACTIONS, true) && !($action === self::ACTION_GAMES && $data !== [])) {
             throw new RuntimeException(t('msg.unbekannte_aktion', ['v1' => $action]));
         }
 
@@ -290,7 +297,7 @@ final class UpdateManager
 
         $id = gmdate('Ymd-His') . '-' . bin2hex(random_bytes(3));
         $inhalt = json_encode(
-            ['id' => $id, 'created_at' => gmdate('c'), 'action' => $action],
+            ['id' => $id, 'created_at' => gmdate('c'), 'action' => $action] + $data,
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
         );
 
@@ -366,7 +373,7 @@ final class UpdateManager
     /**
      * Aufträge, neueste zuerst.
      *
-     * @return list<array{id: string, action: string, created_at: string, status: string, log: string}>
+     * @return list<array{id: string, action: string, created_at: string, status: string, log: string, data: array<string, mixed>}>
      */
     public function jobs(int $limit = 10): array
     {
@@ -396,6 +403,7 @@ final class UpdateManager
                 'created_at' => (string) ($auftrag['created_at'] ?? ''),
                 'status' => $this->jobStatus($directory, $id),
                 'log' => $this->jobLog($directory, $id),
+                'data' => array_diff_key($auftrag, ['id' => 1, 'action' => 1, 'created_at' => 1]),
             ];
         }
 

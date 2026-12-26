@@ -4,14 +4,18 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use RuntimeException;
+use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\FeatureAccess;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\GameOperations;
 use Sernuvio\Core\GameQuota;
 use Sernuvio\Core\GameServerManager;
+use Sernuvio\Core\GameSetup;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\SetupServer;
+use Sernuvio\Core\UpdateManager;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\GameServerRepository;
 
@@ -77,8 +81,55 @@ final class GameServerController
             'admin' => $admin,
             'canCreate' => $canCreate,
             'quota' => $admin ? [] : GameQuota::state($user),
+            'setup' => $admin ? $this->setupState($settings) : null,
             'pending' => !$admin && $repo->pending((int) $user['id']) !== null,
         ]);
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed> für templates/games/setup.php
+     */
+    private function setupState(array $settings): array
+    {
+        $mode = GameSetup::mode($settings);
+        $stand = $_SESSION['game_setup'] ?? null;
+        unset($_SESSION['game_setup']);
+        $job = GameSetup::job();
+        $bereit = $mode === GameSetup::NONE ? ['ok' => true] : (new UpdateManager())->readiness();
+
+        return ['mode' => $mode, 'job' => $job, 'url' => $settings['base_url'], 'problem' => $bereit['ok'] ? '' : $bereit['reason'] . ' ' . $bereit['hint'],
+            'a' => $stand[0] ?? GameSetup::answers((string) (Auth::user()['email'] ?? '')), 'errors' => $stand[1] ?? [], 'checks' => $stand[2] ?? [],
+            'ip' => $mode === GameSetup::NONE ? '' : (string) (SetupServer::facts(0)['public_ips'][0] ?? '')];
+    }
+
+    /** Pterodactyl auf diesem Server einrichten, oder mit „Nur prüfen“ nachsehen, ob es klappen würde. */
+    public function setup(array $params = []): void
+    {
+        $settings = (new GameServerManager())->settings();
+        $mode = GameSetup::mode($settings);
+        if ($mode === GameSetup::NONE) {
+            Response::redirect(self::PATH);
+        }
+        $eingabe = [];
+        foreach (['game_host', 'game_email', 'game_node', 'node_host', 'dns_anyway'] as $feld) {
+            $eingabe[$feld] = Input::text($feld);
+        }
+        $stand = GameSetup::check($mode, (string) (Auth::user()['email'] ?? ''), $eingabe, $settings['base_url']);
+        [$antworten, $fehler, $punkte] = $stand;
+        $offen = in_array('fail', array_column($punkte, 'state'), true) && !$antworten['dns_anyway'];
+        if ($fehler !== [] || $offen || Input::text('check') === '1') {
+            $_SESSION['game_setup'] = $stand;
+            Response::redirect(self::PATH . '#game-setup');
+        }
+        try {
+            GameSetup::start($antworten);
+            AuditLog::record('games_setup', (string) ($mode === GameSetup::NODE ? $antworten['node_host'] : $antworten['game_host']));
+            Flash::set('success', t('games.setup_started'));
+        } catch (RuntimeException $failure) {
+            Flash::set('danger', $failure->getMessage());
+        }
+        Response::redirect(self::PATH . '#game-setup');
     }
 
     public function saveSettings(array $params = []): void

@@ -538,7 +538,7 @@ final class SetupServer
     // --- Der Server --------------------------------------------------------
 
     /** @return list<string> Adressen aus dem DNS, nicht aus /etc/hosts: dort steht der eigene Name oft mit 127.0.1.1 */
-    private static function resolve(string $name, bool $sechs = false): array
+    public static function resolve(string $name, bool $sechs = false): array
     {
         $satz = @dns_get_record($name . '.', $sechs ? DNS_AAAA : DNS_A) ?: [];
         $ips = array_values(array_filter(array_column($satz, $sechs ? 'ipv6' : 'ip'), is_string(...)));
@@ -546,7 +546,7 @@ final class SetupServer
         return $ips !== [] || $sechs ? $ips : (@gethostbynamel($name . '.') ?: []);
     }
 
-    private static function reaches(string $host): bool
+    public static function reaches(string $host): bool
     {
         $c = @stream_socket_client('tcp://' . $host . ':443', $nr, $text, 4);
         if ($c === false) {
@@ -558,7 +558,7 @@ final class SetupServer
     }
 
     /** @return list<int> TCP-Ports, auf denen gerade etwas lauscht */
-    private static function listening(): array
+    public static function listening(): array
     {
         $belegt = [];
         foreach (explode("\n", (string) @shell_exec('ss -H -tln 2>/dev/null')) as $zeile) {

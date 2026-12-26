@@ -425,6 +425,10 @@ gp_installieren() {
     gp_preflight
     gp_php_waehlen || abbruch "Das Panel braucht PHP 8.2 oder neuer. Auf diesem Server ist keines vorhanden."
     gp_pakete
+    # Zertifikate zuerst: Daran scheitert es am ehesten (DNS, Port 80), und dann ist noch nichts eingerichtet
+    schritt "Zertifikate"
+    gp_acme_certificate
+    if [ "${MIT_GAMENODE:-0}" -eq 1 ] && [ -n "${GN_HOST:-}" ]; then gn_zertifikat; fi
     systemctl enable --now redis-server >/dev/null 2>&1 || abbruch "Redis startet nicht."
     gp_fpm
     gp_datenbank

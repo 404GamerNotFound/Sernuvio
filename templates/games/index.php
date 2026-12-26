@@ -8,7 +8,11 @@
  * @var ?array $inventory
  * @var ?string $opsError
  * @var ?string $error
+ * @var ?array<string, mixed> $setup nur für Administratoren, siehe games/setup.php
  */
+// Vor der Einrichtung gibt es nichts zu verwalten: Dann steht nur die Installation da
+$eigenes = ($setup['mode'] ?? '') === \Sernuvio\Core\GameSetup::NEW;
+$leer = $eigenes && $servers === [];
 $nests = [];
 foreach ($eggs as $egg) {
     $nests[$egg['nest']][] = $egg;
@@ -31,7 +35,9 @@ $fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $d
     <div class="alert alert-warning" role="alert"><?= e($admin ? t('games.panel_unreachable', ['error' => $error]) : t('games.customer_unavailable')) ?></div>
 <?php endif; ?>
 
-<?= \Sernuvio\Core\View::partial('games/inventory', ['inventory' => $inventory, 'servers' => $servers, 'opsError' => $opsError, 'clientConfigured' => $settings['enabled'] && $settings['client_key_set'], 'admin' => $admin]) ?>
+<?php if ($setup !== null): ?><?= \Sernuvio\Core\View::partial('games/setup', $setup) ?><?php endif; ?>
+
+<?php if (!$leer): ?><?= \Sernuvio\Core\View::partial('games/inventory', ['inventory' => $inventory, 'servers' => $servers, 'opsError' => $opsError, 'clientConfigured' => $settings['enabled'] && $settings['client_key_set'], 'admin' => $admin]) ?><?php endif; ?>
 
 <?php if (!$admin): ?>
     <section class="card mb-4">
@@ -47,7 +53,7 @@ $fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $d
     </section>
 <?php endif; ?>
 
-<?php if ($canCreate): ?>
+<?php if ($canCreate && !$leer): ?>
 <section class="card mb-4">
     <div class="card-header bg-transparent"><h2 class="h5 mb-0"><?= e(t('games.create_heading')) ?></h2></div>
     <div class="card-body">
@@ -124,6 +130,7 @@ $fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $d
 <?php endif; ?>
 
 <?php if ($admin): ?>
+<?php if ($eigenes): ?><details class="mb-4"><summary class="mb-3"><?= e(t('games.setup_existing')) ?></summary><?php endif; ?>
 <form method="post" action="/games/settings" class="card mb-4" id="game-connection">
     <?= csrf_field() ?>
     <div class="card-header bg-transparent"><h2 class="h5 mb-0"><?= e(t('games.settings_heading')) ?></h2></div>
@@ -191,4 +198,5 @@ $fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $d
         <button class="btn sv-chip" type="submit"><?= e(t('games.test')) ?></button>
     </div>
 </form>
+<?php if ($eigenes): ?></details><?php endif; ?>
 <?php endif; ?>

@@ -102,6 +102,7 @@ HD_SSH_VPN_ONLY=0
 HD_SSH_SFTP=0
 GN_HOST=""
 GN_EMAIL=""
+GC_HERKUNFT=""
 MIT_GAMECONNECT=0
 MYSQL_LOKAL=0
 SERVERNAME_NEU=""
@@ -169,6 +170,8 @@ Sernuvio — Einrichtung
   --with-docker            Docker für Webseiten: fertige Apps hinter einer Domain
   --game-connect           Pterodactyl selbst mit Sernuvio verbinden: Standort, Schlüssel und,
                            mit --with-game-node, dieser Server als Spielhost samt Ports
+  --game-origin=…          Adresse, unter der Sernuvio im Browser geöffnet wird; von dort darf
+                           die Live-Konsole kommen (Vorgabe: Adresse und Port der Oberfläche)
   --game-node-host=…       Eigener Wings-Hostname für das TLS-Zertifikat
   --game-node-email=…      E-Mail für das Wings-Zertifikat
   --game-node-panel=…      Adresse des Panels, mit dem Wings sich verbindet
@@ -215,6 +218,7 @@ for arg in "$@"; do
         --server-name=*)     SERVERNAME_NEU="${arg#*=}" ;;
         --mysql-local)       MYSQL_LOKAL=1 ;;
         --game-connect)      MIT_GAMECONNECT=1 ;;
+        --game-origin=*)     GC_HERKUNFT="${arg#*=}" ;;
         --no-packages)       OHNE_PAKETE=1 ;;
         --no-mysql-setup)    OHNE_MYSQL=1 ;;
         --no-import-websites) OHNE_IMPORT=1 ;;
@@ -297,6 +301,9 @@ if [ -n "$SERVERNAME_NEU" ] && ! spiel_hostname "$SERVERNAME_NEU"; then
 fi
 if [ "$MIT_GAMECONNECT" -eq 1 ] && [ "$MIT_GAMEPANEL" -eq 0 ]; then
     abbruch "--game-connect gehört zu --with-game-panel."
+fi
+if [ -n "$GC_HERKUNFT" ] && ! [[ "$GC_HERKUNFT" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?$ ]]; then
+    abbruch "--game-origin braucht eine Adresse wie https://panel.example.de:8443"
 fi
 
 if [ "$MIT_GAMEPANEL" -eq 1 ]; then
@@ -517,6 +524,11 @@ spiele_installieren() {
         # shellcheck source=deploy/game-panel.sh
         . "$PROJEKT/deploy/game-panel.sh"
     fi
+    # Schon hier: gp_installieren holt das Zertifikat des Spielhosts gleich mit
+    if [ "$MIT_GAMENODE" -eq 1 ]; then
+        # shellcheck source=deploy/game-node.sh
+        . "$PROJEKT/deploy/game-node.sh"
+    fi
     if [ "$MIT_GAMEPANEL" -eq 1 ]; then
         gp_installieren
     fi
@@ -526,8 +538,6 @@ spiele_installieren() {
         gc_verbinden
     fi
     if [ "$MIT_GAMENODE" -eq 1 ]; then
-        # shellcheck source=deploy/game-node.sh
-        . "$PROJEKT/deploy/game-node.sh"
         gn_installieren
     fi
 }
@@ -542,6 +552,10 @@ if [ "$NUR_SPIELE" -eq 1 ]; then
         WEBUSER="$(sed -nE 's/^Webserver: (apache|nginx), Benutzer: ([a-z_][a-z0-9_-]*)$/\2/p' "$marke")"
         [ -n "$WEBSERVER" ] && [ -n "$WEBUSER" ] || abbruch "Die Installationsmarke enthält keinen Webserver."
         WEBGRUPPE="$(id -gn "$WEBUSER")"
+        # Alte Marken ohne „Oberflaeche“: Dort läuft sie unter dem Webserver-Benutzer
+        PANELUSER="$(sed -nE 's/^Oberflaeche: ([a-z_][a-z0-9_-]*):.*$/\1/p' "$marke")"
+        PANELUSER="${PANELUSER:-$WEBUSER}"
+        PHPBIN="$(command -v php)" || abbruch "PHP fehlt."
     fi
     spiele_installieren
     exit 0

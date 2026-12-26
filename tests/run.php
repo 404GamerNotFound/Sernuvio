@@ -2963,6 +2963,25 @@ pruefe('Lizenz: was ohne gültige Lizenz offen bleibt', static function (): void
         gleich(0, preg_match($muster, $p), $p);
     }
 });
+pruefe('Spieleserver mit einem Klick: wann, und nur vom eigenen Panel aus', static function (): void {
+    $g = \Sernuvio\Core\GameSetup::class;
+    $u = \Sernuvio\Core\UpdateManager::class;
+    gleich($g::NEW, $g::decide(false, false, false, true));
+    gleich($g::NEW, $g::decide(false, true, false, true), 'abgebrochener Lauf');
+    gleich($g::NODE, $g::decide(true, true, false, true), 'nur der Spielhost fehlt');
+    gleich($g::NONE, $g::decide(true, false, false, true), 'Pterodactyl läuft anderswo');
+    gleich($g::NONE, $g::decide(true, true, true, true), 'alles da');
+    gleich($g::NONE, $g::decide(false, false, false, false), 'ohne apt');
+    wahr(!in_array($u::ACTION_GAMES, $u::ACTIONS, true), 'ein Hauptserver kann es auf Hosting-Servern nicht auslösen');
+    wahr(!\Sernuvio\Core\AppBridge::allows('POST', '/games/setup'), 'nicht in der App');
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-update');
+    $install = (string) file_get_contents(__DIR__ . '/../install.sh');
+    preg_match_all("/'(--[a-z-]+=?)'/", substr($helfer, (int) strpos($helfer, 'function gameFlags')), $schalter);
+    wahr(count($schalter[1]) >= 9, 'Schalter gefunden');
+    foreach ($schalter[1] as $s) {
+        wahr(preg_match('/^        (?:-\w\|)?' . $s . (str_ends_with($s, '=') ? '\*' : '') . '(?:\|[^)]*)?\)/m', $install) === 1, 'install.sh kennt ' . $s);
+    }
+});
 pruefe('Panel-Update: nur unterschriebene Angaben zählen', static function (): void {
     $paar = sodium_crypto_sign_keypair();
     $offen = base64_encode(sodium_crypto_sign_publickey($paar));

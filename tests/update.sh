@@ -15,7 +15,7 @@ hat_nicht() { ZAHL=$((ZAHL+1)); if grep -qF -- "$2" <<<"$3"; then printf '  FEHL
 mkdir -p "$T"/{bin,jobs,run,usr/bin,etc/sernuvio}
 printf 'jobs_dir = %s\nprofile = debian\ntimeout = 60\n' "$T/jobs" > "$T/etc/sernuvio/update.conf"
 # Der Helfer mit Pfaden im Prüfordner und ohne die Frage nach root
-sed -E "s#/(etc/sernuvio|usr/bin/systemd-run|run/)#$T/\1#g; s#'PATH' => '#'T' => '$T', 'PATH' => '$T/bin:#; s#posix_geteuid\(\) !== 0#false#; s#\\\$stat\['uid'\] !== 0#false#" "$PROJEKT/deploy/sernuvio-update" > "$T/helfer"
+sed -E "s#/(etc/sernuvio|usr/bin/systemd-run|run/)#$T/\1#g; s#'PATH' => '#'T' => '$T', 'PATH' => '$T/bin:#; s#ordner === '/'#ordner === '$T'#; s#posix_geteuid\(\) !== 0#false#; s#\\\$stat\['uid'\] !== 0#false#" "$PROJEKT/deploy/sernuvio-update" > "$T/helfer"
 export T
 cat > "$T/bin/apt-get" <<'X'
 #!/usr/bin/env bash
@@ -58,6 +58,22 @@ FREI='require $argv[1]; echo Sernuvio\Core\ProcessRunner::lockFree($argv[2]) ? "
 hat 'das Panel sieht die Sperre' belegt "$(php -r "$FREI" "$PROJEKT/src/Core/ProcessRunner.php" "$T/run/sernuvio-update.lock")"
 wait; hat 'und ihr Ende' frei "$(php -r "$FREI" "$PROJEKT/src/Core/ProcessRunner.php" "$T/run/sernuvio-update.lock")"
 hat 'danach vollständig' 'Ende apt' "$(cat "$T/jobs/$E.log")"; hat 'nichts doppelt' 1 "$(grep -c 'Setting up php8.4-fpm' "$T/jobs/$E.log")"
+
+echo 'Spieleserver einrichten'
+mkdir -p "$T/projekt/deploy"; chmod 755 "$T/projekt" "$T/projekt/deploy"; echo "Projekt: $T/projekt" > "$T/etc/sernuvio/installed"
+printf 'printf "%%s\\n" "$@"; [ ! -e "$T/kaputt" ]\n' > "$T/projekt/install.sh"
+N=10; spiel() { N=$((N+1)); J="20260101-0000$N-0000aa"; echo "$1" > "$T/jobs/$J.json"; php "$T/helfer"; A="$(cat "$T/jobs/$J.log"; ls "$T/jobs" | grep "$J")"; }
+GUT='{"action":"games","host":"spiele.example.de","email":"a@example.de","node_host":"wings.example.de","origin":"https://192.0.2.1:8443"}'
+spiel "$GUT"; hat 'läuft durch' "$J.done" "$A"; hat 'mit Namen' '--game-panel-host=spiele.example.de' "$A"; hat 'mit Spielhost' '--game-node-host=wings.example.de' "$A"
+hat 'mit Adresse der Oberfläche' '--game-origin=https://192.0.2.1:8443' "$A"
+spiel "${GUT/wings.example.de/}"; hat_nicht 'ohne Spielhost kein Wings' '--with-game-node' "$A"
+for schlecht in "${GUT/spiele.example.de/x.de --web}" "${GUT/spiele.example.de/--web}" "${GUT/a@example.de/a@b.de;id}" "${GUT/wings.example.de/spiele.example.de}" "${GUT/https:/http:}"; do
+    spiel "$schlecht"; hat 'unpassende Angabe abgelehnt' ungültig "$A"; hat 'gescheitert' "$J.failed" "$A"; hat_nicht 'install.sh nicht gestartet' --games-only "$A"
+done
+printf "GP_HOST='alt.example.de'\nGP_ADMIN_MAIL='b@example.de'\n" > "$T/etc/sernuvio/game-panel.env"; spiel "$GUT"; hat 'vorhandenes Pterodactyl behält seinen Namen' '--game-panel-host=alt.example.de' "$A"
+touch "$T/kaputt"; spiel "$GUT"; hat 'Fehler von install.sh zählt' "$J.failed" "$A"; rm "$T/kaputt"
+chmod 777 "$T/projekt/deploy"; spiel "$GUT"; hat 'fremd beschreibbarer Code wird nicht ausgeführt' 'Muss root gehören' "$A"; hat_nicht 'wirklich nicht' --games-only "$A"; chmod 755 "$T/projekt/deploy"
+echo 'allow_games = 0' >> "$T/etc/sernuvio/update.conf"; spiel "$GUT"; hat 'abschaltbar' "$J.failed" "$A"; hat_nicht 'dann läuft nichts' --games-only "$A"
 
 echo "$ZAHL Prüfungen, $FEHLER fehlgeschlagen"
 [ "$FEHLER" -eq 0 ]

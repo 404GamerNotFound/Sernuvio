@@ -13,9 +13,7 @@ $ip = $facts['public_ips'][0] ?? '';
 $feld = static fn (array $d): string => View::partial('setup/field', $d + ['errors' => $errors, 'ip' => $ip ?: $facts['address']]);
 $namen = 'autocapitalize="none" spellcheck="false"';
 $checks ??= null;
-$stufen = array_column($checks ?? [], 'state');
-$stufe = in_array('fail', $stufen, true) ? 'fail' : (in_array('warn', $stufen, true) ? 'warn' : 'ok');
-$bild = ['ok' => ['check', 'text-success'], 'warn' => ['warn', 'text-warning'], 'fail' => ['close', 'text-danger']];
+$gescheitert = in_array('fail', array_column($checks ?? [], 'state'), true);
 ?>
 <h1 class="h4"><?= e(t('setup.games_title')) ?></h1>
 <?php if (!$facts['apt']): ?>
@@ -58,18 +56,10 @@ $bild = ['ok' => ['check', 'text-success'], 'warn' => ['warn', 'text-warning'], 
             <?php endforeach; ?>
             <button class="btn sv-chip mt-2" type="submit" name="check" value="1" formaction="/step#pruefung" data-setup-check="<?= e(t('setup.games_checking')) ?>"><?= e(t('setup.games_check')) ?></button>
             <div id="pruefung" role="status">
-                <?php if ($checks !== null && $checks !== []): ?>
-                    <h2 class="h6 mt-4"><?= e(t('setup.games_result_' . $stufe)) ?></h2>
-                    <ul class="list-unstyled mb-0">
-                        <?php foreach ($checks as $punkt): ?>
-                            <li class="d-flex gap-2 mb-2"><?= icon($bild[$punkt['state']][0], $bild[$punkt['state']][1] . ' flex-shrink-0 mt-1') ?>
-                                <span class="text-break"><span class="visually-hidden"><?= e(t('setup.state_' . $punkt['state'])) ?>: </span><?= e(t($punkt['key'], $punkt['values'])) ?></span></li>
-                        <?php endforeach; ?>
-                    </ul>
-                <?php endif; ?>
+                <?php if ($checks !== null && $checks !== []): ?><?= View::partial('setup/checks', ['checks' => $checks]) ?><?php endif; ?>
             </div>
         </section>
-        <?php if ($a['dns_anyway'] || $stufe === 'fail' || in_array('setup.error_dns', $errors, true)): ?>
+        <?php if ($a['dns_anyway'] || $gescheitert || in_array('setup.error_dns', $errors, true)): ?>
             <div class="form-check mt-3">
                 <input class="form-check-input" type="checkbox" id="dns_anyway" name="dns_anyway" value="1"<?= $a['dns_anyway'] ? ' checked' : '' ?>>
                 <label class="form-check-label" for="dns_anyway"><?= e(t('setup.dns_anyway')) ?></label>

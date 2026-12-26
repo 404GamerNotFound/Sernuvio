@@ -373,6 +373,7 @@ $router->post('/settings/system/cluster', [ClusterSetupController::class, 'save'
 $router->get('/settings/system/sync', [WebsiteSyncController::class, 'show'], admin: true);
 $router->get('/games', [GameServerController::class, 'index']);
 $router->post('/games/settings', [GameServerController::class, 'saveSettings'], admin: true);
+$router->post('/games/setup', [GameServerController::class, 'setup'], admin: true);
 $router->post('/games/test', [GameServerController::class, 'test'], admin: true);
 $router->post('/games/create', [GameServerController::class, 'store']);
 $router->post('/games/retry', [GameServerController::class, 'retry']);
