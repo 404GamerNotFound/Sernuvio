@@ -433,6 +433,7 @@ pruefe('Server des Verbunds: Grund, Alter und Version sind zu sehen', static fun
     $e = \Sernuvio\Core\NodeError::class;
     gleich($e::classify(CURLE_SSL_PINNEDPUBKEYNOTMATCH, 0, null), $e::CERTIFICATE);
     gleich($e::classify(CURLE_OPERATION_TIMEDOUT, 0, null), $e::UNREACHABLE);
+    gleich($e::classify(CURLE_OPERATION_TIMEDOUT, 0, null, true), $e::TIMEOUT, 'verbunden, aber keine Antwort');
     gleich($e::classify(0, 403, ['ok' => false, 'message' => '']), $e::REFUSED);
     gleich($e::classify(0, 409, ['ok' => false, 'message' => 'Nein']), $e::ANSWERED);
     gleich($e::classify(0, 200, null), $e::OTHER);
@@ -447,14 +448,21 @@ pruefe('Server des Verbunds: Grund, Alter und Version sind zu sehen', static fun
     // Kommt nichts mehr an, bleibt die alte Messung stehen, aber mit Grund
     $weg = $o::withAnswer($server, ['reason' => 'certificate', 'presented' => ['pin' => 'x', 'fingerprint' => 'AA']]);
     gleich([$o::state($weg), $o::notes($weg)], ['stale', [t('servers.reason_certificate')]]);
+    // Kommen über dieselbe Adresse Messwerte an, liegt es nicht an WireGuard
+    $frisch = ['status' => $messung(time() - 60)] + $server;
+    gleich([$o::withAnswer($frisch, ['reason' => 'unreachable'])['reason'], $o::withAnswer($server, ['reason' => 'unreachable'])['reason']], ['port', 'unreachable']);
+    gleich($o::withAnswer($server, ['reason' => 'unreachable', 'status' => $messung(time() - 60)])['reason'], 'unreachable', 'eine alte Antwort der Leitung zählt nicht als Austausch');
     gleich($o::notes($o::withAnswer($server, []), '1.0.0'), [t('servers.version_unknown', ['current' => '1.0.0'])]);
-    foreach ([$e::CERTIFICATE, $e::UNREACHABLE, $e::REFUSED, $e::OTHER, 'old'] as $grund) {
+    foreach ([$e::CERTIFICATE, $e::UNREACHABLE, $e::TIMEOUT, $e::REFUSED, $e::OTHER, 'old', 'port'] as $grund) {
         wahr(t('servers.reason_' . $grund) !== 'servers.reason_' . $grund, $grund);
     }
 
     $u = \Sernuvio\Core\ClusterUpdates::class;
     gleich($u::behind([1 => ['reachable' => true, 'version' => '0.18.1'], 2 => ['reachable' => true, 'version' => ''],
-        3 => ['reachable' => false, 'version' => ''], 4 => ['reachable' => true, 'version' => '0.9.0']], '0.18.1'), [2, 4]);
+        3 => ['reachable' => false, 'version' => ''], 4 => ['reachable' => true, 'version' => '0.9.0'],
+        5 => ['reachable' => true, 'version' => '', 'manual' => true]], '0.18.1'), [2, 4], 'zu alte Server bekommen keinen Auftrag, den sie nicht kennen');
+    $zuAlt = new ReflectionMethod($u, 'tooOld');
+    gleich($zuAlt->invoke(null, 0, new $e($e::UNREACHABLE, 'x')), false, 'nicht erreichbar heißt nicht zu alt');
 });
 
 pruefe('Hosting-Server: ein neues Zertifikat gilt erst nach der Bestätigung', static function (): void {

@@ -762,12 +762,15 @@ in `storage/cluster-servers.json`. Neue Quellen in `merge()` ergänzen (rein, ge
 - `ClusterHosting::request()` wirft `NodeError` mit `reason` (`certificate`, `unreachable`, `refused`, `answered`, `other`). Der Planer
   fragt jede Minute im Hintergrund (`ClusterOverview::refresh()` in `bin/sync-status.php`); Seiten, Startseite und Leistung lesen dieselben
   Stände. Texte: `servers.reason_*`, zusammengestellt in `ClusterOverview::notes()` für Browser, App und API. Nach zehn Minuten ein Eintrag in `Alerts`.
+- Läuft der Austausch über dieselbe private Adresse, ist WireGuard nicht schuld: dann `port` statt `unreachable`, bei angenommener Verbindung `timeout`.
+  Nach einem Fehlschlag wird jede Minute neu gefragt.
 - Gerechnet wird mit der Eingangszeit der Antwort, nicht mit der Uhr des Knotens.
 - **Zertifikat gewechselt:** Aufträge gehen nur an den Schlüssel aus `cluster-hosting.json`. `sernuvio-panel-cert` erzeugte bis 0.18.0 bei
   jeder Erneuerung einen neuen und schnitt damit jeden Knoten ab; seitdem behält er ihn. Einen neuen Schlüssel bestätigt ein Administrator auf
   `/servers` mit Passwort und Blick auf den Fingerabdruck (`confirmPin()`, `storage/cluster-pins.json`). Nie von selbst annehmen.
 - **WireGuard-Port:** Der Serverschutz las nur lauschende TCP-Ports, der UDP-Port von WireGuard blieb zu. `deploy/wireguard-port.sh` gibt ihn
   frei, beim Einrichten und bei jedem Update (nur im Verbund, nur ohne vorhandene Regel zu diesem Port).
+- **Fassungen vor 0.14** kennen den Auftrag `panel` nicht. `ClusterUpdates::tooOld()` merkt das an der Abfrage `server-status`; die Seite zeigt dann den Befehl statt des Knopfs.
 - **Verpasste Updates:** Knoten melden ihre Version (`update-status`, `server-status`). Wer hinterherhinkt, hat auf `/settings/update` einen
   Knopf und wird nachts nachgeholt (`PanelUpdate::nodesIfDue()`). Vorher ging das nie, sobald der Hauptserver selbst aktuell war.
 

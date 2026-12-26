@@ -283,11 +283,12 @@ final class ClusterHosting
         $sent = $configured && curl_exec($connection);
         $status = (int) curl_getinfo($connection, CURLINFO_RESPONSE_CODE);
         $error = $sent === false ? max(1, curl_errno($connection)) : 0;
+        $connected = (float) curl_getinfo($connection, CURLINFO_CONNECT_TIME) > 0;
         curl_close($connection);
         $decoded = json_decode($response, true);
         if ($error !== 0 || $status !== 200 || !is_array($decoded) || ($decoded['ok'] ?? null) !== true
             || !is_array($decoded['data'] ?? null)) {
-            $reason = NodeError::classify($error, $status, $decoded);
+            $reason = NodeError::classify($error, $status, $decoded, $connected);
             throw new NodeError($reason, match ($reason) {
                 NodeError::CERTIFICATE => t('hosting.certificate_changed'),
                 NodeError::ANSWERED => $decoded['message'],

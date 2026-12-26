@@ -22,6 +22,8 @@ final class ClusterUpdates
 {
     /** Wie lange der zuletzt gelesene Stand je Knoten gilt. */
     private const FRESH_SECONDS = 60;
+    /** Damit holt sich ein Server die neue Version selbst, egal wie alt er ist. */
+    public const COMMAND = 'curl -fsSL https://sernuvio.de/get.sh | sudo bash';
 
     public static function available(): bool
     {
@@ -51,7 +53,9 @@ final class ClusterUpdates
                 ClusterHosting::request(self::ziel($id), 'update-queue', ['action' => $action]);
                 $ergebnis[$id] = ['name' => $node['name'], 'ok' => true, 'message' => ''];
             } catch (Throwable $fehler) {
-                $ergebnis[$id] = ['name' => $node['name'], 'ok' => false, 'message' => $fehler->getMessage()];
+                $ergebnis[$id] = ['name' => $node['name'], 'ok' => false,
+                    'message' => $action === UpdateManager::ACTION_PANEL && self::tooOld($id, $fehler)
+                        ? t('update.node_manual') . ' ' . self::COMMAND : $fehler->getMessage()];
             }
         }
 
@@ -81,7 +85,7 @@ final class ClusterUpdates
             $zeile = ['name' => $node['name'], 'address' => $node['public_ip'], 'reachable' => false,
                 'ready' => false, 'reason' => '', 'busy' => false, 'pending' => 0,
                 'checked_at' => '', 'reboot_required' => false,
-                'last_status' => '', 'last_action' => '', 'last_at' => '', 'version' => '', 'problem' => ''];
+                'last_status' => '', 'last_action' => '', 'last_at' => '', 'version' => '', 'problem' => '', 'manual' => false];
 
             try {
                 // Kurz gefasst: diese Abfrage hängt an einem Seitenaufruf.
@@ -94,6 +98,7 @@ final class ClusterUpdates
                     $zeile[$feld] = (string) ($antwort[$feld] ?? '');
                 }
                 $zeile['pending'] = max(0, (int) ($antwort['pending'] ?? 0));
+                $zeile['manual'] = $zeile['version'] === '' && self::tooOld($id);
             } catch (Throwable $fehler) {
                 $zeile['reason'] = $fehler->getMessage();
                 $zeile['problem'] = $fehler instanceof NodeError ? $fehler->reason : NodeError::OTHER;
@@ -108,14 +113,33 @@ final class ClusterUpdates
     }
 
     /**
-     * Knoten, die antworten, aber mit einer älteren Fassung laufen als dieser Server.
+     * Kennt der Knoten den Auftrag „neue Version einspielen“ noch nicht? Er kam in 0.14 zusammen mit der Abfrage
+     * „server-status“. An ihr lässt es sich ablesen, ohne etwas anzustoßen.
+     */
+    private static function tooOld(int $id, ?Throwable $fehler = null): bool
+    {
+        $abgelehnt = static fn (?Throwable $f): bool => $f instanceof NodeError && $f->reason === NodeError::ANSWERED;
+        if ($fehler !== null && !$abgelehnt($fehler)) {
+            return false;
+        }
+        try {
+            ClusterHosting::request(self::ziel($id), 'server-status', [], 2, 6);
+
+            return false;
+        } catch (Throwable $f) {
+            return $abgelehnt($f);
+        }
+    }
+
+    /**
+     * Knoten mit einer älteren Fassung als dieser Server, die sich von hier aus nachholen lassen.
      *
      * @param array<int, array<string, mixed>> $status aus status()
      * @return list<int>
      */
     public static function behind(array $status, string $current = Version::NUMBER): array
     {
-        return array_keys(array_filter($status, static fn (array $z): bool => $z['reachable']
+        return array_keys(array_filter($status, static fn (array $z): bool => $z['reachable'] && !($z['manual'] ?? false)
             && version_compare(($z['version'] ?? '') ?: '0', $current, '<')));
     }
 

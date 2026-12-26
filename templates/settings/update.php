@@ -161,7 +161,14 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
                         <span class="fw-medium"><?= e($knoten['name']) ?></span>
                         <span class="badge border <?= $ton ?>"><?= e($text) ?></span>
                     </div>
-                    <?php if ($knoten['reachable']): ?>
+                    <?php if ($knoten['manual'] ?? false): ?>
+                        <div class="small mt-1 text-warning-emphasis"><?= e(t('update.node_manual')) ?></div>
+                        <div class="d-flex align-items-start gap-2 my-2">
+                            <pre class="sv-output flex-grow-1 mb-0"><?= e(\Sernuvio\Core\ClusterUpdates::COMMAND) ?></pre>
+                            <button type="button" class="btn btn-sm sv-chip flex-shrink-0" data-sv-copy="<?= e(\Sernuvio\Core\ClusterUpdates::COMMAND) ?>"
+                                    data-sv-copied="<?= e(t('common.copied')) ?>"><?= e(t('common.copy')) ?></button>
+                        </div>
+                    <?php elseif ($knoten['reachable']): ?>
                         <div class="small mt-1 <?= in_array($id, $nodesBehind, true) ? 'text-warning-emphasis' : 'text-secondary' ?>">
                             <?= e($knoten['version'] !== '' ? 'Sernuvio ' . $knoten['version'] : t('servers.version_unknown', ['current' => $panel['current']])) ?>
                         </div>

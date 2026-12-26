@@ -27,6 +27,8 @@ final class ClusterOverview
     private const ALERT_SECONDS = 600;
     /** Der Knoten antwortet, kennt die Abfrage aber nicht: Er läuft mit einer Fassung vor 0.14. */
     private const OLD = 'old';
+    /** Der Austausch über dieselbe private Adresse läuft, nur das Panel ist dort nicht zu erreichen. */
+    private const PORT = 'port';
     private const CACHE = '/storage/cluster-servers.json';
 
     /**
@@ -265,7 +267,8 @@ final class ClusterOverview
             if (!$s['hosting']) {
                 continue;
             }
-            $frist = self::state($s) === 'current' ? self::CHECK_SECONDS : self::FRESH_SECONDS;
+            // Nach einem Fehlschlag jede Minute, sonst stünde er noch da, wenn der Server längst wieder antwortet
+            $frist = self::state($s) === 'current' && ($cache[$s['id']]['reason'] ?? '') === '' ? self::CHECK_SECONDS : self::FRESH_SECONDS;
             // Auch ein Fehlschlag gilt so lange: ein abgeschalteter Server soll nicht jeden Aufruf aufhalten
             if ($ask && (int) ($cache[$s['id']]['at'] ?? 0) < $jetzt - $frist) {
                 $cache[$s['id']] = self::ask($s['id'], $jetzt, $cache[$s['id']] ?? []);
@@ -284,11 +287,15 @@ final class ClusterOverview
     /** @param array<string, mixed> $server @param array<string, mixed> $answer @return array<string, mixed> */
     public static function withAnswer(array $server, array $answer): array
     {
+        $austausch = self::state($server) === 'current';
         $messung = SyncStatus::node($answer['status'] ?? null);
         if ($messung !== null && $messung['taken_at'] > ($server['status']['taken_at'] ?? 0)) {
             $server['status'] = $messung;
         }
         $server['reason'] = (string) ($answer['reason'] ?? '');
+        if ($austausch && $server['reason'] === NodeError::UNREACHABLE) {
+            $server['reason'] = self::PORT;
+        }
         $server['presented'] = is_array($answer['presented'] ?? null) ? $answer['presented'] : null;
 
         return $server;
