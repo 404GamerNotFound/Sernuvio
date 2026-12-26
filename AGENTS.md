@@ -1947,6 +1947,7 @@ auf Wunsch diesen Server als Spielhost eintragen. `Core\GameSetup`, `GameServerC
 - `ACTION_GAMES` steht mit Absicht **nicht** in `UpdateManager::ACTIONS`: Was dort steht, nimmt ein Hosting-Server vom Hauptserver an.
 - Fragen und „Prüfen“ kommen aus der Web-Einrichtung (`WebSetup::apply()`, `gameChecks()`). Meldet die Prüfung einen Fehler, startet nichts, außer mit Häkchen.
 - `gp_installieren` holt die Zertifikate **zuerst**: Daran scheitert es am ehesten, und dann ist noch nichts eingerichtet. Wiederholen geht immer; steht Pterodactyl schon, gelten sein Name und seine E-Mail.
+- **Client-Schlüssel** aus Pterodactyl: `createToken()->plainTextToken` ist nur der hintere Teil, davor gehört `accessToken->identifier`. Bis 0.25.2 scheiterte daran das Verbinden.
 - **Redis zuerst** (`gp_redis`): Das Kennwort muss in der `.env` stehen, bevor `artisan` läuft. Auf Servern mit Mail hat Redis schon eins; bis 0.25.1 brach die Einrichtung dort mit NOAUTH ab.
 - Hinter einem Router erreicht der Server die eigenen Namen oft nicht. `gc_hosts` trägt sie dann in `/etc/hosts` ein (Marke `# sernuvio-spiele`).
 - Eine öffentliche Domain und Port 80 von außen bleiben nötig (Let's Encrypt). Nur Debian und Ubuntu, nicht in der App.

@@ -222,5 +222,35 @@ redis_lauf '' 'unbekannt-und-anders'
 hat 'unbekanntes Kennwort: klare Meldung' 'abbruch Redis verlangt ein Kennwort' "$AUS"; hat_nicht 'und kein Weitermachen' weiter "$AUS"
 hat 'Redis kommt vor der Einrichtung' "gp_redis gp_panel_einrichten" "$(sed -n '/^gp_installieren/,/^}/p' "$PROJEKT/deploy/game-panel.sh" | tr -s ' \n' ' ')"
 
+
+echo 'Spieleserver: Schlüssel für die Verbindung'
+mkdir -p "$T/pt/vendor" "$T/pt/bootstrap"
+# Von Pterodactyl nur, was deploy/pterodactyl-connect.php für die Schlüssel braucht, mit denselben Rückgaben
+cat > "$T/pt/vendor/autoload.php" <<'P'
+<?php
+namespace Illuminate\Contracts\Console { interface Kernel {} }
+namespace Pterodactyl\Services\Acl\Api { class AdminAcl { const READ = 1, WRITE = 2, RESOURCE_SERVERS = 'servers', RESOURCE_NODES = 'nodes', RESOURCE_ALLOCATIONS = 'allocations',
+    RESOURCE_LOCATIONS = 'locations', RESOURCE_NESTS = 'nests', RESOURCE_EGGS = 'eggs', RESOURCE_USERS = 'users'; } }
+namespace Pterodactyl\Models {
+    class Abfrage { public function __construct(private mixed $wert) {} public function where(...$x) { return $this; } public function delete() {} public function first() { return $this->wert; } public function firstOrFail() { return $this->wert; } }
+    class Modell { public static function query() { return new Abfrage(new static()); } }
+    class Location extends Modell { public int $id = 3; }
+    class Node extends Modell {}
+    class ApiKey extends Modell { const TYPE_APPLICATION = 2; public string $identifier = 'ptla_ABCDEFGHIJK'; public string $token = 'geheim'; }
+    class User extends Modell { public int $id = 1; public function createToken($memo, $ips) {
+        $k = new ApiKey(); $k->identifier = 'ptlc_ABCDEFGHIJK';
+        return new class($k, str_repeat('x', 32)) { public function __construct(public ApiKey $accessToken, public string $plainTextToken) {} };
+    } }
+}
+namespace Pterodactyl\Services\Api { class KeyCreationService { public function setKeyType($t) { return $this; } public function handle($d, $r) { return new \Pterodactyl\Models\ApiKey(); } } }
+namespace { function decrypt($x) { return str_repeat('y', 32); } }
+P
+echo '<?php return new class { public function make($k) { return interface_exists($k) ? new class { public function bootstrap() {} } : new $k(); } };' > "$T/pt/bootstrap/app.php"
+SCHLUESSEL="$(cd "$T/pt" && php -- keys chef@example.test < "$PROJEKT/deploy/pterodactyl-connect.php" 2>&1)"
+hat 'Client-Schlüssel samt Kennung' '"client_api_key":"ptlc_ABCDEFGHIJKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"' "$SCHLUESSEL"
+hat 'Anwendungsschlüssel samt Kennung' '"api_key":"ptla_ABCDEFGHIJKyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"' "$SCHLUESSEL"
+MUSTER="$(sed -nE "s/.*preg_match\('(\/\^ptlc_[^']*)'.*/\1/p" "$PROJEKT/src/Core/GameOperations.php")"
+hat 'das Panel nimmt ihn an' 1 "$(php -r 'echo preg_match($argv[1], json_decode($argv[2], true)["client_api_key"]);' "$MUSTER" "$SCHLUESSEL")"
+
 [ "$FEHLER" -eq 0 ] && echo "Installer: alles in Ordnung"
 exit "$FEHLER"

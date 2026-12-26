@@ -1,7 +1,7 @@
 <?php
 /**
  * Läuft im Ordner des Pterodactyl-Panels unter dessen Konto und benutzt dessen Klassen
- * (geschrieben gegen Panel 1.11/1.12). Aufrufe, jeweils über deploy/game-connect.sh:
+ * (geschrieben gegen Panel 1.11 bis 1.15). Aufrufe, jeweils über deploy/game-connect.sh:
  *
  *   keys <E-Mail des Panel-Administrators>
  *       Standort „Sernuvio“ und zwei API-Schlüssel anlegen, Ergebnis als JSON auf stdout.
@@ -50,9 +50,11 @@ try {
                 'r_' . AdminAcl::RESOURCE_EGGS => $lesen,
                 'r_' . AdminAcl::RESOURCE_USERS => $lesen,
             ]);
+        // plainTextToken ist nur der hintere Teil; die Kennung davor (ptlc_…) steht am Eintrag
+        $kunde = $konto->createToken('Sernuvio', []);
         echo json_encode([
             'api_key' => $anwendung->identifier . decrypt($anwendung->token),
-            'client_api_key' => $konto->createToken('Sernuvio', [])->plainTextToken,
+            'client_api_key' => $kunde->accessToken->identifier . $kunde->plainTextToken,
             'owner_user_id' => $konto->id, 'location_id' => $standort->id, 'port_range' => PORTS,
         ], JSON_THROW_ON_ERROR);
         exit(0);
