@@ -93,6 +93,7 @@ MIT_DNS=1
 MIT_MAIL=1
 MIT_WEBMAIL=1
 MIT_ANALYTICS=1
+MIT_DOCKER=0
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
 OHNE_MELDUNG=0
@@ -165,6 +166,7 @@ Sernuvio — Einrichtung
   --game-panel-host=…      Hostname des Panels (eigene Domain, DNS vorher setzen)
   --game-panel-email=…     E-Mail für das Panel-Konto und das Zertifikat
   --with-game-node         Spielhost einrichten: Docker und Wings
+  --with-docker            Docker für Webseiten: fertige Apps hinter einer Domain
   --game-connect           Pterodactyl selbst mit Sernuvio verbinden: Standort, Schlüssel und,
                            mit --with-game-node, dieser Server als Spielhost samt Ports
   --game-node-host=…       Eigener Wings-Hostname für das TLS-Zertifikat
@@ -249,6 +251,7 @@ for arg in "$@"; do
         --without-mail)      MIT_MAIL=0; MIT_WEBMAIL=0 ;;
         --without-webmail)   MIT_WEBMAIL=0 ;;
         --without-analytics) MIT_ANALYTICS=0 ;;
+        --with-docker)       MIT_DOCKER=1 ;;
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
         --without-auto-updates) HD_AUTO_UPDATES=0 ;;
         --without-usage-report) OHNE_MELDUNG=1 ;;
@@ -1365,21 +1368,30 @@ else
     ok "phpapp.ini besteht bereits — bleibt unverändert."
 fi
 
-# Docker-Container je Webseite: Vorgaben für sernuvio-docker. Ohne Einträge
-# unter "images" bleibt die Funktion aus — welche Images laufen dürfen,
-# entscheidet der Betreiber von Hand in dieser root-eigenen Datei.
+# Docker-Container je Webseite: Vorgaben für sernuvio-docker. Ohne „apps“ und
+# „images“ bleibt die Funktion aus; --with-docker schaltet sie ein.
 if [ ! -e /etc/sernuvio/docker.ini ]; then
     docker_ini="$(mktemp)"
     {
         printf 'docker = %s\n' "$(command -v docker || echo /usr/bin/docker)"
         printf 'images =\n'
-        printf 'port_min = 31000\nport_max = 31999\nmemory_max = 1024\ncpu_max = 1\nrequire_userns = yes\n'
+        printf 'port_min = 31000\nport_max = 31999\nmemory_max = 1024\ncpu_max = 1\n'
     } > "$docker_ini"
     install -o root -g root -m 0644 "$docker_ini" /etc/sernuvio/docker.ini
     rm -f "$docker_ini"
     ok "docker.ini angelegt (noch keine Images freigegeben)."
 else
     ok "docker.ini besteht bereits — bleibt unverändert."
+fi
+if [ "$MIT_DOCKER" -eq 1 ]; then
+    schritt "Docker"
+    if [ "$OHNE_PAKETE" -eq 1 ] && [ ! -x /usr/bin/docker ]; then
+        fehler "Docker ist nicht installiert, und Pakete sind abgewählt. Später: sudo sernuvio-docker --setup"
+    elif /usr/local/sbin/sernuvio-docker --setup; then
+        ok "Docker ist bereit. Apps wählt man bei der Webseite unter „Docker“."
+    else
+        fehler "Docker ließ sich nicht einrichten. Noch einmal versuchen: sudo sernuvio-docker --setup"
+    fi
 fi
 
 # WordPress-Verwaltung und Schadcode-Suche: Vorgaben für sernuvio-sitetool.
@@ -2520,6 +2532,8 @@ if [ "$MIT_ANALYTICS" -eq 1 ]; then
 fi
 
 if [ "$MIT_HARDENING" -eq 1 ]; then
+    # shellcheck source=deploy/wireguard-port.sh
+    . "$PROJEKT/deploy/wireguard-port.sh"
     # shellcheck source=deploy/hardening.sh
     . "$PROJEKT/deploy/hardening.sh"
     hd_installieren || true

@@ -681,6 +681,17 @@ return [
         // Wie viele Einträge ein Verzeichnis höchstens anzeigt
         'max_entries' => 2000,
     ],
+    // --- Plugins -----------------------------------------------------------
+    //
+    // Anleitung: docs/plugins.md. Eingespielt wird mit bin/plugin.php als root.
+    'plugins' => [
+        'dir' => getenv('SERNUVIO_PLUGINS') ?: '/opt/sernuvio-plugins',
+
+        // Nur zum Entwickeln auf dem eigenen Rechner: auch Plugins laden, die nicht root gehören.
+        // Auf einem Server könnte damit ein übernommenes Konto eigenen Code einschleusen.
+        'allow_unowned' => getenv('SERNUVIO_PLUGINS_DEV') === '1',
+    ],
+
     // --- Abrechnung --------------------------------------------------------
     //
     // Aus, solange nichts eingerichtet ist. Eingeschaltet erscheinen Preise

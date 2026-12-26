@@ -37,6 +37,7 @@ $nodePort ??= 0;
 $blocking ??= ['agents' => '', 'ips' => []];
 $robots ??= ['serve' => false, 'noindex' => false];
 $wordpress ??= ['harden' => false, 'xmlrpc' => false];
+$denied ??= ['paths' => '', 'in' => '', 'ext' => ''];
 $preview ??= null;
 $maintenance ??= ['enabled' => false, 'ips' => []];
 // Der Seiten-Cache ist nginx vorbehalten (Core\PageCache); hier gibt es ihn nicht.
@@ -113,8 +114,14 @@ $wartung = static function () use ($maintenance): string {
 
 // WordPress-Härtung als Rewrite-Regeln, aus demselben Grund wie die Sperre:
 // ein <Location> mit Passwortschutz hebelte ein Require wieder aus.
-$wpRegeln = static function () use ($wordpress): string {
+$wpRegeln = static function () use ($wordpress, $denied): string {
     $conf = '';
+    if ($denied['paths'] !== '') {
+        $conf .= "\nRewriteRule \"^/?(?:{$denied['paths']})(?:/|$)\" - [R=404,L,NC]";
+    }
+    if ($denied['in'] !== '') {
+        $conf .= "\nRewriteRule \"^/?(?:{$denied['in']})/.*\\.(?:{$denied['ext']})(?:/|$)\" - [R=404,L,NC]";
+    }
     if ($wordpress['harden'] ?? false) {
         $conf .= "\nRewriteRule \"^/?(?:wp-config(?:-sample)?\\.php|readme\\.html|license\\.txt)$\" - [R=404,L,NC]"
             . "\nRewriteRule \"^/?wp-content/uploads/.*\\.(?:php[0-9]?|phtml|phar)(?:/|$)\" - [R=404,L,NC]"

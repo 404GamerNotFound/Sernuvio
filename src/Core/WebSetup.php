@@ -39,6 +39,8 @@ final class WebSetup
             'game_panel' => (bool) ($facts['apt'] ?? false), 'game_host' => $basis === '' ? '' : 'spiele.' . $basis, 'game_email' => '',
             'game_node' => (bool) ($facts['apt'] ?? false), 'node_host' => $basis === '' ? '' : 'wings.' . $basis,
             'dns_anyway' => false,
+            // Stellt das Netz des Servers um und wird nicht überall gebraucht: nur auf Wunsch
+            'docker' => false,
         ] + array_fill_keys(self::SERVICES, true);
 
         // Auf einem eingerichteten Server gilt, was dort schon ist: Sonst käme beim Reparieren
@@ -130,6 +132,7 @@ final class WebSetup
                     $answers[$dienst] = $an($dienst);
                 }
             }
+            $answers['docker'] = $an('docker');
             // Webmail ohne Mail und Updates ohne Schutz kennt install.sh nicht
             $answers['webmail'] = $answers['webmail'] && $answers['mail'];
             $answers['auto_updates'] = $answers['auto_updates'] && $answers['hardening'];
@@ -333,6 +336,9 @@ final class WebSetup
             if (!($a[$feld] ?? true)) {
                 $aus[] = $schalter;
             }
+        }
+        if ($a['docker'] ?? false) {
+            $aus[] = '--with-docker';
         }
         if ($a['hardening'] && $a['ignore'] !== '') {
             $aus[] = '--hardening-ignore=' . $a['ignore'];

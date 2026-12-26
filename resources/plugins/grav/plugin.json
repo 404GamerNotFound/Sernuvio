@@ -1,0 +1,11 @@
+{
+    "key": "grav",
+    "name": "Grav CMS",
+    "version": "1.0.0",
+    "api": 1,
+    "description": "Grav samt Admin-Oberfläche beim Anlegen einer Webseite installieren. Grav braucht keine Datenbank.",
+    "author": "Sernuvio",
+    "url": "https://getgrav.org",
+    "license": "AGPL-3.0",
+    "requires": { "php": "8.2" }
+}

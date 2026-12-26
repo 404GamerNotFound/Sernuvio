@@ -314,7 +314,7 @@ final class UserController
         $eingaben = $_POST['feature'] ?? [];
         $funktionen = new FeatureRepository();
 
-        foreach (FeatureAccess::FEATURES as $kennung) {
+        foreach (FeatureAccess::all() as $kennung) {
             $wert = is_array($eingaben) ? ($eingaben[$kennung] ?? 'plan') : 'plan';
             $funktionen->setUserFeature($id, $kennung, match ($wert) {
                 'on' => true,

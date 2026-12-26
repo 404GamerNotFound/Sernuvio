@@ -160,6 +160,9 @@ foreach ($git->pendingJobs() as $job) {
     }
 
     $git->finish($id, $ok);
+    if ($ok && in_array('deploy', $steps ?? [], true)) {
+        \Sernuvio\Core\Plugins::emit('git.deployed', ['website' => $website]);
+    }
 }
 
 flock($lock, LOCK_UN);

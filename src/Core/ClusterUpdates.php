@@ -36,13 +36,17 @@ final class ClusterUpdates
      * andere hieße, dass ein abgeschalteter Server die Wartung des ganzen
      * Verbunds verhindert.
      *
+     * @param list<int>|null $only nur diese Knoten, null für alle
      * @return array<int, array{name: string, ok: bool, message: string}>
      */
-    public static function dispatch(string $action): array
+    public static function dispatch(string $action, ?array $only = null): array
     {
         $ergebnis = [];
 
         foreach (ClusterHosting::nodes() as $id => $node) {
+            if ($only !== null && !in_array($id, $only, true)) {
+                continue;
+            }
             try {
                 ClusterHosting::request(self::ziel($id), 'update-queue', ['action' => $action]);
                 $ergebnis[$id] = ['name' => $node['name'], 'ok' => true, 'message' => ''];
@@ -77,7 +81,7 @@ final class ClusterUpdates
             $zeile = ['name' => $node['name'], 'address' => $node['public_ip'], 'reachable' => false,
                 'ready' => false, 'reason' => '', 'busy' => false, 'pending' => 0,
                 'checked_at' => '', 'reboot_required' => false,
-                'last_status' => '', 'last_action' => '', 'last_at' => ''];
+                'last_status' => '', 'last_action' => '', 'last_at' => '', 'version' => '', 'problem' => ''];
 
             try {
                 // Kurz gefasst: diese Abfrage hängt an einem Seitenaufruf.
@@ -86,12 +90,13 @@ final class ClusterUpdates
                 foreach (['ready', 'busy', 'reboot_required'] as $feld) {
                     $zeile[$feld] = (bool) ($antwort[$feld] ?? false);
                 }
-                foreach (['reason', 'checked_at', 'last_status', 'last_action', 'last_at'] as $feld) {
+                foreach (['reason', 'checked_at', 'last_status', 'last_action', 'last_at', 'version'] as $feld) {
                     $zeile[$feld] = (string) ($antwort[$feld] ?? '');
                 }
                 $zeile['pending'] = max(0, (int) ($antwort['pending'] ?? 0));
             } catch (Throwable $fehler) {
                 $zeile['reason'] = $fehler->getMessage();
+                $zeile['problem'] = $fehler instanceof NodeError ? $fehler->reason : NodeError::OTHER;
             }
 
             $stand[$id] = $zeile;
@@ -100,6 +105,18 @@ final class ClusterUpdates
         self::writeCache($stand);
 
         return $stand;
+    }
+
+    /**
+     * Knoten, die antworten, aber mit einer älteren Fassung laufen als dieser Server.
+     *
+     * @param array<int, array<string, mixed>> $status aus status()
+     * @return list<int>
+     */
+    public static function behind(array $status, string $current = Version::NUMBER): array
+    {
+        return array_keys(array_filter($status, static fn (array $z): bool => $z['reachable']
+            && version_compare(($z['version'] ?? '') ?: '0', $current, '<')));
     }
 
     public static function forget(): void

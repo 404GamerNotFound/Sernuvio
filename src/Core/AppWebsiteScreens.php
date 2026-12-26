@@ -24,11 +24,8 @@ trait AppWebsiteScreens
         $anlegen = null;
         if ($d['canCreate'] ?? false) {
             $starter = ['empty' => t('cms.empty')];
-            if ($d['cmsAvailable'] ?? false) {
-                $starter['wordpress'] = 'WordPress';
-                if ($admin) {
-                    $starter['drupal'] = 'Drupal';
-                }
+            foreach ((array) ($d['cmsAvailable'] ?? []) as $cms) {
+                $starter[$cms] = (string) (CmsCatalog::entries()[$cms]['name'] ?? $cms);
             }
             $besitzer = ['0' => t('website.owner_none')];
             foreach ($d['accounts'] ?? [] as $konto) {

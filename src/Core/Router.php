@@ -22,14 +22,14 @@ final class Router
 {
     /**
      * @var list<array{
-     *     method: string, regex: string, handler: array{0: class-string, 1: string},
+     *     method: string, regex: string, handler: array{0: class-string, 1: string}|\Closure,
      *     auth: bool, admin: bool, csrf: bool
      * }>
      */
     private array $routes = [];
 
-    /** @param array{0: class-string, 1: string} $handler */
-    public function get(string $path, array $handler, bool $auth = true, bool $admin = false): void
+    /** @param array{0: class-string, 1: string}|\Closure $handler Closure nur für Seiten der Plugins */
+    public function get(string $path, array|\Closure $handler, bool $auth = true, bool $admin = false): void
     {
         $this->add('GET', $path, $handler, $auth, $admin);
     }
@@ -40,13 +40,13 @@ final class Router
      *                   Nur dort abschalten, wo kein Browser ruft und sich
      *                   der Aufrufer anders ausweist — siehe /oauth/token.
      */
-    public function post(string $path, array $handler, bool $auth = true, bool $admin = false, bool $csrf = true): void
+    public function post(string $path, array|\Closure $handler, bool $auth = true, bool $admin = false, bool $csrf = true): void
     {
         $this->add('POST', $path, $handler, $auth, $admin, $csrf);
     }
 
     /** @param array{0: class-string, 1: string} $handler */
-    private function add(string $method, string $path, array $handler, bool $auth, bool $admin, bool $csrf = true): void
+    private function add(string $method, string $path, array|\Closure $handler, bool $auth, bool $admin, bool $csrf = true): void
     {
         // "{id}" wird zu einer benannten Regex-Gruppe
         $regex = (string) preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $path);
@@ -102,7 +102,7 @@ final class Router
             }
 
             $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
-            [$class, $action] = $route['handler'];
+            [$class, $action] = $route['handler'] instanceof \Closure ? ['', ''] : $route['handler'];
             if (!in_array($class, [HostedWebsiteController::class, HostedCertController::class,
                     HostedBackupController::class, HostedCronController::class, HostedLogController::class,
                     HostedRulesController::class, HostedGitController::class, SubdomainController::class], true)
@@ -116,7 +116,7 @@ final class Router
                     return;
                 }
             }
-            (new $class())->$action($params);
+            $class === '' ? ($route['handler'])($params) : (new $class())->$action($params);
 
             return;
         }

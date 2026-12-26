@@ -124,6 +124,8 @@ hd_firewall() {
     if systemctl is-active --quiet pdns 2>/dev/null; then
         ports="$ports 53/tcp 53/udp"
     fi
+    # Das private Netz zwischen den Servern, ebenfalls UDP
+    ports="$ports $(wireguard_ports | tr '\n' ' ')"
 
     ports="$(printf '%s' "$ports" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
 

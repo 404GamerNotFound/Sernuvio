@@ -147,7 +147,7 @@ trait AppAccountScreens
 
             return self::field('feature[' . $f . ']', t('feature.' . $f), 'select', $stand,
                 options: ['plan' => t('app.from_plan') . ' (' . t($paket ? 'options.on' : 'options.off') . ')', 'on' => t('options.on'), 'off' => t('options.off')]);
-        }, FeatureAccess::FEATURES);
+        }, FeatureAccess::all());
         $zugaenge = array_map(static fn (array $c): array => self::item((string) $c['username'], (string) $c['website_name'], strtoupper((string) $c['type']), actions: [
             self::act(t('users.revoke'), $path . '/access/' . (int) $c['id'] . '/revoke', destructive: true, icon: 'delete')], icon: 'key'), $d['assigned']);
         $frei = [];
@@ -250,7 +250,7 @@ trait AppAccountScreens
                 self::field('currency', t('plans.currency'), 'text', Money::currency((string) ($p['currency'] ?? 'EUR'))),
                 self::field('purchasable', t('plans.purchasable'), 'toggle', (int) ($p['purchasable'] ?? 0) === 1, t('plans.purchasable_hint')),
                 ...$grenzen,
-                self::field('features', t('plans.section_features'), 'multi', $d['features'], options: self::choices(FeatureAccess::FEATURES, 'feature.')),
+                self::field('features', t('plans.section_features'), 'multi', $d['features'], options: self::choices(FeatureAccess::all(), 'feature.')),
             ])),
             self::section('', [self::button(self::act(t('plans.delete_title'), $path . '/delete', [], [self::field('confirm', t('plans.name'),
                 hint: t('plans.delete_typed', ['name' => (string) $p['name']]), required: true)], destructive: true, icon: 'delete'))],

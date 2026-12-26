@@ -45,6 +45,7 @@ $ton = ['current' => 'success', 'stale' => 'warning', 'pending' => 'secondary'];
         $w = $s['status']['values'] ?? [];
         $cpu = isset($w['cpu_percent']) ? (float) $w['cpu_percent'] : null;
         $angaben = array_filter([
+            'servers.version' => $s['status']['version'] ?? '',
             'servers.private_address' => $s['address'],
             'servers.public_address' => $s['public_ip'],
             'monitor.peer_uptime' => isset($w['uptime']) ? duration_text((int) $w['uptime']) : null,
@@ -60,7 +61,7 @@ $ton = ['current' => 'success', 'stale' => 'warning', 'pending' => 'secondary'];
                                 <?= e(($s['local'] ? t('website_sync.this_server') . ' · ' : '') . t('website_sync.role_' . $s['role'])) ?>
                             </p>
                         </div>
-                        <span class="small flex-shrink-0 text-<?= $ton[$stand] ?>-emphasis"><?= e(t('monitor.readings_' . $stand)) ?></span>
+                        <span class="small flex-shrink-0 text-<?= $ton[$stand] ?>-emphasis"><?= e(ClusterOverview::stateText($s)) ?></span>
                     </div>
 
                     <?php if ($s['status'] === null): ?>
@@ -96,11 +97,29 @@ $ton = ['current' => 'success', 'stale' => 'warning', 'pending' => 'secondary'];
                         </div>
                     <?php endif; ?>
 
-                    <?php foreach ($s['problems'] as $problem): ?>
+                    <?php foreach (ClusterOverview::notes($s) as $hinweis): ?>
                         <p class="small mb-0 d-flex gap-2">
-                            <?= icon('info', 'text-secondary flex-shrink-0 mt-1') ?><span><?= e(t('servers.problem_' . $problem)) ?></span>
+                            <?= icon($s['reason'] === '' ? 'info' : 'warn', ($s['reason'] === '' ? 'text-secondary' : 'text-warning-emphasis') . ' flex-shrink-0 mt-1') ?>
+                            <span class="min-w-0 text-break"><?= e($hinweis) ?></span>
                         </p>
                     <?php endforeach; ?>
+
+                    <?php if ($s['presented'] !== null): ?>
+                        <form method="post" action="/servers/<?= (int) $s['id'] ?>/certificate" class="d-grid gap-2">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="pin" value="<?= e((string) $s['presented']['pin']) ?>">
+                            <div class="small">
+                                <span class="text-secondary"><?= e(t('servers.certificate_new')) ?></span>
+                                <span class="sv-mono text-break d-block"><?= e((string) $s['presented']['fingerprint']) ?></span>
+                            </div>
+                            <p class="small text-secondary mb-0"><?= e(t('servers.certificate_hint')) ?> <code>sudo sernuvio-panel-cert --fingerprint</code></p>
+                            <div class="d-flex flex-wrap gap-2">
+                                <input class="form-control form-control-sm w-auto flex-grow-1" type="password" name="current_password" required autocomplete="current-password"
+                                       placeholder="<?= e(t('account.current_password')) ?>" aria-label="<?= e(t('account.current_password')) ?>">
+                                <button type="submit" class="btn btn-sm btn-primary"><?= e(t('servers.certificate_confirm')) ?></button>
+                            </div>
+                        </form>
+                    <?php endif; ?>
 
                     <?php if ($s['local'] || $s['hosting']): ?>
                         <div class="d-flex flex-wrap gap-2 mt-auto">

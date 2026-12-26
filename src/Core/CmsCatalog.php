@@ -14,6 +14,30 @@ final class CmsCatalog
         'drupal' => ['name' => 'Drupal', 'login' => '/user/login'],
     ];
 
+    /** Die eigenen und die der Plugins. @return array<string, array<string, mixed>> */
+    public static function entries(): array
+    {
+        return self::ENTRIES + Plugins::cms();
+    }
+
+    /**
+     * Was ein Plugin als Paket nennt. Ohne Prüfsumme wird nichts geladen.
+     *
+     * @param array<string, mixed> $r
+     * @return array{version: string, url: string, sha256: string, folder: string}
+     */
+    public static function pluginRelease(array $r): array
+    {
+        $aus = ['version' => (string) ($r['version'] ?? ''), 'url' => (string) ($r['url'] ?? ''),
+            'sha256' => strtolower((string) ($r['sha256'] ?? '')), 'folder' => trim((string) ($r['folder'] ?? ''), '/')];
+        if (preg_match('/^[0-9A-Za-z.+-]{1,40}$/D', $aus['version']) !== 1 || !str_starts_with($aus['url'], 'https://')
+            || preg_match('/^[0-9a-f]{64}$/D', $aus['sha256']) !== 1 || preg_match('/^[A-Za-z0-9._-]*$/D', $aus['folder']) !== 1) {
+            throw new RuntimeException('release');
+        }
+
+        return $aus;
+    }
+
     /** @return array{version: string, root: string} */
     public static function unpack(string $cms, string $phpVersion, string $directory): array
     {
@@ -44,12 +68,22 @@ final class CmsCatalog
             [$version, $checksum] = self::drupalRelease($phpVersion);
             $base = 'drupal-' . $version;
             $url = 'https://ftp.drupal.org/files/projects/' . $base . '.zip';
+        } elseif (($plugin = Plugins::cms()[$cms] ?? null) !== null) {
+            if ($plugin['php'] !== '' && version_compare($phpVersion, $plugin['php'], '<')) {
+                throw new RuntimeException('php');
+            }
+            $release = self::pluginRelease((array) ($plugin['release'])($phpVersion));
+            ['version' => $version, 'url' => $url, 'folder' => $base] = $release;
         } else {
             throw new RuntimeException('release');
         }
 
         $archive = $directory . '/package.zip';
-        self::request($url, 100 * 1024 * 1024, $archive);
+        // GitHub leitet zum Speicher um; erlaubt nur bei Plugins, deren Paket eine SHA-256-Prüfsumme hat
+        self::request($url, 200 * 1024 * 1024, $archive, isset($release));
+        if (isset($release) && !hash_equals($release['sha256'], (string) hash_file('sha256', $archive))) {
+            throw new RuntimeException('archive');
+        }
         if ($checksum !== null && !hash_equals($checksum, (string) hash_file('md5', $archive))) {
             throw new RuntimeException('archive');
         }
@@ -58,7 +92,7 @@ final class CmsCatalog
         if (!mkdir($root, 0750)) {
             throw new RuntimeException('files');
         }
-        self::extract($archive, $base, $root, $checksums);
+        self::extract($archive, $base, $root, $checksums, isset($release));
 
         return ['version' => $version, 'root' => $root];
     }
@@ -123,7 +157,7 @@ final class CmsCatalog
         return $data;
     }
 
-    private static function request(string $url, int $limit, ?string $destination = null): string
+    private static function request(string $url, int $limit, ?string $destination = null, bool $redirects = false): string
     {
         $stream = $destination === null ? fopen('php://temp', 'w+b') : @fopen($destination, 'xb');
         if ($stream === false) {
@@ -134,7 +168,9 @@ final class CmsCatalog
         try {
             curl_setopt_array($curl, [
                 CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_FOLLOWLOCATION => $redirects,
+                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_MAXREDIRS => 5,
                 CURLOPT_CONNECTTIMEOUT => 10,
                 CURLOPT_TIMEOUT => 100,
                 CURLOPT_FAILONERROR => true,
@@ -160,13 +196,16 @@ final class CmsCatalog
         }
     }
 
-    private static function extract(string $archive, string $base, string $to, ?array $checksums): void
+    /** @param bool $free mehr Zeichen in Dateinamen, für die Pakete der Plugins. Aus dem Zielordner kommt trotzdem nichts heraus. */
+    public static function extract(string $archive, string $base, string $to, ?array $checksums, bool $free = false): void
     {
         $zip = new ZipArchive();
         if ($zip->open($archive, ZipArchive::RDONLY | ZipArchive::CHECKCONS) !== true) {
             throw new RuntimeException('archive');
         }
 
+        $vorn = $base === '' ? '' : $base . '/';
+        $zeichen = $free ? '#^[^\x00-\x1f\x7f\\\\:*?"<>|]+$#Du' : '#^[A-Za-z0-9/._,@~-]+$#D';
         try {
             $total = 0;
             for ($i = 0; $i < $zip->numFiles; $i++) {
@@ -175,15 +214,15 @@ final class CmsCatalog
                     throw new RuntimeException('archive');
                 }
                 $name = $stat['name'];
-                if (!str_starts_with($name, $base . '/')) {
+                if (!str_starts_with($name, $vorn)) {
                     throw new RuntimeException('archive');
                 }
-                $relative = substr($name, strlen($base) + 1);
+                $relative = substr($name, strlen($vorn));
                 if ($relative === '') {
                     continue;
                 }
                 $path = $to . '/' . rtrim($relative, '/');
-                if (str_starts_with($relative, '/') || !preg_match('#^[A-Za-z0-9/._,@~-]+$#D', $relative)
+                if (str_starts_with($relative, '/') || !preg_match($zeichen, $relative)
                     || preg_match('#(?:^|/)\.{1,2}(?:/|$)|//#', $relative)) {
                     throw new RuntimeException('archive');
                 }

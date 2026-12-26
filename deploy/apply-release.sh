@@ -47,7 +47,7 @@ while IFS= read -r file; do
     release_path "$file" || fail "Nicht erlaubter Archivpfad $file"
 done < "$work/manifest"
 tar -xzf "$work/release.tgz" --no-same-owner --no-same-permissions -C "$work/release"
-for required in public/index.php config/routes.php src/Core/App.php vendor/autoload.php deploy/apply-release.sh deploy/sudo-rule.sh deploy/sernuvio.sudoers; do
+for required in public/index.php config/routes.php src/Core/App.php vendor/autoload.php deploy/apply-release.sh deploy/sudo-rule.sh deploy/wireguard-port.sh deploy/sernuvio.sudoers; do
     [ -f "$work/release/$required" ] || fail "Im Paket fehlt $required"
 done
 while IFS= read -r file; do
@@ -250,6 +250,8 @@ after="$(probe)"
 sudo -u "$panel" -- "$php_bin" -r 'require $argv[1] . "/vendor/autoload.php"; Sernuvio\Core\App::init($argv[1]);' "$app"
 install_file "$work/manifest" "$previous" 0600
 trap - ERR INT TERM
+. "$work/release/deploy/wireguard-port.sh"
+wireguard_nachziehen || true
 # Alte Stände aufräumen, die fünf neuesten bleiben. Klappt das nicht, ist das Update trotzdem gut.
 aeltere() { find "$1" -mindepth 1 -maxdepth 1 -type "$2" -name "$3" -printf '%T@ %p\n' 2>/dev/null | sort -rn | sed '1,5d;s/^[^ ]* //'; }
 aeltere "$state" d 'before.*' | while IFS= read -r alt; do rm -rf -- "$alt"; done || true

@@ -59,6 +59,10 @@ try {
         if (!\Drupal::config('system.site')->get('uuid')) {
             throw new RuntimeException('setup');
         }
+    } elseif (is_file(__DIR__ . '/plugin-install.php')) {
+        // CMS eines Plugins: Die Datei liefert eine Funktion, die alles Weitere erledigt
+        $install = require __DIR__ . '/plugin-install.php';
+        $install($data, $root);
     } else {
         throw new RuntimeException('setup');
     }

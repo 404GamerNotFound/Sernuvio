@@ -17,7 +17,7 @@ final class Migrator
     /** @var list<string>|null */
     private static ?array $pendingCache = null;
 
-    public function __construct(private readonly string $directory)
+    public function __construct(private readonly string $directory, private readonly string $prefix = '')
     {
     }
 
@@ -57,7 +57,7 @@ final class Migrator
 
         $applied = [];
         foreach ($this->pending() as $name) {
-            $file = $this->directory . '/' . $name;
+            $file = $this->directory . '/' . substr($name, strlen($this->prefix));
             $sql = file_get_contents($file);
             if ($sql === false) {
                 throw new RuntimeException('Migration konnte nicht gelesen werden: ' . $file);
@@ -108,7 +108,7 @@ final class Migrator
 
         $pending = [];
         foreach ($files as $file) {
-            $name = basename($file);
+            $name = $this->prefix . basename($file);
             if (!in_array($name, $done, true)) {
                 $pending[] = $name;
             }

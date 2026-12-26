@@ -88,7 +88,7 @@ $mentioned = [];
 foreach ($collect($root) as $path) {
     $code = (string) file_get_contents($root . '/' . $path);
 
-    preg_match_all("/\bt\(\s*'([a-z0-9_.]+)'/", $code, $direct);
+    preg_match_all("/(?<!->)\bt\(\s*'([a-z0-9_.]+)'/", $code, $direct);
     foreach ($direct[1] as $key) {
         // Zusammengesetzte Aufrufe wie t('role.' . $role) liefern nur den Anfang
         if (str_ends_with($key, '.') || str_ends_with($key, '_')) {

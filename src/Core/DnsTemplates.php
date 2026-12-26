@@ -59,7 +59,7 @@ final class DnsTemplates
         // Wildcards. Ein Eintrag genügt, denn jede Vorlage ersetzt den ganzen Satz gleichen Namens.
         $add($zone, 'CAA', DnsRecords::content('CAA', '0 issue "letsencrypt.org"'), '');
 
-        return $vorlagen;
+        return [...$vorlagen, ...Plugins::dnsRecords($zone)];
     }
 
     /**

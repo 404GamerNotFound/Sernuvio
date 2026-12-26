@@ -5,12 +5,14 @@ namespace Sernuvio\Controllers;
 
 use RuntimeException;
 use Sernuvio\Core\App;
+use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\ClusterUpdates;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\PanelUpdate;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\UpdateManager;
+use Sernuvio\Core\Version;
 use Sernuvio\Core\View;
 
 /**
@@ -25,6 +27,7 @@ final class UpdateController
     public function show(array $params = []): void
     {
         $manager = $this->open();
+        $knoten = ClusterUpdates::available() ? ClusterUpdates::status() : [];
 
         View::render('settings/update', [
             'title' => t('update.title'),
@@ -36,7 +39,8 @@ final class UpdateController
             'auto' => PanelUpdate::autoInfo(time()),
             'readiness' => $manager->readiness(),
             'clusterAvailable' => ClusterUpdates::available(),
-            'clusterNodes' => ClusterUpdates::available() ? ClusterUpdates::status() : [],
+            'clusterNodes' => $knoten,
+            'nodesBehind' => ClusterUpdates::behind($knoten),
             'status' => $manager->status(),
             'busy' => $manager->busy(),
             'jobs' => $manager->jobs(5),
@@ -81,6 +85,25 @@ final class UpdateController
             $fehler = [$problem->getMessage()];
         }
         Flash::set($fehler === [] ? 'success' : 'error', $fehler === [] ? t('panel_update.started') : implode(' · ', $fehler));
+        Response::redirect('/settings/update');
+    }
+
+    /** Nur die Hosting-Server nachholen, die mit einer älteren Fassung laufen als dieser. */
+    public function nodesUpgrade(array $params = []): void
+    {
+        $this->open();
+        $alt = ClusterUpdates::available() ? ClusterUpdates::behind(ClusterUpdates::status()) : [];
+        $fehler = [];
+        foreach ($alt === [] ? [] : ClusterUpdates::dispatch(UpdateManager::ACTION_PANEL, $alt) as $knoten) {
+            if (!$knoten['ok']) {
+                $fehler[] = $knoten['name'] . ': ' . $knoten['message'];
+            }
+        }
+        if ($alt !== []) {
+            AuditLog::record('panel_update', Version::NUMBER, t('update.nodes'));
+        }
+        Flash::set($fehler === [] ? 'success' : 'error', $fehler === []
+            ? t($alt === [] ? 'panel_update.up_to_date' : 'panel_update.started') : implode(' · ', $fehler));
         Response::redirect('/settings/update');
     }
 

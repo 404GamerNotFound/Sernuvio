@@ -412,7 +412,7 @@ final class BackupManager
             // unter seinem eigenen Namen. Keine absoluten Pfade im Archiv.
             $args = [$tar, '-czf', $ziel, '--warning=no-file-changed', '--warning=no-file-removed'];
 
-            foreach ($websiteCopy ? ['.git'] : (array) App::config('backups.exclude', []) as $aus) {
+            foreach ($websiteCopy ? ['.git'] : Plugins::filter('backup.exclude', (array) App::config('backups.exclude', []), $website) as $aus) {
                 $aus = trim((string) $aus);
                 if ($aus !== '') {
                     $args[] = '--exclude=' . $aus;
@@ -431,7 +431,14 @@ final class BackupManager
                 }
             }
 
-            $lauf = $this->exec($args, null, $this->timeout());
+            $angehalten = $dateien && DockerApps::freeze($website);
+            try {
+                $lauf = $this->exec($args, null, $this->timeout());
+            } finally {
+                if ($angehalten) {
+                    DockerApps::thaw($website);
+                }
+            }
 
             // tar meldet 1, wenn sich eine Datei während des Lesens geändert
             // hat. Das Archiv ist dann brauchbar, nur diese eine Datei nicht.

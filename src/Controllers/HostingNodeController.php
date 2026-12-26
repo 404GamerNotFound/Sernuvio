@@ -31,6 +31,7 @@ use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Core\SyncStatus;
 use Sernuvio\Core\Terminal;
 use Sernuvio\Core\UpdateManager;
+use Sernuvio\Core\Version;
 use Sernuvio\Core\WebsiteSync;
 use Sernuvio\Core\WordPress;
 use Sernuvio\Repositories\WebsiteRepository;
@@ -328,6 +329,7 @@ final class HostingNodeController
         $bereit = $updates->readiness();
 
         return [
+            'version' => Version::NUMBER,
             'ready' => $bereit['ok'],
             'reason' => $bereit['reason'],
             'busy' => $updates->busy(),

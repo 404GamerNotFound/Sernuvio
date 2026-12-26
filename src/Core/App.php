@@ -40,6 +40,7 @@ final class App
 
         Database::configure((array) self::config('database', []));
         self::reloadOptions();
+        Plugins::load();
     }
 
     /** Legt die in der Oberfläche geänderten Werte über die Datei (siehe PanelOptions). */
@@ -70,6 +71,8 @@ final class App
     {
         $router = new Router();
         require self::$root . '/config/routes.php';
+        // Zuletzt: Die eigenen Routen gewinnen immer
+        Plugins::routes($router);
 
         return $router;
     }

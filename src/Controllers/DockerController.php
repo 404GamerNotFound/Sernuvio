@@ -5,6 +5,7 @@ namespace Sernuvio\Controllers;
 
 use RuntimeException;
 use Sernuvio\Core\DockerApps;
+use Sernuvio\Core\DockerCatalog;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\Response;
@@ -23,6 +24,7 @@ final class DockerController
         $website = $this->website($params);
         $bereit = DockerApps::allowedOnWebsite($website) && DockerApps::available();
         $config = DockerApps::config($website);
+        $images = DockerApps::images();
         $status = null;
         $fehler = '';
         $journal = null;
@@ -48,13 +50,65 @@ final class DockerController
             'ready' => $bereit,
             'reason' => DockerApps::unavailableReason($website),
             'config' => $config,
-            'images' => DockerApps::images(),
+            // Fertige Apps richtet man über ihre Kachel ein, dann stimmen Port und Umgebung
+            'images' => $config['configured'] ? $images : array_values(array_filter($images, static fn (string $b): bool => DockerCatalog::keyOf($b) === null)),
+            'state' => DockerApps::state($config['configured'], $status),
+            'apps' => array_filter(DockerCatalog::apps(), static fn (array $app): bool => in_array($app['image'], $images, true)),
             'memoryMax' => DockerApps::memoryMax(),
             'cpuMax' => DockerApps::cpuMax(),
             'status' => $status,
             'statusError' => $fehler,
             'journal' => $journal,
         ]);
+    }
+
+    /** Alle Container des Servers und was freigegeben ist (nur Administratoren). */
+    public function overview(array $params = []): void
+    {
+        $bereit = DockerApps::available();
+        $stand = null;
+        $fehler = '';
+        if ($bereit) {
+            try {
+                $stand = DockerApps::overview();
+            } catch (RuntimeException $e) {
+                $fehler = $e->getMessage();
+            }
+        }
+        View::render('settings/docker', [
+            'title' => t('docker.title'),
+            'breadcrumb' => [['label' => t('nav.settings'), 'url' => '/settings'], ['label' => t('docker.title')]],
+            'ready' => $bereit,
+            'images' => DockerApps::images(),
+            'overview' => $stand,
+            'error' => $fehler,
+        ]);
+    }
+
+    /** Eine fertige App einrichten und starten. */
+    public function install(array $params = []): void
+    {
+        $website = $this->website($params);
+        try {
+            $this->report(DockerApps::install($website, Input::text('app')), $website, t('docker.app_started'));
+        } catch (RuntimeException $e) {
+            Flash::set('error', $e->getMessage());
+        }
+        Response::redirect($this->back($website));
+    }
+
+    /** @param array{ok: bool, output: string, vhost: bool} $ergebnis @param array<string, mixed> $website */
+    private function report(array $ergebnis, array $website, string $meldung): void
+    {
+        if ($ergebnis['ok']) {
+            Flash::set('success', $meldung);
+        } else {
+            Flash::set('error', t('docker.service_failed'));
+            Flash::set('output', $ergebnis['output']);
+        }
+        if ($ergebnis['vhost']) {
+            VhostManager::refreshWithFlash((new WebsiteRepository())->find((int) $website['id']) ?? $website, 'docker.not_managed');
+        }
     }
 
     public function config(array $params = []): void
@@ -79,16 +133,8 @@ final class DockerController
     {
         $website = $this->website($params);
         try {
-            $ergebnis = DockerApps::service($website, Input::text('action'));
-            if ($ergebnis['ok']) {
-                Flash::set('success', t('docker.done_' . Input::text('action')));
-            } else {
-                Flash::set('error', t('docker.service_failed'));
-                Flash::set('output', $ergebnis['output']);
-            }
-            if ($ergebnis['vhost']) {
-                VhostManager::refreshWithFlash((new WebsiteRepository())->find((int) $website['id']) ?? $website, 'docker.not_managed');
-            }
+            $aktion = Input::text('action');
+            $this->report(DockerApps::service($website, $aktion), $website, t('docker.done_' . $aktion));
         } catch (RuntimeException $e) {
             Flash::set('error', $e->getMessage());
         }

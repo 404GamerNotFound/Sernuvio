@@ -11,6 +11,7 @@
  * @var array{ok: bool, reason: string, hint: string} $readiness
  * @var bool $clusterAvailable
  * @var array<int, array<string, mixed>> $clusterNodes
+ * @var list<int> $nodesBehind Kennungen der Knoten mit älterer Fassung
  * @var string $schedule
  * @var int $scheduleHour
  * @var int $scheduleWeekday
@@ -130,10 +131,16 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
     <section class="card mb-3">
         <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
             <span class="fw-medium"><?= e(t('update.nodes')) ?></span>
-            <span class="small text-secondary"><?= e(t('update.nodes_hint')) ?></span>
+            <?php if ($nodesBehind !== []): ?>
+                <form method="post" action="/settings/update/nodes"><?= csrf_field() ?>
+                    <button type="submit" class="btn btn-sm btn-primary"><?= e(t('update.nodes_upgrade', ['version' => $panel['current']])) ?></button>
+                </form>
+            <?php else: ?>
+                <span class="small text-secondary"><?= e(t('update.nodes_hint')) ?></span>
+            <?php endif; ?>
         </div>
         <ul class="list-group list-group-flush">
-            <?php foreach ($clusterNodes as $knoten): ?>
+            <?php foreach ($clusterNodes as $id => $knoten): ?>
                 <?php
                 if (!$knoten['reachable']) {
                     $ton = 'bg-danger-subtle text-danger-emphasis border-danger-subtle';
@@ -154,8 +161,16 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
                         <span class="fw-medium"><?= e($knoten['name']) ?></span>
                         <span class="badge border <?= $ton ?>"><?= e($text) ?></span>
                     </div>
+                    <?php if ($knoten['reachable']): ?>
+                        <div class="small mt-1 <?= in_array($id, $nodesBehind, true) ? 'text-warning-emphasis' : 'text-secondary' ?>">
+                            <?= e($knoten['version'] !== '' ? 'Sernuvio ' . $knoten['version'] : t('servers.version_unknown', ['current' => $panel['current']])) ?>
+                        </div>
+                    <?php endif; ?>
                     <div class="small text-secondary mt-1">
-                        <?php if ($knoten['reachable'] && $knoten['ready']): ?>
+                        <?php if ($knoten['problem'] !== '' && $knoten['problem'] !== 'answered'): ?>
+                            <?= e(t('servers.reason_' . $knoten['problem'])) ?>
+                            <a href="/servers"><?= e(t('nav.servers')) ?></a>
+                        <?php elseif ($knoten['reachable'] && $knoten['ready']): ?>
                             <?= e(t('update.node_pending', ['count' => (int) $knoten['pending']])) ?>
                             <?php if ($knoten['reboot_required']): ?>
                                 · <span class="text-warning-emphasis"><?= e(t('update.reboot_required_short')) ?></span>

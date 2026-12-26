@@ -59,6 +59,7 @@ use Sernuvio\Core\CertActions;
 use Sernuvio\Core\UptimeMonitor;
 use Sernuvio\Core\PowerDns;
 use Sernuvio\Core\ScreenshotManager;
+use Sernuvio\Core\Plugins;
 use Sernuvio\Core\Security;
 use Sernuvio\Core\LoginGuard;
 use Sernuvio\Core\SecondFactor;
@@ -107,6 +108,8 @@ final class ApiController
      * @var list<array{0: string, 1: string, 2: string, 3: bool, 4?: bool}>
      */
     private const ROUTES = [
+        ['GET', '/plugins/(?P<plugin>[a-z][a-z0-9-]*)(?:/(?P<path>.+))?', 'pluginGet', false],
+        ['POST', '/plugins/(?P<plugin>[a-z][a-z0-9-]*)(?:/(?P<path>.+))?', 'pluginPost', true],
         ['GET', '/info', 'info', false, true],
         ['POST', '/auth/login', 'login', false, true],
         ['DELETE', '/auth/token', 'logout', false],
@@ -246,6 +249,18 @@ final class ApiController
             error_log('Sernuvio API ' . $path . ': ' . $error->getMessage());
             $this->fail(500, 'internal_error', 'Internal error.');
         }
+    }
+
+    /** Adressen der Plugins: /plugins/<kennung>/… @param array<string, string> $params @param array<string, mixed> $body */
+    private function pluginGet(array $params, array $body = []): mixed
+    {
+        return Plugins::api('GET', $params['plugin'], $params['path'] ?? '', []);
+    }
+
+    /** @param array<string, string> $params @param array<string, mixed> $body */
+    private function pluginPost(array $params, array $body): mixed
+    {
+        return Plugins::api('POST', $params['plugin'], $params['path'] ?? '', $body);
     }
 
     /**
@@ -1587,7 +1602,7 @@ final class ApiController
                 'disk_used' => $w['disk_used'] ?? null, 'disk_total' => $w['disk_total'] ?? null, 'uptime' => $w['uptime'] ?? null,
                 'services' => array_map(static fn (array $d): array => ['id' => (string) $d['name'], 'name' => (string) $d['name'],
                     'running' => (bool) $d['running']], $s['status']['services'] ?? []),
-                'problems' => array_map(static fn (string $p): string => t('servers.problem_' . $p), $s['problems'])];
+                'version' => ($s['status']['version'] ?? '') ?: null, 'problems' => ClusterOverview::notes($s)];
         }, ClusterOverview::servers(true));
     }
 

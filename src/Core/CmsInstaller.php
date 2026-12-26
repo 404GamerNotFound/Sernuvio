@@ -14,21 +14,32 @@ final class CmsInstaller
 {
     private const ERRORS = ['archive', 'download', 'files', 'mysql', 'php', 'release', 'setup', 'webserver', 'quota'];
 
-    public static function available(): bool
+    public static function available(string $cms): bool
     {
-        return self::prerequisites() && is_writable(Hosting::fpmSocket(''));
+        return self::prerequisites(self::needsDatabase($cms)) && is_writable(Hosting::fpmSocket(''));
+    }
+
+    /** @return list<string> CMS, die sich auf diesem Server installieren lassen */
+    public static function ready(): array
+    {
+        return array_values(array_filter(array_keys(CmsCatalog::entries()), self::available(...)));
+    }
+
+    /** Nur ein CMS aus einem Plugin kann ohne Datenbank auskommen. */
+    private static function needsDatabase(string $cms): bool
+    {
+        return (bool) (Plugins::cms()[$cms]['database'] ?? true);
     }
 
     public static function availableForHosted(): bool
     {
-        return self::prerequisites() && SiteIsolation::available();
+        return self::prerequisites(true) && SiteIsolation::available();
     }
 
-    private static function prerequisites(): bool
+    private static function prerequisites(bool $database): bool
     {
-        return MysqlManager::isEnabled() && extension_loaded('curl') && extension_loaded('pdo_mysql')
-            && class_exists(ZipArchive::class) && function_exists('simplexml_load_string')
-            && (string) App::config('mysql.admin_password', '') !== ''
+        return (!$database || (MysqlManager::isEnabled() && extension_loaded('pdo_mysql') && (string) App::config('mysql.admin_password', '') !== ''))
+            && extension_loaded('curl') && class_exists(ZipArchive::class) && function_exists('simplexml_load_string')
             && trim((string) App::config('hosting.apply_command')) !== '';
     }
 
@@ -154,7 +165,7 @@ final class CmsInstaller
             foreach (glob($directory . '/[0-9]*.json') ?: [] as $file) {
                 $id = (int) basename($file, '.json');
                 $job = self::read($id);
-                if ($job === null || !isset(CmsCatalog::ENTRIES[$job['cms'] ?? ''])) {
+                if ($job === null || !isset(CmsCatalog::entries()[$job['cms'] ?? ''])) {
                     continue;
                 }
                 if ($job['state'] === 'installing') {
@@ -246,6 +257,8 @@ final class CmsInstaller
         $userAttempted = false;
         $databaseId = null;
         $published = false;
+        $plugin = Plugins::cms()[$cms] ?? null;
+        $mitDatenbank = self::needsDatabase($cms);
         $host = MysqlManager::userHost();
         $stage = 'setup';
 
@@ -256,11 +269,11 @@ final class CmsInstaller
             $domain = (string) $website['domain'];
             $isolated = SiteIsolation::enabled($website);
             $socket = $isolated ? SiteIsolation::socket($website) : Hosting::fpmSocket((string) $website['php_version']);
-            if (!self::prerequisites() || !is_writable($socket) || !Hosting::isValidPath($socket)
+            if (!self::prerequisites($mitDatenbank) || !is_writable($socket) || !Hosting::isValidPath($socket)
                 || str_contains(basename(realpath($socket) ?: $socket), 'sernuvio-panel')) {
                 throw new RuntimeException('php');
             }
-            if ($mysql->check() !== null || (new QuotaManager())->check($website, 'db_count') !== '') {
+            if ($mitDatenbank && ($mysql->check() !== null || (new QuotaManager())->check($website, 'db_count') !== '')) {
                 throw new RuntimeException('mysql');
             }
             if ((!$isolated && $root !== Hosting::documentRoot($domain)) || !Hosting::isValidHostname($domain)
@@ -283,32 +296,55 @@ final class CmsInstaller
                     throw new RuntimeException('quota');
                 }
             }
-            $stage = 'mysql';
-            $dbName = $mysql->fullName('cms_' . bin2hex(random_bytes(8)));
-            if ($mysql->databaseExists($dbName) || $mysql->userExists($dbName, $host)) {
-                throw new RuntimeException('mysql');
+            $dbPassword = '';
+            if ($mitDatenbank) {
+                $stage = 'mysql';
+                $dbName = $mysql->fullName('cms_' . bin2hex(random_bytes(8)));
+                if ($mysql->databaseExists($dbName) || $mysql->userExists($dbName, $host)) {
+                    throw new RuntimeException('mysql');
+                }
+                $dbPassword = $mysql->generatePassword(32);
+                $mysql->createDatabase($dbName);
+                $databaseCreated = true;
+                $userAttempted = true;
+                $mysql->createUser($dbName, $host, $dbPassword, $dbName);
             }
-            $dbPassword = $mysql->generatePassword(32);
-            $mysql->createDatabase($dbName);
-            $databaseCreated = true;
-            $userAttempted = true;
-            $mysql->createUser($dbName, $host, $dbPassword, $dbName);
             $stage = 'files';
-            $config = $this->configure($site, $cms, $domain, $dbName, $dbPassword, $mysql);
+            $angaben = $account + ['cms' => $cms, 'name' => (string) $website['name'], 'domain' => $domain];
             $installer = $workspace . '/install.php';
+            $eigene = [];
+            if ($plugin === null) {
+                $config = [$this->configure($site, $cms, $domain, $dbName, $dbPassword, $mysql)];
+            } else {
+                $angaben['database'] = $mitDatenbank ? ['name' => $dbName, 'user' => $dbName, 'password' => $dbPassword,
+                    'host' => $mysql->host(), 'port' => $mysql->port()] : null;
+                $config = self::pluginFiles($site, $plugin['configure'] === null ? [] : (array) ($plugin['configure'])($angaben));
+                // Neben das Webverzeichnis: Das PHP der Webseite darf den Ordner der Plugins nicht lesen
+                $eigene = [$workspace . '/plugin-install.php'];
+                if (!copy($plugin['install'], $eigene[0])) {
+                    throw new RuntimeException('files');
+                }
+            }
             $token = bin2hex(random_bytes(24));
             $script = file_get_contents(App::root() . '/resources/cms/install.php');
             if ($script === false || file_put_contents($installer, str_replace('__SERNUVIO_INSTALL_TOKEN__', $token, $script)) === false
-                || (!$isolated && (!Hosting::shareTree($site) || !self::shareWorkspace($installer))) || !chmod($config, 0640)
-                || !chmod($installer, 0640)) {
+                || (!$isolated && !Hosting::shareTree($site))) {
                 throw new RuntimeException('files');
+            }
+            foreach ([$installer, ...$eigene] as $datei) {
+                if ((!$isolated && !self::shareWorkspace($datei)) || !chmod($datei, 0640)) {
+                    throw new RuntimeException('files');
+                }
+            }
+            foreach ($config as $datei) {
+                if (!chmod($datei, 0640)) {
+                    throw new RuntimeException('files');
+                }
             }
 
             $stage = 'setup';
-            $result = CmsFastCgi::install($socket, $installer, $site, $account + [
-                'cms' => $cms, 'token' => $token, 'name' => (string) $website['name'], 'domain' => $domain,
-            ]);
-            unset($account, $token);
+            $result = CmsFastCgi::install($socket, $installer, $site, $angaben + ['token' => $token]);
+            unset($account, $angaben, $token);
             if ($result !== 'installed') {
                 throw new RuntimeException($result === 'php' ? 'php' : 'setup');
             }
@@ -320,19 +356,21 @@ final class CmsInstaller
                 throw new RuntimeException('webserver');
             }
 
-            $stage = 'mysql';
-            $pdo = Database::connection();
-            $pdo->beginTransaction();
-            try {
-                $newDatabaseId = $repository->create($id, $dbName);
-                $repository->createUser($newDatabaseId, $dbName, $host, Crypto::encrypt($dbPassword));
-                $pdo->commit();
-                $databaseId = $newDatabaseId;
-            } catch (Throwable $error) {
-                if ($pdo->inTransaction()) {
-                    $pdo->rollBack();
+            if ($mitDatenbank) {
+                $stage = 'mysql';
+                $pdo = Database::connection();
+                $pdo->beginTransaction();
+                try {
+                    $newDatabaseId = $repository->create($id, $dbName);
+                    $repository->createUser($newDatabaseId, $dbName, $host, Crypto::encrypt($dbPassword));
+                    $pdo->commit();
+                    $databaseId = $newDatabaseId;
+                } catch (Throwable $error) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    throw $error;
                 }
-                throw $error;
             }
 
             $stage = 'files';
@@ -370,6 +408,32 @@ final class CmsInstaller
         }
 
         self::write($id, $state);
+        if ($state['state'] === 'installed') {
+            Plugins::emit('cms.installed', ['website' => $website, 'cms' => $cms, 'version' => $state['version']]);
+        }
+    }
+
+    /**
+     * Dateien, die ein Plugin vor der Installation ablegt.
+     *
+     * @param array<string, mixed> $files Pfad im Webverzeichnis => Inhalt
+     * @return list<string>
+     */
+    public static function pluginFiles(string $site, array $files): array
+    {
+        $aus = [];
+        foreach ($files as $pfad => $inhalt) {
+            if (!is_string($inhalt) || preg_match('#^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$#D', (string) $pfad) !== 1) {
+                throw new RuntimeException('files');
+            }
+            $datei = $site . '/' . $pfad;
+            if ((!is_dir(dirname($datei)) && !mkdir(dirname($datei), 0755, true)) || file_put_contents($datei, $inhalt) === false) {
+                throw new RuntimeException('files');
+            }
+            $aus[] = $datei;
+        }
+
+        return $aus;
     }
 
     private function isolatedWorkspace(array $website): string

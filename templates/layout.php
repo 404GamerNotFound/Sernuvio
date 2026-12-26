@@ -95,6 +95,9 @@ $sidebar = View::partial('partials/sidebar', ['currentPath' => $currentPath]);
 </div>
 <script src="<?= e(asset('/assets/vendor/bootstrap.bundle.min.js')) ?>"></script>
 <script src="<?= e(asset('/assets/app.js')) ?>"></script>
+<?php foreach (\Sernuvio\Core\Plugins::assets('js') as $script): ?>
+<script src="<?= e($script) ?>"></script>
+<?php endforeach; ?>
 <?php
 /**
  * Seiteneigene Skripte.

@@ -70,6 +70,44 @@ if command -v visudo >/dev/null; then
     hat "echtes sudo: Zeile bleibt" "Defaults:sernuvio !requiretty" "$A"
 fi
 
+# WireGuard lauscht über UDP. Fehlt der Port in der Firewall, reißt der Verbund nach einem Neustart ab
+W="$T/wg"; mkdir -p "$W/bin" "$W/conf" "$W/etc"; touch "$W/etc/sync.key"
+printf '#!/bin/sh\nprintf "wg0\\t51820\\nwg-admin\\t51871\\nwg1\\t40000\\nwg2\\t51999\\nwg3\\toff\\n"\n' > "$W/bin/wg"
+cat > "$W/bin/ufw" <<'S'
+#!/bin/sh
+case "$*" in "show added") echo "ufw allow from 10.1.1.1 to any port 51999 proto udp"; cat "$W/regeln" 2>/dev/null ;; status) echo "Status: ${UFW:-active}" ;; allow*) echo "ufw $*" >> "$W/regeln" ;; esac
+S
+printf '#!/bin/sh\nexit 1\n' > "$W/bin/firewall-cmd"; chmod 0755 "$W/bin/"*
+echo 'ListenPort = 51820' > "$W/conf/wg0.conf"; echo '[Interface]' > "$W/conf/wg1.conf"
+wgl() { env W="$W" WIREGUARD_ORDNER="$W/conf" SERNUVIO_ORDNER="$W/etc" PATH="$W/bin:$PATH" "$@" bash -c "set -euo pipefail; . '$PROJEKT/deploy/wireguard-port.sh'; $BEFEHL" 2>&1; }
+BEFEHL=wireguard_ports; A="$(wgl)"
+[ "$A" = "51820/udp" ] || hat "nur der feste, noch geschlossene Port" "genau 51820/udp" "$A"
+hat "Port des privaten Netzes" "51820/udp" "$A"
+BEFEHL=wireguard_nachziehen
+hat_nicht "abgeschaltete Firewall bleibt unberührt" "freigegeben" "$(wgl UFW=inactive)"
+hat "Update gibt ihn frei" "Firewall: 51820/udp" "$(wgl)"
+hat "Regel steht" "ufw allow 51820/udp" "$(cat "$W/regeln")"
+hat_nicht "zweites Update ändert nichts" "freigegeben" "$(wgl)"
+rm "$W/etc/sync.key" "$W/regeln"
+hat_nicht "ohne Verbund keine Freigabe" "freigegeben" "$(wgl)"
+
+# Zertifikat der Oberfläche: erneuern darf den Schlüssel nicht wechseln, daran erkennt der Hauptserver den Knoten
+C="$T/cert"; mkdir -p "$C/bin" "$C/panel"
+printf '#!/bin/sh\necho 0\n' > "$C/bin/id"
+printf '#!/bin/sh\nexit 0\n' | tee "$C/bin/install" "$C/bin/chown" "$C/bin/logger" > /dev/null
+printf '#!/bin/sh\nexit 1\n' > "$C/bin/hostname"; chmod 0755 "$C/bin/"*
+sed "s#/etc/sernuvio/panel#$C/panel#g" "$PROJEKT/deploy/sernuvio-panel-cert" > "$C/lauf.sh"
+zert() { PATH="$C/bin:$PATH" bash "$C/lauf.sh" "$@" 2>&1; }
+pin() { openssl x509 -in "$C/panel/cert.pem" -noout -pubkey | openssl dgst -sha256; }
+hat "Zertifikat entsteht" "neu erzeugt (fehlt)" "$(zert --host knoten.test)"
+P="$(pin)"; S="$(openssl x509 -in "$C/panel/cert.pem" -noout -serial)"
+openssl req -x509 -new -key "$C/panel/key.pem" -days 3 -subj /CN=knoten.test -out "$C/panel/cert.pem" 2>/dev/null
+hat "ablaufendes Zertifikat wird erneuert" "läuft in 30 Tagen ab" "$(zert)"
+hat_nicht "es ist ein neues" "$S" "$(openssl x509 -in "$C/panel/cert.pem" -noout -serial)"
+hat "mit demselben Schlüssel" "$P" "$(pin)"
+hat "für Server ausgestellt" "TLS Web Server Authentication" "$(openssl x509 -in "$C/panel/cert.pem" -noout -text)"
+hat "Schlüssel passt dazu" "OK" "$(openssl x509 -in "$C/panel/cert.pem" -noout -checkend 2592000 && cmp <(openssl pkey -in "$C/panel/key.pem" -pubout) <(openssl x509 -in "$C/panel/cert.pem" -noout -pubkey) && echo OK)"
+
 # Datenbankserver: mariadbd allein (Paket -core) ist noch kein Server, und der Zugang entsteht von selbst
 D="$T/db"; mkdir -p "$D/bin" "$D/etc"
 cat > "$D/bin/systemctl" <<'S'

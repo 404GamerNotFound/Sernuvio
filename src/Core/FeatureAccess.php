@@ -104,9 +104,15 @@ final class FeatureAccess
     /** @var array<int, list<string>> */
     private static array $gemerkt = [];
 
+    /** Die eigenen Funktionen und die der Plugins. @return list<string> */
+    public static function all(): array
+    {
+        return [...self::FEATURES, ...Plugins::features()];
+    }
+
     public static function isFeature(string $feature): bool
     {
-        return in_array($feature, self::FEATURES, true);
+        return in_array($feature, self::all(), true);
     }
 
     /**
@@ -122,7 +128,7 @@ final class FeatureAccess
     public static function forUser(array $user): array
     {
         if (Role::isAdmin((string) ($user['role'] ?? ''))) {
-            return self::FEATURES;
+            return self::all();
         }
 
         $id = (int) ($user['id'] ?? 0);
@@ -138,7 +144,7 @@ final class FeatureAccess
         $amKonto = $repository->forUser($id);
 
         $aktiv = [];
-        foreach (self::FEATURES as $feature) {
+        foreach (self::all() as $feature) {
             $erlaubt = $amKonto[$feature] ?? in_array($feature, $ausPaket, true);
             if ($erlaubt) {
                 $aktiv[] = $feature;

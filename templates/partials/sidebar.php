@@ -66,6 +66,8 @@ if (!Auth::isAdmin() && ($account = Auth::user()) !== null
     $items[] = ['url' => '/games', 'label' => t('nav.games'), 'icon' => 'stack', 'match' => 'prefix'];
 }
 
+$items = \Sernuvio\Core\Plugins::filter('menu', [...$items, ...\Sernuvio\Core\Plugins::menu()]);
+
 $isActive = static function (array $item) use ($currentPath): bool {
     return $item['match'] === 'exact'
         ? $currentPath === $item['url']
@@ -152,6 +154,7 @@ $isActive = static function (array $item) use ($currentPath): bool {
 </ul>
 
 <div class="sv-sidebar-footer">
+    <?= \Sernuvio\Core\Plugins::slot('footer') ?>
     <?= e(App::config('name', 'Sernuvio')) ?> <?= e(App::config('version', '')) ?>
     <br><a class="link-secondary" href="<?= e(\Sernuvio\Core\License::source()) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a> · AGPL-3.0
 </div>

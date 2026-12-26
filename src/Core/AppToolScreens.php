@@ -188,11 +188,20 @@ trait AppToolScreens
             return self::screen(t('docker.title'), [self::section('', [self::text((string) $d['reason'] ?: t('app.unavailable'), 'warn')])],
                 subtitle: (string) $w['domain']);
         }
-        [$text, $ton] = self::serviceState('docker', $d['status'] ?? null, (bool) $c['configured']);
+        $stand = DockerApps::state((bool) $c['configured'], $d['status'] ?? null);
+        $text = t('docker.state_' . $stand);
+        $ton = ['running' => 'success', 'failed' => 'danger', 'new' => '', 'stopped' => ''][$stand] ?? 'warning';
+        $app = $c['configured'] ? DockerCatalog::keyOf((string) $c['image']) : null;
+        $https = (bool) ($w['ssl_enabled'] ?? false);
 
         return self::screen(t('docker.title'), [
-            self::section(t('docker.container'), [
-                self::fact(t('docker.container'), $text, $ton),
+            self::section(t('docker.apps'), $c['configured'] ? [] : array_map(static fn (string $k, array $a): ?array => $a['https'] && !$https
+                ? self::text(t('docker.needs_https', ['name' => $a['name']]))
+                : self::button(self::act($a['name'], $path . '/app', ['app' => $k], confirm: t('docker.app_' . $k))),
+                array_keys($d['apps'] ?? []), $d['apps'] ?? [])),
+            self::section($app !== null ? DockerCatalog::apps()[$app]['name'] : t('docker.container'), [
+                self::fact(t('docker.state'), $text, $ton),
+                $app !== null && $stand === 'running' ? self::text(t('docker.app_' . $app . '_after')) : null,
                 $c['port'] === null ? null : self::fact('Port', '127.0.0.1:' . (int) $c['port'], mono: true),
                 self::text((string) ($d['statusError'] ?? ''), 'warn'),
                 ...($c['configured'] ? [
@@ -201,8 +210,8 @@ trait AppToolScreens
                     self::button(self::act(t('docker.action_disable'), $path . '/service', ['action' => 'disable'], confirm: t('docker.disable_confirm'),
                         destructive: true, icon: 'delete')),
                 ] : [self::text(t('docker.configure_first'))]),
-            ], t('docker.data_hint')),
-            self::section(t('docker.settings'), [], t('docker.port_hint'), self::act(t('docker.save'), $path . '/config', [], [
+            ], t($app !== null ? 'docker.app_data_hint' : 'docker.data_hint')),
+            $d['images'] === [] ? null : self::section(t('docker.settings'), [], t('docker.port_hint'), self::act(t('docker.save'), $path . '/config', [], [
                 self::field('image', t('docker.image'), 'select', $c['image'], t('docker.image_hint'), array_combine($d['images'], $d['images'])),
                 self::field('internal_port', t('docker.internal_port'), 'number', $c['internal_port'], required: true),
                 self::field('memory', t('docker.memory'), 'number', $c['memory'], '64–' . (int) $d['memoryMax']),
@@ -213,7 +222,7 @@ trait AppToolScreens
                 self::link(t('app.show_journal'), $path . '?journal=1', 'code'),
                 self::log((string) ($d['journal'] ?? '')),
             ] : []),
-        ], ($d['status']['active'] ?? '') === 'activating', (string) $w['domain']);
+        ], in_array($stand, ['loading', 'updating', 'starting'], true), (string) $w['domain']);
     }
 
     public static function wordpress(array $d, string $path): array

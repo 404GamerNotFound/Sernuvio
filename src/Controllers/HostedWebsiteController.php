@@ -271,6 +271,7 @@ final class HostedWebsiteController
             if (CmsInstaller::busy($id) && $site['status'] === 'active') {
                 throw new RuntimeException(t('cms.working'));
             }
+            \Sernuvio\Core\Plugins::emit('website.deleting', ['website' => $site]);
             if ($site['hosting_server_id'] === null) {
                 HostedSite::retire($site);
             } else {

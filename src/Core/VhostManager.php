@@ -128,6 +128,9 @@ final class VhostManager
             // WordPress-Härtung: wp-config.php, readme, PHP in uploads, xmlrpc.php (WordPress)
             'wordpress' => WordPress::forVhost($website),
 
+            // Pfade, die ein Plugin (meist ein CMS) nie ausgeliefert haben will
+            'denied' => Plugins::denied($website, rtrim($documentRoot, '/')),
+
             // Seiten-Cache von nginx (PageCache) und Vorschau ohne DNS (SitePreview);
             // beides nur auf dem Server, der die Webseite ausliefert, nicht für den Knoten-Ursprung
             'cache' => $proxyOriginPort === null ? PageCache::forVhost($website) : ['enabled' => false, 'minutes' => 0, 'gen' => 0],
@@ -393,6 +396,10 @@ final class VhostManager
         $ergebnis = ProcessRunner::run(['/bin/sh', '-c', $command], null,
             ['PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'], 300, 262144,
             t('msg.befehl_konnte_nicht_gestartet_werden', ['v1' => $command]));
+
+        if ($ergebnis['code'] === 0) {
+            Plugins::emit('vhost.applied');
+        }
 
         return ['ok' => $ergebnis['code'] === 0, 'output' => trim($ergebnis['output'])];
     }

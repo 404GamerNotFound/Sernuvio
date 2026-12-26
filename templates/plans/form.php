@@ -216,7 +216,7 @@ $webseite = [
             <div class="small text-secondary"><?= e(t('plans.section_features_hint')) ?></div>
         </div>
         <div class="card-body row g-3">
-            <?php foreach (\Sernuvio\Core\FeatureAccess::FEATURES as $kennung): ?>
+            <?php foreach (\Sernuvio\Core\FeatureAccess::all() as $kennung): ?>
                 <div class="col-12 col-md-6">
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" value="<?= e($kennung) ?>"

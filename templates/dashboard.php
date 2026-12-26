@@ -93,6 +93,8 @@ if ($userCount !== null) {
     </div>
 <?php endif; ?>
 
+<?= \Sernuvio\Core\Plugins::slot('dashboard') ?>
+
 <?php if ($serverOverview !== null): ?>
     <?= View::partial('dashboard-servers', ['overview' => $serverOverview]) ?>
 <?php endif; ?>

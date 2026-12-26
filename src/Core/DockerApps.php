@@ -16,7 +16,7 @@ use Throwable;
  * hat entweder eine Node.js-Anwendung oder einen Container, nicht beides.
  *
  * Was laufen darf und wie, entscheidet der Helfer sernuvio-docker aus der
- * root-eigenen docker.ini (erlaubte Images, Grenzen, User-Namespaces). Das
+ * root-eigenen docker.ini (Apps aus dem Katalog, weitere Images, Grenzen). Das
  * Panel liest dieselbe Datei nur, um die Auswahl anzuzeigen.
  */
 final class DockerApps
@@ -43,14 +43,40 @@ final class DockerApps
     /** Die erlaubten Images aus docker.ini, wie der Helfer sie liest. @return list<string> */
     public static function images(): array
     {
-        $liste = [];
-        foreach (preg_split('/[\s,]+/', (string) (self::settings()['images'] ?? '')) ?: [] as $bild) {
-            if (self::validImage($bild)) {
-                $liste[] = $bild;
-            }
+        return self::allowed(self::settings());
+    }
+
+    /** @param array<string, string> $settings docker.ini @return list<string> */
+    public static function allowed(array $settings): array
+    {
+        $worte = static fn (string $schluessel): array => preg_split('/[\s,]+/', (string) ($settings[$schluessel] ?? ''), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $apps = $worte('apps');
+        $liste = array_filter(DockerCatalog::apps(), static fn (string $kennung): bool => in_array('*', $apps, true) || in_array($kennung, $apps, true),
+            ARRAY_FILTER_USE_KEY);
+
+        return array_values(array_unique([...array_column($liste, 'image'), ...array_filter($worte('images'), self::validImage(...))]));
+    }
+
+    /** Wings nennt seine Container nach der Kennung des Spieleservers. */
+    public static function isGameServer(string $name): bool
+    {
+        return preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(_installer)?$/D', $name) === 1;
+    }
+
+    /**
+     * Alle Container des Servers, auch fremde wie die der Spieleserver.
+     *
+     * @return array{containers: list<array<string, mixed>>, images: string, size: string, reclaimable: string}
+     */
+    public static function overview(): array
+    {
+        $lauf = self::run(['action' => 'list'], 30);
+        $daten = NodeApps::lastJson($lauf['output']);
+        if ($lauf['code'] !== 0 || !is_array($daten['containers'] ?? null)) {
+            throw new RuntimeException(t('docker.start_failed') . ' ' . NodeApps::cleanOutput($lauf['output']));
         }
 
-        return array_values(array_unique($liste));
+        return $daten;
     }
 
     public static function validImage(string $bild): bool
@@ -81,7 +107,7 @@ final class DockerApps
 
     public static function available(): bool
     {
-        return self::installed() && self::images() !== [];
+        return self::installed() && self::images() !== [] && is_executable(self::settings()['docker'] ?? '/usr/bin/docker');
     }
 
     /** @param array<string, mixed> $website */
@@ -96,8 +122,8 @@ final class DockerApps
         if (!self::installed()) {
             return t('docker.not_installed');
         }
-        if (self::images() === []) {
-            return t('docker.no_images');
+        if (!self::available()) {
+            return t('docker.not_set_up');
         }
 
         return t('tile.package_access');
@@ -128,6 +154,47 @@ final class DockerApps
         return ['image' => (string) $zeile['image'], 'internal_port' => (int) $zeile['internal_port'], 'port' => (int) $zeile['port'],
             'memory' => (int) $zeile['memory'], 'cpus' => (float) $zeile['cpus'], 'env' => $env,
             'enabled' => (bool) $zeile['enabled'], 'configured' => true];
+    }
+
+    /**
+     * Eine App aus dem Katalog einrichten und starten.
+     *
+     * @param array<string, mixed> $website
+     * @return array{ok: bool, output: string, status: ?array<string, mixed>, vhost: bool}
+     */
+    public static function install(array $website, string $app): array
+    {
+        $vorlage = DockerCatalog::apps()[$app] ?? null;
+        if ($vorlage === null) {
+            throw new RuntimeException(t('docker.image_not_allowed'));
+        }
+        if ($vorlage['https'] && !(bool) $website['ssl_enabled']) {
+            throw new RuntimeException(t('docker.needs_https', ['name' => $vorlage['name']]));
+        }
+        if (self::config($website)['configured']) {
+            throw new RuntimeException(t('docker.remove_first'));
+        }
+        self::saveConfig($website, $vorlage['image'], $vorlage['port'], $vorlage['memory'], 1.0,
+            NodeApps::envText(DockerCatalog::env($app, $website)));
+
+        return self::service($website, 'start');
+    }
+
+    /** new, loading, updating, running, starting, failed oder stopped. @param array<string, mixed>|null $status */
+    public static function state(bool $configured, ?array $status): string
+    {
+        $aktiv = (string) ($status['active'] ?? '');
+
+        return match (true) {
+            !$configured => 'new',
+            (bool) ($status['pulling'] ?? false) => 'updating',
+            // Die Einheit läuft, der Container fehlt noch: Docker lädt das Image
+            $aktiv === 'active' && ($status['container'] ?? 'running') === '' => 'loading',
+            $aktiv === 'active' => 'running',
+            in_array($aktiv, ['activating', 'reloading'], true) => 'starting',
+            $aktiv === 'failed' => 'failed',
+            default => 'stopped',
+        };
     }
 
     /**
@@ -206,7 +273,7 @@ final class DockerApps
         $lauf = self::call($website, $aktion, ['app' => [
             'image' => $config['image'], 'internal_port' => $config['internal_port'], 'port' => $config['port'],
             'memory' => $config['memory'], 'cpus' => $config['cpus'], 'env' => (object) $config['env'],
-        ]], $aktion === 'pull' ? 600 : 120);
+        ]], 120);
         $ok = $lauf['code'] === 0;
         $status = NodeApps::lastJson($lauf['output']);
 
@@ -263,6 +330,40 @@ final class DockerApps
         }
     }
 
+    /**
+     * Für Sicherungen: den Container anhalten und seine Daten lesbar machen. Ohne das scheiterte die Sicherung
+     * an Dateien, die nur die App lesen darf, und eine gerade schreibende Datenbank käme beschädigt ins Archiv.
+     *
+     * @param array<string, mixed> $website
+     * @return bool ob danach thaw() nötig ist
+     */
+    public static function freeze(array $website): bool
+    {
+        try {
+            if (!self::installed() || (new DockerAppRepository())->forWebsite((int) $website['id']) === null) {
+                return false;
+            }
+            self::call($website, 'freeze', [], 120);
+
+            return true;
+        } catch (Throwable $fehler) {
+            error_log('Docker vor der Sicherung: ' . $fehler->getMessage());
+
+            return false;
+        }
+    }
+
+    /** @param array<string, mixed> $website */
+    public static function thaw(array $website): void
+    {
+        try {
+            self::call($website, 'thaw', [], 60);
+        } catch (Throwable $fehler) {
+            // Der Helfer weckt den Container spätestens nach 15 Minuten selbst
+            error_log('Docker nach der Sicherung: ' . $fehler->getMessage());
+        }
+    }
+
     /** Beim Löschen der Webseite den Container abbauen. @param array<string, mixed> $website */
     public static function retire(array $website): void
     {
@@ -290,8 +391,13 @@ final class DockerApps
      */
     private static function call(array $website, string $aktion, array $extra, int $timeout): array
     {
-        $auftrag = json_encode($extra + ['action' => $aktion, 'id' => (int) $website['id'], 'domain' => (string) $website['domain']],
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        return self::run($extra + ['action' => $aktion, 'id' => (int) $website['id'], 'domain' => (string) $website['domain']], $timeout);
+    }
+
+    /** @param array<string, mixed> $request @return array{code: int, output: string} */
+    private static function run(array $request, int $timeout): array
+    {
+        $auftrag = json_encode($request, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
         return ProcessRunner::run(['sudo', '-n', self::HELPER], null,
             [self::REQUEST_VAR => $auftrag, 'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin'], $timeout, 262144, t('docker.start_failed'));

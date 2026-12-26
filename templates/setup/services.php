@@ -37,6 +37,11 @@ $schalter = static fn (string $name, string $parent = ''): string => View::parti
         <?= $schalter('dns') . $schalter('mail') . $schalter('webmail', 'mail') . $schalter('analytics') ?>
     </fieldset>
 
+    <fieldset class="mb-4">
+        <legend class="h6"><?= e(t('setup.services_apps')) ?></legend>
+        <?= $schalter('docker') ?>
+    </fieldset>
+
     <fieldset>
         <legend class="h6"><?= e(t('setup.services_protection')) ?></legend>
         <?= $schalter('hardening') . $schalter('auto_updates', 'hardening') ?>

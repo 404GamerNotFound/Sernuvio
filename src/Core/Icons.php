@@ -23,6 +23,12 @@ final class Icons
             . $body . '</svg>';
     }
 
+    /** Symbol eines Plugins. Ein vorhandenes wird nicht ersetzt. */
+    public static function add(string $name, string $body): void
+    {
+        self::$map = self::map() + [$name => $body];
+    }
+
     public static function exists(string $name): bool
     {
         return isset(self::map()[$name]);

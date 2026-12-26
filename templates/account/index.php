@@ -378,3 +378,4 @@ $apiBase ??= '';
         </div>
     </div>
 </div>
+<?= \Sernuvio\Core\Plugins::slot('account') ?>

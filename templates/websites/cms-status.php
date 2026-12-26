@@ -5,7 +5,7 @@ use Sernuvio\Core\CmsCatalog;
 use Sernuvio\Core\CmsInstaller;
 use Sernuvio\Core\View;
 
-$product = CmsCatalog::ENTRIES[$job['cms']] ?? null;
+$product = CmsCatalog::entries()[$job['cms']] ?? null;
 if ($product === null) {
     return;
 }
@@ -40,7 +40,7 @@ $working = in_array($job['state'], ['queued', 'installing'], true);
                 </a>
             <?php endif; ?>
         </div>
-        <?php if ($job['state'] === 'failed' && (!empty($website['hosted_cms']) || CmsInstaller::available())): ?>
+        <?php if ($job['state'] === 'failed' && (!empty($website['hosted_cms']) || CmsInstaller::available((string) $job['cms']))): ?>
             <details class="mt-3">
                 <summary><?= e(t('cms.retry')) ?></summary>
                 <form method="post" action="/websites/<?= (int) $website['id'] ?>/cms/retry" class="mt-3">

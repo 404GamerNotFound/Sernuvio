@@ -199,6 +199,11 @@ $groups = [
             'reason' => !$isAdmin && !$darf('malware') ? t('tile.package_access') : ($malwareReason ?? t('tile.malware_unavailable'))],
     ]],
 ];
+// Bereiche der Plugins, in ihrer Gruppe
+$pluginPages = $hostedOnly ? [] : \Sernuvio\Core\Plugins::websitePages($website);
+foreach ($pluginPages as $kennung => $seite) {
+    $groups[['data' => 0, 'dev' => 1, 'security' => 2][$seite['group']]]['tiles'][$kennung] = $seite;
+}
 $feature = Input::query('feature');
 $featureInfo = null;
 foreach ($groups as &$group) {
@@ -267,6 +272,14 @@ unset($group);
                         <?php endif; ?>
                     </a>
                 <?php endif; ?>
+                <?php foreach (\Sernuvio\Core\Plugins::websiteFacts($website) as $f): ?>
+                    <?php $inhalt = icon($f['icon']) . e($f['label']) . ($f['value'] === '' ? '' : ' <strong>' . e($f['value']) . '</strong>'); ?>
+                    <?php if ($f['url'] !== ''): ?>
+                        <a class="sv-site-fact text-decoration-none" href="<?= e($f['url']) ?>"><?= $inhalt ?></a>
+                    <?php else: ?>
+                        <span class="sv-site-fact"><?= $inhalt ?></span>
+                    <?php endif; ?>
+                <?php endforeach; ?>
                 <a class="sv-site-fact text-decoration-none" href="/dns/diagnose?domain=<?= e(rawurlencode((string) $website['domain'])) ?>"><?= icon('link') ?><?= e(t('dnsdiag.check_link')) ?></a>
                 <?php if (($previewUrl ?? null) !== null): ?>
                     <a class="sv-site-fact text-decoration-none" href="<?= e($previewUrl) ?>" target="_blank" rel="noopener"
@@ -471,6 +484,9 @@ if (\Sernuvio\Core\Analytics::available() && (int) ($website['analytics_site_id'
 // In die Hauptleiste unter „Webseiten“ (partials/sidebar.php über WebsiteNav).
 // Hier auf der Seite bleibt nur die wischbare Zeile für schmale Bildschirme:
 // dort steckt die Hauptleiste hinter dem Menüknopf.
+foreach ($pluginPages as $seite) {
+    $nav[$seite['group']][] = $navItem($seite['title'], $seite['icon'], ['href' => $seite['url']]);
+}
 WebsiteNav::publish($website, $nav);
 ?>
 <nav class="sv-site-nav nav nav-pills d-lg-none mb-3" role="tablist" aria-label="<?= e(t('website.nav_label')) ?>">
@@ -682,6 +698,7 @@ WebsiteNav::publish($website, $nav);
     <?php endif; ?>
     <!-- Verwaltung -->
     <div class="tab-pane fade<?= $manageActive ? ' show active' : '' ?>" id="sv-manage" role="tabpanel">
+        <?= \Sernuvio\Core\Plugins::slot('website.overview', $website) ?>
         <div class="card mb-3">
             <div class="card-body d-flex flex-wrap flex-md-nowrap gap-4">
                 <dl class="sv-kv flex-grow-1 align-self-start">
@@ -1156,6 +1173,7 @@ WebsiteNav::publish($website, $nav);
 
         <!-- Einstellungen -->
         <div class="tab-pane fade<?= $settingsActive ? ' show active' : '' ?>" id="sv-settings" role="tabpanel">
+            <?= \Sernuvio\Core\Plugins::slot('website.settings', $website) ?>
             <?php if (($securityHeaders ?? null) !== null): ?>
                 <?= View::partial('websites/headers', ['website' => $website, 'headers' => $securityHeaders]) ?>
             <?php endif; ?>

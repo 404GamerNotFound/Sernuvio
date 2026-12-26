@@ -102,6 +102,7 @@ final class SystemCheck
                 $this->checkMail(),
                 $this->checkWebmail(),
                 $this->checkAnalytics(),
+                ...Plugins::checks(),
             ]
         );
     }

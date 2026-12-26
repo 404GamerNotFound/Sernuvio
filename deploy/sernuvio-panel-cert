@@ -90,8 +90,16 @@ neu_cert="$(mktemp /etc/sernuvio/panel/.cert.XXXXXX)"
 neu_key="$(mktemp /etc/sernuvio/panel/.key.XXXXXX)"
 trap 'rm -f "$neu_cert" "$neu_key"' EXIT
 
-if ! openssl req -x509 -newkey rsa:2048 -nodes -days "$TAGE" \
-        -keyout "$neu_key" -out "$neu_cert" \
+# Den Schlüssel behalten: Der Hauptserver eines Verbunds erkennt diesen Server daran. Ein neuer
+# Schlüssel schnitte ihn von Aufträgen und Updates ab, bis dort jemand den Wechsel bestätigt.
+if [ -s "$KEY" ] && openssl pkey -in "$KEY" -noout -check >/dev/null 2>&1; then
+    cp -- "$KEY" "$neu_key"
+else
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$neu_key" >/dev/null 2>&1 \
+        || { echo "Der Schlüssel ließ sich nicht erzeugen." >&2; exit 1; }
+fi
+if ! openssl req -x509 -new -key "$neu_key" -days "$TAGE" \
+        -out "$neu_cert" \
         -subj "/CN=$HOST" \
         -addext "subjectAltName=$san" \
         -addext "extendedKeyUsage=serverAuth" \

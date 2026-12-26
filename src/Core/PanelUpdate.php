@@ -199,6 +199,34 @@ final class PanelUpdate
         }
     }
 
+    /**
+     * Für den Planer: Hosting-Server nachholen, die eine Aktualisierung verpasst haben, etwa weil sie nicht
+     * erreichbar waren. Einmal je Nacht und nur, wenn dieser Server selbst auf dem neuesten Stand ist.
+     *
+     * @param array{enabled?: bool, available?: bool, behind?: callable, dispatch?: callable, wait?: callable} $h nur für Tests
+     */
+    public static function nodesIfDue(int $now, array $h = []): void
+    {
+        if (!($h['enabled'] ?? (self::autoEnabled() && ClusterUpdates::available())) || ($h['available'] ?? self::status()['available'])) {
+            return;
+        }
+        $zuletzt = (int) (self::read()['nodes_at'] ?? 0);
+        if ($zuletzt > 0 && ($now < self::slot($zuletzt) || ($h['wait'] ?? self::mustWait(...))())) {
+            return;
+        }
+        self::write(['nodes_at' => $now] + self::read());
+        // Beim ersten Mal nur merken, dann gilt der nächste Termin
+        $alt = $zuletzt === 0 ? [] : ($h['behind'] ?? static fn (): array => ClusterUpdates::behind(ClusterUpdates::status()))();
+        if ($alt === []) {
+            return;
+        }
+        foreach (($h['dispatch'] ?? static fn (array $ids): array => ClusterUpdates::dispatch(UpdateManager::ACTION_PANEL, $ids))($alt) as $knoten) {
+            if (!$knoten['ok']) {
+                error_log('Panel-Update auf ' . $knoten['name'] . ': ' . $knoten['message']);
+            }
+        }
+    }
+
     /** Eine Sicherung oder ein anderer Update-Lauf soll nicht mittendrin neuen Code bekommen. */
     private static function mustWait(): bool
     {

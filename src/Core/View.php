@@ -39,6 +39,10 @@ final class View
 
     private static function path(string $template): string
     {
+        // Vorlage eines Plugins: @kennung/name
+        if (preg_match('#^@([a-z][a-z0-9-]*)/([A-Za-z0-9_/-]+)$#D', $template, $m) === 1 && ($plugin = Plugins::get($m[1])) !== null) {
+            return $plugin->path('templates/' . $m[2] . '.php');
+        }
         // Nur einfache Namen und Unterordner zulassen, keine Pfadwechsel
         if (preg_match('#^[A-Za-z0-9_/-]+$#', $template) !== 1 || str_contains($template, '..')) {
             throw new RuntimeException('Ungültiger Template-Name: ' . $template);

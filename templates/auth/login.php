@@ -47,3 +47,4 @@ use Sernuvio\Core\PasswordReset;
         <?php endif; ?>
     </div>
 </div>
+<?= \Sernuvio\Core\Plugins::slot('login') ?>

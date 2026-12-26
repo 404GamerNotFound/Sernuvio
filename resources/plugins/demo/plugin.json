@@ -1,0 +1,10 @@
+{
+    "key": "demo",
+    "name": "Beispiel: Notizen",
+    "version": "1.0.0",
+    "api": 1,
+    "description": "Notizen zu jeder Webseite. Zeigt, wie Plugins sich an das Panel anschließen.",
+    "author": "Sernuvio",
+    "license": "AGPL-3.0",
+    "requires": { "php": "8.2" }
+}

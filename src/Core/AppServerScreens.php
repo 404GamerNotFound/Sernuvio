@@ -23,9 +23,25 @@ trait AppServerScreens
             ]),
             self::section(t('settings.hub_server'), [
                 self::link(t('nav.servers'), '/servers', 'server'),
+                self::link(t('docker.title'), '/settings/system/docker', 'box'),
                 self::link(t('settings.system_title'), '/settings/system', 'ok'),
                 self::link(t('settings.php_title'), '/settings/php', 'code'),
             ]),
+        ]);
+    }
+
+    public static function dockerServer(array $d, string $path): array
+    {
+        return self::screen(t('docker.title'), [
+            $d['ready'] ? null : self::section(t('docker.setup_title'), [self::text(t('docker.setup_text')), self::text('sudo sernuvio-docker --setup')], t('docker.setup_hint')),
+            $d['error'] === '' ? null : self::section('', [self::text((string) $d['error'], 'warn')]),
+            ...array_map(static fn (array $c): array => self::section($c['website'] > 0 ? (string) $c['domain']
+                : (DockerApps::isGameServer((string) $c['name']) ? t('docker.game_server') : (string) $c['name']), [
+                self::fact(t('docker.image'), (string) $c['image']),
+                self::fact(t('docker.state'), t('docker.is_' . match ($c['state']) { 'running', 'restarting' => $c['state'], default => 'stopped' }), $c['state'] === 'running' ? 'success' : 'warning'),
+                self::fact(t('monitor.cpu'), (string) $c['cpu'] ?: null),
+                self::fact(t('monitor.memory'), (string) $c['memory'] ?: null),
+            ]), $d['overview']['containers'] ?? []),
         ]);
     }
 
@@ -38,11 +54,12 @@ trait AppServerScreens
                 ? bytes_text((int) $w[$k . '_used']) . ' ' . t('monitor.of_total', ['total' => bytes_text((int) $w[$k . '_total'])]) : null;
 
             return self::section($s['name'], [
-                self::fact(t('website_sync.role_' . $s['role']), t('monitor.readings_' . $stand), $stand === 'stale' ? 'warning' : ''),
+                self::fact(t('website_sync.role_' . $s['role']), ClusterOverview::stateText($s), $stand === 'stale' ? 'warning' : ''),
+                self::fact(t('servers.version'), ($s['status']['version'] ?? '') ?: null),
                 self::fact(t('monitor.cpu'), isset($w['cpu_percent']) ? round((float) $w['cpu_percent'], 1) . ' %' : null),
                 self::fact(t('monitor.memory'), $belegung('mem')),
                 self::fact(t('monitor.disk'), $belegung('disk')),
-            ], implode("\n", array_map(static fn (string $p): string => t('servers.problem_' . $p), $s['problems'])));
+            ], implode("\n", ClusterOverview::notes($s)));
         }, $d['servers']));
     }
 

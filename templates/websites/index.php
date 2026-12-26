@@ -184,21 +184,21 @@ use Sernuvio\Core\View;
                 <fieldset class="mb-3">
                     <legend class="form-label fs-6"><?= e(t('cms.starter')) ?></legend>
                     <div class="row row-cols-1 row-cols-sm-3 g-2">
-                        <?php $starters = \Sernuvio\Core\CmsCatalog::ENTRIES;
+                        <?php $starters = \Sernuvio\Core\CmsCatalog::entries();
                         if (!Auth::isAdmin()) {
-                            unset($starters['drupal']);
+                            $starters = array_intersect_key($starters, ['wordpress' => true]);
                         } ?>
                         <?php foreach (['empty' => ['name' => t('cms.empty')]] + $starters as $key => $starter): ?>
                             <div class="col">
                                 <input type="radio" class="btn-check" name="starter" id="cms-<?= e($key) ?>"
-                                       value="<?= e($key) ?>" <?= $key === 'empty' ? 'checked' : ($cmsAvailable ? '' : 'disabled') ?>>
+                                       value="<?= e($key) ?>" <?= $key === 'empty' ? 'checked' : (in_array($key, $cmsAvailable, true) ? '' : 'disabled') ?>>
                                 <label class="btn btn-outline-primary w-100 h-100" for="cms-<?= e($key) ?>">
                                     <?= e($starter['name']) ?>
                                 </label>
                             </div>
                         <?php endforeach; ?>
                     </div>
-                    <?php if (!$cmsAvailable): ?>
+                    <?php if (array_diff(array_keys($starters), $cmsAvailable) !== []): ?>
                         <div class="form-text"><?= e(t('cms.unavailable')) ?></div>
                     <?php endif; ?>
                 </fieldset>
@@ -237,7 +237,7 @@ use Sernuvio\Core\View;
                 </div>
 
                 <?php endif; ?>
-                <?php if ($cmsAvailable): ?>
+                <?php if ($cmsAvailable !== []): ?>
                     <fieldset class="border-top pt-3 mb-3" data-sv-cms-account hidden disabled>
                         <legend class="fs-6 fw-semibold mb-1"><?= e(t('cms.account')) ?></legend>
                         <p class="form-text mt-0"><?= e(t('cms.note')) ?></p>

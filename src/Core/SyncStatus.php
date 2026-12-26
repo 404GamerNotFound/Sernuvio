@@ -169,7 +169,7 @@ final class SyncStatus
         $metrics = MonitorManager::isEnabled() ? $monitor->current() : [];
 
         return [
-            'name' => self::hostname(), 'taken_at' => time(), 'values' => self::values($metrics),
+            'name' => self::hostname(), 'version' => Version::NUMBER, 'taken_at' => time(), 'values' => self::values($metrics),
             'services' => $metrics === [] ? [] : $monitor->services(),
         ];
     }
@@ -234,7 +234,11 @@ final class SyncStatus
             }
         }
 
-        return ['name' => $name, 'taken_at' => $data['taken_at'], 'values' => $values, 'services' => $services];
+        $version = $data['version'] ?? null;
+
+        return ['name' => $name, 'taken_at' => $data['taken_at'], 'values' => $values, 'services' => $services,
+            // Leer: der Server ist noch auf einer Fassung vor 0.18.1, die das nicht mitschickt
+            'version' => is_string($version) && preg_match('/^\d{1,4}\.\d{1,4}\.\d{1,4}$/D', $version) === 1 ? $version : ''];
     }
 
     private static function name(mixed $value): ?string

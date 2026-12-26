@@ -25,6 +25,12 @@ final class Translator
     /** @var array<string, array<string, string>> */
     private static array $cache = [];
 
+    /** @var array<string, array<string, string>> Texte der Plugins, je Sprache */
+    private static array $extra = [];
+
+    /** @var array<string, \Closure(): string> Schlüssel, deren Text ein Plugin liefert */
+    private static array $alias = [];
+
     public static function locale(): string
     {
         return self::$locale ??= self::detect();
@@ -63,13 +69,51 @@ final class Translator
     {
         $text = self::messages(self::locale())[$key]
             ?? self::messages(self::DEFAULT_LOCALE)[$key]
-            ?? $key;
+            ?? self::extra($key)
+            ?? (isset(self::$alias[$key]) ? (self::$alias[$key])() : $key);
 
         foreach ($params as $name => $value) {
             $text = str_replace(':' . $name, (string) $value, $text);
         }
 
         return $text;
+    }
+
+    /** Die Sprache beim nächsten Text neu bestimmen. */
+    public static function reset(): void
+    {
+        self::$locale = null;
+    }
+
+    /** Texte eines Plugins, unter seinem Präfix. @param array<string, mixed> $texts */
+    public static function add(string $locale, string $prefix, array $texts): void
+    {
+        foreach ($texts as $key => $text) {
+            self::$extra[$locale][$prefix . $key] = (string) $text;
+        }
+    }
+
+    /** @param \Closure(): string $text */
+    public static function alias(string $key, \Closure $text): void
+    {
+        self::$alias[$key] = $text;
+    }
+
+    public static function has(string $key): bool
+    {
+        return self::extra($key) !== null;
+    }
+
+    /** Text eines Plugins; fehlt die Sprache, dann Englisch, dann die erste vorhandene. */
+    private static function extra(string $key): ?string
+    {
+        foreach ([self::locale(), 'en', ...array_keys(self::$extra)] as $locale) {
+            if (isset(self::$extra[$locale][$key])) {
+                return self::$extra[$locale][$key];
+            }
+        }
+
+        return null;
     }
 
     private static function detect(): string

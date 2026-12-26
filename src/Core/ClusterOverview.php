@@ -16,11 +16,17 @@ use Throwable;
  * eingerichtete Server still weg. Hier steht jeder, und dazu, was ihm fehlt.
  *
  * Messwerte kommen zuerst aus dem Austausch (SyncStatus). Fehlen sie dort oder
- * sind sie alt, fragt live() eingerichtete Knoten über die signierte Leitung.
+ * sind sie alt, zählt die Antwort des Knotens auf der signierten Leitung. Die fragt der Planer
+ * jede Minute ab (refresh()); dabei fällt auch auf, wenn ein Server keine Aufträge mehr annimmt.
  */
 final class ClusterOverview
 {
-    private const FRESH_SECONDS = 60;
+    /** So lange gilt eine Antwort der Leitung: bei frischer Messung über Sync reicht es alle fünf Minuten. */
+    private const FRESH_SECONDS = 50;
+    private const CHECK_SECONDS = 300;
+    private const ALERT_SECONDS = 600;
+    /** Der Knoten antwortet, kennt die Abfrage aber nicht: Er läuft mit einer Fassung vor 0.14. */
+    private const OLD = 'old';
     private const CACHE = '/storage/cluster-servers.json';
 
     /**
@@ -43,9 +49,7 @@ final class ClusterOverview
         $peers = self::merge($topology['peers'], $sync, ClusterHosting::configured(), array_keys(ClusterHosting::nodes()),
             self::haServers(), $login, self::localAddresses());
 
-        if ($live) {
-            $peers = self::withLiveReadings($peers);
-        }
+        $peers = self::withNodeAnswers($peers, $live);
 
         return [[
             'id' => 0, 'name' => $topology['name'], 'local' => true, 'address' => $topology['address'],
@@ -56,8 +60,61 @@ final class ClusterOverview
                 default => $peers === [] ? 'standalone' : 'source',
             },
             'public_ip' => null, 'origin' => $login['origin'] ?? null, 'status' => self::localReading(),
-            'hosting' => true, 'problems' => [],
+            'hosting' => true, 'problems' => [], 'reason' => '', 'presented' => null,
         ], ...$peers];
+    }
+
+    /** Für den Planer: die Knoten im Hintergrund fragen, damit keine Seite darauf wartet. */
+    public static function refresh(): void
+    {
+        if (ClusterHosting::nodes() !== []) {
+            self::servers(true);
+        }
+    }
+
+    /**
+     * Knoten, die seit zehn Minuten keine Aufträge annehmen. Nur gespeicherte Stände.
+     *
+     * @return array<int, string> Kennung => Name
+     */
+    public static function failing(int $now): array
+    {
+        $cache = self::readCache();
+
+        return array_filter(array_map(static fn (array $n): string => $n['name'], ClusterHosting::nodes()),
+            static fn (int $id): bool => ($cache[$id]['since'] ?? 0) > 0 && $cache[$id]['since'] <= $now - self::ALERT_SECONDS,
+            ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * Was bei einem Server zu tun ist, als fertige Sätze: Einrichtung, Verbindung, Version.
+     *
+     * @param array<string, mixed> $server
+     * @return list<string>
+     */
+    public static function notes(array $server, string $current = Version::NUMBER): array
+    {
+        $aus = array_map(static fn (string $p): string => t('servers.problem_' . $p), $server['problems']);
+        if (($server['reason'] ?? '') !== '') {
+            $aus[] = t('servers.reason_' . $server['reason']);
+        } elseif (!$server['local'] && $server['hosting'] && $server['status'] !== null) {
+            $version = (string) ($server['status']['version'] ?? '');
+            if ($version === '') {
+                $aus[] = t('servers.version_unknown', ['current' => $current]);
+            } elseif (version_compare($version, $current, '<')) {
+                $aus[] = t('servers.version_behind', ['version' => $version, 'current' => $current]);
+            }
+        }
+
+        return $aus;
+    }
+
+    /** „Aktuell“, „Ausstehend“ oder wie alt die Messung ist. @param array<string, mixed> $server */
+    public static function stateText(array $server): string
+    {
+        return ($stand = self::state($server)) === 'stale'
+            ? t('servers.measured_ago', ['time' => duration_text(time() - $server['status']['taken_at'])])
+            : t('monitor.readings_' . $stand);
     }
 
     /** Nur die anderen Server, in der Form von SyncStatus::overview()['peers']. @return list<array<string, mixed>> */
@@ -149,7 +206,7 @@ final class ClusterOverview
     private static function entry(int $id, string $name, string $address, string $role, ?array $status): array
     {
         return ['id' => $id, 'name' => $name, 'local' => false, 'address' => $address, 'role' => $role, 'public_ip' => null,
-            'origin' => null, 'status' => $status, 'hosting' => false, 'problems' => []];
+            'origin' => null, 'status' => $status, 'hosting' => false, 'problems' => [], 'reason' => '', 'presented' => null];
     }
 
     /** @return array<string, mixed>|null */
@@ -191,40 +248,84 @@ final class ClusterOverview
         return $aus;
     }
 
-    /** @param list<array<string, mixed>> $servers @return list<array<string, mixed>> */
-    private static function withLiveReadings(array $servers): array
+    /**
+     * Die Antworten der Knoten dazulegen: neuere Messwerte und, wenn nichts ankommt, woran es liegt.
+     *
+     * @param list<array<string, mixed>> $servers
+     * @param bool $ask fällige Knoten jetzt fragen, sonst nur Gespeichertes
+     * @return list<array<string, mixed>>
+     */
+    private static function withNodeAnswers(array $servers, bool $ask): array
     {
-        $datei = App::root() . self::CACHE;
-        $roh = json_decode((string) @file_get_contents($datei), true);
-        $cache = is_array($roh) ? $roh : [];
+        $cache = self::readCache();
         $jetzt = time();
         $neu = false;
 
         foreach ($servers as &$s) {
-            if (!$s['hosting'] || self::state($s) === 'current') {
+            if (!$s['hosting']) {
                 continue;
             }
-            $stand = $cache[$s['id']] ?? null;
-            // Auch ein Fehlschlag gilt eine Minute: ein abgeschalteter Server soll nicht jeden Aufruf aufhalten
-            if (!is_array($stand) || (int) ($stand['at'] ?? 0) < $jetzt - self::FRESH_SECONDS) {
-                try {
-                    $antwort = ClusterHosting::request(ClusterHosting::serverTarget($s['id']), 'server-status', [], 2, 6);
-                } catch (Throwable) {
-                    $antwort = null;
-                }
-                $stand = $cache[$s['id']] = ['at' => $jetzt, 'status' => $antwort];
+            $frist = self::state($s) === 'current' ? self::CHECK_SECONDS : self::FRESH_SECONDS;
+            // Auch ein Fehlschlag gilt so lange: ein abgeschalteter Server soll nicht jeden Aufruf aufhalten
+            if ($ask && (int) ($cache[$s['id']]['at'] ?? 0) < $jetzt - $frist) {
+                $cache[$s['id']] = self::ask($s['id'], $jetzt, $cache[$s['id']] ?? []);
                 $neu = true;
             }
-            $messung = SyncStatus::node($stand['status'] ?? null);
-            if ($messung !== null && $messung['taken_at'] > ($s['status']['taken_at'] ?? 0)) {
-                $s['status'] = $messung;
-            }
+            $s = self::withAnswer($s, $cache[$s['id']] ?? []);
         }
         unset($s);
         if ($neu) {
-            @file_put_contents($datei, json_encode($cache, JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+            @file_put_contents(App::root() . self::CACHE, json_encode($cache, JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
         }
 
         return $servers;
+    }
+
+    /** @param array<string, mixed> $server @param array<string, mixed> $answer @return array<string, mixed> */
+    public static function withAnswer(array $server, array $answer): array
+    {
+        $messung = SyncStatus::node($answer['status'] ?? null);
+        if ($messung !== null && $messung['taken_at'] > ($server['status']['taken_at'] ?? 0)) {
+            $server['status'] = $messung;
+        }
+        $server['reason'] = (string) ($answer['reason'] ?? '');
+        $server['presented'] = is_array($answer['presented'] ?? null) ? $answer['presented'] : null;
+
+        return $server;
+    }
+
+    /** @param array<string, mixed> $vorher @return array<string, mixed> */
+    private static function ask(int $id, int $jetzt, array $vorher): array
+    {
+        try {
+            $status = ClusterHosting::request(ClusterHosting::serverTarget($id), 'server-status', [], 2, 6);
+            // Eingegangen ist die Antwort jetzt. Nach der Uhr des Knotens gerechnet, wäre eine frische
+            // Messung bei falsch gehender Uhr dauerhaft veraltet oder läge in der Zukunft.
+            return ['at' => $jetzt, 'status' => ['taken_at' => $jetzt] + $status, 'reason' => ''];
+        } catch (Throwable $fehler) {
+            $grund = $fehler instanceof NodeError ? $fehler->reason : NodeError::OTHER;
+            error_log('Server des Verbunds, Kennung ' . $id . ': ' . $grund . ', ' . $fehler->getMessage());
+
+            return ['at' => $jetzt, 'status' => $vorher['status'] ?? null,
+                'reason' => $grund === NodeError::ANSWERED ? self::OLD : $grund,
+                'since' => $grund === NodeError::ANSWERED ? 0 : (($vorher['since'] ?? 0) ?: $jetzt),
+                'presented' => $grund === NodeError::CERTIFICATE ? ClusterHosting::presented($id) : null];
+        }
+    }
+
+    /** Nach einem bestätigten Zertifikat sofort neu fragen. */
+    public static function forget(int $id): void
+    {
+        $cache = self::readCache();
+        unset($cache[$id]);
+        @file_put_contents(App::root() . self::CACHE, json_encode($cache, JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private static function readCache(): array
+    {
+        $roh = json_decode((string) @file_get_contents(App::root() . self::CACHE), true);
+
+        return is_array($roh) ? array_filter($roh, is_array(...)) : [];
     }
 }

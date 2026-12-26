@@ -189,3 +189,4 @@ $isAdminUser = \Sernuvio\Core\Role::isAdmin((string) $user['role']);
         <?php endif; ?>
     </div>
 </div>
+<?= \Sernuvio\Core\Plugins::slot('user', $user) ?>

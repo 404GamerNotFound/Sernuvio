@@ -28,7 +28,7 @@ final class Gateways
         }
 
         $einstellungen = self::settings();
-        $anbieter = [new BankTransfer()];
+        $anbieter = [...\Sernuvio\Core\Plugins::gateways(), new BankTransfer()];
 
         // Stripe und PayPal tauchen nur auf, wenn für sie etwas hinterlegt
         // ist. Eine Zahlart anzubieten, die beim Klick scheitert, ist

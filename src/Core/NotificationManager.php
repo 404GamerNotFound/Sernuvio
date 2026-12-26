@@ -233,6 +233,12 @@ final class NotificationManager
     }
 
     /** Testmail mit den gespeicherten Einstellungen. Wirft bei Fehlern. */
+    /** Eigene Meldung eines Plugins auf allen eingerichteten Wegen. */
+    public function custom(string $subject, string $body): void
+    {
+        $this->deliver($subject, $body);
+    }
+
     public function sendTest(): void
     {
         $this->deliver(
@@ -432,7 +438,12 @@ final class NotificationManager
         $webhook = trim((string) ($einstellungen['webhook_url'] ?? ''));
         $mail = $host !== '' && $absender !== '' && $empfaenger !== '';
 
+        ['subject' => $subject, 'body' => $body] = Plugins::filter('notification', ['subject' => $subject, 'body' => $body]) + ['subject' => $subject, 'body' => $body];
+        $plugins = Plugins::notify($subject, $body);
         if (!$mail && $webhook === '') {
+            if ($plugins > 0) {
+                return;
+            }
             throw new RuntimeException(t('notifications.error_addresses'));
         }
 

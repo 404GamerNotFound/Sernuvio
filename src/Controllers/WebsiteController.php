@@ -25,6 +25,8 @@ use Sernuvio\Core\MonitorManager;
 use Sernuvio\Core\MalwareScan;
 use Sernuvio\Core\NodeApps;
 use Sernuvio\Core\PhpApp;
+use Sernuvio\Core\Plugins;
+use Sernuvio\Plugin\Refused;
 use Sernuvio\Core\DockerApps;
 use Sernuvio\Core\WordPress;
 use Sernuvio\Core\PhpSettings;
@@ -135,8 +137,8 @@ final class WebsiteController
             'vhostRoot' => rtrim((string) \Sernuvio\Core\App::config('hosting.vhost_root', ''), '/'),
             'docrootSuffix' => trim((string) \Sernuvio\Core\App::config('hosting.docroot_suffix', ''), '/'),
             'allowCustomDocroot' => $isAdmin && Hosting::allowsCustomDocumentRoot(),
-            'cmsAvailable' => $isAdmin ? CmsInstaller::available() : ((int) (Auth::user()['hosting_server_id'] ?? 0) > 0
-                || CmsInstaller::availableForHosted()),
+            'cmsAvailable' => $isAdmin ? CmsInstaller::ready() : ((int) (Auth::user()['hosting_server_id'] ?? 0) > 0
+                || CmsInstaller::availableForHosted() ? ['wordpress'] : []),
         ]);
     }
 
@@ -608,8 +610,14 @@ final class WebsiteController
             Response::redirect('/websites');
         }
         $isAdmin = Auth::isAdmin();
-        $lock = ClusterHosting::lock();
         $cms = Input::text('starter') ?: 'empty';
+        try {
+            Plugins::emit('website.creating', ['name' => $name, 'domain' => $domain, 'cms' => $cms, 'user' => Auth::user()]);
+        } catch (Refused $e) {
+            Flash::set('error', $e->getMessage());
+            Response::redirect('/websites');
+        }
+        $lock = ClusterHosting::lock();
         if (!$isAdmin) {
             if (!in_array($cms, ['empty', 'wordpress'], true)) {
                 Flash::set('error', t('cms.unavailable'));
@@ -639,7 +647,7 @@ final class WebsiteController
         $documentRoot = Hosting::documentRoot($domain);
 
         if ($cms !== 'empty') {
-            if (!isset(CmsCatalog::ENTRIES[$cms]) || !CmsInstaller::available()) {
+            if (!isset(CmsCatalog::entries()[$cms]) || !CmsInstaller::available($cms)) {
                 Flash::set('error', t('cms.unavailable'));
                 Response::redirect('/websites');
             }
@@ -667,6 +675,7 @@ final class WebsiteController
                 Response::redirect('/websites');
             }
             $this->besitzerSetzen((int) $id, $besitzer);
+            AuditLog::record('website_created', $domain, $cms);
             CmsInstaller::start();
             Response::redirect('/websites/' . $id);
         }
@@ -758,7 +767,7 @@ final class WebsiteController
         }
         $job = CmsInstaller::status($id);
         $back = '/websites/' . $id;
-        $available = $hosted ? ($website['hosting_server_id'] !== null || CmsInstaller::availableForHosted()) : CmsInstaller::available();
+        $available = $hosted ? ($website['hosting_server_id'] !== null || CmsInstaller::availableForHosted()) : CmsInstaller::available((string) ($job['cms'] ?? ''));
         if (($job['state'] ?? '') !== 'failed' || !$available) {
             Flash::set('error', t('cms.unavailable'));
             Response::redirect($back);
@@ -1127,6 +1136,7 @@ final class WebsiteController
 
         // Eine laufende Node.js-Anwendung zuerst abbauen: danach kennt sie niemand mehr
         try {
+            Plugins::emit('website.deleting', ['website' => $website]);
             NodeApps::retire($website);
             PhpApp::retire($website);
             DockerApps::retire($website);

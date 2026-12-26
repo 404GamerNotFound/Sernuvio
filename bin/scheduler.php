@@ -394,6 +394,11 @@ if (!$dryRun && PhpReleases::isEnabled() && PhpReleases::isStale('8')) {
     PhpReleases::refresh('8');
 }
 
+// Aufgaben der Plugins, in einem eigenen Prozess
+if (!$dryRun) {
+    \Sernuvio\Core\Plugins::startTick();
+}
+
 // Automatische WordPress-Aktualisierungen: einmal am Tag zur eingestellten
 // Stunde (wordpress.auto_update_hour), je Webseite nach ihrer Einstellung.
 if (!$dryRun) {
@@ -449,6 +454,7 @@ if (!$dryRun) {
 // Neue Version von Sernuvio. Ganz am Ende: Danach tauscht der Helfer den Code dieses Programms aus.
 if (!$dryRun) {
     try {
+        \Sernuvio\Core\PanelUpdate::nodesIfDue(time());
         \Sernuvio\Core\PanelUpdate::autoIfDue(time());
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Panel-Update: ' . $fehler->getMessage() . "\n");
@@ -541,6 +547,8 @@ function fuehreAus(int $id, string $source, CronManager $cron, CronRepository $t
     } catch (Throwable $fehler) {
         error_log('Benachrichtigung Aufgabe ' . $id . ': ' . $fehler->getMessage());
     }
+
+    \Sernuvio\Core\Plugins::emit('cron.finished', ['task' => $id, 'name' => (string) $task['name'], 'domain' => (string) $task['domain'], 'status' => (string) $ergebnis['status']]);
 
     return $ergebnis['status'] === CronManager::STATUS_OK;
 }

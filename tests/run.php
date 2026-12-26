@@ -26,6 +26,10 @@ if (!function_exists('t')) {
     {
         return $bytes . ' B';
     }
+    function duration_text(?int $sekunden): string
+    {
+        return $sekunden . ' s';
+    }
     function t(string $schluessel, array $platzhalter = []): string
     {
         static $texte = null;
@@ -422,6 +426,85 @@ pruefe('Server des Verbunds: jede Quelle zählt, unvollständige Server bleiben 
     gleich(array_column($ohne, 'problems'), [['login'], ['login']]);
     // Auf einem Zielserver ist nichts nachzuholen
     gleich(array_column(\Sernuvio\Core\ClusterOverview::merge($peers, $sync, [], [], [], ['mode' => 'target'], []), 'problems'), [[], []]);
+});
+
+pruefe('Server des Verbunds: Grund, Alter und Version sind zu sehen', static function (): void {
+    $o = \Sernuvio\Core\ClusterOverview::class;
+    $e = \Sernuvio\Core\NodeError::class;
+    gleich($e::classify(CURLE_SSL_PINNEDPUBKEYNOTMATCH, 0, null), $e::CERTIFICATE);
+    gleich($e::classify(CURLE_OPERATION_TIMEDOUT, 0, null), $e::UNREACHABLE);
+    gleich($e::classify(0, 403, ['ok' => false, 'message' => '']), $e::REFUSED);
+    gleich($e::classify(0, 409, ['ok' => false, 'message' => 'Nein']), $e::ANSWERED);
+    gleich($e::classify(0, 200, null), $e::OTHER);
+
+    $messung = static fn (int $zeit, array $dazu = []): array => ['name' => 'b', 'taken_at' => $zeit, 'values' => [], 'services' => []] + $dazu;
+    $server = ['id' => 7, 'name' => 'B', 'local' => false, 'hosting' => true, 'problems' => [], 'status' => $messung(time() - 7200)];
+    gleich($o::stateText($server), t('servers.measured_ago', ['time' => duration_text(7200)]));
+    $neu = $o::withAnswer($server, ['status' => $messung(time(), ['version' => '0.18.0'])]);
+    gleich([$o::state($neu), $neu['status']['version'], $neu['reason']], ['current', '0.18.0', '']);
+    gleich($o::notes($neu, '0.18.1'), [t('servers.version_behind', ['version' => '0.18.0', 'current' => '0.18.1'])]);
+    gleich($o::notes($neu, '0.18.0'), []);
+    // Kommt nichts mehr an, bleibt die alte Messung stehen, aber mit Grund
+    $weg = $o::withAnswer($server, ['reason' => 'certificate', 'presented' => ['pin' => 'x', 'fingerprint' => 'AA']]);
+    gleich([$o::state($weg), $o::notes($weg)], ['stale', [t('servers.reason_certificate')]]);
+    gleich($o::notes($o::withAnswer($server, []), '1.0.0'), [t('servers.version_unknown', ['current' => '1.0.0'])]);
+    foreach ([$e::CERTIFICATE, $e::UNREACHABLE, $e::REFUSED, $e::OTHER, 'old'] as $grund) {
+        wahr(t('servers.reason_' . $grund) !== 'servers.reason_' . $grund, $grund);
+    }
+
+    $u = \Sernuvio\Core\ClusterUpdates::class;
+    gleich($u::behind([1 => ['reachable' => true, 'version' => '0.18.1'], 2 => ['reachable' => true, 'version' => ''],
+        3 => ['reachable' => false, 'version' => ''], 4 => ['reachable' => true, 'version' => '0.9.0']], '0.18.1'), [2, 4]);
+});
+
+pruefe('Hosting-Server: ein neues Zertifikat gilt erst nach der Bestätigung', static function (): void {
+    $h = \Sernuvio\Core\ClusterHosting::class;
+    $pin = static fn (string $z): string => 'sha256//' . str_repeat($z, 43) . '=';
+    gleich($h::pin($pin('a'), null), $pin('a'));
+    gleich($h::pin($pin('a'), ['replaces' => $pin('a'), 'pin' => $pin('b')]), $pin('b'));
+    gleich($h::pin($pin('c'), ['replaces' => $pin('a'), 'pin' => $pin('b')]), $pin('c'), 'neu eingetragen gewinnt die Datei');
+    gleich($h::pin($pin('a'), ['replaces' => $pin('a'), 'pin' => $pin('b') . ';' . $pin('d')]), $pin('a'), 'kein zweiter Schlüssel');
+    $schluessel = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+    openssl_x509_export(openssl_csr_sign(openssl_csr_new(['CN' => 'knoten'], $schluessel), null, $schluessel, 2), $zertifikat);
+    $gezeigt = $h::identify($zertifikat);
+    wahr($h::validPin($gezeigt['pin']), 'Form');
+    // Genau so liest ihn cluster-hosting.php aus openssl
+    $datei = tempnam(sys_get_temp_dir(), 'sv-pin');
+    file_put_contents($datei, $zertifikat);
+    $cli = shell_exec('openssl x509 -in ' . escapeshellarg($datei) . ' -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A');
+    $abdruck = shell_exec('openssl x509 -in ' . escapeshellarg($datei) . ' -noout -fingerprint -sha256 | cut -d= -f2');
+    unlink($datei);
+    gleich($gezeigt, ['pin' => 'sha256//' . trim((string) $cli), 'fingerprint' => trim((string) $abdruck)]);
+});
+
+pruefe('Hosting-Server: verpasste Updates werden nachts nachgeholt', static function (): void {
+    $p = \Sernuvio\Core\PanelUpdate::class;
+    $root = new \ReflectionProperty(\Sernuvio\Core\App::class, 'root');
+    $alt = $root->isInitialized() ? $root->getValue() : null;
+    $tmp = sys_get_temp_dir() . '/sv-nodes-' . bin2hex(random_bytes(4));
+    mkdir($tmp . '/storage', 0700, true);
+    $root->setValue(null, $tmp);
+    try {
+        $post = [];
+        $lauf = static function (int $zeit, array $h = []) use ($p, &$post): int {
+            $vorher = count($post);
+            $p::nodesIfDue($zeit, $h + ['enabled' => true, 'available' => false, 'wait' => static fn (): bool => false, 'behind' => static fn (): array => [3],
+                'dispatch' => static function (array $ids) use (&$post): array { $post[] = $ids; return []; }]);
+
+            return count($post) - $vorher;
+        };
+        $t = strtotime('2026-12-26 12:00:00 UTC');
+        $nacht = $p::slot($t);
+        gleich([0, 0, 1, 0], [$lauf($t), $lauf($nacht - 60), $lauf($nacht + 5), $lauf($nacht + 65)], 'einmal je Nacht');
+        $naechste = $p::slot($nacht + 5) + 5;
+        gleich([0, 0, 0], [$lauf($naechste, ['enabled' => false]), $lauf($naechste, ['available' => true]), $lauf($naechste, ['wait' => static fn (): bool => true])]);
+        gleich([1, [[3], [3]]], [$lauf($naechste), $post]);
+    } finally {
+        array_map('unlink', glob($tmp . '/storage/*') ?: []);
+        rmdir($tmp . '/storage');
+        rmdir($tmp);
+        $root->setValue(null, $alt);
+    }
 });
 
 pruefe('Rollen: Verbund-Admins dürfen alles, was Admins dürfen', static function (): void {
@@ -2159,10 +2242,34 @@ pruefe('Laravel und Docker: Helfer, Listen und Einrichtung passen zusammen', sta
     wahr(\Sernuvio\Core\PhpApp::validQueues('default,mail') && !\Sernuvio\Core\PhpApp::validQueues('a;b') && \Sernuvio\Core\PhpApp::validQueues(''), 'Warteschlangen');
     wahr(\Sernuvio\Core\PhpApp::validWebDir('public') && !\Sernuvio\Core\PhpApp::validWebDir('../x') && !\Sernuvio\Core\PhpApp::validWebDir('web'), 'Webstamm');
     $do = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-docker');
-    foreach (["'--cap-drop', 'ALL'", "'--security-opt', 'no-new-privileges'", "'--read-only'", "'127.0.0.1:' . \$port", "require_userns",
+    foreach (["'--cap-drop', 'ALL'", "'--security-opt', 'no-new-privileges'", "'--read-only'", "'127.0.0.1:' . \$port", 'enable_icc=false', "'--user', (int) \$account['uid']",
         "'/.docker-data'", "in_array(\$image, allowedImages(\$settings), true)"] as $stelle) {
         wahr(str_contains($do, $stelle), 'Docker-Helfer: ' . $stelle);
     }
+    wahr(!str_contains($do, "chown(\$daten, (int) \$account['uid']) || !chgrp"), 'folgt keiner Verknüpfung der Webseite');
+    // Der Helfer entscheidet, das Panel zeigt an: Beide müssen dieselben Apps kennen
+    preg_match('/^const CATALOG = (\[.*?^\]);/ms', $do, $m);
+    $helfer = eval('return ' . $m[1] . ';');
+    $katalog = \Sernuvio\Core\DockerCatalog::APPS;
+    gleich(array_map(static fn (array $a): string => $a['image'], $helfer), array_map(static fn (array $a): string => $a['image'], $katalog), 'Katalog');
+    foreach ($katalog as $kennung => $app) {
+        wahr(\Sernuvio\Core\DockerApps::validImage($app['image']) && str_starts_with($helfer[$kennung]['data'], '/') && $app['memory'] <= 1024 && $app['port'] >= 1024, $kennung);
+        foreach (['', '_after'] as $teil) {
+            wahr(t('docker.app_' . $kennung . $teil) !== 'docker.app_' . $kennung . $teil, 'Text ' . $kennung . $teil);
+        }
+        gleich($kennung, \Sernuvio\Core\DockerCatalog::keyOf($app['image']));
+        $env = \Sernuvio\Core\DockerCatalog::env($kennung, ['domain' => 'app.example.de', 'ssl_enabled' => 1]);
+        gleich($env, \Sernuvio\Core\NodeApps::parseEnv(\Sernuvio\Core\NodeApps::envText($env)), 'Umgebung ' . $kennung);
+    }
+    gleich('https://app.example.de', $env = \Sernuvio\Core\DockerCatalog::env('vaultwarden', ['domain' => 'app.example.de', 'ssl_enabled' => 1])['DOMAIN']);
+    $d = \Sernuvio\Core\DockerApps::class;
+    gleich([], $d::allowed(['images' => '']), 'ohne Eintrag nichts');
+    gleich(count($katalog) + 1, count($d::allowed(['apps' => '*', 'images' => 'nginx:alpine, --privileged'])));
+    gleich(['n8nio/n8n:stable'], $d::allowed(['apps' => 'n8n, gibt-es-nicht']));
+    gleich(['new', 'loading', 'running', 'updating', 'failed', 'stopped', 'running'], [$d::state(false, null), $d::state(true, ['active' => 'active', 'container' => '']),
+        $d::state(true, ['active' => 'active', 'container' => 'running']), $d::state(true, ['active' => 'active', 'pulling' => true]),
+        $d::state(true, ['active' => 'failed']), $d::state(true, null), $d::state(true, ['active' => 'active'])]);
+    wahr($d::isGameServer('12345678-1234-1234-1234-123456789abc') && !$d::isGameServer('sernuvio-svs_1'), 'Spieleserver');
     foreach (['nginx:alpine', 'ghcr.io/org/app:1.2', 'registry.example.de:5000/team/app@sha256:' . str_repeat('a', 64)] as $bild) {
         wahr(\Sernuvio\Core\DockerApps::validImage($bild), 'Image gültig: ' . $bild);
     }
@@ -2599,7 +2706,7 @@ pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static funct
     gleich(['ignore' => 'setup.error_ignore'], $schritt('services', ['ignore' => '10.0.0.0/33']));
     $db = ['database' => 'external', 'db_host' => 'db.example.de', 'db_port' => '3306', 'db_user' => 'sernuvio', 'db_password' => "a'b"];
     gleich(['db_user' => 'setup.error_db_user'], $schritt('services', ['db_user' => 'root'] + $db));
-    gleich([], $schritt('services', $db + ['webmail' => '1', 'auto_updates' => '1']));
+    gleich([], $schritt('services', $db + ['webmail' => '1', 'auto_updates' => '1', 'docker' => '1']));
     wahr(!$a['webmail'] && !$a['auto_updates'], 'abhängige Dienste fallen mit weg');
     $spiele = ['game_panel' => '1', 'game_node' => '1'];
     gleich(['node_host' => 'setup.error_dns'], $schritt('games', $spiele), 'Wings zeigt woandershin');
@@ -2628,7 +2735,7 @@ pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static funct
     gleich([], $pruefen($hier, $gut, [], ['game_panel' => false]));
 
     $schalter = \Sernuvio\Core\WebSetup::flags($a);
-    foreach (['--webserver=apache', '--panel-host=panel.example.de', '--without-webmail', '--without-hardening', '--with-game-panel',
+    foreach (['--webserver=apache', '--panel-host=panel.example.de', '--without-webmail', '--without-hardening', '--with-docker', '--with-game-panel',
         '--game-connect', '--with-game-node', '--game-node-host=wings.example.de', '--game-panel-email=test@example.test'] as $erwartet) {
         wahr(in_array($erwartet, $schalter, true), $erwartet);
     }
@@ -2872,6 +2979,148 @@ pruefe('lang: alle Sprachen haben dieselben Schlüssel', static function (): voi
         $anderen = array_keys(require __DIR__ . '/../lang/' . $sprache . '.php');
         gleich([], array_values(array_diff($de, $anderen)), 'fehlt in ' . $sprache);
         gleich([], array_values(array_diff($anderen, $de)), 'zu viel in ' . $sprache);
+    }
+});
+pruefe('Plugins: gesperrte Pfade bestehen die Positivliste von sernuvio-apply', static function (): void {
+    if (!defined('SERNUVIO_APPLY_TEST')) {
+        define('SERNUVIO_APPLY_TEST', true);
+    }
+    if (!function_exists('checkContent')) {
+        ob_start();
+        require __DIR__ . '/../deploy/sernuvio-apply';
+        ob_end_clean();
+    }
+    $p = \Sernuvio\Core\Plugins::class;
+    $muster = $p::denyPatterns(['cache', '/logs/', 'composer.json', 'a b', '../x', "x\n;", '.git', 'x$'], ['user', 'user'], ['yaml', 'md', 'P;']);
+    gleich(['paths' => 'cache|logs|composer\\.json', 'in' => 'user', 'ext' => 'yaml|md'], $muster, 'nur harmlose Namen');
+    gleich(['paths' => '', 'in' => '', 'ext' => ''], $p::denyPatterns([], ['user'], []), 'ohne Endung keine Regel');
+    $config = ['log_bases' => ['/var/www/vhosts'], 'socket_bases' => ['/run/php']];
+    foreach (['nginx', 'apache'] as $server) {
+        $an = vhostFuerTest($server, ['nodePort' => 0, 'denied' => $muster]);
+        gleich(2, substr_count($an, 'cache|logs') + substr_count($an, 'yaml|md'), $server . ': beide Regeln');
+        gleich(null, checkContent($an, $config), $server);
+        wahr(!str_contains(vhostFuerTest($server, ['nodePort' => 0]), '(?:)'), $server . ': ohne Plugin keine Regel');
+        foreach (['cache; } location / {', 'cache"', 'a(b', 'x y'] as $boese) {
+            wahr(is_string(checkContent(str_replace('cache|', $boese . '|', $an), $config)), $server . ': ' . $boese);
+        }
+    }
+});
+pruefe('Plugins: plugin.json, Einspielen, CMS-Paket', static function (): void {
+    $p = \Sernuvio\Core\Plugins::class;
+    $i = \Sernuvio\Core\PluginInstaller::class;
+    $c = \Sernuvio\Core\CmsCatalog::class;
+    $wirft = static function (callable $f, string $hinweis): void {
+        try {
+            $f();
+        } catch (RuntimeException) {
+            return;
+        }
+        throw new RuntimeException($hinweis . ' ging durch');
+    };
+    foreach (glob(__DIR__ . '/../resources/plugins/*') as $ordner) {
+        $m = $p::manifest($ordner);
+        gleich('', $m['error'], basename($ordner));
+        gleich(basename($ordner), $m['key']);
+        $sprachen = array_map(static fn (string $f): array => array_keys(require $f), glob($ordner . '/lang/*.php'));
+        wahr(count(array_unique($sprachen, SORT_REGULAR)) <= 1, basename($ordner) . ': Schlüssel in allen Sprachen gleich');
+    }
+    $dir = sys_get_temp_dir() . '/sv-plugin-' . bin2hex(random_bytes(4));
+    mkdir($dir . '/ziel', 0700, true);
+    $manifest = static function (array $m, string $code = '<?php return fn ($p) => null;') use ($dir): string {
+        @mkdir($dir . '/q');
+        file_put_contents($dir . '/q/plugin.json', json_encode($m + ['key' => 'mein-test', 'name' => 'T', 'version' => '1.0.0', 'api' => 1]));
+        file_put_contents($dir . '/q/plugin.php', $code);
+
+        return $dir . '/q';
+    };
+    try {
+        foreach ([['key' => '../x'], ['key' => 'X'], ['version' => 'neu'], ['name' => ''], ['api' => 0], ['docker' => ['a b' => ['image' => 'x', 'port' => 8080]]],
+            ['docker' => ['app' => ['image' => '--privileged', 'port' => 8080]]], ['docker' => ['app' => ['image' => 'x/y:1', 'port' => 80]]],
+            ['docker' => ['n8n' => ['image' => 'x/y:1', 'port' => 8080]]]] as $falsch) {
+            wahr($p::manifest($manifest($falsch))['error'] !== '', json_encode($falsch));
+        }
+        gleich('x/y:1', $p::manifest($manifest(['docker' => ['app' => ['image' => 'x/y:1', 'port' => 8080]]]))['docker']['app']['image']);
+
+        // ZIP mit einem Ordner darin, dann eine neue Fassung darüber; die Sperre bleibt
+        $zip = static function (array $dateien) use ($dir): string {
+            $z = new ZipArchive();
+            $z->open($dir . '/t.zip', ZipArchive::CREATE | ZipArchive::OVERWRITE);
+            foreach ($dateien as $name => $inhalt) {
+                $z->addFromString($name, $inhalt);
+            }
+            $z->close();
+
+            return $dir . '/t.zip';
+        };
+        $gut = static fn (string $v): array => ['mein-test/plugin.json' => json_encode(['key' => 'mein-test', 'name' => 'T', 'version' => $v, 'api' => 1]),
+            'mein-test/plugin.php' => '<?php return fn ($p) => null;', 'mein-test/lang/de.php' => '<?php return [];'];
+        gleich('1.0.0', $i::install($zip($gut('1.0.0') + ['mein-test/alt.php' => '<?php']), $dir . '/ziel')['version']);
+        touch($dir . '/ziel/mein-test/.off');
+        gleich('1.1.0', $i::install($zip($gut('1.1.0')), $dir . '/ziel')['version']);
+        wahr(!is_file($dir . '/ziel/mein-test/alt.php') && is_file($dir . '/ziel/mein-test/.off') && is_file($dir . '/ziel/mein-test/lang/de.php'), 'ersetzt, nicht vermischt');
+        foreach (['../boese.php', '/etc/x', 'mein-test/../../x', '.htaccess'] as $name) {
+            $wirft(static fn () => $i::install($zip($gut('2.0.0') + [$name => 'x']), $dir . '/ziel'), $name);
+        }
+        $wirft(static fn () => $i::install($manifest([], '<?php if ('), $dir . '/ziel'), 'Schreibfehler');
+        gleich(['mein-test'], array_values(array_diff(scandir($dir . '/ziel'), ['.', '..'])), 'keine Reste');
+        gleich('1.1.0', $p::manifest($dir . '/ziel/mein-test')['version'], 'alte Fassung bleibt');
+
+        // CMS-Paket: ohne Prüfsumme nichts, aus dem Zielordner kommt nichts heraus
+        $r = ['version' => '1.2', 'url' => 'https://example.com/a.zip', 'sha256' => str_repeat('a', 64)];
+        gleich('', $c::pluginRelease($r)['folder']);
+        foreach ([['sha256' => ''], ['sha256' => 'x'], ['url' => 'http://example.com/a.zip'], ['folder' => 'a/../b'], ['version' => '']] as $falsch) {
+            $wirft(static fn () => $c::pluginRelease($falsch + $r), json_encode($falsch));
+        }
+        foreach ([['', ''], ['cms', 'cms/']] as $n => [$ordner, $vorn]) {
+            mkdir($dir . '/site' . $n);
+            $c::extract($zip([$vorn . 'index.php' => 'x', $vorn . 'a/b c (1)+ü.txt' => 'y']), $ordner, $dir . '/site' . $n, null, true);
+            gleich('y', file_get_contents($dir . '/site' . $n . '/a/b c (1)+ü.txt'));
+        }
+        foreach (['../x', 'a/../../x', '/x', 'a//b', "a\nb", 'a\\b', './x'] as $n => $name) {
+            mkdir($dir . '/boese' . $n);
+            $wirft(static fn () => $c::extract($zip(['index.php' => 'x', $name => 'y']), '', $dir . '/boese' . $n, null, true), $name);
+        }
+        mkdir($dir . '/streng');
+        $wirft(static fn () => $c::extract($zip(['cms/index.php' => 'x', 'cms/b c' => 'y']), 'cms', $dir . '/streng', null), 'eigene CMS bleiben streng');
+        $wirft(static fn () => \Sernuvio\Core\CmsInstaller::pluginFiles($dir . '/site0', ['../x.php' => 'x']), 'Datei außerhalb');
+        $wirft(static fn () => \Sernuvio\Core\CmsInstaller::pluginFiles($dir . '/site0', ['.user.ini' => 'x']), 'versteckte Datei');
+    } finally {
+        $i::remove($dir);
+    }
+});
+pruefe('Grav: Konto darf in die Oberfläche, Konten und Einstellungen sind gesperrt', static function (): void {
+    $p = \Sernuvio\Core\Plugins::class;
+    $p::bootForTest($p::manifest(__DIR__ . '/../resources/plugins/grav'));
+    try {
+        $grav = $p::cms()['grav'];
+        $dateien = ($grav['configure'])(['username' => 'Chef', 'email' => 'a@b.de', 'password' => "x'y: z", 'name' => 'N', 'domain' => 'a.de', 'database' => null]);
+        $konto = $dateien['user/accounts/chef.yaml'];
+        wahr(str_contains($konto, "  api:\n    super: true\n"), 'Recht für die Admin-Oberfläche ab Grav 2');
+        wahr(!str_contains($konto, "x'y"), 'Passwort nur als Hash');
+        $m = $p::denyPatterns($grav['deny'], $grav['deny_in'], $grav['deny_ext']);
+        $zu = static fn (string $x): bool => preg_match('#^/(?:' . $m['paths'] . ')(?:/|$)#i', $x) === 1
+            || preg_match('#^/(?:' . $m['in'] . ')/.*\.(?:' . $m['ext'] . ')(?:/|$)#i', $x) === 1;
+        foreach (['/user/accounts/chef.yaml', '/user/config/site.yaml', '/user/data/x.json', '/logs/a', '/images/x.php', '/images/x.php/a.png', '/composer.json'] as $x) {
+            wahr($zu($x), $x);
+        }
+        foreach (['/', '/admin', '/index.php', '/robots.txt', '/user/themes/q/a.css', '/images/a.jpg', '/tests', '/api/v1/me'] as $x) {
+            wahr(!$zu($x), $x);
+        }
+        // Ohne Datenbank: Ein fehlender MySQL-Zugang darf Grav nicht verhindern
+        $braucht = new ReflectionMethod(\Sernuvio\Core\CmsInstaller::class, 'needsDatabase');
+        gleich([false, true, true], array_map(static fn (string $c): bool => $braucht->invoke(null, $c), ['grav', 'wordpress', 'drupal']));
+    } finally {
+        $p::forgetAll();
+    }
+});
+pruefe('Plugins: kommen nicht über das Panel auf den Server', static function (): void {
+    $quelle = (string) file_get_contents(__DIR__ . '/../src/Controllers/PluginController.php');
+    wahr(!str_contains($quelle, 'PluginInstaller') && !str_contains($quelle, '_FILES'), 'kein Hochladen');
+    wahr(!str_contains((string) file_get_contents(__DIR__ . '/../src/Core/PanelOptions.php'), "'plugins."), 'nicht in den Einstellungen');
+    // Was die Anleitung nennt, muss es geben, und umgekehrt
+    $doku = (string) file_get_contents(__DIR__ . '/../docs/plugins.md');
+    foreach ((new ReflectionClass(\Sernuvio\Plugin\Plugin::class))->getMethods(ReflectionMethod::IS_PUBLIC) as $m) {
+        wahr($m->isConstructor() || str_contains($doku, $m->getName() . '('), 'docs/plugins.md: ' . $m->getName());
     }
 });
 pruefe('lang: Platzhalter stimmen in allen Sprachen überein', static function (): void {

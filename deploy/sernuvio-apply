@@ -178,6 +178,9 @@ function placeholders(): array
         '%quoted%' => '(?:\\\\?[A-Za-z0-9._/-])+',
         // laufende Nummer eines Rückfall-Blocks
         '%num%' => '[0-9]{1,4}',
+        // gesperrte Pfade eines Plugins (Plugins::denyPatterns): Namen mit | getrennt, Punkte maskiert
+        '%deny%' => '[A-Za-z0-9_|/\\\\.-]{1,4000}',
+        '%denyext%' => '[a-z0-9|]{1,400}',
         // Ziel einer Weiterleitung: nur http(s), ohne Anführungszeichen, Leerzeichen, $ und ;
         '%url%' => 'https?://[A-Za-z0-9._~:/?\x23&=%+,@-]+',
         // Statuscode einer Weiterleitung
@@ -358,6 +361,8 @@ function nginxTemplates(): array
         'if ($uri ~* ^/(?:wp-config(?:-sample)?\.php|readme\.html|license\.txt)$) { return 404; }',
         'if ($uri ~* ^/wp-content/uploads/.*\.(?:php[0-9]?|phtml|phar)(?:/|$)) { return 404; }',
         'if ($uri ~* ^/wp-includes/[^/]+\.php$) { return 404; }',
+        'if ($uri ~* ^/(?:%deny%)(?:/|$)) { return 404; }',
+        'if ($uri ~* ^/(?:%deny%)/.*\.(?:%denyext%)(?:/|$)) { return 404; }',
         'if ($uri ~* ^/xmlrpc\.php$) { return 403; }',
 
         // Seiten-Cache je Webseite (Core\PageCache); die Zone legt install.sh in conf.d an
@@ -499,6 +504,8 @@ function apacheTemplates(): array
         'RewriteRule "^/?(?:wp-config(?:-sample)?\.php|readme\.html|license\.txt)$" - [R=404,L,NC]',
         'RewriteRule "^/?wp-content/uploads/.*\.(?:php[0-9]?|phtml|phar)(?:/|$)" - [R=404,L,NC]',
         'RewriteRule "^/?wp-includes/[^/]+\.php$" - [R=404,L,NC]',
+        'RewriteRule "^/?(?:%deny%)(?:/|$)" - [R=404,L,NC]',
+        'RewriteRule "^/?(?:%deny%)/.*\.(?:%denyext%)(?:/|$)" - [R=404,L,NC]',
         'RewriteRule "^/?xmlrpc\.php$" - [F,L,NC]',
 
         // Vorschau ohne DNS (Core\SitePreview): Weitergabe an die Webseite selbst auf 127.0.0.1

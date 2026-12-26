@@ -24,6 +24,7 @@ final class AuditLog
     public static function record(string $action, string $target = '', string $detail = '', ?array $actor = null): void
     {
         $actor ??= Auth::user();
+        Plugins::emit($action, ['target' => $target, 'detail' => $detail, 'user' => $actor === null ? null : array_intersect_key($actor, ['id' => 1, 'email' => 1, 'name' => 1, 'role' => 1])]);
 
         try {
             (new AuditRepository())->add(

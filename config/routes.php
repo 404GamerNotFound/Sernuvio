@@ -43,6 +43,7 @@ use Sernuvio\Controllers\DiscoveryController;
 use Sernuvio\Controllers\PaymentWebhookController;
 use Sernuvio\Controllers\PlanController;
 use Sernuvio\Controllers\PhpSettingController;
+use Sernuvio\Controllers\PluginController;
 use Sernuvio\Controllers\ProtectController;
 use Sernuvio\Controllers\VpnController;
 use Sernuvio\Controllers\ProtectionController;
@@ -350,6 +351,7 @@ $router->post('/credentials/{id}/delete', [CredentialController::class, 'destroy
 
 // Leistung des Servers
 $router->get('/servers', [ServerController::class, 'index'], admin: true);
+$router->post('/servers/{id}/certificate', [ServerController::class, 'certificate'], admin: true);
 $router->get('/monitor', [MonitorController::class, 'index'], admin: true);
 $router->post('/monitor/sample', [MonitorController::class, 'sample'], admin: true);
 
@@ -411,7 +413,14 @@ $router->post('/settings/system/sync', [WebsiteSyncController::class, 'addServer
 $router->post('/settings/system/composer', [SettingsController::class, 'provisionComposer'], admin: true);
 
 $router->get('/settings/update', [UpdateController::class, 'show'], admin: true);
+$router->get('/settings/system/plugins', [PluginController::class, 'index'], admin: true);
+$router->get('/settings/system/plugins/{plugin}', [PluginController::class, 'settings'], admin: true);
+$router->post('/settings/system/plugins/{plugin}', [PluginController::class, 'save'], admin: true);
+$router->post('/settings/system/plugins/{plugin}/toggle', [PluginController::class, 'toggle'], admin: true);
+$router->get('/p/{plugin}/assets/{file}', [PluginController::class, 'asset'], auth: false);
+$router->get('/settings/system/docker', [DockerController::class, 'overview'], admin: true);
 $router->post('/settings/update/panel', [UpdateController::class, 'panelUpgrade'], admin: true);
+$router->post('/settings/update/nodes', [UpdateController::class, 'nodesUpgrade'], admin: true);
 $router->post('/settings/update/panel/check', [UpdateController::class, 'panelCheck'], admin: true);
 $router->post('/settings/update/check', [UpdateController::class, 'check'], admin: true);
 $router->post('/settings/update/upgrade', [UpdateController::class, 'upgrade'], admin: true);
@@ -493,6 +502,7 @@ $router->post('/websites/{id}/phpapp/settings', [PhpAppController::class, 'setti
 $router->post('/websites/{id}/phpapp/restart', [PhpAppController::class, 'restart']);
 $router->post('/websites/{id}/phpapp/webroot', [PhpAppController::class, 'webroot']);
 $router->get('/websites/{id}/docker', [DockerController::class, 'show']);
+$router->post('/websites/{id}/docker/app', [DockerController::class, 'install']);
 $router->post('/websites/{id}/docker/config', [DockerController::class, 'config']);
 $router->post('/websites/{id}/docker/service', [DockerController::class, 'service']);
 

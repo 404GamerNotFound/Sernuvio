@@ -71,6 +71,7 @@ deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           Schadcode-Suche), sernuvio-phpapp und phpapp.ini.example
                           (Laravel), sernuvio-docker und docker.ini.example (Container)
 docs/api.md               REST-API und MCP-Server, für Nutzer
+docs/plugins.md           Plugins benutzen und schreiben
                           (iOS-App: eigenes Repository Sernuvio-App-IOS, siehe „Anmeldung der iOS-App“)
 resources/icons.php       Symbolsammlung (Inline-SVG)
 resources/vhost/          Vorlagen der Webserver-Konfiguration: nginx.php, apache.php
@@ -87,7 +88,7 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           CMS: CmsCatalog, CmsInstaller, CmsFastCgi
                           Verbund: ClusterServers, ClusterSetup, ClusterSetupPreflight,
                           ClusterPlan, ClusterRuntime, ClusterLogin, HaproxyConfig,
-                          ServerOverview
+                          ServerOverview, NodeError
                           Synchronisierung: WebsiteSync, WebsiteMirrorManager,
                           MirrorSnapshot, WebsiteSqlite, SyncStatus
                           Anmeldedienst je Webseite: WebsiteLogin
@@ -245,6 +246,9 @@ bash tests/vpn.sh                                    # Helfer für das Admin-VPN
 bash tests/protect.sh                                # Helfer für Fail2ban und Updates prüfen (ändert nichts)
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
+sudo php bin/plugin.php install|remove|off|on …; php bin/plugin.php list|check|new|run   # Plugins, siehe docs/plugins.md
+bash tests/docker.sh [--real [app …]]                # Docker-Helfer prüfen; --real startet die Apps wirklich
+sudo sernuvio-docker --setup|--list|--allow IMAGE|--deny IMAGE   # Docker einrichten, Images freigeben (auf dem Server)
 php bin/doctor.php [--quiet|--json]                        # ist der Server eingerichtet?
 php bin/share-files.php [--dry-run]                 # Dateien der Webseiten der Webserver-Gruppe geben
 php bin/cms-install.php                             # offene CMS-Installationen abarbeiten
@@ -752,6 +756,20 @@ Kommandozeile administrierbar.
 Anmeldung, Hosting-Eintrag), erscheint mit dem Grund statt gar nicht. `Leistung` und die Startseite benutzen dieselbe Liste
 (`peers()`). Mit `live` fragt sie Hosting-Knoten über den signierten Auftrag `server-status` ab, 60 Sekunden zwischengespeichert
 in `storage/cluster-servers.json`. Neue Quellen in `merge()` ergänzen (rein, getestet). Nicht gegen einen echten Knoten geprüft.
+
+**Warum ein Server nicht antwortet, muss dort stehen** (26.12.2026: zwei Server „Veraltet“, keiner bekam Updates, nirgends ein Grund):
+
+- `ClusterHosting::request()` wirft `NodeError` mit `reason` (`certificate`, `unreachable`, `refused`, `answered`, `other`). Der Planer
+  fragt jede Minute im Hintergrund (`ClusterOverview::refresh()` in `bin/sync-status.php`); Seiten, Startseite und Leistung lesen dieselben
+  Stände. Texte: `servers.reason_*`, zusammengestellt in `ClusterOverview::notes()` für Browser, App und API. Nach zehn Minuten ein Eintrag in `Alerts`.
+- Gerechnet wird mit der Eingangszeit der Antwort, nicht mit der Uhr des Knotens.
+- **Zertifikat gewechselt:** Aufträge gehen nur an den Schlüssel aus `cluster-hosting.json`. `sernuvio-panel-cert` erzeugte bis 0.18.0 bei
+  jeder Erneuerung einen neuen und schnitt damit jeden Knoten ab; seitdem behält er ihn. Einen neuen Schlüssel bestätigt ein Administrator auf
+  `/servers` mit Passwort und Blick auf den Fingerabdruck (`confirmPin()`, `storage/cluster-pins.json`). Nie von selbst annehmen.
+- **WireGuard-Port:** Der Serverschutz las nur lauschende TCP-Ports, der UDP-Port von WireGuard blieb zu. `deploy/wireguard-port.sh` gibt ihn
+  frei, beim Einrichten und bei jedem Update (nur im Verbund, nur ohne vorhandene Regel zu diesem Port).
+- **Verpasste Updates:** Knoten melden ihre Version (`update-status`, `server-status`). Wer hinterherhinkt, hat auf `/settings/update` einen
+  Knopf und wird nachts nachgeholt (`PanelUpdate::nodesIfDue()`). Vorher ging das nie, sobald der Hauptserver selbst aktuell war.
 
 ### Sync-Ziele einer Webseite
 
@@ -4408,24 +4426,57 @@ Root-Helfer `deploy/sernuvio-phpapp` (`/etc/sernuvio/phpapp.ini`: `panel_user`, 
 
 ## Docker-Container je Webseite
 
-`/websites/{id}/docker` (`DockerController`, `DockerApps`, `templates/docker/index.php`), Funktion
-**`docker`** (für kein Paket voreingestellt), Tabelle `docker_apps` (Migration 061). Nur isolierte
-Webseiten, nur Hauptserver. Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.ini`,
-Variable `SERNUVIO_DOCKER`).
+`/websites/{id}/docker` (`DockerController`, `DockerApps`, `DockerCatalog`), Funktion **`docker`** (für kein Paket voreingestellt), Tabelle
+`docker_apps`. Nur isolierte Webseiten, nur Hauptserver. Übersicht aller Container und Freigaben: `/settings/system/docker` (nur lesen,
+Administratoren). Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.ini`, Variable `SERNUVIO_DOCKER`).
 
-- **Welche Images**, steht nur in der root-eigenen `docker.ini` (`images = …`); das Panel liest sie
-  zur Anzeige, der Helfer prüft selbst. Ohne Einträge ist die Funktion aus.
-- **Wie:** `docker run` als systemd-Einheit `sernuvio-docker-<konto>.service` mit `--user uid:gid` der
-  Webseite, `--cap-drop ALL`, `no-new-privileges`, `--read-only` + `--tmpfs /tmp`, `--pids-limit`,
-  `--memory`, `--cpus`, `--publish 127.0.0.1:<port>:<intern>`, `--env-file` (root-eigen, 0600),
-  einziger Mount `<site>/.docker-data` → `/data` (Punktordner: beide Vorlagen liefern ihn nicht aus).
-  Ohne `userns-remap`/rootless startet nichts, außer `require_userns = no`.
-- **Weitergabe** wie Node.js: `VhostManager` nimmt `NodeApps::proxyPort() ?: DockerApps::proxyPort()`;
-  Node.js und Docker teilen Portbereich (node.ini) und Vergabe (`NodeAppRepository::usedPorts` zählt
-  beide Tabellen); je Webseite nur eins von beiden (gegenseitig gesperrt). Nach Start/Stopp wird die
-  Webserver-Konfiguration neu geschrieben. Umgebung verschlüsselt (`Crypto`).
-- Geprüft: Einheit und Umgebung entstehen richtig, fremde Images und fehlende User-Namespaces werden
-  abgewiesen. **Nicht** mit laufendem Docker-Daemon geprüft (Prüfumgebung ohne systemd/dockerd).
+- **Einrichten:** `sudo sernuvio-docker --setup` installiert Docker (apt), gibt den Katalog frei (`apps = *`) und legt das Netz an. `install.sh
+  --with-docker` und der Schalter in der Web-Einrichtung (Vorgabe aus) rufen dasselbe auf. Dazu `--allow IMAGE`, `--deny IMAGE`, `--list`.
+  Das Panel kann das nicht: Die sudo-Regel erlaubt nur den Aufruf ohne Argumente. **Bewusst kein Knopf dafür**, sonst könnte ein
+  übernommenes Panel jedes Image starten.
+- **Fertige Apps:** `CATALOG` im Helfer (Image, Datenordner, flüchtige Ordner) und `DockerCatalog::APPS` im Panel (Name, Port, Umgebung);
+  ein Test vergleicht. Aufnehmen nur, was unter einem fremden Konto, ohne Sonderrechte und schreibgeschützt läuft **und** nicht ohne Anmeldung
+  offen im Netz steht (Node-RED deshalb nicht). Texte `docker.app_<kennung>` und `…_after`. Neue App zuerst mit
+  `bash tests/docker.sh --real <kennung>` starten.
+- **Wie:** `docker run` als Einheit `sernuvio-docker-<konto>.service`, `--user` der Webseite, `--cap-drop ALL`, `no-new-privileges`,
+  `--read-only`, Grenzen für Prozesse, Speicher, CPU, nur `127.0.0.1:<port>`, `--env-file` (root, 0600), einziger Ordner
+  `<site>/.docker-data` (Punktordner: beide Vorlagen liefern ihn nicht aus). Alle hängen im Netz `sernuvio` mit
+  `enable_icc=false`: Container verschiedener Webseiten erreichen sich nicht.
+- **userns-remap ist nicht nötig und wird umgangen** (`--userns host`): Kein Prozess im Container ist je root, und umgerechnet wäre das Konto ein
+  anderes und könnte nicht nach `/data` schreiben. Bis 0.18 verlangte der Helfer es und hätte damit nie funktioniert. Auf Spielhosts
+  verträgt sich Wings nicht damit. `require_userns` in alten docker.ini wird ignoriert.
+- **Laden im Hintergrund:** `docker run` holt ein fehlendes Image selbst; solange es den Container nicht gibt, zeigt das Panel „wird geladen“
+  (`DockerApps::state()`). Aktualisieren läuft als `sernuvio-docker-pull-<konto>` und startet danach neu. Alte Images räumt niemand auf.
+- **Sicherungen** (`BackupManager::create()` ruft `freeze()`/`thaw()`): Der Container steht, solange das Archiv entsteht, und seine Dateien werden für das
+  Panel lesbar gemacht. Sonst scheiterte `tar` an Dateien mit 0600 und damit die ganze Sicherung. Ein Timer weckt ihn spätestens nach 15 Minuten.
+- **Weitergabe** wie Node.js: `VhostManager` nimmt `NodeApps::proxyPort() ?: DockerApps::proxyPort()`; gemeinsamer Portbereich (node.ini), je
+  Webseite nur eins von beiden. Umgebung verschlüsselt (`Crypto`).
+- Geprüft: `bash tests/docker.sh` (nachgebautes Docker). **Nicht geprüft:** die Apps mit einem echten Docker (`--real`), die Startskripte der Images
+  nur gelesen; ein echter Lauf mit systemd und apt.
+
+## Plugins
+
+Anleitung für Autoren: `docs/plugins.md`. Ein Plugin ist ein Ordner mit `plugin.json` und `plugin.php` unter `/opt/sernuvio-plugins/<kennung>`
+(`plugins.dir`), also außerhalb des Projekts, damit Updates und Umzüge ihn nicht berühren.
+
+- `Core\Plugins` (laden, prüfen, alle Andockstellen), `Sernuvio\Plugin\Plugin` (die zugesagte Schnittstelle, sonst nur `Refused`),
+  `Core\PluginInstaller`, `bin/plugin.php`, `PluginController` (`/settings/system/plugins`). Mitgeliefert, nicht eingespielt: `resources/plugins/demo` und `grav`.
+- **Plugins haben die Rechte des Panels.** Deshalb kommen sie nur als root auf den Server, geladen wird nur, was root gehört, und im Panel gibt es
+  **bewusst kein Hochladen**. `plugins.allow_unowned` nur zum Entwickeln, nie in `PanelOptions`.
+- `App::init()` lädt sie einmal je Prozess, nie als root. Eingeschaltete stehen in `panel_settings` (`plugins`: Kennung → Fassung); ändert sich die Fassung,
+  laufen die Migrationen des Plugins (`migrations`-Name `plugin/<kennung>/…`).
+- **Jeder Aufruf in ein Plugin geht über `Plugins::call()`**: Ausnahmen werden protokolliert, das Panel läuft weiter. Nach einem Absturz (Speicher, Zeit) wird das
+  Plugin übersprungen (`storage/plugins/<kennung>.crashed`), bis man es neu einschaltet. `Refused` und `ApiError` gehen durch.
+- Neue Andockstelle: Methode in `Plugin`, Auswertung in `Plugins`, Zeile in `docs/plugins.md` (ein Test vergleicht). Vorhandene Methoden nicht ändern;
+  geht es nicht anders, `Plugins::API` erhöhen. Neue Ereignisse mit `Plugins::emit()`; `AuditLog::record()` meldet jeden Eintrag schon von selbst.
+- Listen, die Plugins erweitern: `FeatureAccess::all()`, `CmsCatalog::entries()`, `DockerCatalog::apps()`. Nicht die Konstanten dahinter benutzen.
+- Texte aus Plugins (`Translator::add/alias`) erst beim Anzeigen auflösen: Beim Laden gibt es noch keine Sitzung, also keine Sprache.
+- CMS: Paket nur mit SHA-256; `install.php` des Plugins läuft im PHP der Webseite. Gesperrte Pfade (`denyPatterns`) stehen als `%deny%` in der Positivliste
+  von `sernuvio-apply`. Nur Hauptserver, nur Administratoren.
+- Docker-Apps aus `plugin.json` liest auch der root-Helfer selbst, mit eigener Prüfung.
+- Geprüft: Beispiel-Plugin über den Entwicklungsserver (Seiten, Rechte, Fehler, Absturz, API, Aufgaben), Grav 2.2 aus dem Original-Paket (Installer mit echtem PHP-FPM, Sperren hinter Apache, Anmeldung). **Nicht geprüft:** ein Lauf als root auf
+  einem Server, die Sperrregeln mit echtem nginx.
+- **Bekannt:** Isolierte Webseiten unter Apache bekommen den Kopf `Authorization` nicht (`CGIPassAuth` fehlt, `.htaccess` ist aus). Grav nutzt `X-API-Token`.
 
 ## Teile einer Sicherung zurückholen
 
@@ -5083,7 +5134,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   Sammel-Härtung der Webserver-Regeln; Unterdomain direkt mit WordPress anlegen; auf Knoten
   wp-cron-Übernahme und Benachrichtigungen im Hauptpanel.
 - Objektcache (Redis) je Webseite: erst mit ACL-Benutzer je Webseite oder eigener Instanz.
-- Laravel und Docker: auf Hosting-Knoten; Docker mit laufendem Daemon und userns-remap prüfen;
+- Laravel und Docker: auf Hosting-Knoten; Docker-Apps mit echtem Daemon prüfen (`tests/docker.sh --real`);
   mehrere Container je Webseite oder Compose.
 - API für Skripte: Webseiten und Datenbanken anlegen, DNS-Zonen und Mail-Domains anlegen, Dateien hochladen (die App
   kann das über die App-Brücke); Ratenlimit je Schlüssel.

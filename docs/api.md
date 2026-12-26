@@ -115,7 +115,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | POST | `/mail/domains/{id}/aliases` | ja | Alias anlegen: `{"local_part": "vertrieb", "destination": "info@example.com"}` |
 | POST | `/mail/aliases/{id}/delete` | ja | Alias löschen |
 | GET | `/server` | | Last, Speicher, Platte, Dienste (nur Administratoren) |
-| GET | `/servers` | | Alle Server des Verbunds, dieser zuerst: Rolle, Messwerte, Dienste und was an der Einrichtung fehlt (nur Administratoren) |
+| GET | `/servers` | | Alle Server des Verbunds, dieser zuerst: Rolle, Messwerte mit Zeitpunkt, Dienste, Sernuvio-Version (`version`, `null` wenn unbekannt) und in `problems`, was zu tun ist: fehlende Einrichtung, unterbrochene Verbindung samt Grund, alte Version (nur Administratoren) |
 | GET | `/server/history?hours=24` | | Verlauf (Last, CPU, Speicher, Platte, Netz), höchstens 240 Punkte (nur Administratoren) |
 | GET | `/server/updates` | | Anstehende Pakete, Neustart nötig, letzter Auftrag (nur Administratoren) |
 | POST | `/server/updates/{check\|upgrade}` | ja | Nachsehen oder alles einspielen, im Hintergrund (nur Administratoren) |
@@ -203,3 +203,7 @@ Postfächer legt der MCP-Server nicht an, damit kein Passwort durch den Assisten
 Schreibende Werkzeuge sind als solche gekennzeichnet (`readOnlyHint: false`); mit einem Schlüssel
 „Nur lesen" lehnt die API sie ab. Für einen Assistenten ist ein Schlüssel „Nur lesen" der
 empfohlene Anfang.
+
+## Plugins
+
+Eingeschaltete Plugins können eigene Adressen unter `/api/v1/plugins/<kennung>/…` anbieten. Schlüssel, Rechte und Antworten sind dieselben wie oben, siehe `docs/plugins.md`.

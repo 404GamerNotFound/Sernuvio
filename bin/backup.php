@@ -128,6 +128,8 @@ function arbeite(int $jobId, BackupManager $manager, BackupRepository $sicherung
         fwrite(STDERR, (string) $ergebnis['message'] . "\n");
     }
 
+    \Sernuvio\Core\Plugins::emit('backup.finished', ['website' => $website, 'action' => (string) $job['action'], 'ok' => (bool) $ergebnis['ok'], 'message' => (string) $ergebnis['message']]);
+
     return (bool) $ergebnis['ok'];
 }
 

@@ -42,6 +42,7 @@ $robots ??= ['serve' => false, 'noindex' => false];
 $wordpress ??= ['harden' => false, 'xmlrpc' => false];
 $cache ??= ['enabled' => false, 'minutes' => 0, 'gen' => 0];
 $preview ??= null;
+$denied ??= ['paths' => '', 'in' => '', 'ext' => ''];
 $maintenance ??= ['enabled' => false, 'ips' => []];
 // Gecacht wird nur ohne Passwortschutz für die ganze Webseite: sonst teilten
 // sich alle Angemeldeten eine Fassung, und das ist hier nicht gewollt.
@@ -207,8 +208,14 @@ $robotsZeilen = static function () use ($robots, $errorDir, $serverHeader): arra
 
 // WordPress-Härtung, in der Server-Phase wie die Drupal-Regeln: so greift sie
 // vor jeder Location, auch vor geschützten Verzeichnissen und der PHP-Regel.
-$wpZeilen = static function () use ($wordpress): array {
+$wpZeilen = static function () use ($wordpress, $denied): array {
     $zeilen = [];
+    if ($denied['paths'] !== '') {
+        $zeilen[] = 'if ($uri ~* ^/(?:' . $denied['paths'] . ')(?:/|$)) { return 404; }';
+    }
+    if ($denied['in'] !== '') {
+        $zeilen[] = 'if ($uri ~* ^/(?:' . $denied['in'] . ')/.*\\.(?:' . $denied['ext'] . ')(?:/|$)) { return 404; }';
+    }
     if ($wordpress['harden'] ?? false) {
         $zeilen[] = 'if ($uri ~* ^/(?:wp-config(?:-sample)?\\.php|readme\\.html|license\\.txt)$) { return 404; }';
         $zeilen[] = 'if ($uri ~* ^/wp-content/uploads/.*\\.(?:php[0-9]?|phtml|phar)(?:/|$)) { return 404; }';

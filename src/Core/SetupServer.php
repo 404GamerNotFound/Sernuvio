@@ -592,6 +592,7 @@ final class SetupServer
             'analytics' => is_link('/opt/sernuvio-analytics/current'),
             'hardening' => is_file('/etc/fail2ban/jail.d/sernuvio.conf'),
             'auto_updates' => is_file('/etc/apt/apt.conf.d/52sernuvio-auto-upgrades') && !is_file('/etc/sernuvio/auto-updates-off'),
+            'docker' => is_file('/usr/bin/docker') && preg_match('/^(apps|images)\h*=\h*\S/m', $lies('/etc/sernuvio/docker.ini')) === 1,
             'game_panel' => $spiele !== '', 'game_node' => $spiele !== '' && $wings !== '',
         ];
         foreach (['game_host' => $treffer("/^GP_HOST='([^']+)'/m", $spiele), 'game_email' => $treffer("/^GP_ADMIN_MAIL='([^']+)'/m", $spiele),

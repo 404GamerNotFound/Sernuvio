@@ -30,7 +30,7 @@ $userId = (int) $user['id'];
         <form method="post" action="/users/<?= $userId ?>/features">
             <?= csrf_field() ?>
             <div class="row g-3">
-                <?php foreach (\Sernuvio\Core\FeatureAccess::FEATURES as $kennung): ?>
+                <?php foreach (\Sernuvio\Core\FeatureAccess::all() as $kennung): ?>
                     <?php
                     $imPaket = in_array($kennung, $planFeatures, true);
                     $stand = array_key_exists($kennung, $overrides) ? ($overrides[$kennung] ? 'on' : 'off') : 'plan';

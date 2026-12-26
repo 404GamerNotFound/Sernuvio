@@ -34,6 +34,9 @@ final class Alerts
         if ($admin && ($neu = PanelUpdate::status())['available'] && PanelUpdate::autoInfo(time())['at'] === 0) {
             $aus[] = self::alert('panel-update:' . $neu['latest'], 'low', t('panel_update.alert', ['version' => $neu['latest']]), '', '/settings/update');
         }
+        foreach ($admin ? ClusterOverview::failing(time()) : [] as $id => $name) {
+            $aus[] = self::alert('server:' . $id, 'medium', t('alerts.server', ['name' => $name]), '', '/servers');
+        }
         $eigene = [];
         foreach ($websites as $w) {
             // Ein zugewiesener Zugang macht noch nicht zuständig
@@ -50,6 +53,7 @@ final class Alerts
                 error_log('Hinweise: ' . $fehler->getMessage());
             }
         }
+        $aus = [...$aus, ...Plugins::alerts(array_values($eigene), $admin)];
         usort($aus, static fn (array $a, array $b): int => self::RANK[$a['level']] <=> self::RANK[$b['level']]);
 
         return $aus;
