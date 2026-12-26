@@ -357,7 +357,11 @@ if (Billing::isEnabled()) {
 // Paketsperre. Nur neuere, freigegebene Versionen (PhpManager::newVersions).
 if (PhpManager::autoInstallEnabled()) {
     try {
-        $neu = (new PhpManager())->installNew($dryRun);
+        $ergaenzt = (new PhpManager())->completeExtensions(time(), $dryRun);
+        if ($ergaenzt !== '' && $dryRun) {
+            printf("PHP %s bekäme fehlende Erweiterungen\n", $ergaenzt);
+        }
+        $neu = $ergaenzt !== '' ? '' : (new PhpManager())->installNew($dryRun);
         if ($neu !== '' && $dryRun) {
             printf("PHP %s fehlt und würde installiert\n", $neu);
         }

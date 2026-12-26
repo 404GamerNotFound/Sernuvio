@@ -2114,6 +2114,14 @@ pruefe('Übersicht einer Webseite: Zahlen und Grafiken', static function (): voi
     wahr(str_contains($ring, 'stroke-dasharray="25.00 100"') && !str_contains($ring, '<b>'), 'Ring gegen eine Grenze, escaped');
     wahr(!str_contains(\Sernuvio\Core\Chart::columns([['value' => 0.0, 'title' => 'a']]), 'NAN'), 'nur Nullen');
 });
+pruefe('PHP: Vorbild für Erweiterungen und Lücken', static function (): void {
+    $p = \Sernuvio\Core\PhpManager::class;
+    $da = ['8.4' => ['mysqli', 'opcache', 'pdo_sqlite', 'xml'], '8.5' => ['xml'], '8.6' => ['xml']];
+    gleich('8.4', $p::reference('8.6', $da), 'nicht die neueste, sondern die vollständigste');
+    gleich('', $p::reference('8.4', $da));
+    gleich(['8.5' => '8.4', '8.6' => '8.4'], array_map(strval(...), $p::incomplete($da)));
+    gleich([], $p::incomplete(['8.4' => ['opcache', 'xml'], '8.5' => ['xml']]), 'opcache steckt ab 8.5 im Kern');
+});
 pruefe('Unterdomains: Zuordnung, Reihenfolge, Namen', static function (): void {
     gleich('example.de', \Sernuvio\Core\Subdomains::closestParent('shop.example.de', ['example.de', 'other.de']));
     gleich('shop.example.de', \Sernuvio\Core\Subdomains::closestParent('a.shop.example.de', ['example.de', 'shop.example.de']));

@@ -251,6 +251,92 @@ final class PhpManager
         return $neu;
     }
 
+    /** Die ältere installierte Version mit den meisten Erweiterungen, '' wenn es keine gibt. */
+    private function bestEquipped(string $version): string
+    {
+        return self::reference($version, $this->extensionsByVersion());
+    }
+
+    /** @return array<string, list<string>> */
+    private function extensionsByVersion(): array
+    {
+        $aus = [];
+        foreach ($this->installedVersions() as $version) {
+            $aus[$version] = $this->installedExtensions($version);
+        }
+
+        return $aus;
+    }
+
+    /**
+     * Nicht einfach die neueste: Fehlte dort schon etwas, erbte jede weitere Version die Lücke.
+     *
+     * @param array<string, list<string>> $installed Erweiterungen je Version
+     */
+    public static function reference(string $version, array $installed): string
+    {
+        $beste = '';
+        foreach ($installed as $kandidat => $erweiterungen) {
+            $kandidat = (string) $kandidat;
+            if (version_compare($kandidat, $version, '<') && ($beste === '' || count($erweiterungen) >= count($installed[$beste]))) {
+                $beste = $kandidat;
+            }
+        }
+
+        return $beste;
+    }
+
+    /**
+     * Installierte Versionen, denen Erweiterungen einer älteren fehlen. opcache steckt ab 8.5 im Kern.
+     *
+     * @param array<string, list<string>> $installed Erweiterungen je Version
+     * @return array<string, string> Version => Vorbild
+     */
+    public static function incomplete(array $installed): array
+    {
+        $aus = [];
+        foreach ($installed as $version => $erweiterungen) {
+            $vorbild = self::reference((string) $version, $installed);
+            if ($vorbild !== '' && array_diff($installed[$vorbild], $erweiterungen, ['opcache']) !== []) {
+                $aus[(string) $version] = $vorbild;
+            }
+        }
+
+        return $aus;
+    }
+
+    /**
+     * Vor 0.21 installierte Versionen kamen ohne Erweiterungen. Webseiten darauf fanden etwa ihre Datenbank nicht. Der Planer
+     * holt das nach, je Version höchstens dreimal im Abstand eines Tages: Manche Pakete gibt es für eine neue Version noch nicht.
+     *
+     * @return string die Version, für die ein Auftrag angelegt wurde, sonst ''
+     */
+    public function completeExtensions(int $now, bool $dryRun = false): string
+    {
+        foreach ($this->jobs(20) as $job) {
+            if (in_array($job['status'], [self::JOB_PENDING, self::JOB_RUNNING], true)) {
+                return '';
+            }
+        }
+        $versuche = json_decode(SecuritySettings::get('php_completed', '{}'), true) ?: [];
+        foreach (self::incomplete($this->extensionsByVersion()) as $version => $vorbild) {
+            $version = (string) $version;
+            [$zahl, $zuletzt] = $versuche[$version] ?? [0, 0];
+            if ($zahl >= 3 || $now - $zuletzt < 86400 || !in_array($version, $this->offeredVersions(), true)) {
+                continue;
+            }
+            if (!$dryRun) {
+                SecuritySettings::save(['php_completed' => (string) json_encode([$version => [$zahl + 1, $now]] + $versuche)]);
+                $this->createJob($version, [], true, $vorbild);
+                $this->startWorker();
+            }
+
+            return $version;
+        }
+
+        return '';
+    }
+
     /** Legt höchstens einen Auftrag an, mit den Erweiterungen der bisher neuesten Version. Gibt die Version zurück, sonst ''. */
     public function installNew(bool $dryRun = false): string
     {
@@ -268,7 +354,7 @@ final class PhpManager
                 continue;
             }
             if (!$dryRun) {
-                $this->createJob($version, [], true, (string) end($vorhanden));
+                $this->createJob($version, [], true, $this->bestEquipped($version));
                 $this->startWorker();
             }
 
@@ -502,8 +588,7 @@ final class PhpManager
         }
 
         if ($like === '' && $withFpm && $selected === []) {
-            $vorgabe = Hosting::phpVersion('');
-            $like = in_array($vorgabe, $vorhanden, true) ? $vorgabe : (string) end($vorhanden);
+            $like = $this->bestEquipped($version);
         }
 
         return $this->writeJob(['version' => $version, 'extensions' => array_values(array_unique($selected)), 'fpm' => $withFpm]

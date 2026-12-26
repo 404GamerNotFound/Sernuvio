@@ -296,6 +296,29 @@ final class VhostManager
     }
 
     /**
+     * Eine Webseite ohne eigene PHP-Version bleibt bei der, mit der sie gerade läuft.
+     *
+     * Beim Neuschreiben gälte sonst die Vorgabe von heute. Die kann inzwischen eine neuere sein, und die Webseite wechselte
+     * das PHP, ohne dass es jemand wollte. Der bisherige Stand wird deshalb an der Webseite festgehalten.
+     *
+     * @param array<string, mixed> $website
+     * @return array<string, mixed>
+     */
+    private function keepPhp(array $website): array
+    {
+        if ((string) ($website['php_version'] ?? '') !== '' || SiteIsolation::enabled($website) || FpmPool::enabled($website)) {
+            return $website;
+        }
+        $bisher = Hosting::versionInConfig((string) @file_get_contents($this->stagedPath((string) $website['domain'])));
+        if ($bisher !== '' && $bisher !== Hosting::phpVersion('')) {
+            (new \Sernuvio\Repositories\WebsiteRepository())->updatePhp((int) $website['id'], $bisher, false);
+            $website['php_version'] = $bisher;
+        }
+
+        return $website;
+    }
+
+    /**
      * Alle verwalteten Webseiten dieses Servers neu schreiben und einmal
      * anwenden — nach einer Änderung, die jede betrifft (Vorschau-Domain).
      * Mit $staged stattdessen alle, für die schon eine Datei abgelegt ist, also
@@ -315,7 +338,7 @@ final class VhostManager
                 continue;
             }
             try {
-                $vhost->write($website);
+                $vhost->write($vhost->keepPhp($website));
                 $anzahl++;
             } catch (RuntimeException $e) {
                 $fehler[] = $website['domain'] . ': ' . $e->getMessage();

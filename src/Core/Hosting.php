@@ -348,6 +348,18 @@ final class Hosting
         return array_values(array_unique($versionen));
     }
 
+    /** Die PHP-Version, deren gemeinsamen Dienst eine geschriebene Konfiguration benutzt. '' wenn keinen oder wenn er nicht mehr läuft. */
+    public static function versionInConfig(string $config): string
+    {
+        $muster = (string) App::config('hosting.fpm_socket', '/run/php/php{php_version}-fpm.sock');
+        if (!str_contains($muster, '{php_version}')) {
+            return '';
+        }
+        $regex = '#' . str_replace(preg_quote('{php_version}', '#'), '(\d+\.\d+)', preg_quote($muster, '#')) . '#';
+
+        return preg_match($regex, $config, $m) === 1 && self::isFpmSocket(self::socketFor($m[1])) ? $m[1] : '';
+    }
+
     private static function isFpmSocket(string $path): bool
     {
         $target = realpath($path);

@@ -1132,10 +1132,13 @@ Mit `php.auto_install` (Vorgabe an) legt der Planer einen Auftrag an, sobald ein
   Monate früher und alte Zweige noch lange. Ohne Stand von php.net kommt nichts von selbst.
 - **Installiert ist nur, was ein Programm hat** (`cli_binary`, `fpm_binary` im Profil). `/etc/php/<version>` gibt es auf manchen Servern leer auch für 5.6 bis 8.3;
   bis 0.21.0 zählten sie als installiert und standen bei den Webseiten zur Wahl.
-- **Mit denselben Erweiterungen** wie die bisher neueste (`like` im Auftrag, der Helfer sieht in der Paketdatenbank nach). Fehlt ein Paket in der neuen
+- **Mit denselben Erweiterungen** wie die ältere Version, die am meisten davon hat (`reference()`; `like` im Auftrag, der Helfer sieht in der Paketdatenbank nach). Fehlt ein Paket in der neuen
   Version (opcache steckt ab 8.5 im Kern), wird es übersprungen, statt alles scheitern zu lassen.
 - **Nichts wechselt von selbst:** `createJob()` hält `hosting.default_php_version` vorher fest, sonst zögen Webseiten ohne eigene Angabe um. Der Helfer lässt
   `/usr/bin/php` bei der alten Version (`update-alternatives`), sonst liefe der Planer plötzlich mit einem PHP ohne seine Erweiterungen.
+- **Lücken füllen** (`completeExtensions()`): Vor 0.21 kamen neue Versionen ohne Erweiterungen, und die nächste erbte die Lücke. Der Planer holt sie nach, höchstens
+  dreimal je Version. **Beim Neuschreiben aller vHosts bleibt jede Webseite bei ihrem PHP** (`VhostManager::keepPhp()`). In 0.25.0 fehlte beides: Der Umzug der Protokolle
+  stellte Webseiten ohne eigene Angabe auf ein PHP ohne SQLite um (26.12.2026).
 - Ein gescheiterter Auftrag wird nach einem Tag wiederholt. Ist der Paketindex zwei Tage alt, stößt der Planer ein Nachsehen an.
 - **Paketquelle:** Debian und Ubuntu liefern nur eine Version. Der Knopf auf der PHP-Seite (`source` im Auftrag; auf Hosting-Servern `bin/php-source.php`)
   bindet `packages.sury.org` ein. Adresse und Fingerabdruck stehen fest im Helfer. Seit 2026 gilt sie auch für Ubuntu, das PPA `ondrej/php` ist eingefroren.
