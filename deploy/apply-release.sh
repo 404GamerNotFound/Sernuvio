@@ -47,7 +47,7 @@ while IFS= read -r file; do
     release_path "$file" || fail "Nicht erlaubter Archivpfad $file"
 done < "$work/manifest"
 tar -xzf "$work/release.tgz" --no-same-owner --no-same-permissions -C "$work/release"
-for required in public/index.php config/routes.php src/Core/App.php vendor/autoload.php deploy/apply-release.sh; do
+for required in public/index.php config/routes.php src/Core/App.php vendor/autoload.php deploy/apply-release.sh deploy/sudo-rule.sh deploy/sernuvio.sudoers; do
     [ -f "$work/release/$required" ] || fail "Im Paket fehlt $required"
 done
 while IFS= read -r file; do
@@ -145,6 +145,15 @@ done
 if [ -f /etc/letsencrypt/renewal-hooks/deploy/sernuvio ]; then
     system_sources[/etc/letsencrypt/renewal-hooks/deploy/sernuvio]="$work/release/deploy/sernuvio-cert-hook"
 fi
+# Auch die sudo-Regel: Ohne sie darf das Panel keinen Helfer starten, auch nicht den für sein nächstes Update
+if [ -d /etc/sudoers.d ]; then
+    . "$work/release/deploy/sudo-rule.sh"
+    if sudo_regel_bauen "$work/release/deploy/sernuvio.sudoers" "$panel" "$work/sudoers"; then
+        system_sources[/etc/sudoers.d/sernuvio]="$work/sudoers"
+    else
+        printf '%s\n' 'Hinweis: visudo lehnt die sudo-Regel ab, sie bleibt unverändert.' >&2
+    fi
+fi
 for target in "${!system_sources[@]}"; do check_target "$target"; done
 
 printf '%s\n' "Vorprüfung OK $(hostname) $app"     "Programmdateien im Paket: $(wc -l < "$work/manifest")"     'Geschützt: storage/, config/app.php, lokale Konfiguration und alle Serverdaten außerhalb des Programmcodes.'
@@ -231,7 +240,8 @@ while IFS= read -r file; do
     fi
 done < "$work/touched"
 for target in "${!system_sources[@]}"; do
-    mode="$(stat -c %a "$target")"
+    mode=0440
+    [ "$target" = /etc/sudoers.d/sernuvio ] || mode="$(stat -c %a "$target")"
     install_file "${system_sources[$target]}" "$target" "$mode"
 done
 "$systemctl_path" reload "${php_units[@]}"

@@ -302,7 +302,7 @@ LVM-Platz. Endet es über `set -e`, meldet ein ERR-Trap Datei und Zeile. **Falle
 Treffer mit 1; mit `pipefail` braucht so eine Zuweisung `|| true`.
 
 **sudo-rs** (Ubuntu ab 25.10) lehnt eine sudoers-Datei mit unbekannter Einstellung ganz ab. `requiretty` in unserer Regel hieß dort: kein
-einziger Helfer lief, gemeldet am 26.12.2026 beim Anlegen einer Webseite. `sudo_regel_bauen` lässt die Zeile weg, wenn `visudo` sie nicht
+einziger Helfer lief, gemeldet am 26.12.2026 beim Anlegen einer Webseite. `sudo_regel_bauen` (`deploy/sudo-rule.sh`) lässt die Zeile weg, wenn `visudo` sie nicht
 annimmt. Neue `Defaults` nur, wenn beide sie kennen. Gegen sudo-rs nur am Quelltext (0.2.13) geprüft.
 
 **Beim Bauen aufgefallen, beides echte Fallen:**
@@ -396,7 +396,8 @@ GitHub (privat) → sernuvio.de → Panel. Karte oben auf `/settings/update`, da
   ist ein anderer Schlüssel als der für Lizenzen. Öffentlicher Teil in `PanelUpdate::PUBLIC_KEY`, im Helfer und in `config/config.php` der Webseite.
 - `apply-release.sh --migrate` sichert die Datenbank (`storage/vor-update-*.sqlite`), wendet Migrationen an und tauscht dann aus; bei einem Fehler
   kommt der alte Code zurück, die Datenbank nie. Antwortet das Panel nicht auf 8443, prüft es ohne HTTP (`cli`).
-- **Grenze:** Ausgetauscht werden nur Helfer, die schon installiert sind. Neue Helfer, sudo-Regeln und Pakete bringt erst `sudo ./install.sh --web`.
+- **Grenze:** Ausgetauscht werden nur Helfer, die schon installiert sind. Die sudo-Regel erneuert jedes Update, auch `get.sh`; so lässt sich ein Server
+  reparieren, dessen Panel keinen Helfer starten darf. Neue Helfer und Pakete bringt erst `sudo ./install.sh --web`.
   Neue Helfer in `HELFER` (install.sh) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
 - Abschalten: `allow_panel_update = 0` in `/etc/sernuvio/update.conf`.
 - Geprüft: Paketbau, Abruf, Unterschrift, falsches Paket, ältere Version, Anzeige. **Nicht geprüft:** der Lauf auf GitHub und das Einspielen als root.

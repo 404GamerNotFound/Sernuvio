@@ -1625,7 +1625,7 @@ return [
     'update.not_ready_owner_hint' => 'chown root:root y chmod 755 sobre el archivo. A través de sudo sería si no un cheque en blanco.',
     'update.not_ready_exec' => 'El ayudante :path no es ejecutable.',
     'update.not_ready_sudo' => 'El usuario del panel no puede llamar a :path sin contraseña.',
-    'update.not_ready_sudo_hint' => 'La regla está en /etc/sudoers.d/sernuvio y debe nombrar al usuario con el que corre el panel. install.sh la escribe.',
+    'update.not_ready_sudo_hint' => 'La regla está en /etc/sudoers.d/sernuvio y debe nombrar al usuario con el que corre el panel. Se repara en el servidor con: curl -fsSL https://sernuvio.de/get.sh | sudo bash',
 
 
     // Actualización en todo el clúster
@@ -4461,7 +4461,7 @@ return [
     'msg.ohne_sie_lassen_sich_vhosts_php_pakete_und' => 'Sin ellos no se pueden gestionar vHosts, paquetes PHP ni certificados.',
     'msg.sudo_nicht_gefunden' => 'sudo no encontrado',
     'msg.nicht_erlaubt' => 'no permitido: :v1',
-    'msg.install_sh_richtet_die_regel_fuer_den_pane' => 'install.sh configura la regla para el usuario del panel.',
+    'msg.install_sh_richtet_die_regel_fuer_den_pane' => 'Se repara en el servidor con: curl -fsSL https://sernuvio.de/get.sh | sudo bash',
     'msg.laeuft_nicht' => 'no está en marcha',
     'msg.diese_zeile_gehoert_in_die_crontab' => 'Esta línea va en el crontab: :v1',
     'msg.browser_fuer_vorschaubilder' => 'Navegador para las vistas previas',

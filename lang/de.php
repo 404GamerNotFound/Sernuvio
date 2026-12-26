@@ -1625,7 +1625,7 @@ return [
     'update.not_ready_owner_hint' => 'chown root:root und chmod 755 auf die Datei. Über sudo wäre sie sonst ein Freibrief.',
     'update.not_ready_exec' => 'Der Helfer :path ist nicht ausführbar.',
     'update.not_ready_sudo' => 'Der Panel-Benutzer darf :path nicht ohne Passwort aufrufen.',
-    'update.not_ready_sudo_hint' => 'Die Regel steht in /etc/sudoers.d/sernuvio und muss auf den Benutzer zeigen, unter dem das Panel läuft. install.sh trägt sie ein.',
+    'update.not_ready_sudo_hint' => 'Die Regel steht in /etc/sudoers.d/sernuvio und muss auf den Benutzer zeigen, unter dem das Panel läuft. Repariert wird sie auf dem Server mit: curl -fsSL https://sernuvio.de/get.sh | sudo bash',
 
 
     // Clusterweite Aktualisierung
@@ -4471,7 +4471,7 @@ return [
     'msg.ohne_sie_lassen_sich_vhosts_php_pakete_und' => 'Ohne sie lassen sich vHosts, PHP-Pakete und Zertifikate nicht verwalten.',
     'msg.sudo_nicht_gefunden' => 'sudo nicht gefunden',
     'msg.nicht_erlaubt' => 'nicht erlaubt: :v1',
-    'msg.install_sh_richtet_die_regel_fuer_den_pane' => 'install.sh richtet die Regel für den Panel-Benutzer ein.',
+    'msg.install_sh_richtet_die_regel_fuer_den_pane' => 'Repariert wird sie auf dem Server mit: curl -fsSL https://sernuvio.de/get.sh | sudo bash',
     'msg.laeuft_nicht' => 'läuft nicht',
     'msg.diese_zeile_gehoert_in_die_crontab' => 'Diese Zeile gehört in die Crontab: :v1',
     'msg.browser_fuer_vorschaubilder' => 'Browser für Vorschaubilder',

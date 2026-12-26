@@ -364,7 +364,8 @@ final class SystemCheck
         }
 
         if ($fehlt !== []) {
-            return $this->result('sudo', t('msg.sudo_regel'), self::WARN,
+            // Ist auf einem eingerichteten Server kein einziger erlaubt, kann das Panel fast nichts
+            return $this->result('sudo', t('msg.sudo_regel'), count($fehlt) === count(self::HELPERS) && self::installed() ? self::FAIL : self::WARN,
                 t('msg.nicht_erlaubt', ['v1' => implode(', ', $fehlt)]),
                 t('msg.install_sh_richtet_die_regel_fuer_den_pane'));
         }

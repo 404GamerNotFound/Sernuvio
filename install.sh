@@ -1119,14 +1119,10 @@ else
     hinweis "certbot-Hook übersprungen: /etc/letsencrypt/renewal-hooks/deploy gibt es noch nicht."
 fi
 
-sudo_regel_bauen() { # $1 Ziel
-    sed "s/@PANEL_USER@/$PANELUSER/" "$PROJEKT/deploy/sernuvio.sudoers" > "$1"
-    # sudo-rs kennt requiretty nicht und verwirft deswegen die ganze Datei
-    visudo -cf "$1" >/dev/null 2>&1 || sed -i.bak '/^Defaults.*requiretty/d' "$1"
-    rm -f "$1.bak"
-}
+# shellcheck source=deploy/sudo-rule.sh
+. "$PROJEKT/deploy/sudo-rule.sh"
 SUDO_TMP="$(mktemp)"
-sudo_regel_bauen "$SUDO_TMP"
+sudo_regel_bauen "$PROJEKT/deploy/sernuvio.sudoers" "$PANELUSER" "$SUDO_TMP" || true
 
 if [ "$(grep -Fc "$PANELUSER ALL=(root) NOPASSWD: /usr/local/sbin/sernuvio-" "$SUDO_TMP")" -eq "${#HELFER[@]}" ] \
     && visudo -cf "$SUDO_TMP" >/dev/null 2>&1; then

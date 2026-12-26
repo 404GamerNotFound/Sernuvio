@@ -1625,7 +1625,7 @@ return [
     'update.not_ready_owner_hint' => 'chown root:root and chmod 755 on the file. Through sudo it would otherwise be a blank cheque.',
     'update.not_ready_exec' => 'The helper :path is not executable.',
     'update.not_ready_sudo' => 'The panel user may not call :path without a password.',
-    'update.not_ready_sudo_hint' => 'The rule lives in /etc/sudoers.d/sernuvio and must name the user the panel runs as. install.sh writes it.',
+    'update.not_ready_sudo_hint' => 'The rule lives in /etc/sudoers.d/sernuvio and must name the user the panel runs as. Repair it on the server with: curl -fsSL https://sernuvio.de/get.sh | sudo bash',
 
 
     // Cluster-wide update
@@ -4461,7 +4461,7 @@ return [
     'msg.ohne_sie_lassen_sich_vhosts_php_pakete_und' => 'Without them, vHosts, PHP packages and certificates cannot be managed.',
     'msg.sudo_nicht_gefunden' => 'sudo not found',
     'msg.nicht_erlaubt' => 'not allowed: :v1',
-    'msg.install_sh_richtet_die_regel_fuer_den_pane' => 'install.sh sets up the rule for the panel user.',
+    'msg.install_sh_richtet_die_regel_fuer_den_pane' => 'Repair it on the server with: curl -fsSL https://sernuvio.de/get.sh | sudo bash',
     'msg.laeuft_nicht' => 'not running',
     'msg.diese_zeile_gehoert_in_die_crontab' => 'This line belongs in the crontab: :v1',
     'msg.browser_fuer_vorschaubilder' => 'Browser for preview images',
