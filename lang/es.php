@@ -1410,6 +1410,7 @@ return [
     'update.state_pending' => 'Esperando',
     'update.state_running' => 'En curso',
     'update.state_done' => 'Terminada',
+    'update.interrupted' => 'Esta ejecución se interrumpió. Iníciela de nuevo.',
     'update.state_failed' => 'Fallida',
     'update.action_check' => 'Mirado',
     'update.action_upgrade' => 'Actualizado',

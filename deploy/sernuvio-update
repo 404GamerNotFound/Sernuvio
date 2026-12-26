@@ -43,13 +43,17 @@ const PROFILES = [
         // Umgebung setzt run() selbst, DEBIAN_FRONTEND eingeschlossen.
         'refresh' => 'apt-get update -q',
 
+        // Bringt zu Ende, was ein unterbrochener Lauf offen ließ. Sonst verweigert apt jede weitere Arbeit.
+        'repair' => 'dpkg --force-confold --force-confdef --configure -a',
+
         // -s rechnet nur durch und fasst nichts an.
         'simulate' => 'apt-get -s -q upgrade',
 
         // --force-confold: bei geänderten Konfigurationsdateien die eigene
         // behalten. Ohne das wartet dpkg auf eine Antwort, die hier niemand
         // geben kann, und der Lauf hängt bis zum Zeitlimit.
-        'upgrade' => 'apt-get -y -q'
+        // Der Timeout wartet auf ein anderes apt, etwa die nächtlichen Sicherheitsupdates.
+        'upgrade' => 'apt-get -y -q -o DPkg::Lock::Timeout=600'
             . ' -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef upgrade',
 
         'pattern' => '/^Inst\s+(\S+)\s+\[([^\]]*)\]\s+\(([^\s)]+)/m',
@@ -115,10 +119,55 @@ function readConfig(): array
     ];
 }
 
-/** @return array{code: int, output: string} */
-function run(string $command, int $timeout): array
+/**
+ * Startet den Helfer außerhalb des PHP-Dienstes noch einmal, sonst gehört er zu dessen Prozessen: Aktualisiert apt PHP,
+ * startet der Dienst neu und beendet dabei alles darin, also auch diesen Helfer und apt mitten in der Arbeit.
+ */
+function detach(): void
 {
-    $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    if (getenv('SERNUVIO_DETACHED') === '1' || !is_dir('/run/systemd/system') || !is_executable('/usr/bin/systemd-run')) {
+        return;
+    }
+    exec('/usr/bin/systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 ' . escapeshellarg(__FILE__) . ' 2>&1', $aus, $code);
+    if ($code === 0) {
+        exit(0);
+    }
+    // Lieber an Ort und Stelle arbeiten als gar nicht
+}
+
+/** Die Sperre gehört jetzt uns. Was trotzdem noch als laufend dasteht, wurde unterbrochen. */
+function closeOrphans(string $jobsDir): void
+{
+    foreach (glob($jobsDir . '/*.running') ?: [] as $marke) {
+        $basis = substr($marke, 0, -strlen('.running'));
+        if (preg_match('#/[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$#D', $basis) === 1) {
+            @file_put_contents($basis . '.log', "Dieser Lauf wurde unterbrochen.\n", FILE_APPEND | LOCK_EX);
+            touch($basis . '.failed');
+            unlink($marke);
+        }
+    }
+}
+
+/** Das Panel sieht mit einem kurzen Griff nach, ob die Sperre frei ist; daran soll kein Auftrag scheitern. @param resource $lock */
+function takeLock($lock): bool
+{
+    for ($i = 0; $i < 10; $i++) {
+        if (flock($lock, LOCK_EX | LOCK_NB)) {
+            return true;
+        }
+        usleep(100000);
+    }
+
+    return false;
+}
+
+/**
+ * @param ?callable(string): void $live bekommt die bisherige Ausgabe, während der Befehl noch läuft
+ * @return array{code: int, output: string}
+ */
+function run(string $command, int $timeout, ?callable $live = null): array
+{
+    $descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
     $process = proc_open('exec ' . $command, $descriptors, $pipes, null, [
         'DEBIAN_FRONTEND' => 'noninteractive',
 
@@ -148,6 +197,7 @@ function run(string $command, int $timeout): array
 
     $ende = time() + $timeout;
     $ausgabe = '';
+    $gezeigt = [0, 0];
 
     while (true) {
         $status = proc_get_status($process);
@@ -161,6 +211,10 @@ function run(string $command, int $timeout): array
 
         if (!$status['running']) {
             break;
+        }
+        if ($live !== null && strlen($ausgabe) > $gezeigt[0] && time() > $gezeigt[1]) {
+            $live($ausgabe);
+            $gezeigt = [strlen($ausgabe), time()];
         }
 
         // Ein Lauf, der sich festgefressen hat, darf den Helfer nicht ewig
@@ -281,7 +335,7 @@ function installedVersion(string $marker = '/etc/sernuvio/installed'): string
  *
  * @param callable(string): void $log
  */
-function updatePanel(string $server, int $timeout, callable $log): bool
+function updatePanel(string $server, int $timeout, callable $log, ?callable $live = null): bool
 {
     $ordner = '/var/tmp/sernuvio-update-' . bin2hex(random_bytes(8));
     if (!mkdir($ordner, 0700)) {
@@ -305,7 +359,7 @@ function updatePanel(string $server, int $timeout, callable $log): bool
             throw new RuntimeException('Die Prüfsumme stimmt nicht. Es wurde nichts verändert.');
         }
         $log('Unterschrift und Prüfsumme stimmen.');
-        $ergebnis = run('bash ' . escapeshellarg($ordner . '/paket.run') . ' --migrate', $timeout);
+        $ergebnis = run('bash ' . escapeshellarg($ordner . '/paket.run') . ' --migrate', $timeout, $live);
         $log($ergebnis['output']);
 
         return $ergebnis['code'] === 0;
@@ -324,6 +378,8 @@ function updatePanel(string $server, int $timeout, callable $log): bool
 if (posix_geteuid() !== 0) {
     fail('Dieser Helfer läuft als root.');
 }
+requireRootOwned(__FILE__, 'Der Helfer');
+detach();
 
 $config = readConfig();
 $profile = PROFILES[$config['profile']];
@@ -332,9 +388,10 @@ $jobsDir = (string) $config['jobs_dir'];
 // Nur ein Lauf gleichzeitig: zwei apt-Prozesse streiten sonst um die Sperre
 // der Paketverwaltung, und beide scheitern.
 $lock = @fopen(LOCK_FILE, 'c');
-if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+if ($lock === false || !takeLock($lock)) {
     exit(0);
 }
+closeOrphans($jobsDir);
 
 $statusDatei = $jobsDir . '/status.json';
 $status = [];
@@ -390,10 +447,14 @@ foreach ($auftraege as $datei) {
         @file_put_contents($basis . '.log', substr($protokoll, 0, MAX_LOG), LOCK_EX);
     };
 
+    $live = static function (string $ausgabe) use (&$protokoll, $basis): void {
+        @file_put_contents($basis . '.log', substr($protokoll . $ausgabe, 0, MAX_LOG), LOCK_EX);
+    };
+
     $log('Auftrag ' . $id . ' (' . $aktion . ') gestartet um ' . gmdate('c'));
 
     if ($aktion === 'panel') {
-        $gut = updatePanel((string) $config['release_server'], (int) $config['timeout'], $log);
+        $gut = updatePanel((string) $config['release_server'], (int) $config['timeout'], $log, $live);
         $log('Beendet um ' . gmdate('c'));
         @unlink($basis . '.running');
         touch($basis . ($gut ? '.done' : '.failed'));
@@ -402,14 +463,21 @@ foreach ($auftraege as $datei) {
 
     // Die Paketliste zuerst: ohne sie weiß apt nicht, was es überhaupt gibt.
     $log('> ' . $profile['refresh']);
-    $ergebnis = run((string) $profile['refresh'], (int) $config['timeout']);
+    $ergebnis = run((string) $profile['refresh'], (int) $config['timeout'], $live);
     $log($ergebnis['output']);
 
     $fehlgeschlagen = $ergebnis['code'] !== 0;
 
     if (!$fehlgeschlagen && $aktion === 'upgrade') {
+        if (isset($profile['repair'])) {
+            $rest = run((string) $profile['repair'], (int) $config['timeout'], $live);
+            if (trim($rest['output']) !== '') {
+                $log('> ' . $profile['repair']);
+                $log($rest['output']);
+            }
+        }
         $log('> ' . $profile['upgrade']);
-        $ergebnis = run((string) $profile['upgrade'], (int) $config['timeout']);
+        $ergebnis = run((string) $profile['upgrade'], (int) $config['timeout'], $live);
         $log($ergebnis['output']);
         $fehlgeschlagen = $ergebnis['code'] !== 0;
 

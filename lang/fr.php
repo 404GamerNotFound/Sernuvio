@@ -1285,6 +1285,7 @@ return [
     'update.state_pending' => 'En attente',
     'update.state_running' => 'En cours',
     'update.state_done' => 'Terminé',
+    'update.interrupted' => 'Cette exécution a été interrompue. Relancez-la.',
     'update.state_failed' => 'Échec',
     'update.action_check' => 'Recherché',
     'update.action_upgrade' => 'Mis à jour',

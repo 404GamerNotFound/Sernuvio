@@ -27,7 +27,9 @@ const PROFILES = [
         'extension_package' => 'php{v}-{ext}',
         'fpm_service' => 'php{v}-fpm',
         'update' => 'DEBIAN_FRONTEND=noninteractive apt-get update -qq',
-        'install' => 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends',
+        'install' => 'DEBIAN_FRONTEND=noninteractive apt-get install -y -o DPkg::Lock::Timeout=600 --no-install-recommends',
+        // Bringt zu Ende, was ein unterbrochener Lauf offen ließ. Sonst verweigert apt jede weitere Arbeit
+        'repair' => 'DEBIAN_FRONTEND=noninteractive dpkg --force-confold --force-confdef --configure -a',
         'available' => 'apt-cache search --names-only \'^php[0-9]+\\.[0-9]+-fpm$\'',
         'available_pattern' => '/^php(\d+\.\d+)-fpm\s/m',
         'installable' => 'DEBIAN_FRONTEND=noninteractive apt-get install -s -qq --no-install-recommends',
@@ -327,6 +329,48 @@ function keepDefaultPhp(string $before, callable $log): void
     $log(run('update-alternatives --set php ' . escapeshellarg($before))['output']);
 }
 
+/**
+ * Startet den Helfer außerhalb des PHP-Dienstes noch einmal, sonst gehört er zu dessen Prozessen: Aktualisiert apt PHP,
+ * startet der Dienst neu und beendet dabei alles darin, also auch diesen Helfer und apt mitten in der Arbeit.
+ */
+function detach(): void
+{
+    if (getenv('SERNUVIO_DETACHED') === '1' || !is_dir('/run/systemd/system') || !is_executable('/usr/bin/systemd-run')) {
+        return;
+    }
+    exec('/usr/bin/systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 ' . escapeshellarg(__FILE__) . ' 2>&1', $aus, $code);
+    if ($code === 0) {
+        exit(0);
+    }
+    // Lieber an Ort und Stelle arbeiten als gar nicht
+}
+
+/** Die Sperre gehört jetzt uns. Was trotzdem noch als laufend dasteht, wurde unterbrochen. */
+function closeOrphans(string $jobsDir): void
+{
+    foreach (glob($jobsDir . '/*.running') ?: [] as $marke) {
+        $basis = substr($marke, 0, -strlen('.running'));
+        if (preg_match('#/[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$#D', $basis) === 1) {
+            @file_put_contents($basis . '.log', "Dieser Lauf wurde unterbrochen.\n", FILE_APPEND | LOCK_EX);
+            touch($basis . '.failed');
+            unlink($marke);
+        }
+    }
+}
+
+/** Das Panel sieht mit einem kurzen Griff nach, ob die Sperre frei ist; daran soll kein Auftrag scheitern. @param resource $lock */
+function takeLock($lock): bool
+{
+    for ($i = 0; $i < 10; $i++) {
+        if (flock($lock, LOCK_EX | LOCK_NB)) {
+            return true;
+        }
+        usleep(100000);
+    }
+
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 
 if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
@@ -334,14 +378,16 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
 }
 
 requireRootOwned(__FILE__, 'Der Helfer');
+detach();
 $config = readConfig();
 
 // Nur ein Lauf gleichzeitig, sonst streiten sich zwei apt-Prozesse
 $lock = fopen(LOCK_FILE, 'c');
-if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+if ($lock === false || !takeLock($lock)) {
     echo "Es läuft bereits eine Installation.\n";
     exit(0);
 }
+closeOrphans($config['jobs_dir']);
 
 $files = glob($config['jobs_dir'] . '/*.json') ?: [];
 sort($files, SORT_STRING);
@@ -464,6 +510,9 @@ foreach ($files as $file) {
         continue;
     }
 
+    if (isset($profile['repair']) && ($rest = run($profile['repair'])['output']) !== '') {
+        $log($rest);
+    }
     $log('--- Installieren');
     $before = (string) realpath('/usr/bin/php');
     $result = run($profile['install'] . ' ' . implode(' ', array_map('escapeshellarg', $packages)));

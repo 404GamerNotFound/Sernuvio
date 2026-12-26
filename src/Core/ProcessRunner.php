@@ -27,6 +27,22 @@ namespace Sernuvio\Core;
 final class ProcessRunner
 {
     /**
+     * Hält kein Helfer mehr diese Sperre? Dann ist ein Auftrag, der als laufend dasteht, abgebrochen. Lässt sich die
+     * Datei nicht lesen, bleibt die Frage offen (false).
+     */
+    public static function lockFree(string $path): bool
+    {
+        $datei = @fopen($path, 'r');
+        if ($datei === false) {
+            return false;
+        }
+        $frei = flock($datei, LOCK_SH | LOCK_NB);
+        fclose($datei);
+
+        return $frei;
+    }
+
+    /**
      * @param list<string> $args Programm und Argumente, nie eine Zeichenkette
      * @param array<string, string> $env
      * @return array{code: int, output: string}

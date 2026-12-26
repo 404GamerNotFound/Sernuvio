@@ -33,6 +33,9 @@ final class UpdateManager
     /** Ab wann ein begonnener Auftrag als verloren gilt. Ein Upgrade darf lange dauern. */
     private const STALE_AFTER_SECONDS = 7200;
 
+    /** Hält der Helfer, solange er arbeitet */
+    private const LOCK_FILE = '/run/sernuvio-update.lock';
+
     public static function isEnabled(): bool
     {
         return (bool) App::config('update.enabled', false);
@@ -409,7 +412,7 @@ final class UpdateManager
 
         $laufend = $directory . '/' . $id . '.' . self::JOB_RUNNING;
         if (is_file($laufend)) {
-            return time() - (int) filemtime($laufend) > self::STALE_AFTER_SECONDS
+            return ProcessRunner::lockFree(self::LOCK_FILE) || time() - (int) filemtime($laufend) > self::STALE_AFTER_SECONDS
                 ? self::JOB_FAILED
                 : self::JOB_RUNNING;
         }
@@ -432,9 +435,10 @@ final class UpdateManager
             return '';
         }
 
-        $inhalt = @file_get_contents($pfad);
+        $inhalt = (string) @file_get_contents($pfad);
+        $abgebrochen = is_file($directory . '/' . $id . '.' . self::JOB_RUNNING) && $this->jobStatus($directory, $id) === self::JOB_FAILED;
 
-        return is_string($inhalt) ? $inhalt : '';
+        return $inhalt . ($abgebrochen ? "\n" . t('update.interrupted') : '');
     }
 
     // --- Zeitplan ----------------------------------------------------------

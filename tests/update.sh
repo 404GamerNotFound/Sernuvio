@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# Den Helfer sernuvio-update mit nachgebautem apt prüfen. Ändert nichts am System.
+#
+#   bash tests/update.sh
+#
+set -uo pipefail
+PROJEKT="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d "${TMPDIR:-/tmp}/sernuvio-update.XXXXXX")"; T="$(cd "$T" && pwd -P)"
+trap 'rm -rf -- "$T"' EXIT
+ZAHL=0; FEHLER=0
+hat() { ZAHL=$((ZAHL+1)); if grep -qF -- "$2" <<<"$3"; then printf '  ok     %s\n' "$1"; else printf '  FEHLER %s: »%s« fehlt in »%s«\n' "$1" "$2" "$3"; FEHLER=$((FEHLER+1)); fi; }
+hat_nicht() { ZAHL=$((ZAHL+1)); if grep -qF -- "$2" <<<"$3"; then printf '  FEHLER %s: »%s« steht da\n' "$1" "$2"; FEHLER=$((FEHLER+1)); else printf '  ok     %s\n' "$1"; fi; }
+
+mkdir -p "$T"/{bin,jobs,run,usr/bin,etc/sernuvio}
+printf 'jobs_dir = %s\nprofile = debian\ntimeout = 60\n' "$T/jobs" > "$T/etc/sernuvio/update.conf"
+# Der Helfer mit Pfaden im Prüfordner und ohne die Frage nach root
+sed -E "s#/(etc/sernuvio|usr/bin/systemd-run|run/)#$T/\1#g; s#'PATH' => '#'T' => '$T', 'PATH' => '$T/bin:#; s#posix_geteuid\(\) !== 0#false#; s#\\\$stat\['uid'\] !== 0#false#" "$PROJEKT/deploy/sernuvio-update" > "$T/helfer"
+export T
+cat > "$T/bin/apt-get" <<'X'
+#!/usr/bin/env bash
+echo "apt-get $*" >> "$T/aufrufe"
+case "$*" in
+    -s*) ;;
+    *upgrade) echo 'Setting up php8.4-fpm ...'; [ ! -e "$T/langsam" ] || sleep 4; echo 'Ende apt' ;;
+esac
+X
+cat > "$T/bin/dpkg" <<'X'
+#!/usr/bin/env bash
+echo "dpkg $*" >> "$T/aufrufe"; [ ! -e "$T/halb" ] || { rm "$T/halb"; echo 'Setting up php8.4-cli ...'; }
+X
+cat > "$T/usr/bin/systemd-run" <<'X'
+#!/usr/bin/env bash
+echo "systemd-run $*" >> "$T/aufrufe"; [ ! -e "$T/kein-systemd" ]
+X
+chmod +x "$T"/bin/* "$T/usr/bin/systemd-run"
+A=20260101-000000-00000a; B=20260101-000001-00000b; C=20260101-000002-00000c; D=20260101-000003-00000d
+
+echo 'Raus aus dem PHP-Dienst'
+mkdir -p "$T/run/systemd/system"; : > "$T/aufrufe"; echo '{"action":"upgrade"}' > "$T/jobs/$A.json"
+php "$T/helfer"; hat 'startet sich neu' "systemd-run --quiet --collect --no-block --setenv=SERNUVIO_DETACHED=1 $T/helfer" "$(cat "$T/aufrufe")"
+hat_nicht 'und arbeitet hier nicht selbst' apt-get "$(cat "$T/aufrufe")"
+SERNUVIO_DETACHED=1 php "$T/helfer"; hat 'losgelöst läuft er durch' "$A.done" "$(ls "$T/jobs")"
+hat 'wartet auf ein anderes apt' 'DPkg::Lock::Timeout=600' "$(cat "$T/aufrufe")"
+touch "$T/kein-systemd"; echo '{"action":"check"}' > "$T/jobs/$B.json"; php "$T/helfer"; hat 'ohne systemd-run an Ort und Stelle' "$B.done" "$(ls "$T/jobs")"
+
+echo 'Nach einer Unterbrechung'
+touch "$T/halb" "$T/jobs/$C.running"; echo '{"action":"upgrade"}' | tee "$T/jobs/$C.json" > "$T/jobs/$D.json"; : > "$T/aufrufe"; php "$T/helfer"
+hat 'abgebrochener Lauf gilt als gescheitert' "$C.failed" "$(ls "$T/jobs")"; hat_nicht 'nicht mehr als laufend' .running "$(ls "$T/jobs")"
+hat 'mit Grund' unterbrochen "$(cat "$T/jobs/$C.log")"
+hat 'der nächste läuft' "$D.done" "$(ls "$T/jobs")"; hat 'und räumt dpkg auf' 'Setting up php8.4-cli' "$(cat "$T/jobs/$D.log")"
+hat 'vor dem Upgrade' 'dpkg --force' "$(grep -B1 -- '-y -q' "$T/aufrufe")"
+
+echo 'Protokoll während des Laufs'
+E=20260101-000004-00000e; touch "$T/langsam"; echo '{"action":"upgrade"}' > "$T/jobs/$E.json"; php "$T/helfer" & sleep 3
+hat 'Ausgabe steht schon da' 'Setting up php8.4-fpm' "$(cat "$T/jobs/$E.log")"; hat_nicht 'obwohl apt noch arbeitet' 'Ende apt' "$(cat "$T/jobs/$E.log")"
+FREI='require $argv[1]; echo Sernuvio\Core\ProcessRunner::lockFree($argv[2]) ? "frei" : "belegt";'
+hat 'das Panel sieht die Sperre' belegt "$(php -r "$FREI" "$PROJEKT/src/Core/ProcessRunner.php" "$T/run/sernuvio-update.lock")"
+wait; hat 'und ihr Ende' frei "$(php -r "$FREI" "$PROJEKT/src/Core/ProcessRunner.php" "$T/run/sernuvio-update.lock")"
+hat 'danach vollständig' 'Ende apt' "$(cat "$T/jobs/$E.log")"; hat 'nichts doppelt' 1 "$(grep -c 'Setting up php8.4-fpm' "$T/jobs/$E.log")"
+
+echo "$ZAHL Prüfungen, $FEHLER fehlgeschlagen"
+[ "$FEHLER" -eq 0 ]

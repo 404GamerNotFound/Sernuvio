@@ -593,7 +593,7 @@ final class PhpManager
 
         $running = $directory . '/' . $id . '.' . self::JOB_RUNNING;
         if (is_file($running)) {
-            return time() - (int) filemtime($running) > self::STALE_AFTER_SECONDS
+            return ProcessRunner::lockFree('/run/sernuvio-php.lock') || time() - (int) filemtime($running) > self::STALE_AFTER_SECONDS
                 ? self::JOB_FAILED
                 : self::JOB_RUNNING;
         }

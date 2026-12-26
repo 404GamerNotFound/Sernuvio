@@ -245,6 +245,7 @@ bash tests/ssh.sh                                    # Helfer für SSH prüfen (
 bash tests/vpn.sh                                    # Helfer für das Admin-VPN prüfen (ändert nichts)
 bash tests/php-versions.sh                           # Helfer für PHP-Versionen prüfen (ändert nichts)
 sudo -u sernuvio php bin/php-source.php              # Paketquelle mit mehreren PHP-Versionen einrichten
+bash tests/update.sh                                 # Helfer für Paketupdates prüfen (ändert nichts)
 bash tests/protect.sh                                # Helfer für Fail2ban und Updates prüfen (ändert nichts)
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
@@ -1224,6 +1225,11 @@ was der Server ohnehin als Aktualisierung anstehen hat.
 
 Abgekoppelt läuft das, weil ein Upgrade Dienste neu startet — PHP-FPM eingeschlossen. Im Request
 träfe es den Prozess, der gerade auf das Ergebnis wartet.
+
+**Der Helfer darf nicht im PHP-Dienst laufen** (26.12.2026: Update „läuft“ endlos). Aus der Oberfläche gestartet gehört er zu dessen Prozessen; aktualisiert apt PHP,
+beendet systemd beim Neustart den Helfer samt apt, und dpkg bleibt halb fertig liegen. `sernuvio-update` und `sernuvio-php` starten sich deshalb über `systemd-run` neu
+(`detach()`), bringen Liegengebliebenes mit `dpkg --configure -a` zu Ende und schließen verwaiste Läufe (`closeOrphans()`). Das Panel erkennt einen abgebrochenen Lauf daran, dass
+niemand mehr die Sperre hält (`ProcessRunner::lockFree()`). Neue Helfer, die Pakete einspielen, brauchen dasselbe. Test: `bash tests/update.sh`; mit echtem systemd ungetestet.
 
 **Neustarts gibt es nicht.** Ob einer nötig ist, steht im Status (`/var/run/reboot-required`);
 auslösen muss ihn ein Mensch. Ein Panel, das seinen eigenen Server neu startet, ist eines, das
