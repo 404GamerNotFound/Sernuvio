@@ -29,6 +29,7 @@ $bereiche = [
         ['/settings/system/docker', 'stack', 'docker.title', 'docker.server_intro'],
         ['/settings/system/sync', 'copy', 'website_sync.server_setup', 'settings.hub_sync'],
         ['/settings/system/cluster', 'stack', 'cluster_setup.title', 'settings.hub_cluster'],
+        ['/games', 'stack', 'nav.games', 'settings.hub_games'],
         ['/import/plesk', 'upload', 'plesk.title', 'plesk.subtitle'],
     ],
 ];

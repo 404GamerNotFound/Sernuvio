@@ -80,7 +80,7 @@ Zum Entwickeln auf dem eigenen Rechner `SERNUVIO_PLUGINS=/pfad/zum/ordner` und `
 
 | Aufruf | Wofür |
 |---|---|
-| `menu($label, $path, $icon, $access)` | Eintrag in der Hauptleiste |
+| `menu($label, $path, $icon, $access)` | Eintrag in der Seitenleiste, unter „Plugins“ |
 | `page($path, $handler, $access)` | Seite unter `/p/<kennung>/…`, `{name}` im Pfad wird zum Parameter |
 | `action($path, $handler, $access, $csrf, $back)` | Formular oder Knopf (POST), auch für Webhooks |
 | `websitePage($slug, $label, $show, $save, …)` | Bereich bei jeder Webseite: Kachel, Leiste und Seite |

@@ -220,7 +220,8 @@ body {
     align-items: center;
     gap: 1rem;
     padding: .625rem 1.5rem;
-    background: var(--sv-bg);
+    background: var(--sv-topbar-bg, var(--sv-bg));
+    --bs-breadcrumb-item-active-color: var(--sv-topbar-fg, var(--bs-secondary-color));
     border-bottom: 1px solid var(--bs-border-color);
     position: sticky;
     top: 0;
@@ -232,6 +233,7 @@ body {
 }
 
 .sv-topbar .breadcrumb { margin: 0; font-size: .875rem; }
+.sv-topbar .breadcrumb a, .sv-topbar .breadcrumb-item::before { color: var(--sv-topbar-fg, rgba(var(--bs-link-color-rgb), 1)); }
 
 /* ---------- Karten und Kacheln ---------- */
 
@@ -903,15 +905,29 @@ details[open] > .sv-row .sv-row-arrow {
 .sv-nav-link.sv-subnav-link .bi { flex: 0 0 14px; width: 14px; height: 14px; opacity: .75; }
 .sv-nav-link.sv-subnav-link.active { background: var(--sv-sidebar-active); color: var(--sv-sidebar-strong); font-weight: 500; }
 .sv-nav-link.sv-subnav-link.active .bi { color: var(--sv-sidebar-accent); opacity: 1; }
-.sv-nav-link.sv-subnav-link.disabled { opacity: .45; cursor: not-allowed; }
-.sv-nav-link.sv-subnav-link.disabled:hover { background: none; color: var(--sv-sidebar-fg); }
-.sv-subnav-lock { width: 11px !important; height: 11px !important; flex: 0 0 11px !important; }
-
-.sv-subnav-divider {
-    height: 1px;
-    margin: .3rem .75rem;
-    background: color-mix(in srgb, var(--sv-sidebar-strong) 7%, transparent);
+/* Gruppen zum Aufklappen: Entwicklung, Sicherheit, Verwaltung */
+.sv-subnav-group summary {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    padding: .4rem .75rem;
+    font-size: .8125rem;
+    color: var(--sv-sidebar-fg);
+    border-radius: .375rem;
+    cursor: pointer;
+    list-style: none;
 }
+.sv-subnav-group summary::-webkit-details-marker { display: none; }
+.sv-subnav-group summary:hover { color: var(--sv-sidebar-strong); background: color-mix(in srgb, var(--sv-sidebar-strong) 6%, transparent); }
+.sv-subnav-group summary .bi { width: 11px; height: 11px; opacity: .7; transition: transform .12s ease; }
+.sv-subnav-group[open] summary .bi { transform: rotate(90deg); }
+.sv-subnav-dot { width: .5rem; height: .5rem; border-radius: 50%; }
+
+/* Reiter eines Bereichs über dem Inhalt */
+.sv-area-tabs { flex-wrap: nowrap; overflow-x: auto; border-bottom: 1px solid var(--bs-border-color); scrollbar-width: thin; }
+.sv-area-tabs .nav-link { white-space: nowrap; color: var(--bs-secondary-color); }
+.sv-area-tabs .nav-link:hover { color: var(--bs-body-color); }
+.sv-area-tabs .nav-link.active { color: var(--bs-body-color); border-bottom-color: var(--sv-brand); }
 
 .sv-subnav-badge {
     min-width: 1.25rem;

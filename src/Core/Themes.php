@@ -6,7 +6,7 @@ namespace Sernuvio\Core;
 use RuntimeException;
 
 /**
- * Themes: Farben, Rundung und Schrift der Oberfläche, geholt über einen GitHub-Link.
+ * Themes: Farben, Schrift und Formen der Oberfläche, geholt über einen GitHub-Link und im Panel anpassbar.
  *
  * Ein Theme ist eine einzige Datei theme.json mit geprüften Werten. Das CSS daraus baut Sernuvio selbst. Fremdes CSS
  * käme an jede Seite des Panels heran: Es könnte Warnungen ausblenden oder Knöpfe vertauschen.
@@ -33,6 +33,29 @@ final class Themes
             'sidebar' => '#090d14', 'sidebar_text' => '#aeb7c7', 'sidebar_strong' => '#ffffff', 'sidebar_active' => '#1c2740', 'sidebar_accent' => '#8aa2ff'],
     ];
 
+    /** Freiwillige Farben: Fehlen sie, gilt die genannte andere Farbe des Themes. */
+    private const DERIVED = ['heading' => 'text', 'topbar' => 'background', 'topbar_text' => 'text', 'primary_2' => ''];
+
+    /**
+     * Formen und Verhalten, der erste Wert ist die Vorgabe. Farben für Fehler und Warnungen fehlen mit Absicht:
+     * Rot muss Rot bleiben, sonst übersieht man sie.
+     */
+    public const STYLE = [
+        'heading_font' => ['same', 'system', 'rounded', 'humanist', 'serif', 'mono'],
+        'density' => ['normal', 'compact', 'spacious'],
+        'shadow' => ['soft', 'none', 'strong'],
+        'borders' => ['normal', 'none', 'strong'],
+        'buttons' => ['normal', 'pill', 'square'],
+        'nav' => ['fill', 'bar', 'pill', 'solid'],
+        'pattern' => ['plain', 'gradient', 'dots', 'grid'],
+    ];
+
+    /** Zahlen: Vorgabe, kleinster und größter Wert */
+    public const NUMBERS = ['radius' => [10, 0, 24], 'font_size' => [16, 14, 18], 'sidebar_width' => [256, 220, 320]];
+
+    /** Was „Anpassen“ für Zahlen anbietet */
+    public const CHOICES = ['radius' => [0, 4, 8, 12, 16, 24], 'font_size' => [14, 15, 16, 17, 18], 'sidebar_width' => [220, 256, 290, 320]];
+
     /** Nur Schriften, die schon auf dem Gerät sind: Nachladen hieße, jeden Aufruf einem Fremden zu melden. */
     public const FONTS = [
         'system' => 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
@@ -44,6 +67,7 @@ final class Themes
 
     /** Vordergrund, Hintergrund und Mindestkontrast nach WCAG: Mit einem Theme muss man noch alles lesen können. */
     private const CONTRAST = [['text', 'surface', 4.5], ['text', 'background', 4.5], ['muted', 'surface', 3.0], ['link', 'surface', 3.0],
+        ['heading', 'surface', 4.5], ['heading', 'background', 4.5], ['topbar_text', 'topbar', 4.5],
         ['sidebar_text', 'sidebar', 4.5], ['sidebar_strong', 'sidebar', 4.5], ['sidebar_strong', 'sidebar_active', 4.5]];
 
     /** @return array<string, array{link: string, theme: array<string, mixed>, fetched_at: string}> Kennung → Eintrag, das Beispiel zuerst */
@@ -78,6 +102,70 @@ final class Themes
             throw new RuntimeException(t('themes.unknown'));
         }
         SecuritySettings::save(['theme' => $key]);
+    }
+
+    /** @return array<string, int|string> eigene Anpassungen: accent und Angaben aus STYLE, NUMBERS und font */
+    public static function custom(): array
+    {
+        return self::cleanCustom((array) json_decode(SecuritySettings::get('theme_custom', '{}'), true));
+    }
+
+    /** @param array<string, mixed> $werte leer entfernt alle Anpassungen */
+    public static function saveCustom(array $werte): void
+    {
+        $werte = self::cleanCustom($werte);
+        self::customize(self::base(self::active()), $werte);
+        SecuritySettings::save(['theme_custom' => (string) json_encode((object) $werte)]);
+    }
+
+    /** Unbekanntes und Falsches fällt weg. @param array<string, mixed> $werte @return array<string, int|string> */
+    public static function cleanCustom(array $werte): array
+    {
+        $aus = [];
+        if (is_string($werte['accent'] ?? null) && preg_match('/^#[0-9a-f]{6}$/Di', $werte['accent']) === 1) {
+            $aus['accent'] = strtolower($werte['accent']);
+        }
+        foreach (['font' => array_keys(self::FONTS)] + self::STYLE as $name => $erlaubt) {
+            if (is_string($werte[$name] ?? null) && in_array($werte[$name], $erlaubt, true)) {
+                $aus[$name] = $werte[$name];
+            }
+        }
+        foreach (self::CHOICES as $name => $erlaubt) {
+            if (is_numeric($werte[$name] ?? null) && in_array((int) $werte[$name], $erlaubt, true)) {
+                $aus[$name] = (int) $werte[$name];
+            }
+        }
+
+        return $aus;
+    }
+
+    /**
+     * Legt Anpassungen über ein Theme. Aus der einen Farbe werden Links und Symbole so abgeleitet, dass sie lesbar bleiben.
+     *
+     * @param array<string, mixed> $theme aus parse()
+     * @param array<string, int|string> $werte aus cleanCustom()
+     * @return array<string, mixed>
+     */
+    public static function customize(array $theme, array $werte): array
+    {
+        $akzent = $werte['accent'] ?? null;
+        unset($werte['accent']);
+        if ($akzent !== null) {
+            foreach (self::COLORS as $modus => $vorgabe) {
+                $f = ($theme[$modus] ?? []) + $vorgabe;
+                unset($f['primary_2']);
+                $theme[$modus] = ['primary' => $akzent, 'primary_hover' => self::mix($akzent, '#000000', 18), 'link' => self::readable($akzent, $f['surface'], 4.5),
+                    'sidebar_accent' => self::readable($akzent, $f['sidebar_active'], 3.0)] + $f;
+            }
+        }
+
+        return self::parse((string) json_encode($werte + $theme));
+    }
+
+    /** @return array<string, mixed> das Theme zur Kennung, ohne Kennung das Aussehen von Sernuvio */
+    private static function base(string $key): array
+    {
+        return $key === '' ? self::parse((string) json_encode(['name' => 'Sernuvio'] + self::COLORS)) : self::all()[$key]['theme'];
     }
 
     /** @return array<string, mixed> das Theme hinter dem Link */
@@ -136,7 +224,7 @@ final class Themes
     /**
      * Prüft theme.json. Unbekannte Angaben fallen weg, falsche Werte lehnt es mit Grund ab.
      *
-     * @return array{name: string, description: string, author: string, version: string, radius: int, font: string, light?: array<string, string>, dark?: array<string, string>}
+     * @return array{name: string, description: string, author: string, version: string, font: string, light?: array<string, string>, dark?: array<string, string>}
      */
     public static function parse(string $json): array
     {
@@ -145,24 +233,34 @@ final class Themes
             throw new RuntimeException(t('themes.broken'));
         }
         $theme = ['name' => self::text($d, 'name', 60), 'description' => self::text($d, 'description', 200), 'author' => self::text($d, 'author', 60),
-            'version' => self::text($d, 'version', 20), 'radius' => $d['radius'] ?? 10, 'font' => $d['font'] ?? 'system'];
-        if (!is_int($theme['radius']) || $theme['radius'] < 0 || $theme['radius'] > 24) {
-            throw new RuntimeException(t('themes.value_invalid', ['name' => 'radius']));
+            'version' => self::text($d, 'version', 20)];
+        foreach (self::NUMBERS as $name => [$vorgabe, $min, $max]) {
+            $theme[$name] = $d[$name] ?? $vorgabe;
+            if (!is_int($theme[$name]) || $theme[$name] < $min || $theme[$name] > $max) {
+                throw new RuntimeException(t('themes.value_invalid', ['name' => $name]));
+            }
         }
-        if (!is_string($theme['font']) || !isset(self::FONTS[$theme['font']])) {
-            throw new RuntimeException(t('themes.value_invalid', ['name' => 'font']));
+        foreach (['font' => array_keys(self::FONTS)] + self::STYLE as $name => $erlaubt) {
+            $theme[$name] = $d[$name] ?? $erlaubt[0];
+            if (!in_array($theme[$name], $erlaubt, true)) {
+                throw new RuntimeException(t('themes.value_invalid', ['name' => $name]));
+            }
         }
         foreach (self::COLORS as $modus => $vorgabe) {
             if (!isset($d[$modus])) {
                 continue;
             }
-            $farben = is_array($d[$modus]) ? array_intersect_key($d[$modus], $vorgabe) : throw new RuntimeException(t('themes.value_invalid', ['name' => $modus]));
+            $farben = is_array($d[$modus]) ? array_intersect_key($d[$modus], $vorgabe + self::DERIVED) : throw new RuntimeException(t('themes.value_invalid', ['name' => $modus]));
             foreach ($farben as $name => $wert) {
                 if (!is_string($wert) || preg_match('/^#[0-9a-f]{6}$/Di', $wert) !== 1) {
                     throw new RuntimeException(t('themes.value_invalid', ['name' => $modus . '.' . $name]));
                 }
             }
-            $theme[$modus] = array_map(strtolower(...), $farben + $vorgabe);
+            $farben = array_map(strtolower(...), $farben + $vorgabe);
+            foreach (self::DERIVED as $name => $von) {
+                $farben[$name] ??= $von === '' ? self::mix($farben['primary'], '#ffffff', 30) : $farben[$von];
+            }
+            $theme[$modus] = $farben;
             foreach (self::CONTRAST as [$vorn, $hinten, $min]) {
                 if (self::contrast($theme[$modus][$vorn], $theme[$modus][$hinten]) < $min) {
                     throw new RuntimeException(t('themes.contrast', ['front' => $modus . '.' . $vorn, 'back' => $modus . '.' . $hinten]));
@@ -181,9 +279,23 @@ final class Themes
     {
         try {
             // Ohne Datenbank (Web-Einrichtung) keine anlegen
-            $key = Database::exists() ? self::active() : '';
+            if (!Database::exists()) {
+                return '';
+            }
+            $key = self::active();
+            $eigenes = self::custom();
+            if ($key === '' && $eigenes === []) {
+                return '';
+            }
+            $theme = self::base($key);
+            try {
+                $theme = self::customize($theme, $eigenes);
+            } catch (RuntimeException $e) {
+                // Passt die Anpassung nicht zu diesem Theme, gilt das Theme allein
+                error_log('Theme: ' . $e->getMessage());
+            }
 
-            return $key === '' ? '' : '<style>' . self::css(self::all()[$key]['theme']) . '</style>';
+            return '<style>' . self::css($theme) . '</style>';
         } catch (\Throwable $e) {
             error_log('Theme: ' . $e->getMessage());
 
@@ -203,7 +315,8 @@ final class Themes
             }
             $f = $theme[$modus];
             $werte = [
-                '--sv-brand' => $f['primary'], '--sv-brand-dark' => $f['primary_hover'], '--sv-brand-light' => self::mix($f['primary'], '#ffffff', 30),
+                '--sv-brand' => $f['primary'], '--sv-brand-dark' => $f['primary_hover'], '--sv-brand-light' => $f['primary_2'],
+                '--sv-topbar-bg' => $f['topbar'], '--sv-topbar-fg' => $f['topbar_text'], '--bs-heading-color' => $f['heading'],
                 '--sv-on-brand' => self::contrast('#ffffff', $f['primary']) >= 4.5 ? '#ffffff' : '#000000',
                 '--sv-bg' => $f['background'], '--sv-surface' => $f['surface'],
                 '--sv-sidebar-bg' => $f['sidebar'], '--sv-sidebar-fg' => $f['sidebar_text'], '--sv-sidebar-strong' => $f['sidebar_strong'],
@@ -227,7 +340,54 @@ final class Themes
             $css .= '}';
         }
 
-        return $css;
+        return $css . self::styleCss($theme);
+    }
+
+    /** Regeln für alles, was von der Vorgabe abweicht. @param array<string, mixed> $theme */
+    private static function styleCss(array $theme): string
+    {
+        $css = '';
+        if ($theme['font_size'] !== self::NUMBERS['font_size'][0]) {
+            // In Prozent, damit eine im Browser vergrößerte Schrift größer bleibt
+            $css .= 'html{font-size:' . ($theme['font_size'] * 6.25) . '%}';
+        }
+        if ($theme['sidebar_width'] !== self::NUMBERS['sidebar_width'][0]) {
+            $css .= ':root{--sv-sidebar-width:' . $theme['sidebar_width'] . 'px}';
+        }
+        if ($theme['heading_font'] !== 'same') {
+            $css .= 'h1,h2,h3,h4,h5,h6,.h1,.h2,.h3,.h4,.h5,.h6,.sv-brand,.sv-stat-value{font-family:' . self::FONTS[$theme['heading_font']] . '}';
+        }
+
+        return $css . match ($theme['density']) {
+            'compact' => '.sv-content{padding:clamp(.75rem,1.5vw,1rem)}.card{--bs-card-spacer-y:.75rem;--bs-card-spacer-x:.75rem}.sv-nav-link{padding-top:.375rem;padding-bottom:.375rem}'
+                . '.list-group{--bs-list-group-item-padding-y:.375rem}.table:not(.table-sm) td,.table:not(.table-sm) th{padding-top:.3rem;padding-bottom:.3rem}',
+            'spacious' => '.sv-content{padding:clamp(1rem,2.5vw,2.5rem)}.card{--bs-card-spacer-y:1.375rem;--bs-card-spacer-x:1.375rem}.sv-nav-link{padding-top:.75rem;padding-bottom:.75rem}'
+                . '.list-group{--bs-list-group-item-padding-y:.75rem}.table:not(.table-sm) td,.table:not(.table-sm) th{padding-top:.8rem;padding-bottom:.8rem}',
+            default => '',
+        } . match ($theme['shadow']) {
+            'none' => '.card{box-shadow:none}',
+            'strong' => '.card{box-shadow:0 .375rem 1.25rem rgba(0,0,0,.14)}',
+            default => '',
+        } . match ($theme['borders']) {
+            'none' => '.card,.sv-card,.sv-tile{border-color:transparent}',
+            'strong' => '.card,.sv-card,.sv-tile{border-width:2px}',
+            default => '',
+        } . match ($theme['buttons']) {
+            'pill' => '.btn{--bs-btn-border-radius:999px}',
+            'square' => '.btn{--bs-btn-border-radius:0}',
+            default => '',
+        } . match ($theme['nav']) {
+            'bar' => '.sv-nav-link.active,.sv-nav-link.sv-subnav-link.active{background:none;border-radius:0;box-shadow:inset 3px 0 0 var(--sv-sidebar-accent)}',
+            'pill' => '.sv-nav-link,.sv-nav-link.sv-subnav-link{border-radius:999px}',
+            'solid' => '.sv-nav-link.active,.sv-nav-link.sv-subnav-link.active,.sv-nav-link.active .bi,.sv-nav-link.sv-subnav-link.active .bi{background:var(--sv-brand);color:var(--sv-on-brand)}',
+            default => '',
+        } . match ($theme['pattern']) {
+            'gradient' => '.sv-main{background:radial-gradient(60rem 30rem at 100% 0,color-mix(in srgb,var(--sv-brand) 10%,transparent),transparent) no-repeat}',
+            'dots' => '.sv-main{background:radial-gradient(color-mix(in srgb,var(--bs-border-color) 60%,transparent) 1px,transparent 1px) 0 0/20px 20px}',
+            'grid' => '.sv-main{background:linear-gradient(color-mix(in srgb,var(--bs-border-color) 35%,transparent) 1px,transparent 1px) 0 0/28px 28px,'
+                . 'linear-gradient(90deg,color-mix(in srgb,var(--bs-border-color) 35%,transparent) 1px,transparent 1px) 0 0/28px 28px}',
+            default => '',
+        };
     }
 
     /** @param array{link: string, raw: string} $quelle @return array<string, mixed> */
@@ -285,6 +445,20 @@ final class Themes
     private static function mix(string $a, string $b, int $anteil): string
     {
         return vsprintf('#%02x%02x%02x', array_map(static fn (int $x, int $y): int => (int) round($x + ($y - $x) * $anteil / 100), self::parts($a), self::parts($b)));
+    }
+
+    /** Rückt eine Farbe so weit zu Weiß oder Schwarz, bis sie sich von $hinten abhebt. */
+    private static function readable(string $farbe, string $hinten, float $min): string
+    {
+        $ziel = self::contrast('#ffffff', $hinten) > self::contrast('#000000', $hinten) ? '#ffffff' : '#000000';
+        for ($anteil = 0; $anteil < 100; $anteil += 5) {
+            $neu = self::mix($farbe, $ziel, $anteil);
+            if (self::contrast($neu, $hinten) >= $min) {
+                return $neu;
+            }
+        }
+
+        return $ziel;
     }
 
     public static function contrast(string $a, string $b): float

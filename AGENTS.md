@@ -18,7 +18,7 @@ Sernuvio ist eine herunterladbare, selbst gehostete Webapp zur Hosting-Verwaltun
 - **Dateien** im Dokumentenverzeichnis: blättern, hochladen, bearbeiten, umbenennen, löschen
 - **Zertifikate von Let's Encrypt**: anfordern, erneuern, Ablauf überwachen, HTTPS scharf schalten
 
-Leitlinie der Oberfläche: flache Navigation (vier Bereiche statt verschachtelter Menüs), und auf der Website-Detailseite sind die Funktionen in drei Gruppen
+Leitlinie der Oberfläche: flache Navigation (wenige Bereiche statt verschachtelter Menüs), und auf der Website-Detailseite sind die Funktionen in drei Gruppen
 zusammengefasst. Was noch nicht umgesetzt ist, wird als Kachel mit der Markierung „Geplant"
 angezeigt statt als toter Link.
 
@@ -2505,7 +2505,7 @@ jedem Kunden zäher.
 
 ### In der Oberfläche
 
-**Pakete** in der Seitenleiste (nur für Administratoren): Liste, Anlegen über einen Knopf,
+**Benutzer → Pakete** (nur für Administratoren): Liste, Anlegen über einen Knopf,
 Bearbeiten auf einer eigenen Seite, Löschen mit getipptem Namen — an einem Paket hängen Konten,
 und ein Fehlgriff in einer Liste gleichartiger Zeilen ist zu leicht. Zugewiesen wird auf der
 Seite des Benutzers; dort stehen auch die Balken und die Webseiten des Kontos.
@@ -3556,7 +3556,7 @@ Server brauchen keine Änderung.
 ## Einstellungen in der Oberfläche
 
 `/settings` ist der Einstieg und verlinkt alle Einstellungsseiten (`templates/settings/index.php`; neue Seiten
-dort eintragen). **System** in der Seitenleiste zeigt nur noch die Systemprüfung.
+dort eintragen). **Server → Systemprüfung** zeigt nur noch die Systemprüfung.
 
 **Betrieb** (`/settings/options`, `OptionsController`, `Core\PanelOptions`): rund 80 Werte aus `config/app.php`.
 
@@ -4469,14 +4469,18 @@ Administratoren). Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.in
 
 ## Themes
 
-`/settings/themes` (nur Administratoren): Farben, Rundung und Schrift des Panels über GitHub-Links. `Core\Themes`, `ThemeController`, `templates/settings/themes.php`.
+`/settings/themes` (nur Administratoren): Farben, Schrift und Formen des Panels über GitHub-Links, dazu „Anpassen“ im Panel. `Core\Themes`, `ThemeController`, `templates/settings/themes.php`.
 
 - **Ein Theme ist nur `theme.json`** mit Werten aus einer festen Liste, das CSS baut das Panel. **Kein fremdes CSS, keine Bilder, keine Schriften
   nachladen:** Damit ließen sich Warnungen verstecken oder Aufrufe an Fremde melden. Unlesbare Themes werden abgelehnt (`CONTRAST`).
 - Geholt wird nur auf Knopfdruck von `raw.githubusercontent.com`; der geprüfte Stand liegt in `panel_settings` (`themes`, benutzt: `theme`) und wird bei
   jedem Lesen noch einmal geprüft. Gilt je Panel für alle; hell oder dunkel wählt jeder selbst.
 - Standard in der Liste: `404GamerNotFound/Sernuvio-Theme-Example` (öffentlich, MIT, Vorlage samt Anleitung in der README). `resources/themes/example.json` ist
-  die mitgelieferte Fassung, bei Änderungen an beiden Stellen nachziehen. Neue Farbe: `COLORS`, `css()` und die README dort.
+  die mitgelieferte Fassung, bei Änderungen an beiden Stellen nachziehen. Neue Farbe: `COLORS` (Pflichtvorgabe) oder `DERIVED` (richtet sich nach einer
+  anderen), `css()` und die README dort. Neue Form: `STYLE` oder `NUMBERS` (samt `CHOICES`), `styleCss()`, Texte `themes.o.*` und `themes.v.*`; ein Test baut jeden Wert.
+- **„Anpassen“** (`panel_settings`, `theme_custom`) liegt über dem gewählten Theme (`customize()`). Aus einer Hauptfarbe entstehen lesbare Link- und Symbolfarben. Passt
+  es nicht zum Theme, gilt das Theme allein.
+- Farben für Fehler und Warnungen sind mit Absicht nicht einstellbar.
 - Neues CSS nimmt deshalb `--sv-*`/`--bs-*` statt fester Farben, in der Seitenleiste `--sv-sidebar-strong` statt Weiß und auf Markenfarbe `--sv-on-brand`.
 - Nicht betroffen: Web-Einrichtung, phpMyAdmin, Matomo, Webmail und die App.
 
@@ -4656,6 +4660,11 @@ die Hauptleiste ohne Neuladen, Unterseite mit und ohne vorherigen Besuch der Det
 Unterpunkte auf der Liste der Webseiten.
 
 
+- **Hauptnavigation** (`Core\MainNav`): wenige Bereiche in der Seitenleiste, verwandte Seiten als Reiter oben auf der Seite (`partials/area-tabs.php`): Webseiten (Zugänge,
+  Geplante Aufgaben, WordPress), Server (Leistung, Systemprüfung, Terminal), Sicherheit (Ereignisse), Benutzer (Pakete). Neue Seite: Zeile in `MainNav::own()` mit ihrem Bereich;
+  ein neuer Bereich nur, wenn sie nirgends hineinpasst. Selteneres gehört nach `/settings`. Spieleserver stehen für Administratoren erst in der Leiste, wenn sie eingeschaltet sind.
+- Bei einer geöffneten Webseite klappen Entwicklertools, Sicherheit und Verwaltung zu (`WebsiteNav::sections()`), ein Punkt an der Gruppe zeigt Warnungen. Gesperrte Einträge stehen
+  nur noch in der Übersicht der Webseite.
 - Zwei Flächen-Ebenen: `--sv-bg` ist die Seite, `--sv-surface` sind Karten und Kacheln. Sie müssen
   sich unterscheiden, sonst wirkt die Oberfläche flach.
 - Heller und dunkler Modus über `data-bs-theme`. Die Wahl liegt in `localStorage`, ein kurzes

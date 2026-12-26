@@ -479,7 +479,7 @@ if ($hostedOnly) {
     }
 }
 if (\Sernuvio\Core\Analytics::available() && (int) ($website['analytics_site_id'] ?? 0) > 0) {
-    $nav['dev'][] = $navItem(t('website.tab_analytics'), 'activity', ['href' => '/websites/' . (int) $website['id'] . '/statistik']);
+    $nav['data'][] = $navItem(t('website.tab_analytics'), 'activity', ['href' => '/websites/' . (int) $website['id'] . '/statistik']);
 }
 // In die Hauptleiste unter „Webseiten“ (partials/sidebar.php über WebsiteNav).
 // Hier auf der Seite bleibt nur die wischbare Zeile für schmale Bildschirme:

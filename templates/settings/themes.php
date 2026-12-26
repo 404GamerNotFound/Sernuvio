@@ -8,6 +8,7 @@ use Sernuvio\Core\Themes;
  *
  * @var array<string, array{link: string, theme: array<string, mixed>, fetched_at: string}> $themes
  * @var string $active
+ * @var array<string, int|string> $custom
  */
 $sernuvio = ['name' => 'Sernuvio', 'description' => t('themes.default_text'), 'author' => '', 'version' => '', 'radius' => 10] + Themes::COLORS;
 
@@ -87,6 +88,45 @@ $skizze = static function (array $theme, string $modus): void {
         </div>
     <?php endforeach; ?>
 </div>
+
+<section class="card mb-4" id="sv-theme-custom">
+    <div class="card-body">
+        <h2 class="h6"><?= e(t('themes.custom')) ?></h2>
+        <p class="small text-secondary"><?= e(t('themes.custom_text')) ?></p>
+        <form method="post" action="/settings/themes/custom"><?= csrf_field() ?>
+            <div class="row g-3">
+                <div class="col-sm-6 col-lg-3">
+                    <label class="form-label" for="sv-accent"><?= e(t('themes.o.accent')) ?></label>
+                    <div class="d-flex align-items-center gap-2">
+                        <input class="form-control form-control-color" type="color" id="sv-accent" name="accent" data-sv-sets="sv-own-accent"
+                               value="<?= e((string) ($custom['accent'] ?? $themes[$active]['theme']['light']['primary'] ?? $themes[$active]['theme']['dark']['primary'] ?? Themes::COLORS['light']['primary'])) ?>">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" id="sv-own-accent" name="own_accent" value="1"<?= isset($custom['accent']) ? ' checked' : '' ?>>
+                            <label class="form-check-label small" for="sv-own-accent"><?= e(t('themes.own_accent')) ?></label>
+                        </div>
+                    </div>
+                </div>
+                <?php foreach (['font' => array_keys(Themes::FONTS)] + Themes::STYLE + Themes::CHOICES as $name => $auswahl): ?>
+                    <div class="col-sm-6 col-lg-3">
+                        <label class="form-label" for="sv-o-<?= e($name) ?>"><?= e(t('themes.o.' . $name)) ?></label>
+                        <select class="form-select" id="sv-o-<?= e($name) ?>" name="<?= e($name) ?>">
+                            <option value=""><?= e(t('themes.as_theme')) ?></option>
+                            <?php foreach ($auswahl as $wert): ?>
+                                <option value="<?= e((string) $wert) ?>"<?= ($custom[$name] ?? null) === $wert ? ' selected' : '' ?>><?=
+                                    e(is_int($wert) ? $wert . ' px' : t('themes.v.' . (str_ends_with($name, 'font') ? 'font' : $name) . '_' . $wert)) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <button type="submit" class="btn btn-primary"><?= e(t('common.save')) ?></button>
+                <?php if ($custom !== []): ?><button type="submit" class="btn sv-chip" name="reset" value="1"><?= e(t('themes.reset')) ?></button><?php endif; ?>
+            </div>
+        </form>
+        <p class="small text-secondary mt-3 mb-0"><?= e(t('themes.name_hint')) ?> <a href="/settings/options"><?= e(t('options.title')) ?></a></p>
+    </div>
+</section>
 
 <section class="card">
     <div class="card-body">

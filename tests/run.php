@@ -1445,6 +1445,36 @@ pruefe('Hauptleiste: Bereiche der Webseite unter Webseiten', static function ():
     wahr(str_contains($seite, 'WebsiteNav::publish(') && str_contains($seite, 'sv-site-nav nav nav-pills d-lg-none'),
         'Detailseite legt die Liste ab und zeigt die Zeile nur auf schmalen Bildschirmen');
 });
+pruefe('Hauptleiste: wenige Bereiche, verwandte Seiten als Reiter', static function (): void {
+    $n = \Sernuvio\Core\MainNav::class;
+    $s = static fn (string $area, string $url, array $mehr = []): array => $mehr + ['area' => $area, 'url' => $url, 'label' => $url, 'icon' => 'ok', 'match' => 'prefix'];
+    $seiten = [$s('dashboard', '/', ['match' => 'exact']), $s('websites', '/websites'), $s('websites', '/cron'), $s('servers', '/servers'),
+        $s('servers', '/settings/system', ['match' => 'exact']), $s('settings', '/settings', ['also' => '/import/plesk']),
+        ['url' => '/plugins/demo', 'label' => 'Demo', 'icon' => 'edit', 'match' => 'prefix']];
+    $aktiv = static function (string $pfad) use ($n, $seiten): array {
+        $aus = [];
+        foreach (array_merge(...array_values($n::group($seiten, $pfad))) as $b) {
+            if ($b['active']) {
+                $aus[] = $b['url'];
+            }
+        }
+        return $aus;
+    };
+    foreach (['/' => '/', '/websites/5/files' => '/websites', '/cron' => '/websites', '/settings/system' => '/servers', '/settings/system/firewall' => '/settings',
+        '/import/plesk' => '/settings', '/plugins/demo/x' => '/plugins/demo'] as $pfad => $ziel) {
+        gleich([$ziel], $aktiv($pfad), 'aktiv auf ' . $pfad);
+    }
+    gleich([], $aktiv('/account'), 'Seite außerhalb der Leiste');
+    gleich(['hosting', 'admin', 'plugins'], array_keys($n::group($seiten, '/')), 'Plugins stehen für sich');
+    gleich(['/websites', '/cron'], array_column($n::tabs($seiten, '/cron'), 'url'));
+    gleich([[], [], []], [$n::tabs($seiten, '/websites/5'), $n::tabs($seiten, '/settings'), $n::tabs([], '/')], 'keine Reiter auf Unterseiten');
+
+    $e = static fn (string $label, array $mehr = []): array => $mehr + ['label' => $label, 'icon' => 'ok', 'href' => '/x', 'badge' => null, 'locked' => null, 'active' => false];
+    $a = \Sernuvio\Core\WebsiteNav::sections(['main' => [$e('Übersicht')], 'data' => [$e('Dateien'), $e('Zugänge', ['locked' => 'x'])],
+        'dev' => [$e('PHP', ['active' => true]), $e('Git', ['badge' => ['2', 'warning']])], 'security' => [], 'server' => [$e('Einstellungen')]]);
+    gleich([null, null, t('website.group_dev'), null], array_column($a, 'title'), 'nur Gruppen mit mehreren Einträgen klappen zu');
+    gleich([true, 'warning', 1], [$a[2]['open'], $a[2]['alert'], count($a[1]['items'])]);
+});
 pruefe('ApiTokens: Form, Kopf und Ablauf', static function (): void {
     $neu = \Sernuvio\Core\ApiTokens::generate();
     wahr(preg_match('/^svt_[a-f0-9]{12}_[a-f0-9]{48}$/', $neu['token']) === 1, 'Form svt_<12>_<48>');
@@ -3195,6 +3225,22 @@ pruefe('Themes: nur Links zu GitHub, nur geprüfte Werte', static function (): v
     wahr(!isset($t::parse((string) json_encode(['css' => 'x', 'light' => ['evil' => 'x']] + json_decode($roh, true)))['css']), 'Unbekanntes fällt weg');
     $nur = $t::css($t::parse('{"name":"x","dark":{"primary":"#4fb8ae"}}'));
     wahr(!str_contains($nur, '"light"') && str_contains($nur, '"dark"'), 'ein Modus genügt');
+    foreach ([['nav' => 'x;}'], ['pattern' => 'url(x)'], ['density' => 1], ['font_size' => 40], ['sidebar_width' => 900], ['light' => ['heading' => '#fefefe']], ['dark' => ['topbar_text' => '#0d2126']]] as $neu) {
+        wahr($scheitert($mit($neu)), 'abgelehnt: ' . json_encode($neu));
+    }
+    // Jeder Wert jeder Angabe gibt harmloses CSS, und Anpassungen halten jedes Theme lesbar
+    foreach ($t::STYLE + ['font' => array_keys($t::FONTS)] as $name => $werte) {
+        foreach ($werte as $wert) {
+            $css = $t::css($t::customize($t::parse($roh), $t::cleanCustom([$name => $wert])));
+            wahr(preg_match('/[<>@\\\\]|url|expression/i', $css) !== 1 && substr_count($css, '{') === substr_count($css, '}'), $name . ' ' . $wert);
+        }
+    }
+    foreach (['#ffffff', '#000000', '#ffff00', '#0000ff', '#ff0000', '#808080'] as $farbe) {
+        foreach ([$roh, (string) json_encode(['name' => 'x'] + $t::COLORS), '{"name":"x","dark":{"primary":"#4fb8ae"}}'] as $basis) {
+            gleich($farbe, $t::customize($t::parse($basis), ['accent' => $farbe])['light']['primary'], 'Hauptfarbe ' . $farbe);
+        }
+    }
+    gleich(['font' => 'serif', 'radius' => 8], $t::cleanCustom(['font' => 'serif', 'radius' => '8', 'accent' => 'red', 'nav' => '', 'font_size' => '99', 'x' => 'y']), 'nur Bekanntes');
     // Die Vorgaben müssen selbst durch die Prüfung kommen
     $t::parse((string) json_encode(['name' => 'x'] + $t::COLORS));
     wahr(!str_contains((string) file_get_contents(__DIR__ . '/../src/Core/Themes.php'), 'FOLLOWLOCATION => true'), 'keine Umleitung auf fremde Ziele');

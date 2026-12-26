@@ -417,6 +417,7 @@ $router->get('/settings/update', [UpdateController::class, 'show'], admin: true)
 $router->get('/settings/themes', [ThemeController::class, 'index'], admin: true);
 $router->post('/settings/themes', [ThemeController::class, 'add'], admin: true);
 $router->post('/settings/themes/activate', [ThemeController::class, 'activate'], admin: true);
+$router->post('/settings/themes/custom', [ThemeController::class, 'customize'], admin: true);
 $router->post('/settings/themes/{theme}/refresh', [ThemeController::class, 'refresh'], admin: true);
 $router->post('/settings/themes/{theme}/delete', [ThemeController::class, 'destroy'], admin: true);
 $router->get('/settings/system/plugins', [PluginController::class, 'index'], admin: true);

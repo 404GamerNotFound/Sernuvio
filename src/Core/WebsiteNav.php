@@ -112,6 +112,32 @@ final class WebsiteNav
         ]]]];
     }
 
+    /**
+     * Abschnitte für die Leiste: Inhalte offen, Entwicklung, Sicherheit und Verwaltung zum Aufklappen.
+     *
+     * Gesperrte Einträge fehlen hier; die Übersicht der Webseite zeigt sie weiterhin mit ihrem Grund.
+     *
+     * @param array<string, list<array<string, mixed>>> $groups
+     * @return list<array{title: ?string, open: bool, alert: ?string, items: list<array<string, mixed>>}>
+     */
+    public static function sections(array $groups): array
+    {
+        $aus = [];
+        foreach (['main' => null, 'data' => null, 'dev' => 'website.group_dev', 'security' => 'website.group_security', 'server' => 'website.group_server'] as $key => $titel) {
+            $items = array_values(array_filter($groups[$key] ?? [], static fn (array $i): bool
+                => ($i['locked'] ?? null) === null && (($i['target'] ?? null) !== null || ($i['href'] ?? null) !== null)));
+            if ($items === []) {
+                continue;
+            }
+            $toene = array_map(static fn (array $i): string => (string) ($i['badge'][1] ?? ''), $items);
+            $aus[] = ['title' => $titel === null || count($items) === 1 ? null : t($titel),
+                'open' => in_array(true, array_column($items, 'active'), true),
+                'alert' => in_array('danger', $toene, true) ? 'danger' : (in_array('warning', $toene, true) ? 'warning' : null), 'items' => $items];
+        }
+
+        return $aus;
+    }
+
     /** Der Pfad einer Adresse ohne Anfrage und Anker. */
     public static function pathOf(string $href): string
     {

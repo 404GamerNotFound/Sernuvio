@@ -607,3 +607,15 @@
         });
     });
 })();
+
+// Seitenleiste: Wechselt der Bereich der Webseite, klappt seine Gruppe auf.
+document.addEventListener('shown.bs.tab', function (ereignis) {
+    var gruppe = ereignis.target.closest('.sv-subnav-group');
+    if (gruppe) { gruppe.open = true; }
+});
+
+// Themes anpassen: Das Farbfeld gilt nur mit „Eigene Farbe“, wer es benutzt, meint das.
+document.addEventListener('input', function (ereignis) {
+    var haken = ereignis.target.closest('[data-sv-sets]');
+    if (haken) { document.getElementById(haken.getAttribute('data-sv-sets')).checked = true; }
+});
