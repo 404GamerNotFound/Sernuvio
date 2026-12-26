@@ -321,6 +321,8 @@ pruefe('sernuvio-apply: Protokollordner, Leeren, Dokumentenverzeichnis', static 
     $helfer = str_replace("'/var/log/sernuvio'", var_export($hier . '/log', true), (string) file_get_contents($projekt . '/deploy/sernuvio-apply'));
     file_put_contents($hier . '/helfer', $helfer);
     file_put_contents($hier . '/t.php', '<?php define("SERNUVIO_APPLY_TEST", true); require "' . $hier . '/helfer";
+        // Ohne root darf der Test nichts an root übereignen; alles andere bleibt sichtbar
+        set_error_handler(static fn (int $nr, string $text): bool => str_starts_with($text, "chown(): Operation not permitted"));
         ob_start();
         createLogDirs(["a.conf" => "access_log ' . $hier . '/log/example.com/access.log;"], posix_getegid());
         $log = "' . $hier . '/log/example.com/access.log"; file_put_contents($log, "x");
