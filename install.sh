@@ -502,6 +502,9 @@ pakete_installieren() {
     return 0
 }
 
+# shellcheck source=deploy/database-local.sh
+. "$PROJEKT/deploy/database-local.sh"
+
 spiele_installieren() {
     if [ "$MIT_GAMEPANEL" -eq 1 ] || { [ "$MIT_GAMENODE" -eq 1 ] && [ -n "$GN_HOST" ]; }; then
         # shellcheck source=deploy/game-panel.sh
@@ -865,9 +868,9 @@ if [ "$OHNE_MYSQL" -eq 0 ]; then
     paket_fehlt "command -v mysqldump || command -v mariadb-dump" \
                 "mariadb-client" "mariadb" "mysqldump (Sicherungen der Datenbanken)"
     # Mit einem Zugang aus der Web-Einrichtung steht der Datenbankserver schon woanders
-    if [ "$OHNE_PAKETE" -eq 0 ] && [ -z "$MYSQL_VORGABE_USER" ] && ! command -v mariadbd >/dev/null && ! command -v mysqld >/dev/null; then
+    if [ "$OHNE_PAKETE" -eq 0 ] && [ -z "$MYSQL_VORGABE_USER" ] && ! db_vorhanden; then
         if [ "$JA" -eq 1 ] || { [ -t 0 ] && frage_ja "Lokalen MariaDB-Server installieren?"; }; then
-            paket_fehlt "command -v mariadbd || command -v mysqld" "mariadb-server" "mariadb-server" "MariaDB"
+            paket_fehlt "db_vorhanden" "mariadb-server" "mariadb-server" "MariaDB"
         fi
     fi
 fi
@@ -1631,9 +1634,11 @@ mysql_einrichten() (
         ok "MySQL/MariaDB ist bereits eingerichtet und erreichbar."
         return
     fi
-    if [ -e "$mysql_datei" ]; then
-        hinweis "$mysql_datei ist vorhanden. Bitte Zugang prüfen."
-        return
+    # Einen Zugang zu einem anderen Server ersetzt nur, wer hier ausdrücklich neue Daten eingibt
+    if [ -e "$mysql_datei" ] && [ -z "$MYSQL_VORGABE_USER" ] \
+        && { [ "$MYSQL_LOKAL" -eq 0 ] || ! grep -qE '"host":"(127\.0\.0\.1|localhost|::1)"' "$mysql_datei"; }; then
+        fehler "Der Datenbankserver aus $mysql_datei ist nicht erreichbar oder lehnt den Zugang ab."
+        return 1
     fi
     if [ -n "$MYSQL_VORGABE_USER" ]; then
         mysql_speichern "$MYSQL_VORGABE_HOST" "$MYSQL_VORGABE_PORT" "$MYSQL_VORGABE_USER" "$MYSQL_VORGABE_PASSWORT"
@@ -1671,33 +1676,43 @@ mysql_einrichten() (
 # Eigenes Verwaltungskonto auf dem MariaDB-Server hier anlegen. root kommt dort über
 # den lokalen Socket hinein, ohne Passwort; nur deshalb geht das ohne Rückfrage.
 mysql_lokal() {
-    local dienst passwort belegt
-    for dienst in mariadb mysql mysqld; do
-        systemctl enable --now "$dienst" >/dev/null 2>&1 && break
-    done
-    if ! belegt="$(mysql -u root -NBe "SELECT COUNT(*) FROM mysql.user WHERE User = 'sernuvio'" 2>/dev/null)"; then
-        fehler "Der Datenbankserver lässt root nicht über den lokalen Zugang herein. Zugang bitte selbst eintragen: sudo ./install.sh"
+    local konto=sernuvio passwort belegt
+    if ! "$PHPBIN" -r 'exit(extension_loaded("pdo_mysql") ? 0 : 1);'; then
+        fehler "PHP fehlt die Erweiterung pdo_mysql. Ohne sie erreicht Sernuvio keinen Datenbankserver."
         return 1
     fi
-    if [ "$belegt" != 0 ]; then
-        fehler "Im Datenbankserver gibt es schon ein Konto sernuvio, dessen Passwort hier nicht bekannt ist. Zugang bitte selbst eintragen: sudo ./install.sh"
+    if ! db_vorhanden; then
+        fehler "Auf diesem Server ist kein Datenbankserver installiert. Paket: mariadb-server"
         return 1
     fi
+    if ! db_starten; then
+        fehler "Der Datenbankserver läuft nicht oder lässt root nicht über den lokalen Zugang herein. Ansehen: systemctl status $(db_dienst || echo mariadb)"
+        return 1
+    fi
+    # Stand er nur still, gilt der hinterlegte Zugang wieder
+    if [ -e "$mysql_datei" ] && mysql_pruefen "$mysql_datei"; then
+        ok "Datenbankserver gestartet, der hinterlegte Zugang gilt."
+        return 0
+    fi
+    belegt="$(mysql -u root -NBe "SELECT COUNT(*) FROM mysql.user WHERE User = 'sernuvio'" 2>/dev/null)" \
+        || { fehler "Die Konten des Datenbankservers ließen sich nicht lesen."; return 1; }
+    # Ein Konto mit unbekanntem Passwort kann noch jemand benutzen: nicht anfassen, eigenes nehmen
+    [ "$belegt" = 0 ] || konto="sernuvio_$("$PHPBIN" -r 'echo bin2hex(random_bytes(3));')"
     passwort="$("$PHPBIN" -r 'echo bin2hex(random_bytes(24));')"
-    if ! mysql -u root <<SQL
-CREATE USER 'sernuvio'@'localhost' IDENTIFIED BY '$passwort';
-CREATE USER 'sernuvio'@'127.0.0.1' IDENTIFIED BY '$passwort';
-GRANT ALL PRIVILEGES ON *.* TO 'sernuvio'@'localhost' WITH GRANT OPTION;
-GRANT ALL PRIVILEGES ON *.* TO 'sernuvio'@'127.0.0.1' WITH GRANT OPTION;
+    if mysql -u root <<SQL && mysql_speichern 127.0.0.1 3306 "$konto" "$passwort"
+CREATE USER '$konto'@'localhost' IDENTIFIED BY '$passwort';
+CREATE USER '$konto'@'127.0.0.1' IDENTIFIED BY '$passwort';
+GRANT ALL PRIVILEGES ON *.* TO '$konto'@'localhost' WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON *.* TO '$konto'@'127.0.0.1' WITH GRANT OPTION;
 SQL
     then
-        fehler "Das Datenbankkonto für Sernuvio ließ sich nicht anlegen."
-        return 1
+        return 0
     fi
-    mysql_speichern 127.0.0.1 3306 sernuvio "$passwort"
+    # Sonst bliebe ein Konto mit allen Rechten zurück, dessen Passwort niemand kennt
+    mysql -u root -e "DROP USER IF EXISTS '$konto'@'localhost', '$konto'@'127.0.0.1'" >/dev/null 2>&1 || true
+    fehler "Das Datenbankkonto für Sernuvio ließ sich nicht einrichten."
+    return 1
 }
-
-# $1 Host, $2 Port, $3 Konto, $4 Passwort. Prüft den Zugang, bevor er gespeichert wird.
 mysql_speichern() (
     mysql_datei=/etc/sernuvio/mysql.json
     mysql_host="$1" mysql_port="$2" mysql_user="$3" mysql_passwort="$4"
@@ -1730,7 +1745,8 @@ mysql_speichern() (
         fehler "MySQL-Anmeldung fehlgeschlagen. Bitte Server, pdo_mysql und Zugangsdaten prüfen."
         return 1
     fi
-    if ! ln -T -- "$mysql_temp" "$mysql_datei"; then
+    [ ! -e "$mysql_datei" ] || cp -p -- "$mysql_datei" "$mysql_datei.vorher" || return 1
+    if ! mv -fT -- "$mysql_temp" "$mysql_datei"; then
         fehler "Der geprüfte MySQL-Zugang konnte nicht gespeichert werden."
         return 1
     fi
@@ -2506,6 +2522,8 @@ schritt "Einrichtung festhalten"
     echo "Projekt: $PROJEKT"
     echo "Webserver: $WEBSERVER, Benutzer: $WEBUSER"
     echo "Oberflaeche: $PANELUSER:$PANELGRUPPE"
+    # Bewusst abgewählt: Die Web-Einrichtung schlägt es beim Reparieren nicht wieder vor
+    if [ "$OHNE_MYSQL" -eq 1 ] && [ ! -e /etc/sernuvio/mysql.json ]; then echo "Datenbank: ohne"; fi
 } > /etc/sernuvio/installed
 chmod 0644 /etc/sernuvio/installed
 ok "/etc/sernuvio/installed geschrieben."

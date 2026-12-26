@@ -4478,6 +4478,7 @@ return [
     'msg.ablage_nicht_beschreibbar' => 'storage not writable',
     'msg.verzeichnis_anlegen_und_dem_webserver_benu' => 'Create the directory and give it to the web server user: :v1',
     'msg.wird_gebraucht_fuer' => 'Needed for: :v1.',
+    'msg.mysql_einrichten' => 'To set it up, run “sudo ./install.sh --web”, choose “:repair” and select “:local” as the database server.',
     'msg.zugangsdaten_stehen_im_abschnitt_mysql_der' => 'The credentials are in the mysql section of the configuration.',
     'msg.nicht_eingerichtet' => 'not set up',
     'msg.install_sh_richtet_powerdns_ein_abschaltba' => 'install.sh sets up PowerDNS (can be turned off with --without-dns).',

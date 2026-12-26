@@ -2632,6 +2632,10 @@ pruefe('Web-Einrichtung: eingerichteter Server wird zuerst geprüft', static fun
         "Listen 443\n<VirtualHost *:443>\n    ServerName panel.example.de" => ['panel_mode' => 'host', 'panel_host' => 'panel.example.de'], '# leer' => []] as $vhost => $soll) {
         gleich($soll, \Sernuvio\Core\WebSetup::panelAddress($vhost));
     }
+    // Ein fehlender Datenbankzugang wird nachgeholt, außer er wurde abgewählt
+    foreach ([['Projekt: /opt/sernuvio', false, 'local'], ["Projekt: x\nDatenbank: ohne\n", false, 'none'], ["Datenbank: ohne\n", true, 'local'], ['', true, 'local']] as [$marke, $da, $soll]) {
+        gleich($soll, \Sernuvio\Core\WebSetup::databaseChoice($marke, $da));
+    }
     // Was fehlt, wird nicht ungefragt vorgewählt, und die Adresse der Oberfläche bleibt
     $fakten = ['installed' => true, 'current' => ['mail' => false, 'panel_mode' => 'keep', 'webserver' => 'apache', 'import' => false]];
     $a = \Sernuvio\Core\WebSetup::defaults($fakten);

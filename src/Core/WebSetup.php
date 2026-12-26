@@ -210,6 +210,12 @@ final class WebSetup
         return $port === '' ? [] : ['panel_mode' => 'port', 'panel_port' => $port];
     }
 
+    /** Fehlt der Zugang ungewollt, soll „Reparieren“ ihn nachholen; nur wer ihn abgewählt hat, bleibt ohne. */
+    public static function databaseChoice(string $marker, bool $configured): string
+    {
+        return !$configured && preg_match('/^Datenbank: ohne$/m', $marker) === 1 ? 'none' : 'local';
+    }
+
     /** Hinter NAT kennt der Server seine öffentliche Adresse nicht; dann genügt, dass der Name auflöst. */
     public static function pointsHere(array $resolved, array $own): bool
     {

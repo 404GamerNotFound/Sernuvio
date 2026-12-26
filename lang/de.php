@@ -4488,6 +4488,7 @@ return [
     'msg.ablage_nicht_beschreibbar' => 'Ablage nicht beschreibbar',
     'msg.verzeichnis_anlegen_und_dem_webserver_benu' => 'Verzeichnis anlegen und dem Webserver-Benutzer geben: :v1',
     'msg.wird_gebraucht_fuer' => 'Wird gebraucht für: :v1.',
+    'msg.mysql_einrichten' => 'Einrichten: „sudo ./install.sh --web“ starten, „:repair“ wählen und beim Datenbankserver „:local“ ankreuzen.',
     'msg.zugangsdaten_stehen_im_abschnitt_mysql_der' => 'Zugangsdaten stehen im Abschnitt mysql der Konfiguration.',
     'msg.nicht_eingerichtet' => 'nicht eingerichtet',
     'msg.install_sh_richtet_powerdns_ein_abschaltba' => 'install.sh richtet PowerDNS ein (abschaltbar mit --without-dns).',

@@ -544,7 +544,7 @@ final class SetupServer
         $aus = [
             'admin_email' => '', 'import' => false,
             'webserver' => $treffer('/^Webserver: (nginx|apache),/m', $lies('/etc/sernuvio/installed')) ?: 'nginx',
-            'database' => is_file('/etc/sernuvio/mysql.json') ? 'local' : 'none',
+            'database' => WebSetup::databaseChoice($lies('/etc/sernuvio/installed'), is_file('/etc/sernuvio/mysql.json')),
             'dns' => is_file('/etc/sernuvio/powerdns.key'),
             'mail' => str_contains($lies('/etc/postfix/main.cf'), 'sernuvio'),
             'webmail' => is_link('/opt/sernuvio-webmail/current'),

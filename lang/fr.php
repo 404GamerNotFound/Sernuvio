@@ -4290,6 +4290,7 @@ return [
     'msg.ablage_nicht_beschreibbar' => 'stockage non accessible en écriture',
     'msg.verzeichnis_anlegen_und_dem_webserver_benu' => 'Créer le répertoire et l\'attribuer à l\'utilisateur du serveur web : :v1',
     'msg.wird_gebraucht_fuer' => 'Nécessaire pour : :v1.',
+    'msg.mysql_einrichten' => 'Pour la configurer, lancez « sudo ./install.sh --web », choisissez « :repair », puis « :local » comme serveur de bases de données.',
     'msg.zugangsdaten_stehen_im_abschnitt_mysql_der' => 'Les identifiants se trouvent dans la section mysql de la configuration.',
     'msg.nicht_eingerichtet' => 'non configuré',
     'msg.install_sh_richtet_powerdns_ein_abschaltba' => 'install.sh installe PowerDNS (désactivable avec --without-dns).',

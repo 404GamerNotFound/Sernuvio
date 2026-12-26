@@ -49,7 +49,7 @@ gp_pakete() {
             fehlend+=("$paket")
         fi
     done
-    command -v mysql >/dev/null 2>&1 || fehlend+=(mariadb-server)
+    db_vorhanden || fehlend+=(mariadb-server)
     if [ "${#fehlend[@]}" -gt 0 ]; then
         [ "$OHNE_PAKETE" -eq 0 ] || abbruch "Es fehlen Pakete für das Panel: ${fehlend[*]}"
         pakete_installieren "${fehlend[@]}" || abbruch "Die Panel-Pakete konnten nicht installiert werden."
@@ -60,9 +60,7 @@ gp_pakete() {
 
 gp_datenbank() {
     schritt "Datenbank des Panels"
-    if ! mysqladmin --user=root ping --silent; then
-        systemctl enable --now mariadb >/dev/null 2>&1 || abbruch "Die lokale Datenbank startet nicht."
-    fi
+    db_starten || abbruch "Die lokale Datenbank startet nicht."
     if [ -e "$GP_ENV" ] || [ -L "$GP_ENV" ]; then
         [ ! -L "$GP_ENV" ] && [ "$(stat -c '%u:%a' "$GP_ENV")" = 0:600 ] \
             || abbruch "Die Zugangsdaten unter $GP_ENV müssen als root mit Modus 0600 vorliegen."

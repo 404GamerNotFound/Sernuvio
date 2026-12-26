@@ -41,11 +41,8 @@ ma_php_version() {
 
 # MariaDB: lokal, Datenbank und Benutzer für Matomo. Gibt das Passwort aus, wenn es neu ist.
 ma_datenbank() {
-    if ! command -v mysql >/dev/null 2>&1 || ! { systemctl is-active --quiet mariadb || systemctl is-active --quiet mysql; }; then
-        pakete_installieren mariadb-server
-        systemctl enable --now mariadb >/dev/null 2>&1 || systemctl enable --now mysql >/dev/null 2>&1 || true
-    fi
-    if ! mysql -uroot -e 'SELECT 1' >/dev/null 2>&1; then
+    db_vorhanden || pakete_installieren mariadb-server
+    if ! db_starten; then
         fehler "Kein Zugang als root zu MariaDB/MySQL über den lokalen Socket. Statistik übersprungen."
         return 1
     fi

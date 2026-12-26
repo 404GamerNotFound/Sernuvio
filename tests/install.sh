@@ -70,5 +70,70 @@ if command -v visudo >/dev/null; then
     hat "echtes sudo: Zeile bleibt" "Defaults:sernuvio !requiretty" "$A"
 fi
 
+# Datenbankserver: mariadbd allein (Paket -core) ist noch kein Server, und der Zugang entsteht von selbst
+D="$T/db"; mkdir -p "$D/bin" "$D/etc"
+cat > "$D/bin/systemctl" <<'S'
+#!/bin/sh
+case "$1 $2" in "cat mariadb.service") [ -e "$D/dienst" ] ;; "enable --now") [ -e "$D/kaputt" ] || touch "$D/laeuft" ;; *) exit 1 ;; esac
+S
+cat > "$D/bin/mysql" <<'S'
+#!/bin/sh
+[ -e "$D/laeuft" ] || exit 1
+case "$*" in *"SELECT COUNT"*) cat "$D/konten" ;; *"SELECT 1"*) echo 1 ;; *DROP*) echo "$*" >> "$D/sql" ;; *) cat >> "$D/sql" ;; esac
+S
+printf '#!/bin/sh\nexit 1\n' > "$D/bin/pgrep"
+printf '#!/bin/sh\nexit 0\n' | tee "$D/bin/mariadbd" "$D/bin/chown" > /dev/null
+printf '#!/bin/sh\nshift 2; exec /bin/mv -f "$@"\n' > "$D/bin/mv"
+chmod 0755 "$D/bin/"*
+{
+    echo 'set -euo pipefail; F_GRUEN=""; F_GELB=""; F_ROT=""; F_AUS=""; JA=1; OHNE_MYSQL=0; DB_PAUSE=0; PANELGRUPPE=x; PHPBIN=php'
+    echo 'MYSQL_LOKAL="${LOKAL:-1}"; MYSQL_VORGABE_USER="${EXTERN:-}"; MYSQL_VORGABE_HOST=db.example.de; MYSQL_VORGABE_PORT=3306; MYSQL_VORGABE_PASSWORT=neu'
+    teil '^ok()' '^# --- Schalter'
+    echo ". '$PROJEKT/deploy/database-local.sh'"
+    teil '^mysql_einrichten() ' '^)$'
+    teil '^mysql_lokal()' '^}'
+    teil '^mysql_speichern() ' '^)$'
+    # Gilt, sobald der Server läuft und der Zugang nicht als ungültig markiert ist
+    echo 'mysql_pruefen() { [ -e "$D/laeuft" ] && [ -e "$1" ] && ! grep -q alt "$1" && [ ! -e "$D/abgelehnt" ]; }'
+    echo 'db_vorhanden && echo VORHANDEN || echo FEHLT'
+    echo 'if mysql_einrichten; then echo GUT; else echo SCHLECHT; fi'
+} | sed "s#/etc/sernuvio#$D/etc#g" > "$D/lauf.sh"
+db() { rm -f "$D/sql"; env D="$D" PATH="$D/bin:$PATH" "$@" bash "$D/lauf.sh" 2>&1; }
+echo 0 > "$D/konten"; J="$D/etc/mysql.json"
+
+A="$(db)"
+hat "nur mariadbd ohne Dienst zählt nicht als Server" "FEHLT" "$A"
+hat "fehlender Server wird genannt" "Paket: mariadb-server" "$A"
+touch "$D/dienst"
+A="$(db)"
+hat "Zugang entsteht von selbst" "GUT" "$A"
+hat "Zugang ist gespeichert" '"host":"127.0.0.1","port":3306,"user":"sernuvio"' "$(cat "$J" 2>&1)"
+hat "Konto darf Datenbanken anlegen" "TO 'sernuvio'@'127.0.0.1' WITH GRANT OPTION" "$(cat "$D/sql")"
+hat_nicht "Passwort nicht in der Ausgabe" "$(php -r 'echo json_decode(file_get_contents($argv[1]))->password;' "$J")" "$A"
+hat "zweiter Lauf ändert nichts" "bereits eingerichtet" "$(db)"
+rm "$D/laeuft"
+A="$(db)"
+hat "stehender Server wird gestartet" "der hinterlegte Zugang gilt" "$A"
+[ ! -e "$D/sql" ] || hat "ohne neues Konto" "nichts" "$(cat "$D/sql")"
+rm "$J"; echo 2 > "$D/konten"
+A="$(db)"
+hat "fremdes Konto sernuvio bleibt" '"user":"sernuvio_' "$(cat "$J" 2>&1)"
+hat_nicht "und wird nicht verändert" "'sernuvio'@" "$(cat "$D/sql")"
+echo '{"host":"127.0.0.1","port":3306,"user":"sernuvio","password":"alt"}' > "$J"
+A="$(db)"
+hat "ungültiger lokaler Zugang wird ersetzt" "GUT" "$A"
+hat "der alte bleibt daneben" "alt" "$(cat "$J.vorher" 2>&1)"
+echo '{"host":"db.example.de","port":3306,"user":"x","password":"alt"}' > "$J"
+A="$(db)"
+hat "Zugang zu anderem Server bleibt" "SCHLECHT" "$A"
+hat "unverändert" "db.example.de" "$(cat "$J")"
+hat "neue Eingabe ersetzt ihn" '"user":"neuer"' "$(db EXTERN=neuer LOKAL=0 >/dev/null; cat "$J")"
+rm "$J"; touch "$D/abgelehnt"
+A="$(db)"
+hat "gescheiterte Anlage wird gemeldet" "SCHLECHT" "$A"
+hat "und hinterlässt kein Konto" "DROP USER" "$(cat "$D/sql")"
+rm "$D/abgelehnt" "$D/laeuft"; touch "$D/kaputt"
+hat "Server startet nicht: klare Meldung" "systemctl status mariadb" "$(db)"
+
 [ "$FEHLER" -eq 0 ] && echo "Installer: alles in Ordnung"
 exit "$FEHLER"

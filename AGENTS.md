@@ -348,6 +348,9 @@ in `templates/setup/`, Texte `setup.*`. Ein Test prüft, dass `install.sh` jeden
 - Der Port ist nur währenddessen offen. `hd_firewall` lässt ihn bei den dauerhaften Freigaben aus (`SERNUVIO_SETUP_PORT`).
 - Die Einrichtung läuft in eigener Sitzung (`setsid`) weiter, wenn Browser oder Terminal geschlossen werden. **Falle:** Der
   Server hat `umask 077`; vor dem Start von `install.sh` wird sie auf 022 gesetzt, sonst wären alle Dateien unlesbar.
+- **Datenbankserver** (`deploy/database-local.sh`, auch für Spieleserver und Statistik): Vorhanden ist er erst mit Dienst. **Falle:** `mariadbd`
+  steckt in `mariadb-server-core` und bleibt liegen, wenn `mariadb-server` scheitert (volle Platte). Fehlt der Zugang, wählt „Reparieren“ ihn wieder
+  vor, außer er wurde abgewählt (`Datenbank: ohne` in der Installationsmarke). Ein fremdes Konto `sernuvio` wird nie geändert, Zugänge zu anderen Servern nie ersetzt.
 - `--mysql-local` legt das Konto `sernuvio` über den lokalen root-Zugang an. `--server-name` setzt den Hostnamen (Postfix).
 - `--game-connect` (`deploy/game-connect.sh`, `deploy/pterodactyl-connect.php`, `bin/games-connect.php`) legt im
   Pterodactyl-Panel Standort, zwei API-Schlüssel und mit `--with-game-node` den Knoten samt Ports 25565–25665 an und

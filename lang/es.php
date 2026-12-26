@@ -4478,6 +4478,7 @@ return [
     'msg.ablage_nicht_beschreibbar' => 'almacenamiento sin permiso de escritura',
     'msg.verzeichnis_anlegen_und_dem_webserver_benu' => 'Crea el directorio y asígnalo al usuario del servidor web: :v1',
     'msg.wird_gebraucht_fuer' => 'Se necesita para: :v1.',
+    'msg.mysql_einrichten' => 'Para configurarlo, ejecuta «sudo ./install.sh --web», elige «:repair» y marca «:local» como servidor de bases de datos.',
     'msg.zugangsdaten_stehen_im_abschnitt_mysql_der' => 'Los datos de acceso están en la sección mysql de la configuración.',
     'msg.nicht_eingerichtet' => 'sin configurar',
     'msg.install_sh_richtet_powerdns_ein_abschaltba' => 'install.sh configura PowerDNS (se desactiva con --without-dns).',
