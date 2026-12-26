@@ -1623,7 +1623,7 @@ if [ "$OHNE_MELDUNG" -eq 1 ]; then
         fehler "Die stündliche Meldung an sernuvio.de ließ sich nicht abschalten. Bitte unter Einstellungen → Betrieb nachholen."
     fi
 elif [ ! -e /etc/sernuvio/installed ]; then
-    hinweis "Das Panel meldet sich einmal in der Stunde bei sernuvio.de (Kennung, Version, System, PHP, Webserver). Abschalten: --without-usage-report oder Einstellungen → Betrieb."
+    hinweis "Das Panel meldet sich einmal in der Stunde bei sernuvio.de (Kennung, Version, System, PHP, Webserver). Abschalten: --without-usage-report oder Einstellungen → Betrieb. Datenschutz: https://sernuvio.de/datenschutz"
 fi
 
 # --- MySQL / MariaDB für Kundenwebseiten -----------------------------------

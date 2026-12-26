@@ -219,6 +219,82 @@ final class WebSetup
         return !$configured && preg_match('/^Datenbank: ohne$/m', $marker) === 1 ? 'none' : 'local';
     }
 
+    /**
+     * „Prüfen“ im Schritt Spieleserver: Klappen Zertifikate und Wings mit diesen Angaben?
+     *
+     * @param array<string, mixed> $a Antworten, in der Form schon geprüft
+     * @param array<string, mixed> $facts
+     * @param callable(string, bool): list<string> $resolve Name, IPv6? => Adressen
+     * @param callable(string): bool $reach Ist der Rechner über Port 443 erreichbar?
+     * @return list<array{state: string, key: string, values: array<string, string>}> state: ok, warn, fail
+     */
+    public static function gameChecks(array $a, array $facts, callable $resolve, callable $reach): array
+    {
+        if (!$a['game_panel']) {
+            return [];
+        }
+        $aus = [];
+        $punkt = static function (string $state, string $key, array $values = []) use (&$aus): void {
+            $aus[] = ['state' => $state, 'key' => 'setup.' . $key, 'values' => $values];
+        };
+        $eigene = $facts['public_ips'] ?? [];
+        $binaer = static fn (array $ips): array => array_map(static fn (string $ip): string => (string) @inet_pton($ip), $ips);
+        foreach ($a['game_node'] ? ['game_host', 'node_host'] : ['game_host'] as $feld) {
+            $name = (string) $a[$feld];
+            if (!self::hostname($name)) {
+                continue;
+            }
+            $ziele = $resolve($name, false);
+            $fremd = $eigene === [] ? $ziele : array_values(array_diff($ziele, $eigene));
+            $werte = ['name' => $name, 'found' => implode(', ', $fremd), 'ip' => $eigene[0] ?? ''];
+            $privat = array_filter($ziele, static fn (string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) === false);
+            match (true) {
+                $ziele === [] => $punkt('fail', 'games_no_dns', $werte),
+                $privat !== [] => $punkt('fail', 'games_private_dns', ['found' => implode(', ', $privat)] + $werte),
+                $eigene === [] => $punkt('warn', 'games_nat_dns', $werte),
+                $fremd !== [] => $punkt('fail', 'games_wrong_dns', $werte),
+                default => $punkt('ok', 'games_dns_ok', $werte),
+            };
+            // Let's Encrypt fragt zuerst über IPv6; ein vergessener AAAA-Eintrag lässt das Zertifikat scheitern
+            $sechs = $resolve($name, true);
+            if (array_diff($binaer($sechs), $binaer($facts['public_ips6'] ?? [])) !== []) {
+                $punkt('fail', 'games_ipv6', ['found' => implode(', ', $sechs)] + $werte);
+            }
+        }
+
+        $ports = $facts['ports'] ?? [];
+        $belegt = empty($facts['webserver_found']) ? array_intersect([80, 443], $ports) : [];
+        if ($a['game_node'] && empty($facts['wings'])) {
+            $belegt = array_merge($belegt, array_intersect([8080, 2022, ...range(25565, 25665)], $ports));
+        }
+        $belegt === [] ? $punkt('ok', 'games_ports_ok') : $punkt('fail', 'games_ports_used', ['ports' => implode(', ', $belegt)]);
+
+        if ($a['game_node']) {
+            if (!in_array($facts['arch'] ?? 'x86_64', ['x86_64', 'aarch64'], true)) {
+                $punkt('fail', 'games_arch', ['arch' => (string) $facts['arch']]);
+            }
+            if (($facts['container'] ?? '') !== '') {
+                $punkt('warn', 'games_container', ['type' => (string) $facts['container']]);
+            }
+        }
+        $gb = 1024 ** 3;
+        $knapp = false;
+        foreach (['memory' => 3.5, 'disk' => 15] as $was => $grenze) {
+            if (($facts[$was] ?? null) !== null && $facts[$was] < $grenze * $gb) {
+                $knapp = true;
+                $punkt('warn', 'games_' . $was, ['size' => bytes_text((int) $facts[$was])]);
+            }
+        }
+        if (!$knapp) {
+            $punkt('ok', 'games_size_ok');
+        }
+
+        $weg = array_values(array_filter(['github.com', 'acme-v02.api.letsencrypt.org'], static fn (string $host): bool => !$reach($host)));
+        $weg === [] ? $punkt('ok', 'games_reach_ok') : $punkt('fail', 'games_reach', ['hosts' => implode(', ', $weg)]);
+
+        return $aus;
+    }
+
     /** Hinter NAT kennt der Server seine öffentliche Adresse nicht; dann genügt, dass der Name auflöst. */
     public static function pointsHere(array $resolved, array $own): bool
     {

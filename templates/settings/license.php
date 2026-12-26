@@ -39,6 +39,7 @@ if ($typ === 'opensource'): ?>
             </dl>
         <?php endif; ?>
         <a class="btn sv-chip" href="/settings/options?group=general"><?= e(t('usage_report.change')) ?></a>
+        <p class="small mt-3 mb-0"><a href="https://sernuvio.de/datenschutz#panel" target="_blank" rel="noopener"><?= e(t('usage_report.privacy')) ?></a></p>
     </div>
 </div>
 <?php return; endif;

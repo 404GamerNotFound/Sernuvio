@@ -276,8 +276,16 @@ final class SetupServer
         if ($stand['started'] || $nr === false || $schritt === 'review') {
             return $this->redirect('/');
         }
-        [$antworten, $fehler] = WebSetup::apply($schritt, $stand['answers'], $post, ['installed' => $this->installed()] + $this->facts,
-            static fn (string $name): array => @gethostbynamel($name . '.') ?: []);
+        $fakten = ['installed' => $this->installed()] + $this->facts;
+        // „Prüfen“ zeigt den Schritt noch einmal, mit Ergebnis. Um DNS kümmert sich dann nur die Prüfung.
+        $pruefen = $schritt === 'games' && ($post['check'] ?? '') === '1';
+        [$antworten, $fehler] = WebSetup::apply($schritt, $stand['answers'], $pruefen ? ['dns_anyway' => '1'] + $post : $post, $fakten, self::resolve(...));
+        if ($pruefen) {
+            $antworten['dns_anyway'] = ($post['dns_anyway'] ?? '') === '1';
+
+            return $this->form($schritt, $stand, $antworten, $fehler, 200,
+                WebSetup::gameChecks($antworten, ['ports' => self::listening()] + $fakten, self::resolve(...), self::reaches(...)));
+        }
         if ($fehler !== []) {
             return $this->form($schritt, $stand, $antworten, $fehler, 422);
         }
@@ -294,10 +302,10 @@ final class SetupServer
         return $this->redirect('/?step=' . ($stand['reached'] === 'review' ? 'review' : $weiter));
     }
 
-    /** @param array<string, mixed> $antworten @param array<string, string> $fehler */
-    private function form(string $schritt, array $stand, array $antworten, array $fehler, int $status = 200): array
+    /** @param array<string, mixed> $antworten @param array<string, string> $fehler @param list<array<string, mixed>>|null $pruefung */
+    private function form(string $schritt, array $stand, array $antworten, array $fehler, int $status = 200, ?array $pruefung = null): array
     {
-        return $this->page($schritt, ['step' => $schritt, 'reached' => $stand['reached'], 'a' => $antworten, 'errors' => $fehler,
+        return $this->page($schritt, ['step' => $schritt, 'reached' => $stand['reached'], 'a' => $antworten, 'errors' => $fehler, 'checks' => $pruefung,
             'facts' => ['installed' => $this->installed()] + $this->facts, 'csrf' => $stand['csrf']], $status);
     }
 
@@ -529,6 +537,39 @@ final class SetupServer
 
     // --- Der Server --------------------------------------------------------
 
+    /** @return list<string> Adressen aus dem DNS, nicht aus /etc/hosts: dort steht der eigene Name oft mit 127.0.1.1 */
+    private static function resolve(string $name, bool $sechs = false): array
+    {
+        $satz = @dns_get_record($name . '.', $sechs ? DNS_AAAA : DNS_A) ?: [];
+        $ips = array_values(array_filter(array_column($satz, $sechs ? 'ipv6' : 'ip'), is_string(...)));
+
+        return $ips !== [] || $sechs ? $ips : (@gethostbynamel($name . '.') ?: []);
+    }
+
+    private static function reaches(string $host): bool
+    {
+        $c = @stream_socket_client('tcp://' . $host . ':443', $nr, $text, 4);
+        if ($c === false) {
+            return false;
+        }
+        fclose($c);
+
+        return true;
+    }
+
+    /** @return list<int> TCP-Ports, auf denen gerade etwas lauscht */
+    private static function listening(): array
+    {
+        $belegt = [];
+        foreach (explode("\n", (string) @shell_exec('ss -H -tln 2>/dev/null')) as $zeile) {
+            if (preg_match('/:(\d+)$/', preg_split('/\s+/', trim($zeile))[3] ?? '', $m) === 1) {
+                $belegt[(int) $m[1]] = true;
+            }
+        }
+
+        return array_keys($belegt);
+    }
+
     /**
      * Was auf einem eingerichteten Server schon gilt, als Vorgabe für die Fragen.
      *
@@ -579,7 +620,7 @@ final class SetupServer
     public static function facts(int $port): array
     {
         $os = @parse_ini_file('/etc/os-release') ?: [];
-        $adressen = $oeffentlich = [];
+        $adressen = $oeffentlich = $sechs = [];
         foreach (function_exists('net_get_interfaces') ? (net_get_interfaces() ?: []) : [] as $name => $schnittstelle) {
             foreach (preg_match('/^(lo|docker|br-|veth|virbr)/', (string) $name) === 1 ? [] : ($schnittstelle['unicast'] ?? []) as $eintrag) {
                 $ip = (string) ($eintrag['address'] ?? '');
@@ -588,30 +629,29 @@ final class SetupServer
                     if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE) !== false) {
                         $oeffentlich[] = $ip;
                     }
+                } elseif (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_GLOBAL_RANGE) !== false) {
+                    $sechs[] = $ip;
                 }
             }
         }
         $name = strtolower(trim((string) @shell_exec('hostname -f 2>/dev/null'))) ?: (string) gethostname();
         $speicher = (new SystemMetrics())->memory();
-        $belegt = [];
-        foreach (explode("\n", (string) @shell_exec('ss -H -tln 2>/dev/null')) as $zeile) {
-            if (preg_match('/:(\d+)$/', preg_split('/\s+/', trim($zeile))[3] ?? '', $m) === 1) {
-                $belegt[(int) $m[1]] = true;
-            }
-        }
+        $belegt = self::listening();
         $da = static fn (string ...$pfade): bool => array_filter($pfade, is_executable(...)) !== [];
         $nginx = $da('/usr/sbin/nginx');
         $apache = $da('/usr/sbin/apache2', '/usr/sbin/httpd');
 
         return [
             'os' => (string) ($os['PRETTY_NAME'] ?? PHP_OS), 'hostname' => $name, 'address' => $oeffentlich[0] ?? $adressen[0] ?? $name,
-            'public_ips' => $oeffentlich, 'memory' => $speicher['total'] ?? null, 'disk' => (int) @disk_free_space('/') ?: null,
-            'cores' => (new SystemMetrics())->cores(), 'ports' => array_keys($belegt), 'setup_port' => $port,
+            'public_ips' => $oeffentlich, 'public_ips6' => $sechs, 'arch' => php_uname('m'),
+            'container' => preg_match('/^(?!none$)[a-z0-9-]{2,30}$/D', $art = trim((string) @shell_exec('systemd-detect-virt -c 2>/dev/null'))) === 1 ? $art : '',
+            'wings' => is_file('/etc/pterodactyl/config.yml'), 'memory' => $speicher['total'] ?? null, 'disk' => (int) @disk_free_space('/') ?: null,
+            'cores' => (new SystemMetrics())->cores(), 'ports' => $belegt, 'setup_port' => $port,
             'apt' => $da('/usr/bin/apt-get'), 'webserver' => $apache && !$nginx ? 'apache' : 'nginx', 'webserver_found' => $nginx || $apache,
             // Nach einem abgebrochenen Lauf lauscht dort womöglich schon die eigene Oberfläche
             'begun' => is_dir('/etc/sernuvio'),
             'installed' => is_file('/etc/sernuvio/installed'),
-            'current' => is_file('/etc/sernuvio/installed') ? self::current(array_keys($belegt)) : [],
+            'current' => is_file('/etc/sernuvio/installed') ? self::current($belegt) : [],
         ];
     }
 }

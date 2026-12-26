@@ -34,6 +34,23 @@
         anpassen();
     }
 
+    // Die Anleitung zeigt den Namen, der gerade im Feld steht
+    document.querySelectorAll('[data-setup-echo]').forEach(function (stelle) {
+        var feld = document.getElementById(stelle.getAttribute('data-setup-echo'));
+        feld.addEventListener('input', function () {
+            stelle.textContent = feld.value.trim().toLowerCase() || stelle.getAttribute('data-example');
+        });
+    });
+
+    // „Prüfen“ dauert einige Sekunden. Erst nach dem Absenden sperren, sonst fehlt der Knopf im Formular
+    document.querySelectorAll('[data-setup-check]').forEach(function (knopf) {
+        var text = knopf.textContent;
+        knopf.addEventListener('click', function () {
+            setTimeout(function () { knopf.disabled = true; knopf.textContent = knopf.getAttribute('data-setup-check'); }, 0);
+        });
+        window.addEventListener('pageshow', function () { knopf.disabled = false; knopf.textContent = text; });
+    });
+
     // Systemprüfung läuft noch
     if (document.querySelector('[data-setup-reload]')) {
         setTimeout(function () { location.reload(); }, 1500);

@@ -2606,6 +2606,27 @@ pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static funct
     gleich(['game_host' => 'setup.error_hostname_used'], $schritt('games', ['game_panel' => '1', 'game_host' => 'panel.example.de']));
     gleich([], $schritt('games', $spiele + ['dns_anyway' => '1']));
 
+    // „Prüfen“: Stufe und Meldung je Lage
+    $pruefen = static function (array $fakten, array $vier, array $sechs = [], array $antwort = [], bool $netz = true) use ($a): array {
+        $aus = \Sernuvio\Core\WebSetup::gameChecks($antwort + $a, $fakten + ['public_ips' => ['203.0.113.10'], 'memory' => 8 * 1024 ** 3, 'disk' => 50 * 1024 ** 3],
+            static fn (string $name, bool $v6): array => ($v6 ? $sechs : $vier)[$name] ?? [], static fn (string $host): bool => $netz);
+        foreach ($aus as $p) {
+            wahr(!str_contains(t($p['key'], $p['values']), ':name') && t($p['key']) !== $p['key'], 'Text zu ' . $p['key']);
+        }
+
+        return array_map(static fn (array $p): string => $p['state'] . ' ' . substr($p['key'], 12), $aus);
+    };
+    $gut = ['spiele.example.de' => ['8.8.8.8'], 'wings.example.de' => ['8.8.8.8']];
+    $hier = ['public_ips' => ['8.8.8.8'], 'public_ips6' => ['2001:4860::1']];
+    gleich(['ok dns_ok', 'ok dns_ok', 'ok ports_ok', 'ok size_ok', 'ok reach_ok'], $pruefen($hier, $gut, ['wings.example.de' => ['2001:4860:0::1']]), 'alles bereit');
+    gleich(['fail no_dns', 'fail wrong_dns'], array_slice($pruefen(['public_ips' => ['1.1.1.1']], ['wings.example.de' => ['8.8.8.8']]), 0, 2), 'fehlt oder zeigt woandershin');
+    gleich(['fail private_dns', 'warn nat_dns'], array_slice($pruefen(['public_ips' => []], ['spiele.example.de' => ['192.168.1.5']] + $gut), 0, 2), 'hinter NAT');
+    wahr(in_array('fail ipv6', $pruefen($hier, $gut, ['spiele.example.de' => ['2606:4700::1']]), true), 'fremder AAAA-Eintrag');
+    gleich(['ok dns_ok', 'ok dns_ok', 'fail ports_used', 'fail arch', 'warn container', 'warn memory', 'warn disk', 'fail reach'],
+        $pruefen($hier + ['ports' => [22, 80, 8080], 'arch' => 'riscv64', 'container' => 'lxc', 'memory' => 1024 ** 3, 'disk' => 1024 ** 3], $gut, [], [], false), 'Server ungeeignet');
+    gleich(['ok dns_ok', 'ok ports_ok', 'ok size_ok', 'ok reach_ok'], $pruefen($hier + ['ports' => [80, 8080], 'webserver_found' => true, 'container' => 'lxc'], $gut, [], ['game_node' => false]), 'ohne Spielhost zählt dessen Bedarf nicht');
+    gleich([], $pruefen($hier, $gut, [], ['game_panel' => false]));
+
     $schalter = \Sernuvio\Core\WebSetup::flags($a);
     foreach (['--webserver=apache', '--panel-host=panel.example.de', '--without-webmail', '--without-hardening', '--with-game-panel',
         '--game-connect', '--with-game-node', '--game-node-host=wings.example.de', '--game-panel-email=test@example.test'] as $erwartet) {

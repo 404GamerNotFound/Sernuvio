@@ -352,6 +352,8 @@ in `templates/setup/`, Texte `setup.*`. Ein Test prüft, dass `install.sh` jeden
   steckt in `mariadb-server-core` und bleibt liegen, wenn `mariadb-server` scheitert (volle Platte). Fehlt der Zugang, wählt „Reparieren“ ihn wieder
   vor, außer er wurde abgewählt (`Datenbank: ohne` in der Installationsmarke). Ein fremdes Konto `sernuvio` wird nie geändert, Zugänge zu anderen Servern nie ersetzt.
 - `--mysql-local` legt das Konto `sernuvio` über den lokalen root-Zugang an. `--server-name` setzt den Hostnamen (Postfix).
+- **„Prüfen“ im Schritt Spieleserver** (`WebSetup::gameChecks()`, rein und getestet; `POST /step` mit `check=1`): A- und AAAA-Einträge beider Namen, belegte Ports,
+  Speicher, Container, Architektur, GitHub und Let's Encrypt erreichbar. Ohne JavaScript nutzbar. Ob Ports von außen offen sind, lässt sich so nicht prüfen; das sagt die Seite.
 - `--game-connect` (`deploy/game-connect.sh`, `deploy/pterodactyl-connect.php`, `bin/games-connect.php`) legt im
   Pterodactyl-Panel Standort, zwei API-Schlüssel und mit `--with-game-node` den Knoten samt Ports 25565–25665 an und
   schreibt die Wings-Konfiguration mit `allowed_origins`. Scheitern die Spieleserver, läuft der Rest der Einrichtung weiter.

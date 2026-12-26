@@ -74,6 +74,12 @@ pruefe "Konto" "303 $U/?step=server" "$(schritt account --data-urlencode 'admin_
 pruefe "Passwort steht nicht in der Seite" 0 "$(c "$U/?step=account" | grep -c geheim-1234567)"
 pruefe "Adresse" "303 $U/?step=services" "$(schritt server -d server_name=server1.example.test -d webserver=nginx -d panel_mode=port -d panel_port=18443)"
 pruefe "Dienste" "303 $U/?step=games" "$(schritt services -d database=local -d mail=1 -d webmail=1 -d hardening=1 --data-urlencode 'ignore=203.0.113.7, 10.0.0.0/8')"
+if [ -x /usr/bin/apt-get ]; then
+    SPIELE=(-d game_panel=1 -d game_node=1 -d game_host=spiele.example.test -d node_host=wings.example.test -d game_email=test@example.test)
+    pruefe "Spieleserver prüfen bleibt im Schritt" "200 " "$(schritt games -d check=1 "${SPIELE[@]}")"
+    hat "Prüfung nennt den fehlenden Eintrag" "Für spiele.example.test gibt es noch keinen A-Eintrag" "$(cat "$T/seite")"
+    pruefe "Weiter ohne Eintrag abgelehnt" "422 " "$(schritt games "${SPIELE[@]}")"
+fi
 pruefe "Spieleserver übersprungen" "303 $U/?step=review" "$(schritt games -d skip=1)"
 hat "Übersicht" "server1.example.test" "$(c "$U/")"
 pruefe "Start" 303 "$(status -d "_token=$TOKEN" "$U/install")"

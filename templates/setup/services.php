@@ -48,6 +48,7 @@ $schalter = static fn (string $name, string $parent = ''): string => View::parti
     <fieldset class="mt-4">
         <legend class="h6"><?= e(t('usage_report.title')) ?></legend>
         <?= $schalter('usage_report') ?>
+        <p class="small mt-2 mb-0"><a href="https://sernuvio.de/datenschutz#panel" target="_blank" rel="noopener"><?= e(t('usage_report.privacy')) ?></a></p>
     </fieldset>
     <?php endif; ?>
     <?= View::partial('setup/form', compact('step', 'csrf', 'reached')) ?>
