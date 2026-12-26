@@ -2749,7 +2749,6 @@ return [
     'audit.action.backup_restored' => 'Sicherung eingespielt',
     'audit.action.api_token_created' => 'API-Schlüssel erzeugt',
     'audit.action.api_token_deleted' => 'API-Schlüssel gelöscht',
-    'nav.plesk_import' => 'Umzug aus Plesk',
     'plesk.title' => 'Umzug aus Plesk',
     'plesk.subtitle' => 'Webseiten mit Dateien, Datenbanken und Postfächern von einem Plesk-Server übernehmen. Sernuvio verbindet sich dafür per SSH, wie der Plesk Migrator.',
     'plesk.step_connect' => 'Mit dem Plesk-Server verbinden',

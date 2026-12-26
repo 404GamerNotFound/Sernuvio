@@ -259,6 +259,7 @@ php bin/cluster-login.php trust <ziel> <quelle> <key>     # Vertrauen auf dem Zi
 sudo ./install.sh --web [--web-port=8444] [--web-minutes=60]  # im Browser einrichten, später prüfen und reparieren
 sudo ./install.sh [--yes] [--no-packages]           # Server einrichten (wiederholbar)
 bash tests/web-setup.sh                              # Web-Einrichtung mit nachgebautem install.sh (ändert nichts)
+bash tests/install.sh                                # Dienste, Platzprüfung und Abbruchmeldung von install.sh (ändert nichts)
 php bin/games-connect.php --check|<https-Adresse>    # Spieleserver-Panel verbinden (Schlüssel über stdin, von install.sh)
 sudo ./install.sh --panel-user=sernuvio             # eigener Benutzer samt FPM-Pool für die Oberfläche
 sudo ./install.sh --keep-web-user                   # alter Aufbau: Oberfläche als Webserver-Benutzer
@@ -295,6 +296,10 @@ eigenen Pool hat. Eine feste Vorgabe kann über `SERNUVIO_DEFAULT_PHP_VERSION` g
 Beim Wechsel vom Webserver- zum Panel-Benutzer erhalten auch die vorhandenen Zugangsdaten für
 Cluster-Anmeldung und Sync die neue Panel-Gruppe. Ein vorhandener Sync-Empfangs-Socket mit dem
 alten Benutzer wird neu gestartet und unter dem neuen Konto geprüft.
+
+**Platz und Abbrüche:** Vor den Paketen verlangt `install.sh` 2000 MB frei unter `/var/lib` und nennt nicht zugeteilten
+LVM-Platz. Endet es über `set -e`, meldet ein ERR-Trap Datei und Zeile. **Falle:** `systemctl list-unit-files` endet ohne
+Treffer mit 1; mit `pipefail` braucht so eine Zuweisung `|| true`.
 
 **Beim Bauen aufgefallen, beides echte Fallen:**
 

@@ -34,6 +34,31 @@ PROBLEME=0
 fehler()  { PROBLEME=$((PROBLEME + 1)); printf '    %s✗%s %s\n' "$F_ROT" "$F_AUS" "$1" >&2; }
 abbruch() { fehler "$1"; exit 1; }
 
+# set -e beendet das Skript wortlos. Ohne diese Meldung stünde im Protokoll nur,
+# was zuletzt geklappt hat. $- ohne e: dort bricht nichts ab, also auch keine Meldung.
+abbruch_melden() {
+    case "$-" in *e*) ;; *) return 0 ;; esac
+    printf '    %s✗%s Unerwartet abgebrochen: %s, Zeile %s\n' "$F_ROT" "$F_AUS" "${1##*/}" "$2" >&2
+}
+set -E
+trap 'abbruch_melden "${BASH_SOURCE[0]}" "$LINENO"' ERR
+
+# Freier Platz in MB dort, wohin Pakete und Datenbanken kommen
+platz_frei() { df -Pm /var/lib 2>/dev/null | awk 'NR == 2 {print $4}'; }
+
+# Ubuntu Server teilt dem System bei der Installation oft nur einen Teil der Platte zu.
+platz_hinweis() {
+    local quelle rest
+    quelle="$(findmnt -no SOURCE --target /var/lib 2>/dev/null || true)"
+    rest="$(lvs --noheadings --units m --nosuffix -o vg_free "$quelle" 2>/dev/null | awk '{print int($1)}' || true)"
+    if [ "${rest:-0}" -ge 1000 ]; then
+        hinweis "Auf der Platte sind noch $rest MB nicht zugeteilt. So bekommt das System sie dazu:"
+        hinweis "sudo lvextend -r -l +100%FREE $quelle"
+    else
+        hinweis "Vergrößere die Platte oder schaffe Platz: sudo apt-get clean; df -h zeigt den Stand."
+    fi
+}
+
 # --- Schalter --------------------------------------------------------------
 
 JA=0
@@ -675,9 +700,11 @@ FEHLENDE_PAKETE=()
 dienste_starten() {
     command -v systemctl >/dev/null 2>&1 || return 0
 
-    local einheit
+    # || true: Für einen Dienst, den es nicht gibt (crond auf Debian), meldet systemctl
+    # einen Fehler, und mit pipefail endete hier die ganze Einrichtung.
+    local einheit muster
     for muster in 'php*-fpm.service' 'cron.service' 'crond.service'; do
-        einheit="$(systemctl list-unit-files --no-legend "$muster" 2>/dev/null | awk '{print $1}' | head -1)"
+        einheit="$(systemctl list-unit-files --no-legend "$muster" 2>/dev/null | awk '{print $1}' | head -1 || true)"
         [ -n "$einheit" ] || continue
 
         if systemctl is-active --quiet "$einheit" 2>/dev/null; then
@@ -867,10 +894,20 @@ else
     printf '\n    Es fehlen %d Paket(e):\n      %s\n\n' "${#FEHLENDE_PAKETE[@]}" "${FEHLENDE_PAKETE[*]}"
 
     if frage_ja "Jetzt mit $PM installieren?"; then
+        frei="$(platz_frei || true)"
+        if [ "${frei:-99999}" -lt 2000 ]; then
+            platz_hinweis
+            abbruch "Zu wenig Platz: nur noch $frei MB frei unter /var/lib, gebraucht werden mindestens 2000 MB, empfohlen 15 GB."
+        fi
         if pakete_installieren "${FEHLENDE_PAKETE[@]}"; then
             ok "Pakete installiert."
         else
             fehler "Nicht installiert: ${FEHLGESCHLAGENE_PAKETE[*]}"
+            frei="$(platz_frei || true)"
+            if [ "${frei:-99999}" -lt 500 ]; then
+                platz_hinweis
+                abbruch "Die Platte ist voll: nur noch $frei MB frei unter /var/lib."
+            fi
             hinweis "Alles andere ist durchgelaufen. Fehlt etwas Wichtiges, stimmt vermutlich"
             hinweis "der Paketname auf dieser Distribution nicht: apt-cache search <stichwort>"
         fi

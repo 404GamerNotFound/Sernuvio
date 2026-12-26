@@ -36,7 +36,7 @@ final class PleskImportController
 
         View::render('import/plesk', [
             'title' => t('plesk.title'),
-            'breadcrumb' => [['label' => t('plesk.title')]],
+            'breadcrumb' => [['label' => t('nav.settings'), 'url' => '/settings'], ['label' => t('plesk.title')]],
             'source' => $source,
             'fingerprints' => $source['trusted'] ? [] : PleskImport::fingerprints($source['known_hosts']),
             'inventory' => $inventory,

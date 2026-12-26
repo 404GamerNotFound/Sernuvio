@@ -342,7 +342,10 @@ final class SetupServer
             'PATH' => getenv('PATH') ?: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME' => '/root', 'LANG' => 'C.UTF-8',
             'DEBIAN_FRONTEND' => 'noninteractive'];
         $log = $this->dir . '/install.log';
-        $prozess = proc_open($befehl, [['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']], $rohre, '/', $umgebung);
+        // Beide anhängend: mit 'w' schriebe die Ausgabe an ihrer eigenen Stelle weiter und
+        // überdeckte die Fehlermeldungen.
+        file_put_contents($log, '');
+        $prozess = proc_open($befehl, [['file', '/dev/null', 'r'], ['file', $log, 'a'], ['file', $log, 'a']], $rohre, '/', $umgebung);
         if ($prozess !== false) {
             proc_close($prozess);
         } else {

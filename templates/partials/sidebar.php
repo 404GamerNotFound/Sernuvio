@@ -51,9 +51,8 @@ if (Auth::isAdmin()) {
     $items[] = ['url' => '/users', 'label' => t('nav.users'), 'icon' => 'users', 'match' => 'prefix'];
     $items[] = ['url' => '/ereignisse', 'label' => t('nav.audit'), 'icon' => 'clock', 'match' => 'prefix'];
     $items[] = ['url' => '/plans', 'label' => t('nav.plans'), 'icon' => 'package', 'match' => 'prefix'];
-    $items[] = ['url' => '/import/plesk', 'label' => t('nav.plesk_import'), 'icon' => 'upload', 'match' => 'prefix'];
     $items[] = ['url' => '/settings', 'label' => t('nav.settings'), 'icon' => 'settings',
-        'match' => 'prefix', 'except' => '/settings/system'];
+        'match' => 'prefix', 'except' => '/settings/system', 'also' => '/import/plesk'];
     $items[] = ['url' => '/settings/system', 'label' => t('nav.system'), 'icon' => 'shield', 'match' => 'exact'];
 
     // Die Servershell steht bewusst in der Verwaltung und nicht beim Hosting:
@@ -70,7 +69,8 @@ if (!Auth::isAdmin() && ($account = Auth::user()) !== null
 $isActive = static function (array $item) use ($currentPath): bool {
     return $item['match'] === 'exact'
         ? $currentPath === $item['url']
-        : str_starts_with($currentPath, $item['url']) && $currentPath !== ($item['except'] ?? null);
+        : (str_starts_with($currentPath, $item['url']) && $currentPath !== ($item['except'] ?? null))
+            || (isset($item['also']) && str_starts_with($currentPath, $item['also']));
 };
 ?>
 <div class="d-flex align-items-center">

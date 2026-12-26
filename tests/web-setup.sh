@@ -22,8 +22,9 @@ cat > "$T/projekt/install.sh" <<'E'
 printf '%s\n' "$@" > "$SERNUVIO_SETUP_DIR/args"
 env > "$SERNUVIO_SETUP_DIR/env"
 printf '==> Umgebung\n    ✓ Testlinux\n==> Spieleserver\n    ✗ Zertifikat für spiele fehlt\n'
+printf 'E: Meldung auf der Fehlerausgabe\n' >&2
 sleep 2
-printf '==> Fertig\n'
+printf '==> Fertig, und diese Zeile ist länger als die Meldung davor\n'
 exit 0
 E
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=localhost" -keyout "$T/lauf/key.pem" -out "$T/lauf/cert.pem" 2>/dev/null
@@ -84,6 +85,7 @@ pruefe "Beenden während des Laufs wirkungslos" 303 "$(status -d "_token=$TOKEN"
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '"done":true' <<<"$(c "$U/status")" && break; sleep 0.5; done
 SEITE="$(c "$U/")"
 hat "Ergebnis nennt das Problem" "Zertifikat für spiele fehlt" "$SEITE"
+hat "Fehlerausgabe bleibt im Protokoll" "E: Meldung auf der Fehlerausgabe" "$(cat "$T/lauf/install.log")"
 hat "Ergebnis nennt die Adresse" ":18443/" "$SEITE"
 
 pruefe "Schalter" "--yes --webserver=nginx --admin-email=test@example.test --admin-name=Öl \"Q\" \$(id) --server-name=server1.example.test --panel-port=18443 --no-import-websites --mysql-local --without-dns --without-analytics --without-auto-updates --hardening-ignore=203.0.113.7 10.0.0.0/8" "$(tr '\n' ' ' < "$T/lauf/args" | sed 's/ $//')"

@@ -2739,7 +2739,6 @@ return [
     'audit.action.backup_restored' => 'Copia de seguridad restaurada',
     'audit.action.api_token_created' => 'Clave de API creada',
     'audit.action.api_token_deleted' => 'Clave de API eliminada',
-    'nav.plesk_import' => 'Migrar desde Plesk',
     'plesk.title' => 'Migrar desde Plesk',
     'plesk.subtitle' => 'Importa sitios con archivos, bases de datos y buzones desde un servidor Plesk. Sernuvio se conecta por SSH, como Plesk Migrator.',
     'plesk.step_connect' => 'Conectar con el servidor Plesk',

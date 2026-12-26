@@ -2739,7 +2739,6 @@ return [
     'audit.action.backup_restored' => 'Backup restored',
     'audit.action.api_token_created' => 'API key created',
     'audit.action.api_token_deleted' => 'API key deleted',
-    'nav.plesk_import' => 'Move from Plesk',
     'plesk.title' => 'Move from Plesk',
     'plesk.subtitle' => 'Take over websites with files, databases and mailboxes from a Plesk server. Sernuvio connects over SSH, like the Plesk Migrator.',
     'plesk.step_connect' => 'Connect to the Plesk server',

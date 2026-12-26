@@ -26,6 +26,7 @@ $bereiche = [
         ['/settings/update', 'refresh', 'update.title', 'update.subtitle'],
         ['/settings/system/sync', 'copy', 'website_sync.server_setup', 'settings.hub_sync'],
         ['/settings/system/cluster', 'stack', 'cluster_setup.title', 'settings.hub_cluster'],
+        ['/import/plesk', 'upload', 'plesk.title', 'plesk.subtitle'],
     ],
 ];
 ?>
