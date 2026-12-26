@@ -4496,8 +4496,6 @@ return [
     'usage_report.servers' => 'Servidores del clúster',
     'usage_report.change' => 'Cambiar el ajuste',
     'usage_report.privacy' => 'Política de privacidad de sernuvio.de (en alemán)',
-    'usage_report.notice' => 'Una vez por hora, este panel comunica su versión, su sistema y el número de servidores del clúster a sernuvio.de, sin dominios ni datos de clientes.',
-    'usage_report.notice_link' => 'Ver o desactivar',
     'license.source' => 'Código fuente',
     'license.os_intro' => 'Sernuvio es software libre con la licencia AGPL-3.0.',
     'license.type.opensource' => 'Código abierto',

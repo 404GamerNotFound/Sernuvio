@@ -23,9 +23,6 @@ if ($userCount !== null) {
     </div>
 </div>
 
-<?php if ($usageNotice ?? false): ?>
-    <p class="small text-secondary"><?= e(t('usage_report.notice')) ?> <a href="/settings/license"><?= e(t('usage_report.notice_link')) ?></a></p>
-<?php endif; ?>
 <?php if ($alerts !== []): ?>
     <div class="card mb-4">
         <div class="card-header bg-transparent fw-medium"><?= e(t('alerts.title')) ?></div>

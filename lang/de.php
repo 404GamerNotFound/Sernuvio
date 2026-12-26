@@ -4506,8 +4506,6 @@ return [
     'usage_report.servers' => 'Server im Verbund',
     'usage_report.change' => 'Einstellung ändern',
     'usage_report.privacy' => 'Datenschutzerklärung von sernuvio.de',
-    'usage_report.notice' => 'Dieses Panel meldet einmal in der Stunde seine Version, sein System und die Zahl der Server im Verbund an sernuvio.de, ohne Domains und Kundendaten.',
-    'usage_report.notice_link' => 'Ansehen oder abschalten',
     'license.source' => 'Quellcode',
     'license.os_intro' => 'Sernuvio ist freie Software unter der AGPL-3.0.',
     'license.type.opensource' => 'Open Source',

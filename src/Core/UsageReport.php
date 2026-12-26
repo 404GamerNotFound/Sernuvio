@@ -21,8 +21,6 @@ final class UsageReport
     private const DELAY = 3600;
     private const EVERY = 3600;
     private const RETRY = 900;
-    /** So lange steht der Hinweis auf der Startseite. */
-    private const NOTICE = 14 * 86400;
     /** Namen aus payload(); ein Test vergleicht. */
     public const FIELDS = ['version', 'php', 'os', 'webserver', 'servers'];
 
@@ -60,12 +58,6 @@ final class UsageReport
         return preg_match('/^[a-z][a-z0-9._-]{0,19}( [0-9][0-9.]{0,9})?$/D', $os) === 1 ? $os : 'unknown';
     }
 
-    /** Hinweis für Administratoren, solange die Meldung neu ist. */
-    public static function notice(int $now): bool
-    {
-        return self::enabled() && $now - (int) (self::read()['since'] ?? $now) < self::NOTICE;
-    }
-
     /**
      * Für den Planer, jede Minute.
      *
@@ -83,7 +75,7 @@ final class UsageReport
             return;
         }
         $felder = implode(',', self::FIELDS);
-        // Kommt ein Feld dazu, beginnen Hinweis auf der Startseite und Zeit zum Abschalten von vorn. Was schon
+        // Kommt ein Feld dazu, beginnt die Zeit zum Abschalten von vorn. Was schon
         // gemeldet wurde, läuft solange weiter, sonst sähe jedes Update wie ein Ausfall aller Panels aus
         if (!isset($s['since']) || ($s['fields'] ?? '') !== $felder) {
             $s = ['since' => $now, 'fields' => $felder, 'known' => isset($s['sent_at']) ? (string) ($s['fields'] ?? 'version,php,os,webserver') : ''] + $s;

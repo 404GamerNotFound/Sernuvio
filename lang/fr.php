@@ -4309,8 +4309,6 @@ return [
     'usage_report.servers' => 'Serveurs du cluster',
     'usage_report.change' => 'Modifier le réglage',
     'usage_report.privacy' => 'Politique de confidentialité de sernuvio.de (en allemand)',
-    'usage_report.notice' => 'Une fois par heure, ce panneau signale sa version, son système et le nombre de serveurs du cluster à sernuvio.de, sans domaine ni donnée client.',
-    'usage_report.notice_link' => 'Voir ou désactiver',
     'license.source' => 'Code source',
     'license.os_intro' => 'Sernuvio est un logiciel libre sous licence AGPL-3.0.',
     'license.type.opensource' => 'Open source',

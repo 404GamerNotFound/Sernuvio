@@ -2863,7 +2863,6 @@ pruefe('Stündliche Meldung: was, wann und wie sie aufhört', static function ()
         $felder = static function () use (&$gesendet): array { return array_keys($gesendet[0] ?? []); };
         gleich([1, ['id', 'version', 'php', 'os', 'webserver']], [$lauf($t + 86400), $felder()], 'Bekanntes läuft weiter, das neue Feld noch nicht');
         gleich([0, 1, ['id', ...$r::FIELDS], $id], [$lauf($t + 86400 + 3000), $lauf($t + 86400 + 3600), $felder(), $gesendet[0]['id'] ?? null], 'neues Feld nach der Frist');
-        wahr($r::notice($t + 86400 * 14), 'der Hinweis steht wieder da');
         file_put_contents($datei, $stand);
         $config = new ReflectionProperty(\Sernuvio\Core\App::class, 'config');
         $alt = $config->getValue();
@@ -2874,7 +2873,6 @@ pruefe('Stündliche Meldung: was, wann und wie sie aufhört', static function ()
         $antwort = true;
         gleich([1, 0], [$lauf($jetzt + 3600), $lauf($jetzt + 90000)], 'dann Ruhe');
         $config->setValue(null, $alt);
-        wahr($r::notice($t + 86400) && !$r::notice($t + 15 * 86400), 'Hinweis nur am Anfang');
     } finally {
         $wurzel->setValue(null, $vorher);
         @unlink($tmp . '/storage/usage-report.json');

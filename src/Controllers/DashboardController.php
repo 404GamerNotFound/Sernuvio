@@ -9,7 +9,6 @@ use Sernuvio\Core\MalwareScan;
 use Sernuvio\Core\MonitorManager;
 use Sernuvio\Core\SecurityAudit;
 use Sernuvio\Core\ServerOverview;
-use Sernuvio\Core\UsageReport;
 use Sernuvio\Core\View;
 use Sernuvio\Core\WordPress;
 use Sernuvio\Repositories\CredentialRepository;
@@ -36,7 +35,6 @@ final class DashboardController
             'userCount' => $isAdmin ? (new UserRepository())->count() : null,
             'sslCount' => count(array_filter($visibleWebsites, static fn (array $w): bool => (bool) $w['ssl_enabled'])),
             'alerts' => Alerts::collect($visibleWebsites, $isAdmin, $userId),
-            'usageNotice' => $isAdmin && UsageReport::notice(time()),
             'care' => self::care($visibleWebsites, $isAdmin),
             'serverOverview' => $isAdmin && MonitorManager::isEnabled() ? ServerOverview::current() : null,
         ]);
