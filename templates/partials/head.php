@@ -4,6 +4,7 @@
 <title><?= e($title ?? '') ?> · <?= e(Sernuvio\Core\App::config('name', 'Sernuvio')) ?></title>
 <link rel="stylesheet" href="<?= e(asset('/assets/vendor/bootstrap.min.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('/assets/app.css')) ?>">
+<?= \Sernuvio\Core\Themes::head() ?>
 <?php foreach (\Sernuvio\Core\Plugins::assets('css') as $style): ?>
 <link rel="stylesheet" href="<?= e($style) ?>">
 <?php endforeach; ?>

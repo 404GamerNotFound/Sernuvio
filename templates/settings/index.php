@@ -10,6 +10,7 @@ $bereiche = [
         ['/settings/options', 'settings', 'options.title', 'settings.hub_options'],
         ['/settings/system/security', 'security', 'security.title', 'settings.hub_security'],
         ['/settings/system/notifications', 'info', 'notifications.title', 'notifications.subtitle'],
+        ['/settings/themes', 'theme-light', 'themes.title', 'themes.hub'],
         ['/settings/system/plugins', 'package', 'plugins.title', 'plugins.intro'],
         ['/settings/system/extras', 'link', 'extras.title', 'extras.intro'],
         ['/settings/system/analytics', 'activity', 'analytics.title', 'settings.hub_analytics'],

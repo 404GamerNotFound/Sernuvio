@@ -4457,6 +4457,19 @@ Administratoren). Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.in
 - Geprüft: `bash tests/docker.sh` (nachgebautes Docker). **Nicht geprüft:** die Apps mit einem echten Docker (`--real`), die Startskripte der Images
   nur gelesen; ein echter Lauf mit systemd und apt.
 
+## Themes
+
+`/settings/themes` (nur Administratoren): Farben, Rundung und Schrift des Panels über GitHub-Links. `Core\Themes`, `ThemeController`, `templates/settings/themes.php`.
+
+- **Ein Theme ist nur `theme.json`** mit Werten aus einer festen Liste, das CSS baut das Panel. **Kein fremdes CSS, keine Bilder, keine Schriften
+  nachladen:** Damit ließen sich Warnungen verstecken oder Aufrufe an Fremde melden. Unlesbare Themes werden abgelehnt (`CONTRAST`).
+- Geholt wird nur auf Knopfdruck von `raw.githubusercontent.com`; der geprüfte Stand liegt in `panel_settings` (`themes`, benutzt: `theme`) und wird bei
+  jedem Lesen noch einmal geprüft. Gilt je Panel für alle; hell oder dunkel wählt jeder selbst.
+- Standard in der Liste: `404GamerNotFound/Sernuvio-Theme-Example` (öffentlich, MIT, Vorlage samt Anleitung in der README). `resources/themes/example.json` ist
+  die mitgelieferte Fassung, bei Änderungen an beiden Stellen nachziehen. Neue Farbe: `COLORS`, `css()` und die README dort.
+- Neues CSS nimmt deshalb `--sv-*`/`--bs-*` statt fester Farben, in der Seitenleiste `--sv-sidebar-strong` statt Weiß und auf Markenfarbe `--sv-on-brand`.
+- Nicht betroffen: Web-Einrichtung, phpMyAdmin, Matomo, Webmail und die App.
+
 ## Plugins
 
 Anleitung für Autoren: `docs/plugins.md`. Ein Plugin ist ein Ordner mit `plugin.json` und `plugin.php` unter `/opt/sernuvio-plugins/<kennung>`

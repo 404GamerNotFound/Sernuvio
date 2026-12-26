@@ -3131,6 +3131,40 @@ pruefe('Plugins: kommen nicht über das Panel auf den Server', static function (
         wahr($m->isConstructor() || str_contains($doku, $m->getName() . '('), 'docs/plugins.md: ' . $m->getName());
     }
 });
+pruefe('Themes: nur Links zu GitHub, nur geprüfte Werte', static function (): void {
+    $t = \Sernuvio\Core\Themes::class;
+    $scheitert = static function (callable $f): bool {
+        try {
+            $f();
+        } catch (RuntimeException) {
+            return true;
+        }
+        return false;
+    };
+    gleich('https://raw.githubusercontent.com/a/b.c/HEAD/theme.json', $t::source(' github.com/a/b.c.git ')['raw']);
+    gleich('https://github.com/a/b', $t::source('https://www.github.com/a/b/')['link']);
+    gleich('https://raw.githubusercontent.com/a/b/main/x/y/theme.json', $t::source('https://github.com/a/b/tree/main/x/y')['raw']);
+    foreach (['', 'http://github.com/a/b', 'https://github.com/a', 'https://github.com.example.org/a/b', 'https://example.org/github.com/a/b', 'https://github.com/a/b/tree/main/../../c/d',
+        'https://github.com/../b', 'https://github.com/a/b?x=1', 'https://x@github.com/a/b', "https://github.com/a/b\n", 'https://github.com/a/b/blob/main/theme.json'] as $link) {
+        gleich(!str_contains($link, "\n"), $scheitert(static fn () => $t::source($link)), 'Link: ' . $link);
+    }
+    $roh = (string) file_get_contents(__DIR__ . '/../resources/themes/example.json');
+    $css = $t::css($t::parse($roh));
+    wahr(str_contains($css, '--sv-brand:#0f6b6f') && str_contains($css, '--sv-on-brand:#000000'), 'Schrift auf hellen Knöpfen wird dunkel');
+    wahr(preg_match('/[<>@\\\\]|url|expression/i', $css) !== 1, 'das CSS kann weder nachladen noch ausbrechen');
+    $mit = static fn (array $neu): callable => static fn () => $t::parse((string) json_encode(array_replace_recursive(json_decode($roh, true), $neu)));
+    foreach ([['light' => ['primary' => '#fff;}body{display:none']], ['light' => ['primary' => 'red']], ['light' => ['primary' => "#ffffff\n"]], ['light' => 'x'], ['radius' => '6px'], ['radius' => 99],
+        ['font' => 'Comic'], ['name' => ''], ['name' => ['x']], ['light' => ['text' => '#fefefe']], ['dark' => ['sidebar_text' => '#071418']]] as $neu) {
+        wahr($scheitert($mit($neu)), 'abgelehnt: ' . json_encode($neu));
+    }
+    wahr($scheitert(static fn () => $t::parse('{"name":"x"}')) && $scheitert(static fn () => $t::parse('<html>')), 'ohne Farben oder ohne JSON');
+    wahr(!isset($t::parse((string) json_encode(['css' => 'x', 'light' => ['evil' => 'x']] + json_decode($roh, true)))['css']), 'Unbekanntes fällt weg');
+    $nur = $t::css($t::parse('{"name":"x","dark":{"primary":"#4fb8ae"}}'));
+    wahr(!str_contains($nur, '"light"') && str_contains($nur, '"dark"'), 'ein Modus genügt');
+    // Die Vorgaben müssen selbst durch die Prüfung kommen
+    $t::parse((string) json_encode(['name' => 'x'] + $t::COLORS));
+    wahr(!str_contains((string) file_get_contents(__DIR__ . '/../src/Core/Themes.php'), 'FOLLOWLOCATION => true'), 'keine Umleitung auf fremde Ziele');
+});
 pruefe('lang: Platzhalter stimmen in allen Sprachen überein', static function (): void {
     $platzhalter = static function (string $text): array {
         preg_match_all('/(?<![\w:\/.\[]):[a-z_]+\d?|%[sd]/', $text, $m);

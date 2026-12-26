@@ -44,6 +44,7 @@ use Sernuvio\Controllers\PaymentWebhookController;
 use Sernuvio\Controllers\PlanController;
 use Sernuvio\Controllers\PhpSettingController;
 use Sernuvio\Controllers\PluginController;
+use Sernuvio\Controllers\ThemeController;
 use Sernuvio\Controllers\ProtectController;
 use Sernuvio\Controllers\VpnController;
 use Sernuvio\Controllers\ProtectionController;
@@ -413,6 +414,11 @@ $router->post('/settings/system/sync', [WebsiteSyncController::class, 'addServer
 $router->post('/settings/system/composer', [SettingsController::class, 'provisionComposer'], admin: true);
 
 $router->get('/settings/update', [UpdateController::class, 'show'], admin: true);
+$router->get('/settings/themes', [ThemeController::class, 'index'], admin: true);
+$router->post('/settings/themes', [ThemeController::class, 'add'], admin: true);
+$router->post('/settings/themes/activate', [ThemeController::class, 'activate'], admin: true);
+$router->post('/settings/themes/{theme}/refresh', [ThemeController::class, 'refresh'], admin: true);
+$router->post('/settings/themes/{theme}/delete', [ThemeController::class, 'destroy'], admin: true);
 $router->get('/settings/system/plugins', [PluginController::class, 'index'], admin: true);
 $router->get('/settings/system/plugins/{plugin}', [PluginController::class, 'settings'], admin: true);
 $router->post('/settings/system/plugins/{plugin}', [PluginController::class, 'save'], admin: true);
