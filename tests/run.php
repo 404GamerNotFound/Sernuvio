@@ -2987,6 +2987,37 @@ pruefe('Spieleserver mit einem Klick: wann, und nur vom eigenen Panel aus', stat
         wahr(preg_match('/^        (?:-\w\|)?' . $s . (str_ends_with($s, '=') ? '\*' : '') . '(?:\|[^)]*)?\)/m', $install) === 1, 'install.sh kennt ' . $s);
     }
 });
+pruefe('Durchgang abbrechen: wartend sofort, laufend über den Helfer', static function (): void {
+    $u = \Sernuvio\Core\UpdateManager::class;
+    $cfg = new \ReflectionProperty(\Sernuvio\Core\App::class, 'config');
+    $alt = $cfg->isInitialized() ? $cfg->getValue() : null;
+    $tmp = sys_get_temp_dir() . '/sv-cancel-' . bin2hex(random_bytes(4));
+    mkdir($tmp);
+    $cfg->setValue(null, ['update' => ['enabled' => true, 'jobs_dir' => $tmp, 'command' => 'true']] + (array) $alt);
+    try {
+        $m = new $u();
+        gleich(false, $m->cancel(), 'nichts da');
+        $id = $m->createJob($u::ACTION_CHECK);
+        wahr($m->busy() && $m->cancel() && !$m->busy(), 'wartender Auftrag ist sofort weg');
+        gleich([$u::JOB_FAILED, false], [$m->jobs(1)[0]['status'], $m->jobs(1)[0]['cancelling']]);
+        file_put_contents($tmp . '/29991231-000000-00000a.json', '{"action":"upgrade"}');
+        touch($tmp . '/29991231-000000-00000a.running');
+        wahr($m->cancel() && is_file($tmp . '/29991231-000000-00000a.cancel') && $m->jobs(1)[0]['cancelling'], 'laufender bekommt den Wunsch');
+        wahr($m->busy(), 'und gilt weiter als laufend, bis der Helfer ihn beendet hat');
+        touch($tmp . '/29991231-000000-00000a.cancel', time() - 300);
+        clearstatcache();
+        gleich(false, $m->jobs(1)[0]['cancelling'], 'nach drei Minuten noch einmal möglich');
+        wahr(\Sernuvio\Core\AppBridge::allows('POST', '/settings/update/cancel'), 'auch in der App');
+        wahr(!in_array($u::CANCEL, $u::ACTIONS, true), 'kein Auftrag');
+        wahr(str_contains((string) file_get_contents(__DIR__ . '/../templates/settings/update.php'), 'data-sv-poll'), 'die Seite sieht selbst nach');
+    } finally {
+        array_map('unlink', glob($tmp . '/*') ?: []);
+        rmdir($tmp);
+        if ($alt !== null) {
+            $cfg->setValue(null, $alt);
+        }
+    }
+});
 pruefe('Panel-Update: nur unterschriebene Angaben zählen', static function (): void {
     $paar = sodium_crypto_sign_keypair();
     $offen = base64_encode(sodium_crypto_sign_publickey($paar));

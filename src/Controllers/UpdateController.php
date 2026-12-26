@@ -62,6 +62,29 @@ final class UpdateController
         $this->queue(UpdateManager::ACTION_UPGRADE, 'flash.update_started');
     }
 
+    /** Den laufenden Durchgang abbrechen, hier oder auf einem Hosting-Server (Feld „node“). */
+    public function cancel(array $params = []): void
+    {
+        $manager = $this->open();
+        $knoten = Input::int('node');
+        try {
+            if ($knoten > 0) {
+                $antwort = ClusterUpdates::dispatch(UpdateManager::CANCEL, [$knoten])[$knoten] ?? throw new RuntimeException(t('hosting.invalid_request'));
+                if (!$antwort['ok']) {
+                    throw new RuntimeException($antwort['name'] . ': ' . $antwort['message']);
+                }
+            }
+            $etwas = $knoten > 0 || $manager->cancel();
+            if ($etwas) {
+                AuditLog::record('update_cancelled', $antwort['name'] ?? '');
+            }
+            Flash::set('success', t($etwas ? 'update.cancel_started' : 'update.cancel_nothing'));
+        } catch (RuntimeException $fehler) {
+            Flash::set('error', $fehler->getMessage());
+        }
+        Response::redirect('/settings/update');
+    }
+
     /** Bei sernuvio.de nach einer neuen Version des Panels fragen. */
     public function panelCheck(array $params = []): void
     {

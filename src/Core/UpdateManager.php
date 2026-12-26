@@ -28,6 +28,9 @@ final class UpdateManager
     public const ACTION_GAMES = 'games';
     public const ACTIONS = [self::ACTION_CHECK, self::ACTION_UPGRADE, self::ACTION_PANEL];
 
+    /** Kein Auftrag, sondern die Bitte an einen Hosting-Server, seinen Durchgang abzubrechen. */
+    public const CANCEL = 'cancel';
+
     public const JOB_PENDING = 'pending';
     public const JOB_RUNNING = 'running';
     public const JOB_DONE = 'done';
@@ -314,6 +317,35 @@ final class UpdateManager
     }
 
     /**
+     * Den laufenden oder wartenden Durchgang abbrechen. Wartet er noch, ist er sofort weg. Läuft er, beendet ihn der
+     * Helfer; ein zweiter, gleich mit gestarteter hilft nach, falls der erste nicht mehr reagiert.
+     *
+     * @return bool war überhaupt etwas abzubrechen?
+     */
+    public function cancel(): bool
+    {
+        $gefunden = $laeuft = false;
+        foreach ($this->jobs(20) as $job) {
+            $basis = $this->jobsDir() . '/' . $job['id'];
+            if ($job['status'] === self::JOB_PENDING) {
+                file_put_contents($basis . '.log', t('update.cancelled') . "\n", FILE_APPEND | LOCK_EX);
+                touch($basis . '.' . self::JOB_FAILED);
+                $gefunden = true;
+            } elseif ($job['status'] === self::JOB_RUNNING) {
+                if (!touch($basis . '.cancel')) {
+                    throw new RuntimeException(t('msg.auftrag_konnte_nicht_geschrieben_werden', ['v1' => $basis . '.cancel']));
+                }
+                $gefunden = $laeuft = true;
+            }
+        }
+        if ($laeuft) {
+            $this->startWorker();
+        }
+
+        return $gefunden;
+    }
+
+    /**
      * Alte Durchgänge wegräumen.
      *
      * Bei einem täglichen Zeitplan kämen sonst dreihundertfünfundsechzig
@@ -337,7 +369,7 @@ final class UpdateManager
         rsort($ids, SORT_STRING);
 
         foreach (array_slice($ids, $behalten) as $alt) {
-            foreach (['.json', '.log', '.done', '.failed', '.running'] as $endung) {
+            foreach (['.json', '.log', '.done', '.failed', '.running', '.cancel'] as $endung) {
                 @unlink($directory . '/' . $alt . $endung);
             }
         }
@@ -373,7 +405,7 @@ final class UpdateManager
     /**
      * Aufträge, neueste zuerst.
      *
-     * @return list<array{id: string, action: string, created_at: string, status: string, log: string, data: array<string, mixed>}>
+     * @return list<array{id: string, action: string, created_at: string, status: string, cancelling: bool, log: string, data: array<string, mixed>}>
      */
     public function jobs(int $limit = 10): array
     {
@@ -402,6 +434,8 @@ final class UpdateManager
                 'action' => (string) ($auftrag['action'] ?? ''),
                 'created_at' => (string) ($auftrag['created_at'] ?? ''),
                 'status' => $this->jobStatus($directory, $id),
+                // Hat es nach drei Minuten nicht geklappt, lässt es sich noch einmal versuchen
+                'cancelling' => time() - (int) @filemtime($directory . '/' . $id . '.cancel') < 180,
                 'log' => $this->jobLog($directory, $id),
                 'data' => array_diff_key($auftrag, ['id' => 1, 'action' => 1, 'created_at' => 1]),
             ];

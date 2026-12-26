@@ -30,6 +30,13 @@ const CONFIG_FILE = '/etc/sernuvio/update.conf';
 const LOCK_FILE = '/run/sernuvio-update.lock';
 const MAX_LOG = 256 * 1024;
 
+/** So lange darf ein abgebrochener Befehl aufräumen, etwa eine halb eingespielte Version zurückrollen. */
+const CANCEL_GRACE = 60;
+/** So lange wartet ein neuer Helfer, bis der abgebrochene von selbst aufgehört hat. */
+const FORCE_AFTER = 90;
+/** Wartet ein Auftrag länger, gilt er im Panel als gescheitert. Dann darf er nicht Stunden später doch noch loslaufen. */
+const PENDING_MAX = 900;
+
 // Das Panel selbst ('panel'): Adresse und Schlüssel stehen fest hier, nie im Auftrag.
 const RELEASE_SERVER = 'https://sernuvio.de';
 const RELEASE_KEY = 'u1kDBo0bS52iQiKnRnoVuqk9MJrSXvtlwSLv8sVgcC8=';
@@ -143,8 +150,9 @@ function closeOrphans(string $jobsDir): void
     foreach (glob($jobsDir . '/*.running') ?: [] as $marke) {
         $basis = substr($marke, 0, -strlen('.running'));
         if (preg_match('#/[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$#D', $basis) === 1) {
-            @file_put_contents($basis . '.log', "Dieser Lauf wurde unterbrochen.\n", FILE_APPEND | LOCK_EX);
+            @file_put_contents($basis . '.log', is_file($basis . '.cancel') ? "Abgebrochen.\n" : "Dieser Lauf wurde unterbrochen.\n", FILE_APPEND | LOCK_EX);
             touch($basis . '.failed');
+            @unlink($basis . '.cancel');
             unlink($marke);
         }
     }
@@ -163,14 +171,97 @@ function takeLock($lock): bool
     return false;
 }
 
+/** Soll der laufende Auftrag abgebrochen werden? Das Panel legt dafür eine leere Datei daneben. */
+function cancelRequested(string $jobsDir): bool
+{
+    foreach (glob($jobsDir . '/*.cancel') ?: [] as $wunsch) {
+        if (is_file(substr($wunsch, 0, -strlen('.cancel')) . '.running')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** Ein Programm samt allem, was es gestartet hat, von unten nach oben. @return list<int> */
+function processTree(int $pid): array
+{
+    $kinder = [];
+    foreach (glob('/proc/[0-9]*/stat') ?: [] as $datei) {
+        // Der Name in Klammern darf selbst Leerzeichen und Klammern enthalten
+        if (preg_match('/^(\d+) \(.*\) \S (\d+) /s', (string) @file_get_contents($datei), $m) === 1) {
+            $kinder[(int) $m[2]][] = (int) $m[1];
+        }
+    }
+    $aus = [];
+    $offen = [$pid];
+    while ($offen !== []) {
+        $p = array_pop($offen);
+        if (!in_array($p, $aus, true)) {
+            $aus[] = $p;
+            array_push($offen, ...($kinder[$p] ?? []));
+        }
+    }
+
+    return array_reverse($aus);
+}
+
+/** Andere Läufe dieses Helfers, die noch leben. @return list<int> */
+function otherHelpers(): array
+{
+    $aus = [];
+    foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $datei) {
+        $pid = (int) basename(dirname($datei));
+        $teile = explode("\0", (string) @file_get_contents($datei));
+        // „/usr/bin/php /usr/local/sbin/sernuvio-update“, nicht das sudo davor
+        if ($pid !== getmypid() && ($teile[1] ?? '') === __FILE__ && str_starts_with(basename($teile[0]), 'php')) {
+            $aus[] = $pid;
+        }
+    }
+
+    return $aus;
+}
+
 /**
- * @param ?callable(string): void $live bekommt die bisherige Ausgabe, während der Befehl noch läuft
+ * Der Lauf soll aufhören, tut es aber nicht: beenden und die Sperre neu anlegen, falls ein Überbleibsel sie noch hält.
+ *
+ * @return resource|false
+ */
+function forceLock()
+{
+    foreach (otherHelpers() as $pid) {
+        foreach (processTree($pid) as $p) {
+            if ($p > 1 && $p !== getmypid()) {
+                posix_kill($p, 9);
+            }
+        }
+    }
+    @unlink(LOCK_FILE);
+    $lock = openLock();
+
+    return $lock !== false && takeLock($lock) ? $lock : false;
+}
+
+/** 'e': Die Programme, die hier gestartet werden, dürfen die Sperre nicht erben. @return resource|false */
+function openLock()
+{
+    $lock = @fopen(LOCK_FILE, 'ce');
+    // Das Panel sieht nach, ob sie frei ist
+    @chmod(LOCK_FILE, 0644);
+
+    return $lock;
+}
+
+/**
+ * @param ?callable(?string): bool $live bekommt die bisherige Ausgabe, während der Befehl noch läuft; mit null gefragt, ob er abbrechen soll
  * @return array{code: int, output: string}
  */
 function run(string $command, int $timeout, ?callable $live = null): array
 {
     $descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-    $process = proc_open('exec ' . $command, $descriptors, $pipes, null, [
+    // In einer eigenen Prozessgruppe, damit sich mit dem Programm auch alles beenden lässt, was es gestartet hat
+    $gruppe = is_executable('/usr/bin/setsid');
+    $process = proc_open('exec ' . ($gruppe ? '/usr/bin/setsid ' : '') . $command, $descriptors, $pipes, null, [
         'DEBIAN_FRONTEND' => 'noninteractive',
 
         // Ubuntu bringt seit 22.04 needrestart mit. Es hängt sich als
@@ -200,6 +291,11 @@ function run(string $command, int $timeout, ?callable $live = null): array
     $ende = time() + $timeout;
     $ausgabe = '';
     $gezeigt = [0, 0];
+    $abbruch = 0;
+    $beende = static function (int $signal) use ($process, $gruppe): void {
+        $pid = (int) proc_get_status($process)['pid'];
+        $gruppe && $pid > 1 ? posix_kill(-$pid, $signal) : proc_terminate($process, $signal);
+    };
 
     while (true) {
         $status = proc_get_status($process);
@@ -224,8 +320,16 @@ function run(string $command, int $timeout, ?callable $live = null): array
         if (time() > $ende) {
             // 9 statt SIGKILL: die Konstante kommt aus pcntl, und die
             // Erweiterung ist auf einem Webserver oft nicht geladen.
-            proc_terminate($process, 9);
+            $beende(9);
             $ausgabe .= "\nAbgebrochen: Zeitlimit überschritten.\n";
+            break;
+        }
+        if ($live !== null && $abbruch === 0 && $live(null) === true) {
+            $abbruch = time();
+            $ausgabe .= "\nAbbruch angefordert.\n";
+            $beende(15);
+        } elseif ($abbruch > 0 && time() - $abbruch > CANCEL_GRACE) {
+            $beende(9);
             break;
         }
 
@@ -242,7 +346,8 @@ function run(string $command, int $timeout, ?callable $live = null): array
     $code = proc_close($process);
     $code = $code === -1 ? $status['exitcode'] : $code;
 
-    return ['code' => $code, 'output' => substr($ausgabe, 0, MAX_LOG)];
+    // Abgebrochen ist nie „gut“, auch wenn das Programm sich höflich mit 0 verabschiedet
+    return ['code' => $abbruch > 0 && $code === 0 ? 130 : $code, 'output' => substr($ausgabe, 0, MAX_LOG)];
 }
 
 /**
@@ -474,11 +579,25 @@ $jobsDir = (string) $config['jobs_dir'];
 
 // Nur ein Lauf gleichzeitig: zwei apt-Prozesse streiten sonst um die Sperre
 // der Paketverwaltung, und beide scheitern.
-$lock = @fopen(LOCK_FILE, 'c');
-if ($lock === false || !takeLock($lock)) {
+$lock = openLock();
+$frei = $lock !== false && takeLock($lock);
+// Ein Lauf, der abgebrochen werden soll, bekommt Zeit zum Aufhören. Danach wird er beendet
+for ($bis = time() + FORCE_AFTER; !$frei && $lock !== false && cancelRequested($jobsDir) && time() < $bis;) {
+    sleep(1);
+    $frei = takeLock($lock);
+}
+$erzwungen = !$frei && cancelRequested($jobsDir);
+if ($erzwungen) {
+    $lock = forceLock();
+    $frei = $lock !== false;
+}
+if (!$frei) {
     exit(0);
 }
 closeOrphans($jobsDir);
+if ($erzwungen && isset($profile['repair'])) {
+    run((string) $profile['repair'], 300);
+}
 
 $statusDatei = $jobsDir . '/status.json';
 $status = [];
@@ -504,6 +623,11 @@ foreach ($auftraege as $datei) {
         continue;
     }
     if (is_file($basis . '.done') || is_file($basis . '.failed') || is_file($basis . '.running')) {
+        continue;
+    }
+    if (time() - (int) @filemtime($datei) > PENDING_MAX) {
+        @file_put_contents($basis . '.log', "Der Auftrag kam nicht rechtzeitig an die Reihe.\n", FILE_APPEND | LOCK_EX);
+        touch($basis . '.failed');
         continue;
     }
 
@@ -536,8 +660,13 @@ foreach ($auftraege as $datei) {
         @file_put_contents($basis . '.log', substr($protokoll, 0, MAX_LOG), LOCK_EX);
     };
 
-    $live = static function (string $ausgabe) use (&$protokoll, $basis): void {
-        @file_put_contents($basis . '.log', substr($protokoll . $ausgabe, 0, MAX_LOG), LOCK_EX);
+    $live = static function (?string $ausgabe) use (&$protokoll, $basis): bool {
+        if ($ausgabe !== null) {
+            @file_put_contents($basis . '.log', substr($protokoll . $ausgabe, 0, MAX_LOG), LOCK_EX);
+        }
+        clearstatcache(true, $basis . '.cancel');
+
+        return is_file($basis . '.cancel');
     };
 
     $log('Auftrag ' . $id . ' (' . $aktion . ') gestartet um ' . gmdate('c'));
@@ -547,6 +676,7 @@ foreach ($auftraege as $datei) {
             : updatePanel((string) $config['release_server'], (int) $config['timeout'], $log, $live);
         $log('Beendet um ' . gmdate('c'));
         @unlink($basis . '.running');
+        @unlink($basis . '.cancel');
         touch($basis . ($gut ? '.done' : '.failed'));
         continue;
     }
@@ -557,6 +687,9 @@ foreach ($auftraege as $datei) {
     $log($ergebnis['output']);
 
     $fehlgeschlagen = $ergebnis['code'] !== 0;
+
+    // Dazwischen abgebrochen: Das Upgrade beginnt dann gar nicht erst
+    $fehlgeschlagen = $fehlgeschlagen || $live(null);
 
     if (!$fehlgeschlagen && $aktion === 'upgrade') {
         if (isset($profile['repair'])) {
@@ -570,6 +703,12 @@ foreach ($auftraege as $datei) {
         $ergebnis = run((string) $profile['upgrade'], (int) $config['timeout'], $live);
         $log($ergebnis['output']);
         $fehlgeschlagen = $ergebnis['code'] !== 0;
+
+        // Mitten in der Arbeit abgebrochen, bleibt dpkg sonst halb fertig liegen und verweigert auch die Sicherheitsupdates
+        if ($live(null) && isset($profile['repair'])) {
+            $log('> ' . $profile['repair']);
+            $log(run((string) $profile['repair'], 300)['output']);
+        }
 
         $status['last_upgrade_at'] = gmdate('c');
         $status['last_upgrade_ok'] = !$fehlgeschlagen;
@@ -599,6 +738,7 @@ foreach ($auftraege as $datei) {
     @chmod($statusDatei, 0644);
 
     @unlink($basis . '.running');
+    @unlink($basis . '.cancel');
     touch($basis . ($fehlgeschlagen ? '.failed' : '.done'));
     $log('Beendet um ' . gmdate('c'));
     $bearbeitet++;

@@ -26,6 +26,7 @@ jobs:
           composer dump-autoload --quiet
           php bin/check-translations.php | tail -n 1
           php tests/run.php
+          bash tests/update.sh
       - name: Paket bauen und unterschreiben
         env:
           SERNUVIO_RELEASE_KEY: ${{ secrets.SERNUVIO_RELEASE_KEY }}

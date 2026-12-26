@@ -149,7 +149,7 @@ final class AppBridge
         '/games/{id}/backup', '/games/{id}/variable', '/games/{id}/network', '/games/{id}/schedule',
         '/games/{id}/settings', '/games/{id}/delete', '/games/{id}/download',
         '/settings/options', '/settings/protection/fail2ban', '/settings/protection/unban', '/settings/protection/updates',
-        '/settings/update/panel', '/settings/update/panel/check', '/settings/update/nodes', '/settings/update/check', '/settings/update/upgrade',
+        '/settings/update/panel', '/settings/update/panel/check', '/settings/update/nodes', '/settings/update/cancel', '/settings/update/check', '/settings/update/upgrade',
         '/settings/themes', '/settings/themes/activate', '/settings/themes/custom', '/settings/themes/{theme}/refresh', '/settings/themes/{theme}/delete',
         '/settings/system/plugins/{plugin}', '/settings/system/plugins/{plugin}/toggle', '/servers/{id}/certificate',
         '/settings/php/install', '/settings/php/source', '/settings/system/composer', '/settings/system/ports',

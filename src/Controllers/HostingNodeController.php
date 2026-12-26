@@ -119,6 +119,11 @@ final class HostingNodeController
             }
 
             $aktion = $this->text($input, 'action', 10);
+            if ($aktion === UpdateManager::CANCEL) {
+                $updates->cancel();
+
+                return $this->updateReport($updates);
+            }
             if (!in_array($aktion, UpdateManager::ACTIONS, true)) {
                 throw new RuntimeException(t('hosting.invalid_request'));
             }

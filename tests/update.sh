@@ -59,6 +59,20 @@ hat 'das Panel sieht die Sperre' belegt "$(php -r "$FREI" "$PROJEKT/src/Core/Pro
 wait; hat 'und ihr Ende' frei "$(php -r "$FREI" "$PROJEKT/src/Core/ProcessRunner.php" "$T/run/sernuvio-update.lock")"
 hat 'danach vollständig' 'Ende apt' "$(cat "$T/jobs/$E.log")"; hat 'nichts doppelt' 1 "$(grep -c 'Setting up php8.4-fpm' "$T/jobs/$E.log")"
 
+echo 'Abbrechen'
+F=20260101-000005-00000f; echo '{"action":"upgrade"}' > "$T/jobs/$F.json"; : > "$T/aufrufe"; php "$T/helfer" & sleep 2; touch "$T/jobs/$F.cancel"; wait
+A="$(cat "$T/jobs/$F.log"; ls "$T/jobs" | grep "$F")"; hat 'gilt als gescheitert' "$F.failed" "$A"; hat 'mit Grund' 'Abbruch angefordert' "$A"; hat_nicht 'apt kam nicht ans Ende' 'Ende apt' "$A"
+hat_nicht 'der Wunsch ist erledigt' "$F.cancel" "$A"; hat 'danach räumt dpkg auf' 'dpkg --force' "$(tail -n 2 "$T/aufrufe")"
+G=20260101-000006-00000a; echo '{"action":"check"}' > "$T/jobs/$G.json"; touch -t 202601010000 "$T/jobs/$G.json"; php "$T/helfer"
+hat 'ein vergessener Auftrag läuft nicht Stunden später los' "$G.failed" "$(ls "$T/jobs")"
+if [ -d /proc/self ]; then # Linux: ein Lauf, der auf nichts hört
+    H=20260101-000007-00000b; sed -i 's/FORCE_AFTER = 90/FORCE_AFTER = 2/' "$T/helfer"
+    printf '#!/usr/bin/env bash\ntrap "" TERM\ncase "$*" in *upgrade) sleep 300 & wait; sleep 300 ;; esac\n' > "$T/bin/apt-get"
+    echo '{"action":"upgrade"}' > "$T/jobs/$H.json"; php "$T/helfer" & sleep 2; touch "$T/jobs/$H.cancel"
+    ANFANG=$(date +%s); php "$T/helfer"; hat 'ein zweiter Helfer beendet ihn' "$H.failed" "$(ls "$T/jobs")"; hat 'zügig' ja "$([ $(($(date +%s) - ANFANG)) -lt 15 ] && echo ja)"
+    hat 'mit allem, was er gestartet hat' 0 "$(pgrep -fc 'sleep 300' || true)"; wait 2>/dev/null
+fi
+
 echo 'Spieleserver einrichten'
 mkdir -p "$T/projekt/deploy"; chmod 755 "$T/projekt" "$T/projekt/deploy"; echo "Projekt: $T/projekt" > "$T/etc/sernuvio/installed"
 printf 'printf "%%s\\n" "$@"; [ ! -e "$T/kaputt" ]\n' > "$T/projekt/install.sh"

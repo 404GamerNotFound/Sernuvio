@@ -430,6 +430,7 @@ $router->get('/settings/system/docker', [DockerController::class, 'overview'], a
 $router->post('/settings/update/panel', [UpdateController::class, 'panelUpgrade'], admin: true);
 $router->post('/settings/update/nodes', [UpdateController::class, 'nodesUpgrade'], admin: true);
 $router->post('/settings/update/panel/check', [UpdateController::class, 'panelCheck'], admin: true);
+$router->post('/settings/update/cancel', [UpdateController::class, 'cancel'], admin: true);
 $router->post('/settings/update/check', [UpdateController::class, 'check'], admin: true);
 $router->post('/settings/update/upgrade', [UpdateController::class, 'upgrade'], admin: true);
 

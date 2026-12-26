@@ -46,7 +46,8 @@ trait AppPanelScreens
         return self::screen(t('update.title'), [
             self::section('', [
                 $d['readiness']['ok'] ? null : self::text(trim($d['readiness']['reason'] . ' ' . $d['readiness']['hint']), 'warn'),
-                $d['busy'] ? self::text(t('update.running'), 'info') : null,
+                $d['busy'] ? self::text(t(array_filter($d['jobs'], static fn (array $j): bool => $j['cancelling'] ?? false) !== [] ? 'update.cancelling' : 'update.running'), 'info') : null,
+                $d['busy'] ? self::button(self::act(t('update.cancel'), '/settings/update/cancel', confirm: t('update.cancel_confirm'), icon: 'close')) : null,
                 $d['status']['reboot_required'] ? self::text(t('update.reboot_required'), 'warn') : null,
             ]),
             self::section(t('panel_update.title'), [

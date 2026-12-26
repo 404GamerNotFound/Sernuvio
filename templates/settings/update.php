@@ -71,9 +71,21 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
 </div>
 
 <?php if ($busy): ?>
-    <div class="alert alert-info d-flex align-items-start gap-2">
+    <?php $lauf = array_values(array_filter($jobs, static fn (array $j): bool => in_array($j['status'], [UpdateManager::JOB_PENDING, UpdateManager::JOB_RUNNING], true)))[0] ?? null; ?>
+    <div class="alert alert-info d-flex flex-wrap align-items-start gap-2" data-sv-poll="5">
         <?= icon('refresh', 'mt-1 flex-shrink-0') ?>
-        <div><?= e(t('update.running')) ?></div>
+        <div class="flex-grow-1 min-w-0">
+            <?= e(t(($lauf['cancelling'] ?? false) ? 'update.cancelling' : 'update.running')) ?>
+            <?php if ($lauf !== null): ?>
+                <div class="small"><?= e(t('update.job_' . $lauf['action'])) ?> · <?= e(t('update.since', ['time' => date('d.m.Y H:i', (int) strtotime($lauf['created_at']))])) ?></div>
+            <?php endif; ?>
+        </div>
+        <?php if ($lauf !== null && !$lauf['cancelling']): ?>
+            <form method="post" action="/settings/update/cancel" data-sv-confirm="<?= e(t('update.cancel_confirm')) ?>">
+                <?= csrf_field() ?>
+                <button type="submit" class="btn btn-sm sv-chip"><?= e(t('update.cancel')) ?></button>
+            </form>
+        <?php endif; ?>
     </div>
 <?php endif; ?>
 
@@ -159,7 +171,15 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
                 <li class="list-group-item">
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                         <span class="fw-medium"><?= e($knoten['name']) ?></span>
-                        <span class="badge border <?= $ton ?>"><?= e($text) ?></span>
+                        <span class="d-flex align-items-center gap-2">
+                            <?php if ($knoten['reachable'] && $knoten['busy']): ?>
+                                <form method="post" action="/settings/update/cancel" data-sv-confirm="<?= e(t('update.cancel_confirm')) ?>">
+                                    <?= csrf_field() ?><input type="hidden" name="node" value="<?= (int) $id ?>">
+                                    <button type="submit" class="btn btn-sm sv-chip"><?= e(t('update.cancel')) ?></button>
+                                </form>
+                            <?php endif; ?>
+                            <span class="badge border <?= $ton ?>"><?= e($text) ?></span>
+                        </span>
                     </div>
                     <?php if ($knoten['manual'] ?? false): ?>
                         <div class="small mt-1 text-warning-emphasis"><?= e(t('update.node_manual')) ?></div>

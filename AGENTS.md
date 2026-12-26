@@ -1233,6 +1233,11 @@ beendet systemd beim Neustart den Helfer samt apt, und dpkg bleibt halb fertig l
 (`detach()`), bringen Liegengebliebenes mit `dpkg --configure -a` zu Ende und schließen verwaiste Läufe (`closeOrphans()`). Das Panel erkennt einen abgebrochenen Lauf daran, dass
 niemand mehr die Sperre hält (`ProcessRunner::lockFree()`). Neue Helfer, die Pakete einspielen, brauchen dasselbe. Test: `bash tests/update.sh`; mit echtem systemd ungetestet.
 
+**Abbrechen** (`UpdateManager::cancel()`, `POST /settings/update/cancel`, auch für Hosting-Server und in der App): Ein wartender Auftrag ist sofort weg. Für einen laufenden legt
+das Panel `<id>.cancel` daneben. Der Helfer beendet dann die ganze Prozessgruppe (`setsid`), erst mit TERM, nach 60 Sekunden mit KILL, damit `apply-release.sh` zurückrollen kann, und
+lässt danach `dpkg --configure -a` laufen. Reagiert er nicht, beendet ihn nach 90 Sekunden ein zweiter Helfer (`forceLock()`). Die Sperre wird nicht vererbt (`'ce'`), sonst hielte sie
+ein übrig gebliebenes Programm. Anlass (26.12.2026): „läuft“ stand stundenlang da. Die Seite lud sich nicht neu (`data-sv-poll` fehlte), und ein hängender Lauf galt zwei Stunden als laufend.
+
 **Neustarts gibt es nicht.** Ob einer nötig ist, steht im Status (`/var/run/reboot-required`);
 auslösen muss ihn ein Mensch. Ein Panel, das seinen eigenen Server neu startet, ist eines, das
 man danach womöglich nicht mehr erreicht.
