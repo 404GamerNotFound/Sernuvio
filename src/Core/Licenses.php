@@ -64,6 +64,7 @@ final class Licenses
         ['wimlib', 'GPL-3.0-or-later', 'https://wimlib.net', ['/usr/bin/wimlib-imagex']],
         ['cdrkit (genisoimage)', 'GPL-2.0-only', 'https://packages.debian.org/source/stable/cdrkit', ['/usr/bin/genisoimage']],
         ['7-Zip', 'LGPL-2.1-or-later', 'https://www.7-zip.org', ['/usr/bin/7z', '/usr/bin/7zz']],
+        ['SteamCMD', 'Steam Subscriber Agreement', 'https://store.steampowered.com/subscriber_agreement/', ['/var/lib/sernuvio-steam/steamcmd_linux.tar.gz']],
         ['Pterodactyl Panel', 'MIT', 'https://pterodactyl.io', ['/var/www/pterodactyl/artisan']],
         ['Pterodactyl Wings', 'MIT', 'https://pterodactyl.io', ['/usr/local/bin/wings']],
         ['Git', 'GPL-2.0-only', 'https://git-scm.com', ['/usr/bin/git']],

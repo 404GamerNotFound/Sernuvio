@@ -67,7 +67,7 @@ deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           sernuvio-sync-bridge.socket, sernuvio-sync-bridge@.service,
                           sernuvio-sync-catalog.service samt .timer; sernuvio-node und
                           node.ini.example (Node.js-Anwendungen), sernuvio-firewall,
-                          sernuvio-vm (virtuelle Maschinen mit Incus), sernuvio-sitetool und sitetool.ini.example (WordPress,
+                          sernuvio-vm (virtuelle Maschinen mit Incus), sernuvio-steam (Spieleserver mit SteamCMD), sernuvio-sitetool und sitetool.ini.example (WordPress,
                           Schadcode-Suche), sernuvio-phpapp und phpapp.ini.example
                           (Laravel), sernuvio-docker und docker.ini.example (Container)
 docs/api.md               REST-API und MCP-Server, für Nutzer
@@ -257,6 +257,8 @@ bash tests/protect.sh                                # Helfer für Fail2ban und 
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
 sudo php bin/plugin.php install|remove|off|on …; php bin/plugin.php list|check|new|run   # Plugins, siehe docs/plugins.md
+bash tests/steam.sh                                  # Helfer für Steam-Spieleserver prüfen (ändert nichts)
+sudo sernuvio-steam --setup                          # SteamCMD einrichten (auf dem Server)
 bash tests/vm.sh                                     # Helfer für virtuelle Maschinen prüfen (ändert nichts)
 sudo sernuvio-vm --setup [--size=GB]|--net           # virtuelle Maschinen einrichten, Netzregeln neu setzen (auf dem Server)
 sudo sernuvio-vm --iso=/pfad/zur.iso                 # ISO von Windows Server aufnehmen (auf dem Server)
@@ -1958,6 +1960,43 @@ auf Wunsch diesen Server als Spielhost eintragen. `Core\GameSetup`, `GameServerC
 - Hinter einem Router erreicht der Server die eigenen Namen oft nicht. `gc_hosts` trägt sie dann in `/etc/hosts` ein (Marke `# sernuvio-spiele`).
 - Eine öffentliche Domain und Port 80 von außen bleiben nötig (Let's Encrypt). Nur Debian und Ubuntu, nicht in der App.
 - Geprüft: Helfer und `gc_hosts` mit nachgebauten Befehlen, Seiten im Browser. **Nicht geprüft:** ein echter Lauf auf einem Server.
+
+## Eggs verwalten
+
+`/games/eggs` (nur Administratoren, `Core\GameEggs`, `GameEggController`, `templates/games/eggs.php`, `public/assets/eggs.js`): Eggs von Pterodactyl
+ansehen, importieren (viele Dateien, ZIP, GitHub-Link auf Repository, Ordner oder Datei) und löschen.
+
+- **Lesen über die API, schreiben über den Helfer.** Pterodactyl kann Eggs über die API nicht importieren. Der Auftrag `eggs` für `sernuvio-update` führt
+  `deploy/pterodactyl-eggs.php` mit den Klassen von Pterodactyl aus, unter dessen Konto. Geht nur mit dem Pterodactyl, das Sernuvio auf diesem Server
+  eingerichtet hat; `host` im Auftrag muss zu `game-panel.env` passen. Sonst zeigt die Seite den Weg in Pterodactyl. `ACTION_EGGS` steht wie `games` nicht in `ACTIONS`.
+- Die Eggs liegen als `eggs-<kennung>.bundle` neben dem Auftrag, nicht darin: `jobs()` liest alle Aufträge bei jedem Aufruf.
+- **Erst Vorschau, dann Import** (`plan()`): neu, vorhanden (gleicher Name, wird nur angehakt überschrieben), doppelt (die neueste Fassung gilt), nicht möglich. `read()` prüft
+  wie Pterodactyl; das Format von Pelican (`PLCN`) nimmt es nicht an.
+- **Falle:** Die API schickt jedes Egg samt Skript, bei ein paar hundert mehr als 8 MB. `nests()` hält deshalb eine schlanke Liste zehn Minuten vor (`storage/game-eggs/`), auch für `/games`.
+- **Falle:** PHP nimmt je Upload nur 20 Dateien an und lässt den Rest still weg. `eggs.js` macht aus vielen Dateien eine.
+- In der App nur zum Ansehen. Abschaltbar mit `allow_games = 0`.
+- Geprüft: `tests/update.sh` mit nachgebautem Pterodactyl (`tests/pterodactyl-stub.php`), im Browser mit echten Sammlungen von GitHub. **Nicht geprüft:** ein echtes Pterodactyl.
+
+## Spieleserver mit SteamCMD
+
+`/steam` (nur Administratoren, `Core\SteamManager`, `SteamCatalog`, `SteamController`, `SteamRepository`, Migration 070, `templates/steam/`): Spiele direkt von Valve, ohne Pterodactyl
+und ohne Docker. Die Arbeit macht der root-Helfer `deploy/sernuvio-steam` (Auftrag über stdin, Vorgabe `/etc/sernuvio/steam.ini`, Stand `/var/lib/sernuvio/steam`, Daten `/var/lib/sernuvio-steam/<nr>`).
+
+- **Je Server ein Systembenutzer** (`svsteam<nr>`) und ein Dienst (`sernuvio-steam-<nr>.service`) mit Grenzen für Arbeitsspeicher und Prozessor, der nur seinen Ordner schreiben kann.
+  SteamCMD, das Spiel und der Dateizugriff laufen nie als root. Deshalb darf das Panel den Startbefehl bestimmen; der Helfer prüft nur die Form.
+- **Anmeldung bei Steam nur anonym.** Zugangsdaten nie einbauen. Spiele, die ein Konto verlangen, und reine Windows-Server gehen nicht; der Helfer erkennt beides am Text von SteamCMD.
+- **Einrichten:** Knopf (Auftrag `steam` an `sernuvio-update`, startet `install.sh --steam-only`), `--with-steam`, Web-Einrichtung (Vorgabe aus). `ACTION_STEAM` steht mit Absicht nicht in
+  `UpdateManager::ACTIONS`; abschaltbar mit `allow_steam = 0`. Nur Debian und Ubuntu auf x86-64. SteamCMD ist nicht Open Source und wird deshalb nie mitgeliefert, nur geladen.
+- **Neues Spiel:** Eintrag in `SteamCatalog::GAMES`. Ein Test prüft Platzhalter und Ports. `{port}` und `{port+1}` setzt der Helfer ein, weil er den Port vergibt.
+- **`validate` nur bei der ersten Installation:** Es setzt mitgelieferte Dateien zurück, auch geänderte Einstellungen (`serverconfig.xml` bei 7 Days to Die).
+- **Planer** (`SteamManager::tick()`): merkt sich jede Minute den Zustand (`storage/steam-state.json`, daraus der Hinweis `steam:<nr>` in `Alerts`) und aktualisiert zwischen 5 und 6 Uhr
+  laufende Server mit `auto_update`.
+- **API:** `/steam…` nur für Administratoren, ohne Einstellungen (Kennwörter). Benutzt von App und Home Assistant.
+- **Firewall:** Der Helfer öffnet die Ports in ufw und merkt sich, was er selbst geöffnet hat; vorhandene Regeln bleiben. Mit firewalld geschieht nichts.
+- Kennwörter liegen verschlüsselt in `settings`, stehen aber im Startbefehl und damit in der Prozessliste. Anders nehmen die meisten Spiele sie nicht an.
+- **Grenzen:** nur der Server mit dem Panel, keine Sicherungen, keine Kundenkonten, keine Begrenzung des Speicherplatzes, kein Hochladen von Dateien.
+- Geprüft: `bash tests/steam.sh` (nachgebaute Befehle, auch SteamCMD) und die Seiten im Browser. **Nicht geprüft:** ein echter Server, ein echter Download und der Start auch nur eines Spiels. App-Nummern
+  und Startbefehle stammen aus offenen Egg-Sammlungen und aus dem Gedächtnis.
 
 ## Installation der Spieleserver
 
@@ -4008,6 +4047,9 @@ Sechste Runde (25. Dezember 2026, Migration 068):
 Neunte Runde (26. Dezember 2026): Panel und Hosting-Server aktualisieren, Themes samt Anpassen, Plugins, Lizenz und stündliche Meldung,
 neues Zertifikat eines Servers bestätigen (`Core\AppPanelScreens`). `GET /me` nennt mit `accent` die Farbe des Themes, lesbar auf Weiß und Schwarz.
 
+Zehnte Runde (27. Dezember 2026): `/steam…` (siehe „Spieleserver mit SteamCMD“), Hinweis `steam:<nr>` bei Absturz; `features` in `GET /me` nennt `steam` und `containers`.
+Die App zeigt damit Spieleserver und Container in eigenen Ansichten.
+
 Siebte Runde (25. Dezember 2026), Bearbeiten in der App: `POST /dns/zones/{zone}/records/update` (`DnsActions::updateRecord`,
 MCP `update_dns_record`) ersetzt einen Wert in **einem** Schritt; Löschen und Anlegen ließe bei einem Fehler nichts zurück.
 Die TTL gilt für den ganzen Satz aus Name und Typ. TXT darf bis 2000 Zeichen lang sein (`DnsRecords::TXT_MAX`) und wird in
@@ -5061,7 +5103,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   in der Oberfläche, je Webseite mit der Wahl, ob Sernuvio die Konfiguration verwaltet
 - Benachrichtigungen per E-Mail: Schwellwerte für CPU, Arbeitsspeicher und Platte sowie fehlgeschlagene
   geplante Aufgaben, Entwarnung bei Wechsel, Testmail, SMTP mit STARTTLS, SSL oder ohne Verschlüsselung
-- Spieleserver über die API eines Pterodactyl-Panels: Eggs auswählen, Limits setzen, Server mit einem Klick
+- Spieleserver über die API eines Pterodactyl-Panels: Eggs auswählen, ansehen, importieren und löschen, Limits setzen, Server mit einem Klick
   anlegen, Verbindung testen
 - Ereignisprotokoll für Administratoren: Anmeldungen sowie Benutzer, Webseiten und Datenbanken, mit Aufbewahrungsfrist
 - Eigener PHP-FPM-Pool je Webseite ohne Isolation (`websites.fpm_pool`, Migration 045): eigener Socket

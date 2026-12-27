@@ -4,6 +4,9 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use RuntimeException;
+use Sernuvio\Core\SteamCatalog;
+use Sernuvio\Core\SteamManager;
+use Sernuvio\Repositories\SteamRepository;
 use Sernuvio\Core\Alerts;
 use Sernuvio\Core\Translator;
 use Sernuvio\Core\Terminal;
@@ -123,6 +126,11 @@ final class ApiController
         ['GET', '/vms', 'vms', false],
         ['GET', '/vms/(?<id>\d+)', 'vm', false],
         ['POST', '/vms/(?<id>\d+)/(?<action>start|stop|restart)', 'vmPower', true],
+        ['GET', '/steam', 'steamServers', false],
+        ['GET', '/steam/(?<id>\d+)', 'steamServer', false],
+        ['GET', '/steam/(?<id>\d+)/log', 'steamLog', false],
+        ['POST', '/steam/(?<id>\d+)/(?<action>start|stop|restart|update)', 'steamPower', true],
+        ['POST', '/steam/(?<id>\d+)/command', 'steamCommand', true],
         ['GET', '/containers', 'containers', false],
         ['POST', '/websites/(?<id>\d+)/docker/(?<action>start|stop|restart)', 'dockerService', true],
         ['GET', '/websites', 'websites', false],
@@ -433,7 +441,7 @@ final class ApiController
             'version' => (string) App::config('version', ''),
             // Zeiten ohne Zone, etwa von Sicherungen, sind Ortszeit des Servers
             'timezone' => CronManager::timezone(),
-            'features' => ['vms' => VmManager::ready() && (VmManager::mayCreate($user) || (new VmRepository())->hasOwned((int) $user['id'])), 'terminal' => $this->terminalAllowed(), 'push' => PushSender::isEnabled(), 'log_search' => LogManager::isEnabled(),
+            'features' => ['steam' => Auth::isAdmin() && SteamManager::ready(), 'containers' => DockerApps::available(), 'vms' => VmManager::ready() && (VmManager::mayCreate($user) || (new VmRepository())->hasOwned((int) $user['id'])), 'terminal' => $this->terminalAllowed(), 'push' => PushSender::isEnabled(), 'log_search' => LogManager::isEnabled(),
                 'panel_update' => Auth::isAdmin() && UpdateManager::isEnabled()],
             // Farbe des Themes, damit die App dazu passt; null ohne Theme
             'accent' => Themes::accent(),
@@ -468,6 +476,60 @@ final class ApiController
         VmManager::power($vm, (string) $params['action']);
 
         return self::vmData($vm, VmManager::status());
+    }
+
+    /** Spieleserver mit SteamCMD gehören dem Betreiber; Kunden bekommen eine leere Liste. */
+    private function steamServers(): array
+    {
+        $stand = Auth::isAdmin() && SteamManager::ready() ? SteamManager::status() : null;
+
+        return $stand === null ? [] : array_map(static fn (array $s): array => self::steamData($s, $stand), (new SteamRepository())->all());
+    }
+
+    private function steamServer(array $params): array
+    {
+        return self::steamData(self::ownSteam($params), SteamManager::status());
+    }
+
+    private function steamLog(array $params): array
+    {
+        return ['log' => SteamManager::log((int) self::ownSteam($params)['id'])];
+    }
+
+    private function steamPower(array $params): array
+    {
+        $s = self::ownSteam($params);
+        SteamManager::power($s, (string) $params['action']);
+
+        return self::steamData($s, SteamManager::status());
+    }
+
+    private function steamCommand(array $params, array $body): array
+    {
+        SteamManager::send(self::ownSteam($params), is_string($body['line'] ?? null) ? $body['line'] : '');
+
+        return ['ok' => true];
+    }
+
+    /** @return array<string, mixed> */
+    private static function ownSteam(array $params): array
+    {
+        return (Auth::isAdmin() && SteamManager::ready() ? SteamManager::find((int) $params['id']) : null) ?? throw new ApiError(404, 'not_found', t('steam.error.unknown'));
+    }
+
+    /** Einstellungen bleiben draußen: Darin stehen Kennwörter. @return array<string, mixed> */
+    private static function steamData(array $s, array $stand): array
+    {
+        $m = $stand['servers'][(int) $s['id']] ?? null;
+        $job = $m['job'] ?? null;
+
+        return ['id' => (int) $s['id'], 'name' => (string) $s['name'], 'game' => (string) $s['game'], 'game_name' => SteamCatalog::name((string) $s['game']),
+            'status' => $m['status'] ?? 'unknown', 'installed' => $m['installed'] ?? false,
+            'address' => $m === null ? '' : $stand['address'], 'port' => $m['port'] ?? null, 'ports' => $m['ports'] ?? [],
+            'job' => $job === null ? null : ['error' => $job['state'] === 'failed' ? SteamManager::jobError($job['error']) : ''] + $job,
+            'memory_mb' => (int) $s['memory_mb'], 'cpu' => (int) $s['cpu'], 'memory_used' => $m['memory_used'] ?? null, 'disk_used' => $m['size'] ?? null,
+            'since' => ($m['since'] ?? 0) > 0 && $m['status'] === 'running' ? gmdate('c', $m['since']) : null,
+            'updated' => ($m['updated'] ?? 0) > 0 ? gmdate('c', $m['updated']) : null, 'restarts' => $m['restarts'] ?? 0];
     }
 
     /** Container der eigenen Webseiten, für Administratoren alle des Servers. @return list<array<string, mixed>> */

@@ -15,7 +15,7 @@ hat_nicht() { ZAHL=$((ZAHL+1)); if grep -qF -- "$2" <<<"$3"; then printf '  FEHL
 mkdir -p "$T"/{bin,jobs,run,usr/bin,etc/sernuvio}
 printf 'jobs_dir = %s\nprofile = debian\ntimeout = 60\n' "$T/jobs" > "$T/etc/sernuvio/update.conf"
 # Der Helfer mit Pfaden im Prüfordner und ohne die Frage nach root
-sed -E "s#/(etc/sernuvio|usr/bin/systemd-run|run/)#$T/\1#g; s#'PATH' => '#'T' => '$T', 'PATH' => '$T/bin:#; s#ordner === '/'#ordner === '$T'#; s#posix_geteuid\(\) !== 0#false#; s#\\\$stat\['uid'\] !== 0#false#" "$PROJEKT/deploy/sernuvio-update" > "$T/helfer"
+sed -E "s#/(etc/sernuvio|usr/bin/systemd-run|run/)#$T/\1#g; s#/(etc/cron.d|var/www|var/tmp)/#$T/\1/#g; s#GAME_USER = 'pterodactyl'#GAME_USER = '$(id -gn)'#; s#'PATH' => '#'T' => '$T', 'PATH' => '$T/bin:#; s#ordner === '/'#ordner === '$T'#; s#posix_geteuid\(\) !== 0#false#; s#\\\$stat\['uid'\] !== 0#false#" "$PROJEKT/deploy/sernuvio-update" > "$T/helfer"
 export T
 cat > "$T/bin/apt-get" <<'X'
 #!/usr/bin/env bash
@@ -87,10 +87,34 @@ done
 printf "GP_HOST='alt.example.de'\nGP_ADMIN_MAIL='b@example.de'\n" > "$T/etc/sernuvio/game-panel.env"; spiel "$GUT"; hat 'vorhandenes Pterodactyl behält seinen Namen' '--game-panel-host=alt.example.de' "$A"
 touch "$T/kaputt"; spiel "$GUT"; hat 'Fehler von install.sh zählt' "$J.failed" "$A"; rm "$T/kaputt"
 chmod 777 "$T/projekt/deploy"; spiel "$GUT"; hat 'fremd beschreibbarer Code wird nicht ausgeführt' 'Muss root gehören' "$A"; hat_nicht 'wirklich nicht' --games-only "$A"; chmod 755 "$T/projekt/deploy"
+echo 'Eggs importieren und löschen'
+# Ein nachgebautes Pterodactyl: nur die Aufrufe, die deploy/pterodactyl-eggs.php benutzt, mit einer JSON-Datei als Datenbank
+P="$T/var/www/pterodactyl"; mkdir -p "$P/vendor" "$P/bootstrap" "$T/etc/cron.d" "$T/var/tmp"
+cp "$PROJEKT/deploy/pterodactyl-eggs.php" "$T/projekt/deploy/"; chmod 644 "$T/projekt/deploy/pterodactyl-eggs.php"
+cp "$PROJEKT/tests/pterodactyl-stub.php" "$P/vendor/autoload.php"; echo '<?php return new Panel();' > "$P/bootstrap/app.php"
+ln -s "$(command -v php)" "$T/bin/php"; echo "* * * * * $(id -gn) $T/bin/php $P/artisan schedule:run >/dev/null 2>&1" > "$T/etc/cron.d/pterodactyl"
+printf '#!/usr/bin/env bash\necho "runuser $1 $2 $3" >> "$T/aufrufe"; shift 3; exec "$@"\n' > "$T/bin/runuser"; chmod +x "$T/bin/runuser"
+DB="$P/db.json"; echo '{"nests":{"1":"Minecraft"},"eggs":{"5":{"nest":1,"name":"Paper","json":"alt"},"6":{"nest":1,"name":"Benutzt","json":"x","server":1}}}' > "$DB"
+K=0123456789abcdef0123456789abcdef; egg() { printf '{"name":"%s","json":"{\\"name\\":\\"%s\\",\\"meta\\":%s}","egg":%s}' "$1" "$1" "$2" "$3"; }
+buendel() { (IFS=,; echo "[$*]") > "$T/jobs/eggs-$K.bundle"; }
+IMPORT="{\"action\":\"eggs\",\"op\":\"import\",\"host\":\"alt.example.de\",\"bundle\":\"$K\",\"nest\":\"1\",\"nest_name\":\"\"}"
+buendel "$(egg Fabric 1 0)" "$(egg Paper 2 5)" "$(egg Kaputt 0 0)"; : > "$T/aufrufe"; spiel "$IMPORT"
+hat 'neues Egg' '[neu] Fabric' "$A"; hat 'vorhandenes ersetzt' '[ersetzt] Paper' "$A"; hat 'fehlerhaftes gemeldet, der Rest läuft weiter' '[fehler] Kaputt: Format unbekannt' "$A"; hat 'Auftrag gelungen' "$J.done" "$A"
+hat 'steht im richtigen Nest' '"nest":1,"name":"Fabric"' "$(cat "$DB")"; hat 'mit den Rechten von Pterodactyl' "runuser -u $(id -gn) --" "$(cat "$T/aufrufe")"
+hat_nicht 'Bündel weggeräumt' .bundle "$(ls "$T/jobs")"; hat 'Arbeitsordner auch' 0 "$(ls "$T/var/tmp" | wc -l | tr -d ' ')"
+buendel "$(egg Rust 1 0)"; NEU="${IMPORT/\"nest\":\"1\"/\"nest\":\"\"}"; spiel "${NEU/\"nest_name\":\"\"/\"nest_name\":\"Meine Spiele\"}"; hat 'legt ein Nest an' 'Meine Spiele' "$(cat "$DB")"
+buendel "$(egg Kaputt 0 0)"; spiel "${NEU/\"nest_name\":\"\"/\"nest_name\":\"Leer\"}"; hat 'nichts gelungen heißt gescheitert' "$J.failed" "$A"; hat_nicht 'und lässt kein leeres Nest zurück' Leer "$(cat "$DB")"
+spiel '{"action":"eggs","op":"delete","host":"alt.example.de","eggs":"5,6"}'; hat 'löscht' '[entfernt] Paper' "$A"; hat 'nicht mit laufenden Servern' '[fehler] Benutzt: Es gibt noch Server' "$A"
+buendel "$(egg Rust 1 0)"; spiel "${IMPORT/alt.example.de/fremd.example.de}"; hat 'nur ins verbundene Pterodactyl' 'anderen Pterodactyl' "$A"; hat 'gescheitert' "$J.failed" "$A"
+for schlecht in "${IMPORT/$K/..\/..\/x}" "${IMPORT/\"nest\":\"1\"/\"nest\":\"1;id\"}" "${IMPORT/import/tinker}" '{"action":"eggs","op":"delete","host":"alt.example.de","eggs":"5;id"}'; do
+    buendel "$(egg Rust 1 0)"; : > "$T/aufrufe"; spiel "$schlecht"; hat 'unpassende Angabe gescheitert' "$J.failed" "$A"; hat_nicht 'dann läuft nichts' runuser "$(cat "$T/aufrufe")"
+done
+rm -f "$T/jobs/eggs-$K.bundle"; ln -s "$T/etc/sernuvio/update.conf" "$T/jobs/eggs-$K.bundle"; spiel "$IMPORT"; hat 'keine Verknüpfung als Bündel' "$J.failed" "$A"
 echo 'Virtuelle Maschinen einrichten'
 VMS='{"action":"vms","size":"80"}'; spiel "$VMS"; hat 'Maschinen einrichten' --vms-only "$A"; hat 'mit Speicherplatz' --vm-size=80 "$A"; hat 'Maschinen fertig' "$J.done" "$A"
+STEAM='{"action":"steam","setup":"1"}'; spiel "$STEAM"; hat 'SteamCMD einrichten' --steam-only "$A"; hat 'SteamCMD fertig' "$J.done" "$A"
 spiel '{"action":"vms","size":"80; id"}'; hat 'Platz nur als Zahl' "$J.failed" "$A"; hat_nicht 'dann läuft nichts' --vms-only "$A"
-echo 'allow_games = 0' >> "$T/etc/sernuvio/update.conf"; spiel "$GUT"; hat 'abschaltbar' "$J.failed" "$A"; hat_nicht 'dann läuft nichts' --games-only "$A"
+echo 'allow_games = 0' >> "$T/etc/sernuvio/update.conf"; spiel "$GUT"; hat 'abschaltbar' "$J.failed" "$A"; spiel "$IMPORT"; hat 'Eggs auch' abgeschaltet "$A"; spiel "$GUT"; hat_nicht 'dann läuft nichts' --games-only "$A"
 
 echo "$ZAHL Prüfungen, $FEHLER fehlgeschlagen"
 [ "$FEHLER" -eq 0 ]

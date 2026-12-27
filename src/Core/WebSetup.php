@@ -42,6 +42,7 @@ final class WebSetup
             // Stellt das Netz des Servers um und wird nicht überall gebraucht: nur auf Wunsch
             'docker' => false,
             'vms' => false,
+            'steam' => false,
         ] + array_fill_keys(self::SERVICES, true);
 
         // Auf einem eingerichteten Server gilt, was dort schon ist: Sonst käme beim Reparieren
@@ -135,6 +136,7 @@ final class WebSetup
             }
             $answers['docker'] = $an('docker');
             $answers['vms'] = $an('vms');
+            $answers['steam'] = $an('steam');
             // Webmail ohne Mail und Updates ohne Schutz kennt install.sh nicht
             $answers['webmail'] = $answers['webmail'] && $answers['mail'];
             $answers['auto_updates'] = $answers['auto_updates'] && $answers['hardening'];
@@ -344,6 +346,9 @@ final class WebSetup
         }
         if ($a['vms'] ?? false) {
             $aus[] = '--with-vms';
+        }
+        if ($a['steam'] ?? false) {
+            $aus[] = '--with-steam';
         }
         if ($a['hardening'] && $a['ignore'] !== '') {
             $aus[] = '--hardening-ignore=' . $a['ignore'];

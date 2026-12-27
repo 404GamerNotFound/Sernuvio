@@ -5,6 +5,7 @@ namespace Sernuvio\Core;
 
 use Sernuvio\Repositories\BackupRepository;
 use Sernuvio\Repositories\CronRepository;
+use Sernuvio\Repositories\SteamRepository;
 use Sernuvio\Repositories\UptimeRepository;
 use Throwable;
 
@@ -90,6 +91,14 @@ final class Alerts
         $voll = VmManager::ready() ? VmManager::poolPercent() : 0;
         if ($voll >= 85) {
             $aus[] = self::alert('vm-pool', $voll >= 95 ? 'high' : 'medium', t('alerts.vm_pool', ['percent' => $voll]), '', '/vms');
+        }
+
+        // „failed“ heißt: fünfmal hintereinander abgestürzt, danach versucht es systemd nicht mehr
+        foreach (array_keys(SteamManager::lastStates(), 'failed', true) as $id) {
+            $server = (new SteamRepository())->find((int) $id);
+            if ($server !== null) {
+                $aus[] = self::alert('steam:' . $id, 'high', t('alerts.steam', ['name' => (string) $server['name']]), '', '/steam/' . $id);
+            }
         }
 
         return $aus;

@@ -190,7 +190,7 @@ trait AppToolScreens
         }
         $stand = DockerApps::state((bool) $c['configured'], $d['status'] ?? null);
         $text = t('docker.state_' . $stand);
-        $ton = ['running' => 'success', 'failed' => 'danger', 'new' => '', 'stopped' => ''][$stand] ?? 'warning';
+        $ton = ['running' => 'ok', 'failed' => 'bad', 'new' => '', 'stopped' => ''][$stand] ?? 'warn';
         $app = $c['configured'] ? DockerCatalog::keyOf((string) $c['image']) : null;
         $https = (bool) ($w['ssl_enabled'] ?? false);
 

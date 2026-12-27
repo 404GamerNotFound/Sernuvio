@@ -25,5 +25,12 @@ allow_upgrade = 1
 ; Angenommen wird nur, was unsere Unterschrift trägt und neuer ist.
 allow_panel_update = 1
 
-; Darf „Spieleserver“ Pterodactyl und Wings auf diesem Server einrichten?
+; Darf „Spieleserver“ Pterodactyl und Wings auf diesem Server einrichten
+; und dort Eggs importieren und löschen?
 allow_games = 1
+
+; Darf das Panel virtuelle Maschinen (Incus) auf diesem Server einrichten?
+allow_vms = 1
+
+; Darf das Panel SteamCMD für Spieleserver ohne Pterodactyl einrichten?
+allow_steam = 1

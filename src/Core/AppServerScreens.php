@@ -28,6 +28,7 @@ trait AppServerScreens
                 self::link(t('nav.servers'), '/servers', 'server'),
                 self::link(t('update.title'), '/settings/update', 'download'),
                 self::link(t('nav.vms'), '/vms', 'server'),
+                self::link(t('steam.title'), '/steam', 'game'),
                 self::link(t('docker.title'), '/settings/system/docker', 'box'),
                 self::link(t('settings.system_title'), '/settings/system', 'ok'),
                 self::link(t('settings.php_title'), '/settings/php', 'code'),
@@ -406,6 +407,29 @@ trait AppServerScreens
                     self::field('disk', t('games.disk'), 'number', 3072, required: true),
                     self::field('cpu', t('games.cpu'), 'number', 100, required: true),
                 ])) : null,
+            $admin && $spiele !== [] ? self::section('', [self::link(t('nav.eggs'), '/games/eggs', 'package', t('eggs.count', ['count' => (string) count($spiele)]))]) : null,
+        ]);
+    }
+
+    /** Eggs ansehen. Hochladen und importieren geht im Browser. */
+    public static function gameEggs(array $d, string $path): array
+    {
+        $teile = array_map(static fn (array $n): array => self::section((string) $n['name'], $n['eggs'] === [] ? [self::text(t('eggs.nest_empty'))]
+            : array_map(static fn (array $e): array => self::link((string) $e['name'], '/games/eggs/' . (int) $n['id'] . '/' . (int) $e['id'], 'game',
+                $e['servers'] > 0 ? t('eggs.servers', ['count' => (string) $e['servers']]) : ''), $n['eggs'])), $d['nests'] ?? []);
+
+        return self::screen(t('nav.eggs'), [self::section('', [self::text((string) ($d['error'] ?? ''), 'bad')], t('eggs.app_hint')), ...$teile]);
+    }
+
+    public static function gameEgg(array $d, string $path): array
+    {
+        $e = $d['egg'];
+
+        return self::screen((string) $e['name'], [
+            self::section('', [self::text((string) $e['description']), self::fact(t('eggs.author'), (string) $e['author'])]),
+            self::section(t('eggs.images'), array_map(static fn (string $b): array => self::fact('', $b, mono: true), array_values($e['images']))),
+            self::section(t('eggs.startup'), [self::log((string) $e['startup'])]),
+            self::section(t('eggs.variables'), array_map(static fn (array $v): array => self::item((string) $v['name'], $v['env'] . ($v['default'] === '' ? '' : ' = ' . $v['default'])), $e['variables'])),
         ]);
     }
 

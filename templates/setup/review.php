@@ -22,6 +22,7 @@ $gruppen = [
         'setup.service_webmail' => $a['webmail'] ? $ja() : $nein,
         'setup.service_analytics' => $a['analytics'] ? $ja() : $nein,
         'setup.service_vms' => $a['vms'] ? $ja() : $nein,
+        'setup.service_steam' => $a['steam'] ? $ja() : $nein,
         'setup.service_docker' => $a['docker'] ? $ja() : $nein,
         'setup.service_hardening' => $a['hardening'] ? $ja() : $nein,
         'setup.service_auto_updates' => $a['auto_updates'] ? $ja() : $nein,

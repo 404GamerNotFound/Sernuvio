@@ -15,6 +15,7 @@ use RuntimeException;
 final class PterodactylClient
 {
     private const TIMEOUT = 20;
+    private const MAX_RESPONSE = 8388608;
     private const ACCEPT = 'Application/vnd.pterodactyl.v1+json';
 
     public function __construct(
@@ -24,9 +25,9 @@ final class PterodactylClient
     }
 
     /** @param array<string, string> $query @return array<string, mixed> */
-    public function get(string $path, array $query = []): array
+    public function get(string $path, array $query = [], int $limit = self::MAX_RESPONSE): array
     {
-        return $this->json('GET', $path, null, $query);
+        return $this->json('GET', $path, null, $query, $limit);
     }
 
     /** @param array<string, mixed> $body @return array<string, mixed> */
@@ -54,12 +55,12 @@ final class PterodactylClient
     }
 
     /** @return list<array<string, mixed>> */
-    public function items(string $path, array $query = []): array
+    public function items(string $path, array $query = [], int $limit = self::MAX_RESPONSE): array
     {
         $items = [];
         $page = 1;
         do {
-            $response = $this->get($path, $query + ['page' => (string) $page]);
+            $response = $this->get($path, $query + ['page' => (string) $page], $limit);
             if (!is_array($response['data'] ?? null)) {
                 throw new RuntimeException(t('games.error_unexpected'));
             }
@@ -72,9 +73,9 @@ final class PterodactylClient
         return $items;
     }
 
-    private function json(string $method, string $path, ?array $body, array $query): array
+    private function json(string $method, string $path, ?array $body, array $query, int $limit = self::MAX_RESPONSE): array
     {
-        $raw = $this->request($method, $path, $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $query);
+        $raw = $this->request($method, $path, $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $query, limit: $limit);
         if ($raw === '') {
             return [];
         }
@@ -89,7 +90,7 @@ final class PterodactylClient
     /**
      * @param array<string, string> $query
      */
-    private function request(string $method, string $path, ?string $body, array $query, string $type = 'application/json', int $limit = 8388608): string
+    private function request(string $method, string $path, ?string $body, array $query, string $type = 'application/json', int $limit = self::MAX_RESPONSE): string
     {
         if (!function_exists('curl_init')) {
             throw new RuntimeException(t('games.error_curl'));

@@ -135,7 +135,7 @@ while IFS= read -r file; do check_target "$app/$file"; done < "$work/touched"
 
 # Binaries copied out of the repository during installation also need updating.
 declare -A system_sources=()
-for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
+for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
     target="/usr/local/sbin/$helper"
     if [ -f "$target" ]; then
         [ -f "$work/release/deploy/$helper" ] || fail "Im Paket fehlt der installierte Helfer $helper"

@@ -91,16 +91,9 @@ final class GameServerManager
     public function eggs(): array
     {
         $liste = [];
-        foreach ($this->client()->get('/api/application/nests', ['include' => 'eggs'])['data'] ?? [] as $nest) {
-            $n = $nest['attributes'] ?? [];
-            foreach (($n['relationships']['eggs']['data'] ?? []) as $egg) {
-                $e = $egg['attributes'] ?? [];
-                $liste[] = [
-                    'id' => (int) ($e['id'] ?? 0),
-                    'name' => (string) ($e['name'] ?? ''),
-                    'nest_id' => (int) ($n['id'] ?? 0),
-                    'nest' => (string) ($n['name'] ?? ''),
-                ];
+        foreach (GameEggs::nests() as $nest) {
+            foreach ($nest['eggs'] as $egg) {
+                $liste[] = ['id' => $egg['id'], 'name' => $egg['name'], 'nest_id' => $nest['id'], 'nest' => $nest['name']];
             }
         }
 

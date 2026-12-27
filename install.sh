@@ -82,6 +82,7 @@ ZIELORDNER=""
 MIT_GAMEPANEL=0
 NUR_SPIELE=0
 NUR_VMS=0
+NUR_STEAM=0
 GP_HOST=""
 GP_ADMIN_MAIL=""
 MIT_GAMENODE=0
@@ -96,6 +97,7 @@ MIT_WEBMAIL=1
 MIT_ANALYTICS=1
 MIT_DOCKER=0
 MIT_VMS=0
+MIT_STEAM=0
 VM_PLATZ=""
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
@@ -174,6 +176,8 @@ Sernuvio — Einrichtung
   --with-vms               Virtuelle Maschinen und Container mit Incus (Debian ab 13, Ubuntu ab 24.04)
   --vm-size=GB             Speicherplatz für die Maschinen (Vorgabe: 60 % des freien Platzes)
   --vms-only               Nur die virtuellen Maschinen einrichten
+  --with-steam             Spieleserver mit SteamCMD, ohne Pterodactyl (Debian und Ubuntu, x86-64)
+  --steam-only             Nur SteamCMD einrichten
   --game-connect           Pterodactyl selbst mit Sernuvio verbinden: Standort, Schlüssel und,
                            mit --with-game-node, dieser Server als Spielhost samt Ports
   --game-origin=…          Adresse, unter der Sernuvio im Browser geöffnet wird; von dort darf
@@ -245,6 +249,8 @@ for arg in "$@"; do
         --games-only)        NUR_SPIELE=1 ;;
         --vms-only)          NUR_VMS=1; MIT_VMS=1 ;;
         --with-vms)          MIT_VMS=1 ;;
+        --steam-only)        NUR_STEAM=1; MIT_STEAM=1 ;;
+        --with-steam)        MIT_STEAM=1 ;;
         --vm-size=*)         VM_PLATZ="${arg#*=}" ;;
         --with-game-panel)   MIT_GAMEPANEL=1 ;;
         --game-panel-host=*) GP_HOST="${arg#*=}" ;;
@@ -350,6 +356,7 @@ if [ -n "$VM_PLATZ" ] && ! [[ "$VM_PLATZ" =~ ^[1-9][0-9]{1,4}$ ]]; then
     abbruch "--vm-size braucht eine Zahl in GB, mindestens 10."
 fi
 [ "$NUR_VMS" -eq 0 ] || [ -z "$ZIELORDNER" ] || abbruch "--vms-only verschiebt die Sernuvio-Installation nicht."
+[ "$NUR_STEAM" -eq 0 ] || [ -z "$ZIELORDNER" ] || abbruch "--steam-only verschiebt die Sernuvio-Installation nicht."
 
 if [ "$NUR_SPIELE" -eq 1 ]; then
     [ "$MIT_GAMEPANEL" -eq 1 ] || [ "$MIT_GAMENODE" -eq 1 ] \
@@ -449,7 +456,7 @@ esac
 
 if [ -n "$ZIELORDNER" ]; then
     projekt_verschieben "$ZIELORDNER"
-elif [ "$PROJEKT_UNGEEIGNET" -eq 1 ] && [ "$NUR_SPIELE" -eq 0 ] && [ "$NUR_VMS" -eq 0 ]; then
+elif [ "$PROJEKT_UNGEEIGNET" -eq 1 ] && [ "$NUR_SPIELE" -eq 0 ] && [ "$NUR_VMS" -eq 0 ] && [ "$NUR_STEAM" -eq 0 ]; then
     if [ -n "${SERNUVIO_VERSCHOBEN:-}" ]; then
         abbruch "Auch nach dem Verschieben liegt das Projekt in $PROJEKT."
     fi
@@ -570,6 +577,23 @@ if [ "$NUR_VMS" -eq 1 ]; then
     [ -f /etc/sernuvio/installed ] || abbruch "Zuerst Sernuvio einrichten: sudo ./install.sh"
     install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-vm" /usr/local/sbin/sernuvio-vm
     vms_einrichten || exit 1
+    exit 0
+fi
+
+steam_einrichten() {
+    schritt "Steam-Spieleserver"
+    if /usr/local/sbin/sernuvio-steam --setup; then
+        ok "SteamCMD ist bereit."
+    else
+        fehler "SteamCMD ließ sich nicht einrichten. Noch einmal versuchen: sudo sernuvio-steam --setup"
+        return 1
+    fi
+}
+
+if [ "$NUR_STEAM" -eq 1 ]; then
+    [ -f /etc/sernuvio/installed ] || abbruch "Zuerst Sernuvio einrichten: sudo ./install.sh"
+    install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-steam" /usr/local/sbin/sernuvio-steam
+    steam_einrichten || exit 1
     exit 0
 fi
 
@@ -1160,7 +1184,7 @@ if [ -n "$WEBUSER" ]; then
     chmod 0644 /etc/sernuvio/web-user
 fi
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm)
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam)
 for helfer in "${HELFER[@]}"; do
     install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
     ok "/usr/local/sbin/$helfer"
@@ -1444,6 +1468,14 @@ if [ "$MIT_VMS" -eq 1 ]; then
         hinweis "Virtuelle Maschinen übersprungen, weil Pakete abgewählt sind. Später: sudo sernuvio-vm --setup"
     else
         vms_einrichten || true
+    fi
+fi
+
+if [ "$MIT_STEAM" -eq 1 ]; then
+    if [ "$OHNE_PAKETE" -eq 1 ]; then
+        hinweis "SteamCMD übersprungen, weil Pakete abgewählt sind. Später: sudo sernuvio-steam --setup"
+    else
+        steam_einrichten || true
     fi
 fi
 

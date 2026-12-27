@@ -28,6 +28,7 @@ jobs:
           php tests/run.php
           php tests/security.php
           bash tests/update.sh
+          bash tests/steam.sh
       - name: Paket bauen und unterschreiben
         env:
           SERNUVIO_RELEASE_KEY: ${{ secrets.SERNUVIO_RELEASE_KEY }}

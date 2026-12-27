@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use Sernuvio\Controllers\SteamController;
 use Sernuvio\Controllers\AccountController;
 use Sernuvio\Controllers\PasswordResetController;
 use Sernuvio\Controllers\AuthController;
@@ -53,6 +54,7 @@ use Sernuvio\Controllers\QuotaController;
 use Sernuvio\Controllers\ScreenshotController;
 use Sernuvio\Controllers\ComposerController;
 use Sernuvio\Controllers\GameServerController;
+use Sernuvio\Controllers\GameEggController;
 use Sernuvio\Controllers\GameOperationController;
 use Sernuvio\Controllers\NodeAppController;
 use Sernuvio\Controllers\PhpAppController;
@@ -373,6 +375,17 @@ $router->get('/settings/system', [SettingsController::class, 'system'], admin: t
 $router->get('/settings/system/cluster', [ClusterSetupController::class, 'show'], admin: true);
 $router->post('/settings/system/cluster', [ClusterSetupController::class, 'save'], admin: true);
 $router->get('/settings/system/sync', [WebsiteSyncController::class, 'show'], admin: true);
+$router->get('/steam', [SteamController::class, 'index'], admin: true);
+$router->post('/steam', [SteamController::class, 'store'], admin: true);
+$router->post('/steam/setup', [SteamController::class, 'setup'], admin: true);
+$router->get('/steam/new', [SteamController::class, 'create'], admin: true);
+$router->get('/steam/{id}', [SteamController::class, 'show'], admin: true);
+$router->post('/steam/{id}', [SteamController::class, 'save'], admin: true);
+$router->post('/steam/{id}/power', [SteamController::class, 'power'], admin: true);
+$router->post('/steam/{id}/send', [SteamController::class, 'send'], admin: true);
+$router->post('/steam/{id}/file', [SteamController::class, 'file'], admin: true);
+$router->post('/steam/{id}/delete', [SteamController::class, 'destroy'], admin: true);
+
 $router->get('/vms', [VmController::class, 'index']);
 $router->post('/vms', [VmController::class, 'store']);
 $router->post('/vms/setup', [VmController::class, 'setup'], admin: true);
@@ -400,6 +413,13 @@ $router->post('/games/setup', [GameServerController::class, 'setup'], admin: tru
 $router->post('/games/test', [GameServerController::class, 'test'], admin: true);
 $router->post('/games/create', [GameServerController::class, 'store']);
 $router->post('/games/retry', [GameServerController::class, 'retry']);
+// Vor /games/{id}: „eggs“ ist keine Kennung eines Servers
+$router->get('/games/eggs', [GameEggController::class, 'index'], admin: true);
+$router->get('/games/eggs/{nest}/{egg}', [GameEggController::class, 'show'], admin: true);
+$router->post('/games/eggs/preview', [GameEggController::class, 'preview'], admin: true);
+$router->post('/games/eggs/discard', [GameEggController::class, 'discard'], admin: true);
+$router->post('/games/eggs/import', [GameEggController::class, 'import'], admin: true);
+$router->post('/games/eggs/delete', [GameEggController::class, 'destroy'], admin: true);
 $router->get('/games/{id}', [GameOperationController::class, 'show']);
 $router->get('/games/{id}/status', [GameOperationController::class, 'status']);
 $router->post('/games/{id}/websocket', [GameOperationController::class, 'websocket']);

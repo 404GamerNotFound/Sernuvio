@@ -10,9 +10,9 @@ declare(strict_types=1);
  * Auftragsordner und seine Vorgaben aus /etc/sernuvio/update.conf, einer
  * Datei, die root gehört.
  *
- * Ein Auftrag enthält 'check', 'upgrade', 'panel', 'games' oder 'vms'. Paketnamen und Befehle
- * stehen nie darin; bei 'games' kommen Hostnamen und eine E-Mail dazu, die hier streng
- * geprüft werden. Selbst eine manipulierte Auftragsdatei kann damit nichts
+ * Ein Auftrag enthält 'check', 'upgrade', 'panel', 'games', 'eggs', 'vms' oder 'steam'. Paketnamen und Befehle
+ * stehen nie darin; bei 'games' kommen Hostnamen und eine E-Mail dazu, bei 'eggs' Nummern und ein Name,
+ * die hier streng geprüft werden. Selbst eine manipulierte Auftragsdatei kann damit nichts
  * Bestimmtes installieren — sie kann nur auslösen, was der Server ohnehin
  * als Aktualisierung anstehen hat.
  *
@@ -41,6 +41,13 @@ const PENDING_MAX = 900;
 const RELEASE_SERVER = 'https://sernuvio.de';
 const RELEASE_KEY = 'u1kDBo0bS52iQiKnRnoVuqk9MJrSXvtlwSLv8sVgcC8=';
 const RELEASE_MAX = 200 * 1048576;
+
+// Pterodactyl auf diesem Server, wie es install.sh einrichtet
+const GAME_DIR = '/var/www/pterodactyl';
+const GAME_USER = 'pterodactyl';
+const GAME_ENV = '/etc/sernuvio/game-panel.env';
+const GAME_CRON = '/etc/cron.d/pterodactyl';
+const EGGS_MAX = 64 * 1048576;
 
 /** Fest eingebaute Profile. Bewusst nicht aus der Anwendung gelesen. */
 const PROFILES = [
@@ -205,6 +212,7 @@ function readConfig(): array
         'allow_panel_update' => (bool) ($values['allow_panel_update'] ?? true),
         'allow_games' => (bool) ($values['allow_games'] ?? true),
         'allow_vms' => (bool) ($values['allow_vms'] ?? true),
+        'allow_steam' => (bool) ($values['allow_steam'] ?? true),
         'release_server' => rtrim((string) ($values['release_server'] ?? RELEASE_SERVER), '/'),
     ];
 }
@@ -647,6 +655,96 @@ function installGames(array $auftrag, int $timeout, callable $log, ?callable $li
     }
 }
 
+/** Wie requireRootOwned(), aber ein Fehler beendet nur diesen Auftrag und nicht den Helfer. */
+function rootFile(string $path): string
+{
+    $stat = @lstat($path);
+    if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+        throw new RuntimeException('Pterodactyl ist auf diesem Server nicht über Sernuvio eingerichtet: ' . $path);
+    }
+
+    return (string) file_get_contents($path);
+}
+
+/**
+ * Eggs in Pterodactyl importieren oder löschen. Gearbeitet wird mit dessen Klassen und nur mit den Rechten seines Kontos;
+ * die Eggs selbst liest hier niemand.
+ *
+ * @param array<string, mixed> $auftrag
+ * @param callable(string): void $log
+ */
+function manageEggs(array $auftrag, string $jobsDir, int $timeout, callable $log, ?callable $live = null): bool
+{
+    $ordner = '';
+    $buendel = '';
+    try {
+        $wert = static fn (string $feld): string => is_string($auftrag[$feld] ?? null) ? $auftrag[$feld] : '';
+        if (preg_match('/^[0-9a-f]{32}$/D', $wert('bundle')) === 1) {
+            $buendel = $jobsDir . '/eggs-' . $wert('bundle') . '.bundle';
+        }
+        if (preg_match("/^GP_HOST='([^']+)'$/m", rootFile(GAME_ENV), $h) !== 1 || $h[1] !== $wert('host')) {
+            throw new RuntimeException('Sernuvio ist mit einem anderen Pterodactyl verbunden als dem auf diesem Server.');
+        }
+        if ($wert('op') === 'delete') {
+            if (preg_match('/^[1-9]\d{0,9}(?:,[1-9]\d{0,9}){0,999}$/D', $wert('eggs')) !== 1) {
+                throw new RuntimeException('Die Auswahl der Eggs ist ungültig.');
+            }
+            $inhalt = ['op' => 'delete', 'eggs' => array_map(intval(...), explode(',', $wert('eggs')))];
+        } elseif ($wert('op') === 'import' && $buendel !== '') {
+            $groesse = asPanel(static fn (): int|false => is_link($buendel) ? false : @filesize($buendel));
+            $eggs = is_int($groesse) && $groesse <= EGGS_MAX ? json_decode((string) jobRead($buendel), true) : null;
+            $nest = $wert('nest');
+            $name = $wert('nest_name');
+            if (!is_array($eggs) || $eggs === [] || ($nest !== '' && preg_match('/^[1-9]\d{0,9}$/D', $nest) !== 1)
+                || preg_match('/^[^\p{C}]{0,100}$/Du', $name) !== 1) {
+                throw new RuntimeException('Die Angaben zum Import sind ungültig.');
+            }
+            $liste = [];
+            foreach ($eggs as $egg) {
+                if (!is_string($egg['name'] ?? null) || !is_string($egg['json'] ?? null) || !is_int($egg['egg'] ?? null)) {
+                    throw new RuntimeException('Die Angaben zum Import sind ungültig.');
+                }
+                $liste[] = ['name' => $egg['name'], 'json' => $egg['json'], 'egg' => $egg['egg']];
+            }
+            $inhalt = ['op' => 'import', 'nest' => (int) $nest, 'nest_name' => $name, 'eggs' => $liste];
+        } else {
+            throw new RuntimeException('Unbekannter Vorgang.');
+        }
+
+        // Pterodactyl braucht seine eigene PHP-Version; sie steht im Eintrag seines Planers
+        preg_match('#^[*/0-9 ]+ ' . GAME_USER . ' (/[A-Za-z0-9._/-]+) #m', rootFile(GAME_CRON), $php);
+        $skript = trustedProject() . '/deploy/pterodactyl-eggs.php';
+        // Das Konto von Pterodactyl darf den Projektordner nicht unbedingt betreten
+        $ordner = '/var/tmp/sernuvio-eggs-' . bin2hex(random_bytes(8));
+        if (!mkdir($ordner, 0700) || !copy($skript, $ordner . '/eggs.php')
+            || file_put_contents($ordner . '/auftrag.json', json_encode($inhalt, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) === false) {
+            throw new RuntimeException('Der Arbeitsordner ließ sich nicht anlegen.');
+        }
+        foreach ([$ordner . '/eggs.php' => 0640, $ordner . '/auftrag.json' => 0640, $ordner => 0750] as $pfad => $rechte) {
+            if (!@chgrp($pfad, GAME_USER) || !chmod($pfad, $rechte)) {
+                throw new RuntimeException('Das Konto ' . GAME_USER . ' fehlt.');
+            }
+        }
+        $ergebnis = run('runuser -u ' . GAME_USER . ' -- ' . escapeshellarg($php[1] ?? '/usr/bin/php') . ' -d memory_limit=512M '
+            . implode(' ', array_map(escapeshellarg(...), [$ordner . '/eggs.php', GAME_DIR, $ordner . '/auftrag.json'])), $timeout, $live);
+        $log($ergebnis['output']);
+
+        return $ergebnis['code'] === 0;
+    } catch (RuntimeException | JsonException $fehler) {
+        $log($fehler->getMessage());
+
+        return false;
+    } finally {
+        if ($buendel !== '') {
+            jobRemove($buendel);
+        }
+        if ($ordner !== '') {
+            array_map('unlink', glob($ordner . '/*') ?: []);
+            @rmdir($ordner);
+        }
+    }
+}
+
 /**
  * Virtuelle Maschinen einrichten. Einzige Angabe ist der Speicherplatz in GB.
  *
@@ -661,6 +759,21 @@ function installVms(array $auftrag, int $timeout, callable $log, ?callable $live
             throw new RuntimeException('Der Speicherplatz ist ungültig.');
         }
         $ergebnis = run('bash ' . escapeshellarg(trustedProject() . '/install.sh') . ' --yes --vms-only --vm-size=' . $platz, max(3600, $timeout), $live);
+        $log($ergebnis['output']);
+
+        return $ergebnis['code'] === 0;
+    } catch (RuntimeException $fehler) {
+        $log($fehler->getMessage());
+
+        return false;
+    }
+}
+
+/** SteamCMD einrichten. Der Auftrag hat keine Angaben; was geladen wird, steht fest in sernuvio-steam. */
+function installSteam(int $timeout, callable $log, ?callable $live = null): bool
+{
+    try {
+        $ergebnis = run('bash ' . escapeshellarg(trustedProject() . '/install.sh') . ' --yes --steam-only', max(1800, $timeout), $live);
         $log($ergebnis['output']);
 
         return $ergebnis['code'] === 0;
@@ -745,16 +858,17 @@ foreach ($auftraege as $datei) {
     }
 
     $aktion = (string) ($auftrag['action'] ?? '');
-    if (!in_array($aktion, ['check', 'upgrade', 'panel', 'games', 'vms'], true)) {
+    if (!in_array($aktion, ['check', 'upgrade', 'panel', 'games', 'eggs', 'vms', 'steam'], true)) {
         jobWrite($basis . '.log', "Unbekannte Aktion.\n");
         jobMark($basis . '.failed');
         continue;
     }
 
     if (($aktion === 'upgrade' && !$config['allow_upgrade']) || ($aktion === 'panel' && !$config['allow_panel_update'])
-        || (in_array($aktion, ['games', 'vms'], true) && (!$config['allow_' . $aktion] || $config['profile'] !== 'debian'))) {
-        jobWrite($basis . '.log', in_array($aktion, ['games', 'vms'], true) ? "Das geht nur unter Debian und Ubuntu und nur, wenn allow_$aktion in update.conf an ist.\n"
-            : "Aktualisieren ist in update.conf abgeschaltet.\n");
+        || ($aktion === 'eggs' && !$config['allow_games'])
+        || (in_array($aktion, ['games', 'vms', 'steam'], true) && (!$config['allow_' . $aktion] || $config['profile'] !== 'debian'))) {
+        jobWrite($basis . '.log', $aktion === 'eggs' ? "Spieleserver sind in update.conf abgeschaltet.\n" : (in_array($aktion, ['games', 'vms', 'steam'], true) ? "Das geht nur unter Debian und Ubuntu und nur, wenn allow_$aktion in update.conf an ist.\n"
+            : "Aktualisieren ist in update.conf abgeschaltet.\n"));
         jobMark($basis . '.failed');
         continue;
     }
@@ -777,10 +891,12 @@ foreach ($auftraege as $datei) {
 
     $log('Auftrag ' . $id . ' (' . $aktion . ') gestartet um ' . gmdate('c'));
 
-    if (in_array($aktion, ['panel', 'games', 'vms'], true)) {
+    if (in_array($aktion, ['panel', 'games', 'eggs', 'vms', 'steam'], true)) {
         $gut = match ($aktion) {
             'games' => installGames($auftrag, (int) $config['timeout'], $log, $live),
+            'eggs' => manageEggs($auftrag, $jobsDir, (int) $config['timeout'], $log, $live),
             'vms' => installVms($auftrag, (int) $config['timeout'], $log, $live),
+            'steam' => installSteam((int) $config['timeout'], $log, $live),
             default => updatePanel((string) $config['release_server'], (int) $config['timeout'], $log, $live),
         };
         $log('Beendet um ' . gmdate('c'));

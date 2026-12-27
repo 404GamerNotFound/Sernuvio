@@ -131,6 +131,13 @@ final class MainNav
         if ($admin ? $spiele
             : ($konto !== null && ($darf('games') || (new GameServerRepository())->hasOwned((int) $konto['id'])))) {
             $seiten[] = $seite('games', '/games', 'nav.games', 'stack');
+            if ($admin) {
+                $seiten[] = $seite('games', '/games/eggs', 'nav.eggs', 'package');
+            }
+        }
+        $steam = $admin && SteamManager::ready();
+        if ($steam) {
+            $seiten[] = $seite('games', '/steam', 'nav.steam', 'play');
         }
         $maschinen = $admin && VmManager::ready();
         if ($maschinen || (!$admin && $konto !== null && VmManager::ready() && ($darf('vms') || (new VmRepository())->hasOwned((int) $konto['id'])))) {
@@ -156,7 +163,7 @@ final class MainNav
         $seiten[] = $seite('security', '/ereignisse', 'nav.audit', 'clock');
         $seiten[] = $seite('users', '/users', 'nav.users', 'users');
         $seiten[] = $seite('users', '/plans', 'nav.plans', 'package');
-        $seiten[] = $seite('settings', '/settings', 'nav.settings', 'settings', ['also' => ['/import/plesk', ...($spiele ? [] : ['/games']), ...($maschinen ? [] : ['/vms'])]]);
+        $seiten[] = $seite('settings', '/settings', 'nav.settings', 'settings', ['also' => ['/import/plesk', ...($spiele ? [] : ['/games']), ...($steam ? [] : ['/steam']), ...($maschinen ? [] : ['/vms'])]]);
 
         return $seiten;
     }

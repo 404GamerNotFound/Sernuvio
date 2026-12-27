@@ -91,6 +91,12 @@ function tools(): array
             'vm_id' => ['type' => 'integer', 'description' => 'ID from list_vms'],
             'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart'], 'description' => 'What to do'],
         ], ['vm_id', 'action'], 'POST', '/vms/{vm_id}/{action}', true],
+        'list_steam_servers' => ['List the game servers installed with SteamCMD (administrators): game, status, address, memory, running task.', [], [], 'GET', '/steam', false],
+        'get_steam_log' => ['Show the last output of a Steam game server.', ['server_id' => ['type' => 'integer', 'description' => 'ID from list_steam_servers']], ['server_id'], 'GET', '/steam/{server_id}/log', false],
+        'control_steam_server' => ['Start, stop, restart or update a Steam game server. An update stops the game meanwhile and may take a while; check with list_steam_servers.', [
+            'server_id' => ['type' => 'integer', 'description' => 'ID from list_steam_servers'],
+            'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart', 'update'], 'description' => 'What to do'],
+        ], ['server_id', 'action'], 'POST', '/steam/{server_id}/{action}', true],
         'list_containers' => ['List the Docker containers of the websites (administrators: every container on the server) with state, CPU and memory.', [], [], 'GET', '/containers', false],
         'control_container' => ['Start, stop or restart the Docker container of a website. While it runs, the web server passes all requests to it.', $site + [
             'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart'], 'description' => 'What to do'],

@@ -555,6 +555,73 @@ pruefe('vpn: Helfer, Konfiguration und verwaiste Geräte', static function (): v
     gleich(['b', 'd'], array_column($weg, 'id'), 'kein Administrator mehr');
 });
 
+pruefe('steam: Helfer, Katalog, Eingaben und Startbefehle', static function (): void {
+    $c = \Sernuvio\Core\SteamCatalog::class;
+    $m = \Sernuvio\Core\SteamManager::class;
+    $wirft = static function (callable $f): void {
+        try {
+            $f();
+        } catch (RuntimeException) {
+            return;
+        }
+        wahr(false, 'ungültige Eingabe angenommen');
+    };
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-steam');
+    $texte = require __DIR__ . '/../lang/de.php';
+    preg_match_all("/\\bfail\\('([a-z_]+)'/", $helfer, $f);
+    preg_match_all("/number\\(\\\$r, '([a-z_]+)'/", $helfer, $z);
+    foreach (array_diff(array_unique([...$f[1], ...$z[1]]), ['id', 'lines']) as $kennung) {
+        wahr(in_array($kennung, $m::ERRORS, true) && isset($texte['steam.error.' . $kennung]), 'Fehler ' . $kennung);
+    }
+    foreach ($m::JOB_ERRORS as $kennung) {
+        wahr(isset($texte['steam.job_error_' . $kennung]) && str_contains($helfer, "'" . $kennung . "'"), 'Auftrag ' . $kennung);
+    }
+    wahr(str_contains((string) file_get_contents(__DIR__ . '/../deploy/sernuvio.sudoers'), '/usr/local/sbin/sernuvio-steam ""'), 'sudoers');
+    foreach (['apply-release.sh', 'release-paths.sh'] as $datei) {
+        wahr(preg_match('/sernuvio-steam\\b/', (string) file_get_contents(__DIR__ . '/../deploy/' . $datei)) === 1, $datei);
+    }
+
+    foreach ($c::GAMES as $kennung => $spiel) {
+        $kennung = (string) $kennung;
+        if ($kennung === $c::CUSTOM) {
+            continue;
+        }
+        $i = ['name' => 'Mein Server'] + array_map(static fn (array $r): string|int => $r[0] === '' ? 'geheim-9' : $r[0], $spiel['fields']);
+        $d = $c::definition($kennung, 'Mein Server', $c::settings($kennung, $i));
+        gleich($spiel['app'], $d['app'], $kennung);
+        wahr(preg_match('/\\{(?!port)/', implode(' ', $d['command'])) === 0, $kennung . ': kein Platzhalter bleibt übrig');
+        wahr(str_contains(implode(' ', $d['command']), '{port'), $kennung . ': Port');
+        wahr(!isset($spiel['hint']) || isset($texte[$spiel['hint']]), $kennung . ': Hinweis');
+        // Was geöffnet wird, muss das Spiel auch benutzen, und umgekehrt darf kein Port außerhalb liegen
+        preg_match_all('/\\{port\\+(\\d+)\\}/', implode(' ', $d['command']), $p);
+        wahr(array_diff(array_map(intval(...), $p[1]), array_column($d['ports'], 'offset')) === [], $kennung . ': Ports');
+    }
+    // Leere Angaben lassen ihr Argument ganz weg
+    $leer = $c::definition('cs2', 'X', $c::settings('cs2', ['players' => 10, 'map' => 'de_dust2']));
+    wahr(!in_array('+sv_password', $leer['command'], true) && !in_array('+sv_setsteamaccount', $leer['command'], true), 'ohne Kennwort und Token');
+    // Eine Eingabe wird nicht noch einmal ersetzt
+    $doppelt = $c::definition('cs2', '{password}', $c::settings('cs2', ['players' => 10, 'map' => 'x', 'password' => 'geheim']));
+    gleich('{password}', $doppelt['command'][array_search('+hostname', $doppelt['command'], true) + 1]);
+
+    foreach ([['valheim', ['password' => 'abc', 'world' => 'W']], ['valheim', ['name' => 'Haus geheim', 'password' => 'Geheim', 'world' => 'W']], ['ark', ['admin' => 'a?b=cde', 'players' => 5, 'map' => 'M']],
+        ['rust', ['players' => 0, 'world' => '1']], ['gibtsnicht', []], ['cs2', ['players' => 5, 'map' => 'x', 'beta' => 'a b']],
+        ['custom', ['app' => 0, 'file' => 'a', 'ports' => '27015/udp']], ['custom', ['app' => 1, 'file' => 'a/../b', 'ports' => '27015/udp']], ['custom', ['app' => 1, 'file' => 'a', 'ports' => '443/tcp']]] as [$spiel, $i]) {
+        $wirft(static fn () => $c::settings($spiel, $i));
+    }
+    $eigen = $c::definition('custom', 'Mein Name', $c::settings('custom', ['app' => 42, 'file' => './bin/server', 'ports' => '7777/udp, 7779/tcp', 'arguments' => '-n "{name}" -p={port}  -q "a b"']));
+    gleich(['bin/server', '-n', 'Mein Name', '-p={port}', '-q', 'a b'], $eigen['command']);
+    gleich([7777, [['protocol' => 'udp', 'offset' => 0], ['protocol' => 'tcp', 'offset' => 2]]], [$eigen['default_port'], $eigen['ports']]);
+    foreach (['', '27015', '27015/udp 27050/udp', '70000/udp'] as $falsch) {
+        $wirft(static fn () => $c::ports($falsch));
+    }
+
+    $stand = $m::normalize(['servers' => ['3' => ['status' => 'active', 'port' => 100, 'ports' => [['protocol' => 'tcp', 'offset' => 1]], 'job' => ['state' => 'running', 'action' => 'create', 'percent' => 45.7]], 'x' => 1]]);
+    gleich([3], array_keys($stand['servers']));
+    $ruhig = ['installed' => true, 'busy' => false, 'status' => 'running', 'updated' => 100, 'job' => null];
+    gleich([true, false, false, false], [$m::updateDue($ruhig, 100000), $m::updateDue($ruhig, 3600), $m::updateDue(['status' => 'stopped'] + $ruhig, 100000),
+        $m::updateDue(['job' => ['at' => 99000]] + $ruhig, 100000)], 'Update höchstens einmal am Tag und nur für laufende');
+    gleich(['running', true, ['101/tcp'], 45], [$stand['servers'][3]['status'], $stand['servers'][3]['busy'], $stand['servers'][3]['ports'], $stand['servers'][3]['job']['percent']]);
+});
 pruefe('vms: Helfer, Unterstützung, Eingaben und Stand', static function (): void {
     $v = \Sernuvio\Core\VmManager::class;
     $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-vm');
@@ -2670,6 +2737,9 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
     $vm = ['id' => 7, 'name' => 'web1', 'type' => 'vm', 'image' => 'debian-13', 'cpu' => 1, 'memory_mb' => 1024, 'disk_gb' => 10, 'owner_id' => 1];
     $vmStand = \Sernuvio\Core\VmManager::normalize(['address' => '192.0.2.1', 'machines' => ['sv7' => ['status' => 'running', 'created' => true, 'job' => ['action' => 'start', 'state' => 'failed', 'error' => 'x'],
         'ports' => [['protocol' => 'tcp', 'listen' => 20000, 'target' => 22]], 'snapshots' => [['name' => 's-1', 'created_at' => '2026-12-27T10:00:00Z']]]]]);
+    $steam = ['id' => 3, 'name' => 'Welt', 'game' => 'valheim', 'memory_mb' => 4096, 'cpu' => 0, 'deleting' => 0, 'values' => ['password' => 'geheim1', 'world' => 'W', 'extra' => '', 'beta' => '']];
+    $steamStand = \Sernuvio\Core\SteamManager::normalize(['address' => '192.0.2.1', 'memory' => 8000, 'free' => 50, 'servers' => [3 => ['status' => 'active', 'installed' => true, 'port' => 2456, 'memory_used' => 5000000,
+        'ports' => [['protocol' => 'udp', 'offset' => 0]], 'job' => ['action' => 'update', 'state' => 'failed', 'error' => 'login']]]]);
     $alle = [
         ['composer', '/websites/3/composer', ['info' => ['has_json' => true, 'packages' => [['name' => 'a/b', 'version' => '1', 'direct' => true]]]] + $fertig],
         ['python', '/websites/3/python', ['info' => ['has_requirements' => false, 'packages' => [['name' => 'x', 'version' => '1']]]] + $fertig],
@@ -2708,6 +2778,14 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
         ['vm', '/vms/7', ['admin' => true, 'vm' => $vm, 'm' => $vmStand['machines'][7], 'state' => $vmStand, 'error' => null]],
         ['vm', '/vms/7', ['admin' => true, 'vm' => ['image' => 'windows-2025'] + $vm, 'm' => $vmStand['machines'][7], 'state' => $vmStand, 'error' => null]],
         ['vm', '/vms/7', ['admin' => false, 'vm' => $vm, 'm' => null, 'state' => null, 'error' => null]],
+        ['steam', '/steam', ['ready' => false, 'unsupported' => '', 'setupProblem' => '', 'job' => null, 'state' => null, 'error' => null, 'servers' => []]],
+        ['steam', '/steam', ['ready' => true, 'unsupported' => '', 'setupProblem' => '', 'job' => null, 'state' => $steamStand, 'error' => null, 'servers' => [$steam]]],
+        ['steamNew', '/steam/new', ['game' => 'rust', 'values' => [], 'state' => $steamStand]],
+        ['steamNew', '/steam/new', ['game' => 'custom', 'values' => [], 'state' => null]],
+        ['steamServer', '/steam/3', ['server' => $steam, 'm' => $steamStand['servers'][3], 'state' => $steamStand, 'error' => null, 'tab' => 'overview', 'log' => "a\nb", 'path' => '', 'file' => null]],
+        ['steamServer', '/steam/3', ['server' => $steam, 'm' => null, 'state' => null, 'error' => 'x', 'tab' => 'overview', 'log' => '', 'path' => '', 'file' => null]],
+        ['steamServer', '/steam/3', ['server' => $steam, 'm' => $steamStand['servers'][3], 'state' => $steamStand, 'error' => null, 'tab' => 'files', 'log' => '', 'path' => 'game', 'file' => ['entries' => [['name' => 'a.ini', 'dir' => false, 'size' => 3, 'time' => 0]]]]],
+        ['steamServer', '/steam/3', ['server' => $steam, 'm' => $steamStand['servers'][3], 'state' => $steamStand, 'error' => null, 'tab' => 'files', 'log' => '', 'path' => 'game/a.ini', 'file' => ['content' => 'a=1']]],
         ['games', '/games', ['admin' => true, 'canCreate' => true, 'inventory' => [['identifier' => 'abc', 'internal_id' => 1, 'name' => 'S', 'node' => 'n']], 'servers' => [],
             'eggs' => [['id' => 1, 'name' => 'Spiel']], 'nodes' => [['id' => 2, 'name' => 'Host', 'maintenance' => true]]]],
         ['php', '/settings/php', ['overview' => [['version' => '8.3', 'installed' => true, 'extensions' => ['gd']]], 'offeredVersions' => ['8.4'], 'offeredExtensions' => ['gd', 'intl'],
@@ -3121,6 +3199,67 @@ pruefe('Spieleserver mit einem Klick: wann, und nur vom eigenen Panel aus', stat
         wahr(preg_match('/^        (?:-\w\|)?' . $s . (str_ends_with($s, '=') ? '\*' : '') . '(?:\|[^)]*)?\)/m', $install) === 1, 'install.sh kennt ' . $s);
     }
 });
+pruefe('Eggs: einlesen, vergleichen, GitHub-Links und Ergebnis', static function (): void {
+    $g = \Sernuvio\Core\GameEggs::class;
+    $egg = static fn (string $name, array $mehr = []): string => (string) json_encode($mehr + ['meta' => ['version' => 'PTDL_v2'], 'name' => $name, 'author' => 'a@example.test',
+        'exported_at' => '2026-01-01T00:00:00+00:00', 'docker_images' => ['x' => 'x/y:1'], 'startup' => './run', 'variables' => [['env_variable' => 'A']]]);
+    foreach (['pelican' => ['meta' => ['version' => 'PLCN_v3']], 'format' => ['meta' => ['version' => 'X']], 'author' => ['author' => 'niemand'], 'broken' => ['variables' => null],
+        '' => []] as $grund => $mehr) {
+        gleich($grund, $g::read($egg('E', $mehr))['reason'] ?? null, 'Grund ' . $grund);
+    }
+    gleich('broken', $g::read($egg('E', ['docker_images' => []]))['reason'], 'ohne Image');
+    gleich('', $g::read($egg('E', ['docker_images' => null, 'image' => 'x', 'meta' => ['version' => 'PTDL_v1']]))['reason'], 'altes Format');
+    gleich('', $g::read("\xEF\xBB\xBF" . $egg('E'))['reason'], 'mit BOM');
+    foreach (['kein json', '[]', '{"a":1}', '3', '{"meta":"x"}'] as $anderes) {
+        gleich(null, $g::read($anderes), $anderes);
+    }
+    $nests = $g::slim([['id' => 1, 'name' => 'Minecraft', 'relationships' => ['servers' => ['data' => [['attributes' => ['egg' => 7]]]],
+        'eggs' => ['data' => [['attributes' => ['id' => 6, 'name' => 'Paper', 'author' => 'b@example.test']], ['attributes' => ['id' => 7, 'name' => 'PAPER', 'author' => 'a@example.test', 'script' => ['install' => 'lang']]]]]]]]);
+    gleich([0, 1], array_column($nests[0]['eggs'], 'servers'));
+    $plan = $g::plan(['a.json' => $egg('Neu'), 'kopie.json' => $egg('Neu'), 'alt.json' => $egg('Neu', ['exported_at' => '2020-01-01T00:00:00+00:00']), 'p.json' => $egg('paper'),
+        'x.json' => '{}', 'y.json' => $egg('Neu', ['meta' => ['version' => 'PLCN_v1']])], $nests);
+    gleich(['new', 'exists', 'double', 'invalid'], array_column($plan['items'], 'state'));
+    gleich([1, 7], [$plan['ignored'], $plan['items'][1]['egg']], 'derselbe Autor gewinnt');
+
+    gleich(['url' => 'https://codeload.github.com/o/r/zip/HEAD', 'folder' => '', 'file' => ''], $g::source('https://github.com/o/r.git'));
+    gleich(['url' => 'https://codeload.github.com/o/r/zip/main', 'folder' => 'a b/c', 'file' => ''], $g::source('https://github.com/o/r/tree/main/a%20b/c?x=1'));
+    gleich(['url' => 'https://raw.githubusercontent.com/o/r/main/a/egg.json', 'folder' => '', 'file' => 'egg.json'], $g::source('https://github.com/o/r/blob/main/a/egg.json'));
+    gleich($g::source('https://github.com/o/r/blob/main/a/egg.json'), $g::source('https://raw.githubusercontent.com/o/r/refs/heads/main/a/egg.json'));
+    foreach (['http://github.com/o/r', 'https://github.com/o', 'https://example.test/o/r', 'https://github.com/o/../x', 'https://github.com@example.test/o/r', 'https://github.com/o/r/tree/main/../../x',
+        'https://github.com/o/r/tree/main/%2e%2e/x', 'https://github.com/o/r/blob/main'] as $link) {
+        $abgelehnt = false;
+        try {
+            $g::source($link);
+        } catch (RuntimeException) {
+            $abgelehnt = true;
+        }
+        wahr($abgelehnt, $link);
+    }
+
+    $tmp = tempnam(sys_get_temp_dir(), 'egg');
+    $zip = new ZipArchive();
+    $zip->open($tmp, ZipArchive::OVERWRITE);
+    foreach (['r-main/a/egg.json' => $egg('A'), 'r-main/b/egg.json' => $egg('B'), 'r-main/ab.json' => $egg('C'), 'r-main/a/liesmich.txt' => 'x', '__MACOSX/a.json' => 'x'] as $name => $inhalt) {
+        $zip->addFromString($name, $inhalt);
+    }
+    $zip->close();
+    gleich(['a/egg.json'], array_keys($g::unzip($tmp, 'a', true)));
+    gleich(3, count($g::open($tmp, 'x.zip')));
+    file_put_contents($tmp, json_encode(['sernuvio-eggs' => ['1.json' => $egg('A'), '2.json' => $egg('B'), 'x' => []]]));
+    gleich(['1.json', '2.json'], array_keys($g::open($tmp, 'eggs.json')));
+    unlink($tmp);
+    gleich(['added' => 2, 'updated' => 1, 'deleted' => 0, 'failed' => ['C: Grund']], $g::result("Auftrag\n[neu] A\n[neu] B\n[ersetzt] D\n[fehler] C: Grund\n"));
+
+    wahr(!in_array(\Sernuvio\Core\UpdateManager::ACTION_EGGS, \Sernuvio\Core\UpdateManager::ACTIONS, true), 'nicht über den Hauptserver');
+    wahr(\Sernuvio\Core\AppBridge::allows('GET', '/games/eggs') && !\Sernuvio\Core\AppBridge::allows('POST', '/games/eggs/import'), 'App: nur ansehen');
+    $de = require __DIR__ . '/../lang/de.php';
+    foreach (['new', 'exists', 'double', 'invalid'] as $s) {
+        wahr(isset($de['eggs.state_' . $s]), $s);
+    }
+    foreach (['pelican', 'format', 'size', 'name', 'author', 'broken'] as $s) {
+        wahr(isset($de['eggs.reason_' . $s]), $s);
+    }
+});
 pruefe('Durchgang abbrechen: wartend sofort, laufend über den Helfer', static function (): void {
     $u = \Sernuvio\Core\UpdateManager::class;
     $cfg = new \ReflectionProperty(\Sernuvio\Core\App::class, 'config');
@@ -3462,7 +3601,7 @@ pruefe('licenses: jede Gruppe mit Angaben, Erkennung am Text, Themes und Plugins
         foreach ($eintraege as $e) {
             wahr($e['name'] !== '' && $e['license'] !== '' && preg_match('#^https?://#', $e['url']) === 1, $gruppe . ': ' . $e['name']);
             foreach ($l::links($e['license']) as [$name, $adresse]) {
-                wahr($adresse !== '' || in_array($name, ['Public Domain', 'Sustainable Use License'], true), 'Lizenztext zu ' . $name);
+                wahr($adresse !== '' || in_array($name, ['Public Domain', 'Sustainable Use License', 'Steam Subscriber Agreement'], true), 'Lizenztext zu ' . $name);
             }
             wahr($e['text'] === '' || is_file(dirname(__DIR__) . '/public' . $e['text']), 'Datei ' . $e['text']);
         }

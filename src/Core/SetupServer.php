@@ -593,6 +593,7 @@ final class SetupServer
             'hardening' => is_file('/etc/fail2ban/jail.d/sernuvio.conf'),
             'auto_updates' => is_file('/etc/apt/apt.conf.d/52sernuvio-auto-upgrades') && !is_file('/etc/sernuvio/auto-updates-off'),
             'vms' => is_file('/etc/sernuvio/vm.ini'),
+            'steam' => is_file('/etc/sernuvio/steam.ini'),
             'docker' => is_file('/usr/bin/docker') && preg_match('/^(apps|images)\h*=\h*\S/m', $lies('/etc/sernuvio/docker.ini')) === 1,
             'game_panel' => $spiele !== '', 'game_node' => $spiele !== '' && $wings !== '',
         ];

@@ -1,0 +1,741 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Spieleserver mit SteamCMD, ohne Pterodactyl und ohne Docker.
+ *
+ * Jeder Server hat einen eigenen Systembenutzer (svsteam<Nummer>), einen eigenen Ordner und einen
+ * eigenen systemd-Dienst. SteamCMD und das Spiel laufen nur unter diesem Benutzer, nie als root:
+ * Beides ist fremder Code. Der Dienst sieht nur seinen Ordner, bekommt keine Rechte dazu und
+ * hält sich an Arbeitsspeicher und Prozessor.
+ *
+ * Heruntergeladen wird anonym. Zugangsdaten von Steam nimmt dieser Helfer nicht an.
+ *
+ * Was gestartet wird, bestimmt das Panel (SteamCatalog). Das ist unbedenklich, weil es den
+ * eingesperrten Benutzer nie verlässt; hier wird nur die Form geprüft.
+ *
+ * Aufträge als JSON über die Standardeingabe. Was dauert, läuft als eigene systemd-Einheit
+ * weiter (--job); das Panel fragt den Stand mit „status“ ab.
+ *
+ * Als root (über sudo ist nur der Aufruf ohne Argumente erlaubt):
+ *   sernuvio-steam --setup   SteamCMD und seine Bibliotheken einrichten, wiederholbar
+ */
+
+const STEAMCMD_URL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
+const JOBS = ['create', 'update', 'delete'];
+/** Große Spiele brauchen an einer langsamen Leitung Stunden. */
+const JOB_SECONDS = 6 * 3600;
+const MAX_FILE = 1048576;
+
+$basis = getenv('SERNUVIO_STEAM_TEST') ?: '';
+define('ROOT', function_exists('posix_geteuid') && posix_geteuid() === 0 ? '' : $basis);
+define('STATE', ROOT . '/var/lib/sernuvio/steam');
+define('DATA', ROOT . '/var/lib/sernuvio-steam');
+define('SETTINGS', ROOT . '/etc/sernuvio/steam.ini');
+define('ARCHIVE', DATA . '/steamcmd_linux.tar.gz');
+
+/** Fehler als Kennung; das Panel übersetzt sie (steam.error.*). */
+function fail(string $key, string $detail = ''): never
+{
+    fwrite(STDOUT, json_encode(['error' => $key, 'detail' => $detail], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+    exit(1);
+}
+
+/** @param array<string, mixed> $daten */
+function answer(array $daten = ['ok' => true]): never
+{
+    fwrite(STDOUT, json_encode($daten, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) . "\n");
+    exit(0);
+}
+
+/** @param list<string> $args @return list<string> */
+function command(array $args): array
+{
+    foreach (ROOT !== '' ? [ROOT . '/bin/'] : ['/usr/sbin/', '/usr/bin/', '/sbin/', '/bin/'] as $ordner) {
+        if (is_executable($ordner . $args[0])) {
+            $args[0] = $ordner . $args[0];
+
+            return $args;
+        }
+    }
+
+    return [];
+}
+
+/** @return array<string, string> */
+function environment(): array
+{
+    return ['PATH' => (ROOT !== '' ? ROOT . '/bin:' : '') . '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL' => 'C.UTF-8', 'HOME' => '/root',
+        'DEBIAN_FRONTEND' => 'noninteractive', 'NEEDRESTART_MODE' => 'l'];
+}
+
+/**
+ * @param list<string> $args
+ * @param ?callable(string): void $live bekommt jedes Stück der Ausgabe, sobald es da ist
+ * @return array{0: int, 1: string} Rückgabewert und Ausgabe samt Fehlertext, höchstens die letzten 64 KB
+ */
+function run(array $args, string $stdin = '', ?callable $live = null): array
+{
+    $args = command($args);
+    if ($args === []) {
+        return [127, ''];
+    }
+    $prozess = @proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, ROOT !== '' ? ROOT : '/', environment());
+    if (!is_resource($prozess)) {
+        return [127, ''];
+    }
+    @fwrite($pipes[0], $stdin);
+    fclose($pipes[0]);
+    $aus = '';
+    while (($teil = fread($pipes[1], 8192)) !== false && ($teil !== '' || !feof($pipes[1]))) {
+        $aus = substr($aus . $teil, -65536);
+        $live === null || $live($teil);
+    }
+    fclose($pipes[1]);
+
+    return [proc_close($prozess), $aus];
+}
+
+function ok(string ...$args): bool
+{
+    return run(array_values($args))[0] === 0;
+}
+
+function must(string ...$args): string
+{
+    [$code, $text] = run(array_values($args));
+    if ($code !== 0) {
+        throw new RuntimeException(basename($args[0]) . ': ' . (trim($text) !== '' ? substr(trim($text), -500) : (string) $code));
+    }
+
+    return $text;
+}
+
+function trusted(string $path): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && is_file($path) && !is_link($path) && (ROOT !== '' || ($stat['uid'] === 0 && ($stat['mode'] & 0022) === 0));
+}
+
+function put(string $file, string $content, int $mode): void
+{
+    $neu = $file . '.neu-' . bin2hex(random_bytes(4));
+    if (!@touch($neu) || !chmod($neu, $mode) || file_put_contents($neu, $content) !== strlen($content) || !rename($neu, $file)) {
+        @unlink($neu);
+        throw new RuntimeException('write: ' . $file);
+    }
+}
+
+// --- Stand -----------------------------------------------------------------
+
+/** @return array<string, mixed>|null */
+function state(int $id): ?array
+{
+    $datei = STATE . '/' . $id . '.json';
+    $daten = trusted($datei) ? json_decode((string) file_get_contents($datei), true) : null;
+
+    return is_array($daten) ? $daten : null;
+}
+
+/** @param array<string, mixed> $daten Nur root: Der Startbefehl kann Kennwörter enthalten */
+function saveState(int $id, array $daten): void
+{
+    put(STATE . '/' . $id . '.json', json_encode($daten, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), 0600);
+}
+
+/** @return array<int, array<string, mixed>> */
+function states(): array
+{
+    $aus = [];
+    foreach (glob(STATE . '/*.json') ?: [] as $datei) {
+        $id = (int) basename($datei, '.json');
+        $daten = $id > 0 ? state($id) : null;
+        if ($daten !== null) {
+            $aus[$id] = $daten;
+        }
+    }
+
+    return $aus;
+}
+
+function user(int $id): string
+{
+    return 'svsteam' . $id;
+}
+
+function unit(int $id): string
+{
+    return 'sernuvio-steam-' . $id . '.service';
+}
+
+function jobUnit(int $id): string
+{
+    return 'sernuvio-steam-job-' . $id . '.service';
+}
+
+/** @return resource */
+function lock()
+{
+    $datei = fopen(ROOT . '/run/sernuvio-steam.lock', 'c');
+    if ($datei === false || !flock($datei, LOCK_EX)) {
+        fail('busy');
+    }
+
+    return $datei;
+}
+
+/** Ein Auftrag, dessen Einheit nicht mehr läuft, ist gescheitert, sonst stünde er für immer da. */
+function busy(int $id, array $s): bool
+{
+    return ($s['job']['state'] ?? '') === 'running' && (time() - (int) $s['job']['at'] < 10 || ok('systemctl', 'is-active', '--quiet', jobUnit($id)));
+}
+
+/** @return array<string, mixed> */
+function overview(): array
+{
+    preg_match('/^MemTotal:\s+(\d+) kB/m', (string) @file_get_contents(ROOT . '/proc/meminfo'), $m);
+    preg_match('/ src (\d+\.\d+\.\d+\.\d+)/', run(['ip', '-4', '-o', 'route', 'get', '1.1.1.1'])[1], $ip);
+    $aus = ['address' => $ip[1] ?? '', 'memory' => intdiv((int) ($m[1] ?? 0), 1024), 'free' => freeGb(), 'servers' => []];
+    foreach (states() as $id => $s) {
+        $job = $s['job'] ?? null;
+        if (($job['state'] ?? '') === 'running' && !busy($id, $s)) {
+            $job = ['state' => 'failed', 'error' => 'interrupted'] + $job;
+        }
+        preg_match_all('/^(\w+)=(.*)$/m', run(['systemctl', 'show', unit($id), '--property=ActiveState,MemoryCurrent,NRestarts,ActiveEnterTimestamp'])[1], $w);
+        $werte = array_combine($w[1], $w[2]);
+        $aus['servers'][$id] = [
+            'status' => $werte['ActiveState'] ?? 'inactive', 'memory_used' => ctype_digit($werte['MemoryCurrent'] ?? '') && strlen($werte['MemoryCurrent']) < 16 ? (int) $werte['MemoryCurrent'] : 0,
+            'restarts' => (int) ($werte['NRestarts'] ?? 0), 'since' => (int) strtotime($werte['ActiveEnterTimestamp'] ?? ''),
+            'installed' => ($s['installed'] ?? false) === true, 'port' => (int) ($s['port'] ?? 0), 'ports' => $s['ports'] ?? [], 'size' => (int) ($s['size'] ?? 0),
+            'updated' => (int) ($s['updated'] ?? 0), 'job' => $job,
+        ];
+    }
+
+    return $aus;
+}
+
+function freeGb(): int
+{
+    $frei = ROOT !== '' ? (float) @file_get_contents(ROOT . '/frei') : (float) @disk_free_space(is_dir(DATA) ? DATA : '/var/lib');
+
+    return (int) floor($frei / 1024 ** 3);
+}
+
+// --- Prüfen ----------------------------------------------------------------
+
+/** @param array<string, mixed> $r */
+function number(array $r, string $feld, int $min, int $max): int
+{
+    $wert = $r[$feld] ?? null;
+    if (!is_int($wert) || $wert < $min || $wert > $max) {
+        fail($feld);
+    }
+
+    return $wert;
+}
+
+/**
+ * Was gestartet werden soll. In den Argumenten steht {port} oder {port+1} für die vergebenen Ports.
+ *
+ * @param array<string, mixed> $r
+ * @return array{app: int, beta: string, command: list<string>, env: array<string, string>, ports: list<array{protocol: string, offset: int}>, memory: int, cpu: int}
+ */
+function definition(array $r): array
+{
+    $text = static fn (mixed $t, int $max): bool => is_string($t) && strlen($t) <= $max && preg_match('/^[^\x00-\x1f\x7f]*$/D', $t) === 1;
+    $befehl = $r['command'] ?? null;
+    if (!is_array($befehl) || !array_is_list($befehl) || $befehl === [] || count($befehl) > 100
+        || array_filter($befehl, static fn (mixed $t): bool => !$text($t, 2000)) !== []
+        || preg_match('#^[A-Za-z0-9_][A-Za-z0-9_. -]*(/[A-Za-z0-9_][A-Za-z0-9_. -]*)*$#D', $befehl[0]) !== 1) {
+        fail('command');
+    }
+    $umgebung = $r['env'] ?? [];
+    foreach (is_array($umgebung) ? $umgebung : ['' => ''] as $name => $wert) {
+        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,60}$/D', (string) $name) !== 1 || !$text($wert, 500)) {
+            fail('command');
+        }
+    }
+    $ports = $r['ports'] ?? null;
+    if (!is_array($ports) || !array_is_list($ports) || $ports === [] || count($ports) > 10) {
+        fail('port');
+    }
+    foreach ($ports as &$p) {
+        if (!in_array($p['protocol'] ?? null, ['tcp', 'udp'], true) || !is_int($p['offset'] ?? null) || $p['offset'] < 0 || $p['offset'] > 20) {
+            fail('port');
+        }
+        $p = ['protocol' => $p['protocol'], 'offset' => $p['offset']];
+    }
+    unset($p);
+    $beta = $r['beta'] ?? '';
+    if (!is_string($beta) || preg_match('/^[A-Za-z0-9_.-]{0,60}$/D', $beta) !== 1) {
+        fail('beta');
+    }
+
+    return ['app' => number($r, 'app', 1, 2147483647), 'beta' => $beta, 'command' => $befehl, 'env' => $umgebung, 'ports' => $ports,
+        'memory' => number($r, 'memory', 256, 1048576), 'cpu' => number($r, 'cpu', 0, 128)];
+}
+
+/** @return array<string, true> „udp/27015“: vergeben an einen anderen Server oder gerade in Benutzung */
+function usedPorts(int $ohne): array
+{
+    $belegt = [];
+    $eigene = [];
+    foreach (states() as $id => $s) {
+        foreach ($s['ports'] ?? [] as $p) {
+            $schluessel = $p['protocol'] . '/' . ($s['port'] + $p['offset']);
+            $id === $ohne ? $eigene[$schluessel] = true : $belegt[$schluessel] = true;
+        }
+    }
+    preg_match_all('/^(tcp|udp)\s+\S+\s+\S+\s+\S+\s+\S+:(\d+)\s/m', run(['ss', '-Hlntu'])[1] . "\n", $m, PREG_SET_ORDER);
+    foreach ($m as [, $protokoll, $port]) {
+        $belegt[$protokoll . '/' . $port] = true;
+    }
+
+    return array_diff_key($belegt, $eigene);
+}
+
+/** Den gewünschten Port nehmen; ohne Wunsch den üblichen des Spiels oder den nächsten freien. */
+function choosePort(int $wunsch, int $ueblich, array $ports, int $ohne): int
+{
+    $belegt = usedPorts($ohne);
+    $frei = static function (int $port) use ($belegt, $ports): bool {
+        foreach ($ports as $p) {
+            if ($port + $p['offset'] > 65535 || isset($belegt[$p['protocol'] . '/' . ($port + $p['offset'])])) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    if ($wunsch > 0) {
+        return $wunsch >= 1024 && $frei($wunsch) ? $wunsch : fail('port_used', (string) $wunsch);
+    }
+    for ($port = max(1024, $ueblich), $i = 0; $i < 200; $i++, $port += 10) {
+        if ($frei($port)) {
+            return $port;
+        }
+    }
+    fail('port_used', (string) $ueblich);
+}
+
+// --- Dienst ----------------------------------------------------------------
+
+/** @param array<string, mixed> $s */
+function writeService(int $id, array $s): void
+{
+    $ordner = DATA . '/' . $id;
+    $einsetzen = static fn (string $t): string => (string) preg_replace_callback('/\{port(?:\+(\d{1,2}))?\}/', static fn (array $m): string => (string) ($s['port'] + (int) ($m[1] ?? 0)), $t);
+    $zeilen = ['#!/bin/bash', '# Von Sernuvio erzeugt. Einstellungen im Panel ändern.', 'cd ' . escapeshellarg($ordner . '/game') . ' || exit 1'];
+    foreach ($s['env'] as $name => $wert) {
+        $zeilen[] = 'export ' . $name . '=' . escapeshellarg($einsetzen($wert));
+    }
+    // Eingaben aus dem Panel landen in dieser Leitung. „<>“ hält sie offen, sonst läse das Spiel sofort ein Dateiende
+    array_push($zeilen, 'k="$HOME/console"', '[ -p "$k" ] || { rm -f -- "$k"; mkfifo -m 600 -- "$k"; }', 'exec 3<>"$k"');
+    $befehl = array_map(static fn (string $t): string => escapeshellarg($einsetzen($t)), $s['command']);
+    $befehl[0] = escapeshellarg('./' . $s['command'][0]);
+    $zeilen[] = 'exec ' . implode(' ', $befehl) . ' <&3';
+    put($ordner . '/start.sh', implode("\n", $zeilen) . "\n", 0640);
+    must('chgrp', user($id), $ordner . '/start.sh');
+
+    put(ROOT . '/etc/systemd/system/' . unit($id), implode("\n", [
+        '[Unit]', 'Description=Sernuvio: Spieleserver ' . $id, 'After=network-online.target', 'Wants=network-online.target',
+        'StartLimitIntervalSec=900', 'StartLimitBurst=5', '',
+        '[Service]', 'User=' . user($id), 'Group=' . user($id), 'Environment=HOME=' . $ordner . '/home', 'ExecStart=/bin/bash ' . $ordner . '/start.sh',
+        // Die meisten Spiele speichern bei SIGINT ihre Welt und hören dann auf
+        'KillSignal=SIGINT', 'TimeoutStopSec=90', 'Restart=on-failure', 'RestartSec=15', 'UMask=0077',
+        'MemoryMax=' . $s['memory'] . 'M', ...($s['cpu'] > 0 ? ['CPUQuota=' . $s['cpu'] * 100 . '%'] : []), 'TasksMax=2048', 'LimitNOFILE=100000',
+        'NoNewPrivileges=yes', 'PrivateTmp=yes', 'PrivateDevices=yes', 'ProtectSystem=strict', 'ProtectHome=yes', 'ProtectProc=invisible',
+        'ProtectKernelTunables=yes', 'ProtectKernelModules=yes', 'ProtectKernelLogs=yes', 'ProtectControlGroups=yes', 'ProtectClock=yes', 'ProtectHostname=yes',
+        'RestrictSUIDSGID=yes', 'RestrictNamespaces=yes', 'RestrictRealtime=yes', 'LockPersonality=yes', 'CapabilityBoundingSet=',
+        'ReadWritePaths=' . $ordner . '/game ' . $ordner . '/home', 'InaccessiblePaths=-/etc/sernuvio -/var/lib/sernuvio',
+        // Dort verraten viele Anbieter Zugangsdaten des Servers
+        'IPAddressDeny=169.254.0.0/16', '',
+        '[Install]', 'WantedBy=multi-user.target', '']), 0644);
+    must('systemctl', 'daemon-reload');
+}
+
+/**
+ * Ports in ufw öffnen und schließen. Gemerkt wird, was dieser Helfer selbst geöffnet hat;
+ * eine Regel des Betreibers zum selben Port bleibt stehen.
+ *
+ * @param array<string, mixed> $s
+ * @return list<string> jetzt von hier geöffnet
+ */
+function firewall(int $id, array $s, bool $offen): array
+{
+    $bisher = $s['opened'] ?? [];
+    $soll = $offen ? array_map(static fn (array $p): string => ($s['port'] + $p['offset']) . '/' . $p['protocol'], $s['ports']) : [];
+    if (command(['ufw']) === []) {
+        return [];
+    }
+    foreach (array_diff($bisher, $soll) as $regel) {
+        ok('ufw', '--force', 'delete', 'allow', $regel);
+    }
+    $da = run(['ufw', 'show', 'added'])[1];
+    $aus = array_values(array_intersect($bisher, $soll));
+    foreach (array_diff($soll, $bisher) as $regel) {
+        if (preg_match('/^ufw allow ' . preg_quote($regel, '/') . '(\s|$)/m', $da) !== 1 && ok('ufw', 'allow', $regel, 'comment', 'sernuvio-steam ' . $id)) {
+            $aus[] = $regel;
+        }
+    }
+
+    return $aus;
+}
+
+// --- Aufträge --------------------------------------------------------------
+
+/** @param array<string, mixed> $s */
+function enqueue(int $id, string $action, array $s): void
+{
+    saveState($id, ['job' => ['action' => $action, 'state' => 'running', 'error' => '', 'percent' => 0, 'at' => time()]] + $s);
+    if (ROOT !== '') {
+        // Im Test läuft der Auftrag sofort und braucht die Sperre selbst
+        flock($GLOBALS['sperre'], LOCK_UN);
+        exec(implode(' ', array_map('escapeshellarg', [PHP_BINARY, __FILE__, '--job', (string) $id])));
+
+        return;
+    }
+    [$code, $text] = run(['systemd-run', '--quiet', '--collect', '--no-block', '--unit=' . jobUnit($id), '--property=RuntimeMaxSec=' . JOB_SECONDS, __FILE__, '--job', (string) $id]);
+    if ($code !== 0) {
+        saveState($id, ['job' => ['action' => $action, 'state' => 'failed', 'error' => $text, 'percent' => 0, 'at' => time()]] + $s);
+        fail('start', $text);
+    }
+}
+
+/** Benutzer und Ordner. Der Ordner selbst gehört root, damit niemand start.sh austauscht. */
+function prepare(int $id): void
+{
+    $name = user($id);
+    $ordner = DATA . '/' . $id;
+    if (!ok('id', $name)) {
+        must('useradd', '--system', '--user-group', '--no-create-home', '--home-dir', $ordner . '/home', '--shell', '/usr/sbin/nologin', $name);
+    }
+    is_dir($ordner) || mkdir($ordner, 0750);
+    must('chgrp', $name, $ordner);
+    chmod($ordner, 0750);
+    foreach (['game', 'home'] as $teil) {
+        if (!is_dir($ordner . '/' . $teil)) {
+            mkdir($ordner . '/' . $teil, 0700);
+            must('chown', $name . ':' . $name, $ordner . '/' . $teil);
+        }
+    }
+}
+
+/** @param list<string> $args @return array{0: int, 1: string} mit den Rechten des Spieleservers */
+function asUser(int $id, array $args, ?callable $live = null): array
+{
+    return run(['runuser', '-u', user($id), '--', 'env', '-i', 'HOME=' . DATA . '/' . $id . '/home', 'PATH=/usr/bin:/bin', 'LC_ALL=C.UTF-8', 'TERM=dumb', ...$args], '', $live);
+}
+
+/** @param array<string, mixed> $s @param callable(float): void $fortschritt */
+function download(int $id, array $s, bool $pruefen, callable $fortschritt): void
+{
+    $home = DATA . '/' . $id . '/home';
+    // Jeder Server hat sein eigenes SteamCMD: Es aktualisiert sich selbst und muss dafür in seinen Ordner schreiben
+    $skript = 'set -e; umask 077; mkdir -p "$HOME/steamcmd" "$HOME/.steam/sdk32" "$HOME/.steam/sdk64"; [ -x "$HOME/steamcmd/steamcmd.sh" ] || tar -xzf "$1" -C "$HOME/steamcmd"; '
+        . 'ln -sfn "$HOME/steamcmd/linux32/steamclient.so" "$HOME/.steam/sdk32/steamclient.so"; ln -sfn "$HOME/steamcmd/linux64/steamclient.so" "$HOME/.steam/sdk64/steamclient.so"';
+    [$code, $text] = asUser($id, ['bash', '-c', $skript, 'sernuvio', ARCHIVE]);
+    if ($code !== 0) {
+        throw new RuntimeException('SteamCMD: ' . trim($text));
+    }
+    $befehl = implode(' ', array_map(escapeshellarg(...), [$home . '/steamcmd/steamcmd.sh', '+@NoPromptForPassword', '1', '+force_install_dir', DATA . '/' . $id . '/game', '+login', 'anonymous',
+        '+app_update', (string) $s['app'], ...($s['beta'] !== '' ? ['-beta', $s['beta']] : []),
+        // „validate“ setzt mitgelieferte Dateien zurück, auch geänderte Einstellungen: nur bei der ersten Installation
+        ...($pruefen ? ['validate'] : []), '+quit']));
+    $text = '';
+    // Der erste Versuch scheitert oft, weil SteamCMD sich dabei erst selbst aktualisiert
+    for ($versuch = 1; $versuch <= 3; $versuch++) {
+        $rest = '';
+        // „script“ gibt ein Terminal vor; ohne hält SteamCMD seine Ausgabe bis zum Ende zurück
+        [, $text] = asUser($id, ['script', '-qec', $befehl, '/dev/null'], static function (string $teil) use (&$rest, $fortschritt): void {
+            $rest = substr($rest . $teil, -400);
+            if (preg_match_all('/progress: (\d{1,3}\.\d+)/', $rest, $m) > 0) {
+                $fortschritt((float) end($m[1]));
+            }
+        });
+        if (preg_match("/Success! App '" . $s['app'] . "' (fully installed|already up to date)/", $text) === 1) {
+            return;
+        }
+        if (preg_match('/No subscription|Invalid Platform|Not enough disk space|Disk write failure/', $text, $m) === 1) {
+            throw new RuntimeException(match ($m[0]) { 'No subscription' => 'login', 'Invalid Platform' => 'platform', default => 'disk_full' });
+        }
+    }
+    preg_match_all('/(?:ERROR!|FAILED|Error)[^\r\n]*/', $text, $m);
+    throw new RuntimeException('SteamCMD: ' . (trim((string) end($m[0])) ?: substr(trim((string) preg_replace('/\e\[[0-9;]*m/', '', $text)), -400)));
+}
+
+function job(int $id): void
+{
+    $s = state($id);
+    $job = $s['job'] ?? null;
+    if (!is_array($job) || $job['state'] !== 'running') {
+        return;
+    }
+    $fehler = '';
+    $lief = false;
+    try {
+        if ($job['action'] === 'delete') {
+            ok('systemctl', 'disable', '--now', unit($id));
+            @unlink(ROOT . '/etc/systemd/system/' . unit($id));
+            ok('systemctl', 'daemon-reload');
+            ok('systemctl', 'reset-failed', unit($id));
+            firewall($id, $s, false);
+            must('rm', '-rf', '--one-file-system', '--', DATA . '/' . $id);
+            !ok('id', user($id)) || must('userdel', user($id));
+            @unlink(STATE . '/' . $id . '.json');
+
+            return;
+        }
+        $lief = ok('systemctl', 'is-active', '--quiet', unit($id));
+        $neu = ($s['installed'] ?? false) !== true;
+        prepare($id);
+        !$lief || must('systemctl', 'stop', unit($id));
+        $zuletzt = 0;
+        download($id, $s, $neu, static function (float $prozent) use ($id, &$zuletzt): void {
+            if (time() - $zuletzt < 2) {
+                return;
+            }
+            $zuletzt = time();
+            $sperre = lock();
+            $jetzt = state($id);
+            if ($jetzt !== null) {
+                $jetzt['job']['percent'] = min(100, round($prozent, 1));
+                saveState($id, $jetzt);
+            }
+            flock($sperre, LOCK_UN);
+        });
+        if (!is_file(DATA . '/' . $id . '/game/' . $s['command'][0])) {
+            throw new RuntimeException('no_file');
+        }
+        // Manche Spiele liefern ihr Programm ohne das Recht zum Ausführen
+        asUser($id, ['chmod', 'u+x', '--', DATA . '/' . $id . '/game/' . $s['command'][0]]);
+        $groesse = (int) run(['du', '-sk', DATA . '/' . $id])[1];
+        $sperre = lock();
+        $s = ['installed' => true, 'updated' => time(), 'size' => $groesse * 1024] + (state($id) ?? $s);
+        writeService($id, $s);
+        $s['opened'] = firewall($id, $s, true);
+        saveState($id, $s);
+        flock($sperre, LOCK_UN);
+        if ($lief || $neu) {
+            ok('systemctl', 'reset-failed', unit($id));
+            must('systemctl', 'enable', '--now', unit($id));
+        }
+    } catch (Throwable $e) {
+        $fehler = $e->getMessage();
+        // Lieber die alte Fassung als gar kein Server
+        $lief && ok('systemctl', 'start', unit($id));
+    }
+    $sperre = lock();
+    saveState($id, ['job' => ['action' => $job['action'], 'state' => $fehler === '' ? 'done' : 'failed', 'error' => $fehler, 'percent' => 100, 'at' => $job['at']]] + (state($id) ?? $s));
+    flock($sperre, LOCK_UN);
+}
+
+// --- Dateien ---------------------------------------------------------------
+
+/**
+ * Dateien des Spiels ansehen und ändern, mit dessen Rechten: Es kann seinen Ordner jederzeit
+ * umbauen, und root darf dort keiner Verknüpfung folgen.
+ *
+ * @param array<string, mixed> $r
+ */
+function files(int $id, array $r): never
+{
+    $pfad = $r['path'] ?? '';
+    if (!is_string($pfad) || strlen($pfad) > 1000 || preg_match('#(^|/)\.\.(/|$)|[\x00-\x1f]#', $pfad) === 1) {
+        fail('path');
+    }
+    $inhalt = isset($r['content']) ? base64_decode((string) $r['content'], true) : null;
+    if ($inhalt === false || strlen((string) $inhalt) > MAX_FILE) {
+        fail('file_size');
+    }
+    if (ROOT === '') {
+        $konto = posix_getpwnam(user($id));
+        if ($konto === false || !posix_initgroups($konto['name'], $konto['gid']) || !posix_setgid($konto['gid']) || !posix_setuid($konto['uid'])) {
+            fail('root');
+        }
+    }
+    $wurzel = (string) realpath(DATA . '/' . $id);
+    $ziel = realpath($wurzel . '/' . ltrim($pfad, '/'));
+    // Nur die beiden Ordner des Spiels, nicht start.sh daneben
+    if ($ziel === false || ($ziel !== $wurzel && !str_starts_with($ziel . '/', $wurzel . '/game/') && !str_starts_with($ziel . '/', $wurzel . '/home/'))) {
+        fail('path');
+    }
+    if (is_dir($ziel)) {
+        $liste = [];
+        foreach ($ziel === $wurzel ? ['game', 'home'] : array_diff(@scandir($ziel) ?: [], ['.', '..']) as $name) {
+            $voll = $ziel . '/' . $name;
+            $liste[] = ['name' => $name, 'dir' => is_dir($voll), 'size' => is_file($voll) ? (int) filesize($voll) : 0, 'time' => (int) @filemtime($voll)];
+        }
+        usort($liste, static fn (array $a, array $b): int => $b['dir'] <=> $a['dir'] ?: strnatcasecmp($a['name'], $b['name']));
+        answer(['entries' => array_slice($liste, 0, 2000)]);
+    }
+    if ($inhalt !== null) {
+        // An derselben Datei: Rechte und Ausführbarkeit bleiben, wie sie sind
+        if (!is_file($ziel) || @file_put_contents($ziel, $inhalt) !== strlen($inhalt)) {
+            fail('write');
+        }
+        answer();
+    }
+    if (!is_file($ziel) || filesize($ziel) > MAX_FILE) {
+        fail('file_size');
+    }
+    $text = @file_get_contents($ziel);
+    is_string($text) || fail('path');
+    str_contains($text, "\0") && fail('file_binary');
+    answer(['content' => base64_encode($text)]);
+}
+
+// --- Einrichten ------------------------------------------------------------
+
+function setup(): never
+{
+    $stopp = static function (string $text): never {
+        fwrite(STDERR, $text . "\n");
+        exit(1);
+    };
+    if (command(['apt-get']) === [] || (ROOT === '' && php_uname('m') !== 'x86_64')) {
+        $stopp('Steam-Spieleserver gibt es nur unter Debian und Ubuntu auf Prozessoren mit x86-64.');
+    }
+    echo "Pakete werden installiert.\n";
+    run(['apt-get', 'update', '-q']);
+    // SteamCMD ist ein 32-Bit-Programm
+    [$code, $text] = run(['apt-get', 'install', '-y', '-q', 'lib32gcc-s1', 'lib32stdc++6', 'ca-certificates', 'curl', 'tar']);
+    if ($code !== 0) {
+        $stopp(substr($text, -2000));
+    }
+    // Bibliotheken einzelner Spiele. Fehlt eine in den Paketquellen, laufen die anderen Spiele trotzdem
+    foreach (['lib32z1', 'libatomic1', 'libpulse0', 'libsdl2-2.0-0', 'libcurl4', 'lib32tinfo6'] as $paket) {
+        ok('apt-get', 'install', '-y', '-q', $paket) || print("Nicht verfügbar: $paket\n");
+    }
+    foreach ([ROOT . '/var/lib/sernuvio' => 0755, STATE => 0700, DATA => 0755] as $ordner => $rechte) {
+        if (!is_dir($ordner) && !mkdir($ordner, $rechte, true)) {
+            $stopp('Ordner fehlt: ' . $ordner);
+        }
+    }
+    chmod(DATA, 0755);
+    echo "SteamCMD wird von Valve geladen.\n";
+    $neu = ARCHIVE . '.neu';
+    [$code, $text] = run(['curl', '-fsS', '--proto', '=https', '--max-time', '120', '--max-filesize', '104857600', '-o', $neu, STEAMCMD_URL]);
+    if ($code !== 0 || !str_contains(run(['tar', '-tzf', $neu])[1], 'steamcmd.sh')) {
+        @unlink($neu);
+        $stopp("SteamCMD ließ sich nicht laden.\n" . $text);
+    }
+    chmod($neu, 0644);
+    rename($neu, ARCHIVE);
+    put(SETTINGS, "; Steam-Spieleserver. Gehört root; das Panel kann hier nichts ändern.\nenabled = 1\n", 0644);
+    echo "Fertig. Server legst du im Panel unter „Spieleserver“ → „Steam“ an.\n";
+    exit(0);
+}
+
+// --- Lauf ------------------------------------------------------------------
+
+if (ROOT === '' && (posix_geteuid() !== 0 || !trusted(__FILE__))) {
+    fail('root');
+}
+umask(0077);
+// escapeshellarg() lässt sonst Umlaute weg
+setlocale(LC_CTYPE, 'C.UTF-8', 'en_US.UTF-8');
+
+if ($argc > 1) {
+    if ($argc === 2 && $argv[1] === '--setup') {
+        umask(0022);
+        setup();
+    }
+    if ($argc === 3 && $argv[1] === '--job' && preg_match('/^[1-9]\d{0,8}$/D', $argv[2]) === 1) {
+        job((int) $argv[2]);
+        exit(0);
+    }
+    fwrite(STDERR, "sernuvio-steam --setup\n");
+    exit(1);
+}
+
+$roh = (string) stream_get_contents(STDIN, 2 * MAX_FILE);
+$r = json_decode($roh, true, 8);
+if (!is_array($r) || !is_string($r['action'] ?? null)) {
+    fail('request');
+}
+if (!trusted(SETTINGS)) {
+    fail('not_installed');
+}
+$aktion = $r['action'];
+if ($aktion === 'status') {
+    answer(overview());
+}
+$id = number($r, 'id', 1, 999999999);
+$sperre = lock();
+$s = state($id);
+
+if ($aktion === 'create') {
+    $s === null || fail('exists');
+    $neu = definition($r);
+    if (freeGb() < number($r, 'disk', 1, 2000) + 2) {
+        fail('disk_full', (string) freeGb());
+    }
+    $port = choosePort(number($r, 'port', 0, 65535), number($r, 'default_port', 1024, 65535), $neu['ports'], $id);
+    enqueue($id, 'create', $neu + ['port' => $port, 'installed' => false, 'opened' => []]);
+    answer(['ok' => true, 'port' => $port]);
+}
+$s !== null || fail('unknown');
+
+if ($aktion === 'log') {
+    $zeilen = run(['journalctl', '--unit=' . unit($id), '--lines=' . number($r, 'lines', 1, 1000), '--output=cat', '--no-pager'])[1];
+    // Farben und Steuerzeichen haben in der Anzeige nichts zu suchen
+    answer(['log' => (string) preg_replace('/\e\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]/', '', $zeilen)]);
+}
+if ($aktion === 'files') {
+    ($s['installed'] ?? false) === true || fail('not_ready');
+    flock($sperre, LOCK_UN);
+    files($id, $r);
+}
+if (busy($id, $s)) {
+    fail('busy');
+}
+
+switch ($aktion) {
+    case 'configure':
+        $neu = definition($r);
+        $neu['app'] === $s['app'] || fail('app');
+        $neu['port'] = choosePort(number($r, 'port', 0, 65535) ?: $s['port'], $s['port'], $neu['ports'], $id);
+        $s = $neu + $s;
+        if (($s['installed'] ?? false) === true) {
+            try {
+                writeService($id, $s);
+            } catch (RuntimeException $e) {
+                fail('write', $e->getMessage());
+            }
+            $s['opened'] = firewall($id, $s, true);
+        }
+        saveState($id, $s);
+        break;
+    case 'start':
+    case 'restart':
+        ($s['installed'] ?? false) === true || fail('not_ready');
+        ok('systemctl', 'reset-failed', unit($id));
+        ok('systemctl', 'enable', unit($id));
+        [$code, $text] = run(['systemctl', '--no-block', $aktion, unit($id)]);
+        $code === 0 || fail('start', trim($text));
+        break;
+    case 'stop':
+        // Angehalten heißt auch: nach einem Neustart des Servers bleibt er aus
+        ok('systemctl', 'disable', unit($id));
+        [$code, $text] = run(['systemctl', '--no-block', 'stop', unit($id)]);
+        $code === 0 || fail('start', trim($text));
+        break;
+    case 'send':
+        $zeile = $r['line'] ?? null;
+        if (!is_string($zeile) || $zeile === '' || strlen($zeile) > 500 || preg_match('/[\x00-\x1f\x7f]/', $zeile) === 1) {
+            fail('request');
+        }
+        ok('systemctl', 'is-active', '--quiet', unit($id)) || fail('not_running');
+        asUser($id, ['timeout', '3', 'bash', '-c', '[ -p "$HOME/console" ] && printf "%s\n" "$1" > "$HOME/console"', 'sernuvio', $zeile])[0] === 0 || fail('not_running');
+        break;
+    case 'update':
+    case 'delete':
+        enqueue($id, $aktion, $s);
+        break;
+    default:
+        fail('request');
+}
+answer();

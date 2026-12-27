@@ -68,7 +68,7 @@ $fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $d
         <?php elseif (!$fits): ?>
             <p class="text-secondary mb-0"><?= e(t('games.capacity_exhausted')) ?></p>
         <?php elseif ($eggs === []): ?>
-            <p class="text-secondary mb-0"><?= e(t('games.no_eggs')) ?></p>
+            <p class="text-secondary mb-0"><?= e(t('games.no_eggs')) ?><?php if ($admin): ?> <a href="/games/eggs"><?= e(t('eggs.manage')) ?></a><?php endif; ?></p>
         <?php else: ?>
             <form method="post" action="/games/create" class="row g-3">
                 <?= csrf_field() ?>

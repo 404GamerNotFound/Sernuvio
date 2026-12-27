@@ -434,6 +434,12 @@ if (!$dryRun) {
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'WordPress: ' . $fehler->getMessage() . "\n");
     }
+    // Steam-Spieleserver: Zustand für die Hinweise, nachts Updates
+    try {
+        \Sernuvio\Core\SteamManager::tick($now);
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Steam-Server: ' . $fehler->getMessage() . "\n");
+    }
     // Schwachstellen-Feed einmal am Tag (wordpress.vulndb_hour), im Hintergrund
     if (\Sernuvio\Core\VulnDb::configured() && (int) $now->format('G') === (int) App::config('wordpress.vulndb_hour', 2)
         && \Sernuvio\Core\VulnDb::stale()) {

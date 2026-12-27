@@ -35,6 +35,8 @@ use Sernuvio\Core\Licenses;
                         <?php if ($l['note'] !== ''): ?><span class="small text-secondary d-block"><?= e($l['note']) ?></span><?php endif; ?>
                         <?php if ($l['license'] === 'Sustainable Use License'): ?>
                             <span class="small text-warning-emphasis d-block"><?= e(t('licenses.restricted')) ?></span>
+                        <?php elseif ($l['license'] === 'Steam Subscriber Agreement'): ?>
+                            <span class="small text-warning-emphasis d-block"><?= e(t('licenses.steam')) ?></span>
                         <?php endif; ?>
                     </span>
                     <span class="small text-end">

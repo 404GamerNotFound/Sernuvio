@@ -25,6 +25,7 @@ final class AppScreens
     use AppServerScreens;
     use AppPanelScreens;
     use AppVmScreens;
+    use AppSteamScreens;
     use AppAccountScreens;
     use AppDataScreens;
 
