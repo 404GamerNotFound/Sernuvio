@@ -737,7 +737,7 @@ zwischen zweien; das Paket läuft in Stücken über den Hauptserver, mit Prüfsu
 - Mit kommen Dateien, Datenbanken samt Kennwörtern, SQLite und die Tabellen in `MoveRepository::TABLES`. Neue Tabelle mit `website_id`: dort eintragen, wenn ihre Zeilen auf einem anderen Server gelten.
   **Nicht mit:** Zertifikat, DNS (die neue Adresse steht am Ende da), FTP-Zugänge, Sicherungen, Protokolle, Git. Node.js, Laravel-Dienste und Container müssen vorher aus sein.
 - Am Ziel ist die Webseite immer isoliert. `.htaccess` gilt dort nicht; darauf weist das Ergebnis hin.
-- Geprüft: `tests/security.php` (Ablauf und Rückweg mit nachgebauter Leitung). **Nicht geprüft:** zwei echte Server.
+- Geprüft: `tests/security.php` (Ablauf und Rückweg mit nachgebauter Leitung) und `tests/real.sh` (packen auf einem, auspacken auf einem anderen Server). **Nicht geprüft:** die Übertragung über die Leitung zwischen zwei Servern.
 
 ## Als Kunde anmelden, mehrere Zugänge, Wiederverkäufer
 
@@ -5475,7 +5475,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 **Offen:**
 - `tests/real.sh` (über `.github/workflows/real.yml`, Knopf „Run workflow“ oder Zweig `pruefung/…`) spielt Einrichtung, Mail, FTP, Sicherung und Wiederherstellung auf zwei frischen Servern (Ubuntu 24.04, nginx) durch. **Vor jedem
   Release mit Änderungen an Installer, Helfern, Mail oder Sicherung laufen lassen.** Gleich beim ersten Mal (27.12.2026) fand er, was kein nachgebauter Befehl zeigte: Isolation wurde unter Ubuntu 24.04 nie
-  eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Offen: Debian 13, Apache.
+  eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Dazu das Update von der letzten Version (`update`). Offen: Debian 13, Apache.
 - FTP-Konten und eigene Zertifikate auf Hosting-Servern.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
 - App: Protokollsuche auf Hosting-Knoten.
