@@ -3790,7 +3790,7 @@ pruefe('Eigenes Zertifikat: Schlüssel, Namen, Kette und Laufzeit', static funct
     $cnf = tempnam(sys_get_temp_dir(), 'sv');
     file_put_contents($cnf, "[req]\ndistinguished_name=d\n[d]\n[ca]\nbasicConstraints=CA:TRUE\n[s]\nsubjectAltName=DNS:a.test,DNS:*.a.test\n");
     $neu = static function (string $name, string $art, mixed $ca = null, mixed $caKey = null) use ($cnf): array {
-        $o = ['config' => $cnf, 'digest_alg' => 'sha256', 'x509_extensions' => $art, 'private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'];
+        $o = ['config' => $cnf, 'digest_alg' => 'sha256', 'x509_extensions' => $art, 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'];
         $k = openssl_pkey_new($o);
         $c = openssl_csr_sign(openssl_csr_new(['commonName' => $name], $k, $o), $ca, $caKey ?? $k, 30, $o, random_int(1, 99999));
         openssl_x509_export($c, $pem);
