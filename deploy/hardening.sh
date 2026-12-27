@@ -43,6 +43,8 @@ hd_lauschende_ports() {
 # SSH-Ports aus der tatsächlichen Konfiguration, Standard 22 als Rückfall
 hd_ssh_ports() {
     local ports
+    # Ohne den Ordner scheitert sshd -T, und ein eigener SSH-Port bliebe zu
+    install -d -m 0755 /run/sshd 2>/dev/null || true
     ports="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -un | tr '\n' ' ')"
     printf '%s' "${ports:-22}"
 }

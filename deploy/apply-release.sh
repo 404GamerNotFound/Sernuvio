@@ -275,6 +275,11 @@ for vhost in /etc/nginx/sites-available/sernuvio.conf /etc/nginx/conf.d/sernuvio
         if nginx -t >/dev/null 2>&1; then "$systemctl_path" reload nginx || true; else cp -p "$vhost.vor-ipv6-tls" "$vhost"; fi
     fi
 done
+# Bis 0.33 konnte OpenDKIM die Schlüssel nicht lesen, und Postfix wies Mails dieser Domains ab
+if id opendkim >/dev/null 2>&1 && [ -d /etc/opendkim/keys ]; then
+    find /etc/opendkim/keys -mindepth 1 -maxdepth 1 -type d -exec chgrp opendkim {} + || true
+    find /etc/opendkim/keys -mindepth 2 -maxdepth 2 -type f -name '*.private' -exec chown opendkim {} + || true
+fi
 # Alte Stände aufräumen, die fünf neuesten bleiben. Klappt das nicht, ist das Update trotzdem gut.
 aeltere() { find "$1" -mindepth 1 -maxdepth 1 -type "$2" -name "$3" -printf '%T@ %p\n' 2>/dev/null | sort -rn | sed '1,5d;s/^[^ ]* //'; }
 aeltere "$state" d 'before.*' | while IFS= read -r alt; do rm -rf -- "$alt"; done || true

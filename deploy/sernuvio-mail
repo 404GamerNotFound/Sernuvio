@@ -872,7 +872,10 @@ foreach ($domains as $name => $d) {
         fail('Ordner nicht anlegbar: ' . $ordner);
     }
     $datei = $ordner . '/' . $d['selector'] . '.private';
+    // OpenDKIM liest die Schlüssel als eigener Benutzer und nimmt nur solche an, die sonst niemand lesen darf
+    @chgrp($ordner, 'opendkim');
     schreiben($datei, $d['privat'], 0600);
+    @chown($datei, 'opendkim');
     $keytable .= $d['selector'] . '._domainkey.' . $name . ' ' . $name . ':' . $d['selector'] . ':' . $datei . "\n";
     $signing .= '*@' . $name . ' ' . $d['selector'] . '._domainkey.' . $name . "\n";
 }

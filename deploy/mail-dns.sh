@@ -775,8 +775,13 @@ DOV
         return 1
     fi
 
-    # Die Skripte laufen als vmail und dürfen nicht schreiben: also vorher übersetzen
+    # Die Skripte laufen als vmail und dürfen nicht schreiben: also vorher übersetzen. sievec fragt einen laufenden
+    # Dovecot nach den Einstellungen, der muss die neuen deshalb schon kennen.
     local skript
+    if systemctl is-active --quiet dovecot 2>/dev/null; then
+        systemctl reload dovecot >/dev/null 2>&1 || true
+        sleep 1
+    fi
     for skript in sernuvio-learn-spam sernuvio-learn-ham; do
         if command -v sievec >/dev/null 2>&1 \
             && ! sievec -x '+vnd.dovecot.pipe +vnd.dovecot.environment' "/etc/dovecot/sieve/$skript.sieve" 2>/run/sernuvio-sievec; then

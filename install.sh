@@ -1236,6 +1236,8 @@ site_isolation_einrichten() {
     [ "$PM" = "apt" ] && [ "$PANELUSER" != "$WEBUSER" ] && [ "$PANELUSER" != "root" ] \
         && [ -d /run/systemd/system ] && [ -x /usr/sbin/sshd ] && [ -x /usr/bin/setfacl ] || return 1
 
+    # Startet SSH erst bei Bedarf (Ubuntu ab 22.10), fehlt der Ordner, und jede Prüfung mit sshd scheitert
+    install -d -m 0755 /run/sshd || return 1
     local base=/var/lib/sernuvio fragment=/etc/ssh/sernuvio-site-isolation.conf
     local config=/etc/ssh/sshd_config candidate previous
     if [ ! -e "$base" ]; then

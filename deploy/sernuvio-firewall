@@ -458,6 +458,7 @@ function overview(array $dienste, array $container, callable $firewall, array $a
 function protectedPorts(): array
 {
     $tcp = [22];
+    is_dir('/run/sshd') || @mkdir('/run/sshd', 0755);
     if (preg_match_all('/^port (\d+)$/m', run(['/usr/sbin/sshd', '-T'])[1], $m) > 0) {
         $tcp = array_merge($tcp, array_map('intval', $m[1]));
     }

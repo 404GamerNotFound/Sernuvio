@@ -79,6 +79,7 @@ function replaceFile(string $path, string $content): void
 
 function expectedSshPolicy(string $user): void
 {
+    is_dir('/run/sshd') || @mkdir('/run/sshd', 0755);
     $effective = checked(['/usr/sbin/sshd', '-T', '-C', "user=$user,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22"]);
     $directives = explode("\n", $effective);
     foreach ([

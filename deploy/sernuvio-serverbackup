@@ -258,7 +258,8 @@ function publicKey(): string
 function snapshot(string $quelle, string $ziel): void
 {
     $besitzer = ROOT !== '' ? '' : (posix_getpwuid((int) fileowner($quelle))['name'] ?? '');
-    $ordner = WORK . '/abzug-' . bin2hex(random_bytes(6));
+    // Nicht in WORK: Den Ordner darf nur root betreten, der Besitzer der Datei käme nicht an seinen Abzug
+    $ordner = dirname(WORK) . '/abzug-' . bin2hex(random_bytes(6));
     mkdir($ordner, 0700) || throw new RuntimeException('Arbeitsordner fehlt.');
     try {
         $befehl = [PHP_BINARY, '-r', '$d = new PDO("sqlite:" . $argv[1], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); $d->exec("PRAGMA busy_timeout=20000"); $d->exec("VACUUM INTO " . $d->quote($argv[2]));',

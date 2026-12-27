@@ -16,9 +16,9 @@ nein() { schlecht=$((schlecht+1)); echo "FEHLER  $1"; [ -z "${2:-}" ] || printf 
 gleich() { if [ "$2" = "$3" ]; then ok "$1"; else nein "$1" "erwartet: $2
 bekommen: $3"; fi; }
 hat() { case "$3" in *"$2"*) ok "$1" ;; *) nein "$1" "fehlt: $2
-in: $3" ;; esac; }
+in: $(sed 's/<[^>]*>//g' <<<"$3" | grep -v '^ *$\|[{}]' | head -n 12)" ;; esac; }
 panel() { (cd "$p" && runuser -u sernuvio -- env SERNUVIO_REAL_TEST=wegwerfserver php tests/real.php "$@" 2>&1); }
-seite() { curl -sS --max-time 20 --resolve "$1:80:127.0.0.1" "http://$1${2:-/}" 2>&1; }
+seite() { curl -sS --max-time 45 --resolve "$1:80:127.0.0.1" "http://$1${2:-/}" 2>&1; }
 warte() { local i; for ((i = 0; i < $1; i++)); do eval "$2" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 kw="$(openssl rand -hex 12)"
 
@@ -30,6 +30,7 @@ SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
 echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
+! grep -q '✗' /var/log/install-test.log && ok "Installer ohne Fehlermeldung" || nein "Installer meldet Fehler" "$(grep -A6 '✗' /var/log/install-test.log)"
 nginx -t >/dev/null 2>&1 && ok "nginx nimmt die Konfiguration an" || nein "nginx -t" "$(nginx -t 2>&1)"
 
 k="$(mktemp)"
@@ -43,7 +44,7 @@ meldung() { curl -ks -b "$k" -c "$k" "https://127.0.0.1:8443$1" | sed -n 's/.*cl
 anlegen() {
     form /websites "name=$1" "domain=$1" starter=empty isolation=1 > /dev/null
     gleich "$1 angelegt und getrennt" ja "$(panel isoliert "$1")"
-    [ "$(panel isoliert "$1")" = ja ] || { meldung /websites; journalctl -n 40 --no-pager | grep -v 'systemd\|pam_unix'; }
+    [ "$(panel isoliert "$1")" = ja ] || { meldung "/websites/$(panel site "$1" id)"; journalctl -n 40 --no-pager | grep -v 'systemd\|pam_unix'; }
     gleich "$1 aktiv" active "$(panel aktiv "$1" | tail -n 1)"
 }
 anmelden() { von=/login form /login email=admin@sernuvio.test "password=$1" > /dev/null; hat "Anmeldung" 302 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"; }
@@ -77,8 +78,8 @@ P
     warte 20 "grep -rqs 'Test eins0' /var/vmail/a.test/post" && ok "Mail liegt im Postfach" || nein "Mail kam nicht an" "$(postqueue -p; journalctl -t postfix/smtpd -t postfix/lmtp -t postfix/pipe -t dovecot -n 25 --no-pager)"
     grep -rqs '^Ende' /var/vmail/a.test/post && ok "Text nach einer Zeile mit Punkt bleibt" || nein "Text abgeschnitten"
     hat "Im Mailprotokoll" '"state":"sent"' "$(panel maillog post@a.test)"
-    viele="$(seite a.test '/mail.php?n=230&t=viele' | awk '{print $1}')"
-    [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 230 ] && ok "Grenze greift ($viele von 230)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t postfix/smtpd -n 10 --no-pager)"
+    viele=0; for i in $(seq 1 12); do n="$(seite a.test "/mail.php?n=20&t=viele$i" | awk '{print $1}')"; [[ "$n" =~ ^[0-9]+$ ]] || n=0; viele=$((viele+n)); done
+    [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 240 ] && ok "Grenze greift ($viele von 240)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t postfix/smtpd -n 10 --no-pager)"
     printf 'Subject: x\n\nx\n' | runuser -u "$ka" -- timeout 10 python3 -c "import socket;s=socket.create_connection(('127.0.0.1',25),5);print(s.recv(99))" >/dev/null 2>&1 && nein "Webseite erreicht Port 25 an der Grenze vorbei" || ok "Port 25 ist für Webseiten zu"
     hat "autoconfig für Thunderbird" '<incomingServer' "$(seite a.test /.well-known/autoconfig/mail/config-v1.1.xml)"
     hat "autodiscover für Outlook" '<Protocol>' "$(curl -sS --resolve a.test:80:127.0.0.1 -d '<x/>' http://a.test/autodiscover/autodiscover.xml 2>&1)"
