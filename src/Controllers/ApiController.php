@@ -34,6 +34,7 @@ use Sernuvio\Core\HostedBackups;
 use Sernuvio\Core\HostedCertificates;
 use Sernuvio\Core\HostedCron;
 use Sernuvio\Core\HostedGit;
+use Sernuvio\Core\HostedProtection;
 use Sernuvio\Core\VhostManager;
 use Sernuvio\Core\SecurityAudit;
 use Sernuvio\Core\MalwareScan;
@@ -1188,6 +1189,20 @@ final class ApiController
         }
         $liste = static fn (mixed $w): array => is_array($w) ? array_values(array_filter($w, 'is_string')) : [];
         $aktion = is_string($body['action'] ?? null) ? $body['action'] : '';
+        if ($aktion === 'wp-fix') {
+            try {
+                $ergebnis = WordPress::fix($site, $liste($body['checks'] ?? []));
+            } catch (\RuntimeException $fehler) {
+                throw new ApiError(409, 'not_queued', $fehler->getMessage());
+            }
+            AuditLog::record('wordpress_job', (string) $site['domain'], 'wp-fix api');
+            $warnung = '';
+            if ($ergebnis['webserver'] && (int) $site['vhost_managed'] === 1) {
+                $warnung = HostedProtection::applyVhost($site);
+            }
+
+            return ['queued' => $ergebnis['queued'], 'action' => $aktion, 'warning' => $warnung];
+        }
         try {
             WordPress::queue($site, $aktion, $liste($body['slugs'] ?? []), [
                 'parts' => array_values(array_intersect($liste($body['parts'] ?? []), ['core', 'plugins', 'themes'])),

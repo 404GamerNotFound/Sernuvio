@@ -586,6 +586,7 @@ $router->get('/websites/{id}/wordpress', [WordPressController::class, 'show']);
 $router->get('/websites/{id}/wordpress/status', [WordPressController::class, 'status']);
 $router->post('/websites/{id}/wordpress/run', [WordPressController::class, 'run']);
 $router->post('/websites/{id}/wordpress/forget', [WordPressController::class, 'forget']);
+$router->post('/websites/{id}/wordpress/fix', [WordPressController::class, 'fix']);
 $router->post('/websites/{id}/wordpress/settings', [WordPressController::class, 'settings']);
 $router->post('/websites/{id}/wordpress/cron', [WordPressController::class, 'cron']);
 $router->post('/websites/{id}/wordpress/login', [WordPressController::class, 'login']);

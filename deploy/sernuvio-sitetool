@@ -49,7 +49,7 @@ const ACTIONS = [
     'wp-scan', 'wp-update', 'wp-plugin-activate', 'wp-plugin-deactivate', 'wp-verify',
     'wp-maintenance-on', 'wp-maintenance-off', 'wp-harden', 'wp-cron-off', 'wp-cron-on',
     'wp-search-replace', 'wp-rollback', 'wp-plugin-install', 'wp-plugin-delete', 'wp-theme-install',
-    'wp-theme-activate', 'wp-theme-delete', 'wp-debug-off', 'wp-index-on', 'wp-index-off', 'wp-login',
+    'wp-theme-activate', 'wp-theme-delete', 'wp-debug-off', 'wp-index-on', 'wp-index-off', 'wp-login', 'wp-fix',
     'malware-scan', 'malware-quarantine', 'malware-restore', 'malware-purge',
     'cron-script',
 ];
@@ -535,6 +535,52 @@ function update(Lauf $lauf, array $auftrag): int
     return $code === 0 ? 0 : 1;
 }
 
+/**
+ * Mehrere Prüfpunkte in einem Lauf beheben. Die Aktualisierung zuerst: Ihr Stand enthält dann noch alles, was danach wegfällt.
+ * Scheitert ein Schritt, laufen die übrigen trotzdem.
+ *
+ * @param array<string, mixed> $auftrag
+ */
+function fix(Lauf $lauf, array $auftrag): int
+{
+    $schritte = (array) ($auftrag['fixes'] ?? []);
+    if ($schritte === []) {
+        echo "Nichts ausgewählt.\n";
+
+        return 2;
+    }
+    $code = 0;
+    if (in_array('update', $schritte, true)) {
+        $code = update($lauf, ['parts' => ['core', 'plugins', 'themes'], 'smart' => true, 'packages' => []]);
+    }
+    $setze = static fn (string $name, string $wert): int
+        => $lauf->wp(['config', 'set', $name, $wert, '--raw', '--type=constant'])['code'];
+    if (in_array('file-edit', $schritte, true)) {
+        $code = max($code, $setze('DISALLOW_FILE_EDIT', 'true'));
+    }
+    if (in_array('debug', $schritte, true)) {
+        $code = max($code, $setze('WP_DEBUG', 'false'), $setze('WP_DEBUG_DISPLAY', 'false'));
+    }
+    if (in_array('maintenance', $schritte, true) && $lauf->wp(['maintenance-mode', 'is-active'], false)['code'] === 0) {
+        $code = max($code, $lauf->wp(['maintenance-mode', 'deactivate'])['code']);
+    }
+    if (in_array('plugins', $schritte, true)) {
+        if ($lauf->wp(['core', 'is-installed', '--network'], false)['code'] === 0) {
+            // Hier inaktiv heißt im Netzwerk nicht unbenutzt: Eine andere Seite kann das Plugin aktiviert haben
+            echo "WordPress-Netzwerk: Inaktive Plugins bleiben, eine andere Seite könnte sie benutzen.\n";
+        } else {
+            // Nur, was gemeldet war und jetzt noch immer inaktiv ist
+            $inaktiv = preg_split('/\s+/', $lauf->wp(['plugin', 'list', '--status=inactive', '--field=name'], false)['output']) ?: [];
+            $weg = array_values(array_intersect((array) ($auftrag['packages'] ?? []), $inaktiv));
+            if ($weg !== []) {
+                $code = max($code, $lauf->wp(array_merge(['plugin', 'delete', '--'], $weg))['code']);
+            }
+        }
+    }
+
+    return $code;
+}
+
 /** @param array<string, mixed> $auftrag */
 function wordpress(Lauf $lauf, string $aktion, array $auftrag): int
 {
@@ -579,6 +625,7 @@ function wordpress(Lauf $lauf, string $aktion, array $auftrag): int
         'wp-index-on' => $lauf->wp(['option', 'update', 'blog_public', '1'])['code'],
         'wp-index-off' => $lauf->wp(['option', 'update', 'blog_public', '0'])['code'],
         'wp-login' => loginLink($lauf, $auftrag),
+        'wp-fix' => fix($lauf, $auftrag),
         default => 2,
     };
 
@@ -1236,6 +1283,7 @@ try {
     $auftrag = [
         'packages' => $packages,
         'parts' => array_values(array_filter((array) ($request['parts'] ?? []), 'is_string')),
+        'fixes' => array_values(array_intersect(['update', 'file-edit', 'debug', 'maintenance', 'plugins'], array_filter((array) ($request['fixes'] ?? []), 'is_string'))),
         'smart' => ($request['smart'] ?? false) === true,
         'minor' => ($request['minor'] ?? false) === true,
         'salts' => ($request['salts'] ?? false) === true,

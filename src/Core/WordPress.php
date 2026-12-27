@@ -52,7 +52,7 @@ final class WordPress extends PackageJobs
         return ['wp-scan', 'wp-update', 'wp-plugin-activate', 'wp-plugin-deactivate', 'wp-verify',
             'wp-maintenance-on', 'wp-maintenance-off', 'wp-harden', 'wp-cron-off', 'wp-cron-on',
             'wp-search-replace', 'wp-rollback', 'wp-plugin-install', 'wp-plugin-delete', 'wp-theme-install',
-            'wp-theme-activate', 'wp-theme-delete', 'wp-debug-off', 'wp-index-on', 'wp-index-off', 'wp-login'];
+            'wp-theme-activate', 'wp-theme-delete', 'wp-debug-off', 'wp-index-on', 'wp-index-off', 'wp-login', 'wp-fix'];
     }
 
     /**
@@ -62,7 +62,7 @@ final class WordPress extends PackageJobs
      */
     public static function queue(array $website, string $action, array $packages = [], array $extra = []): void
     {
-        if ($action === 'wp-login') {
+        if ($action === 'wp-login' || ($action === 'wp-fix' && ($extra['fixes'] ?? []) === [])) {
             throw new RuntimeException(t('wordpress.unknown_action'));
         }
 
@@ -135,6 +135,7 @@ final class WordPress extends PackageJobs
 
         return [
             'parts' => $teile,
+            'fixes' => array_values(array_intersect(self::FIX_STEPS, (array) ($job['fixes'] ?? []))),
             'smart' => ($job['smart'] ?? false) === true,
             'minor' => ($job['minor'] ?? false) === true,
             'salts' => ($job['salts'] ?? false) === true,
@@ -344,6 +345,82 @@ final class WordPress extends PackageJobs
         }
 
         return $punkte;
+    }
+
+    /** Schritte, die der Helfer in einem Lauf (wp-fix) erledigt. */
+    public const FIX_STEPS = ['update', 'file-edit', 'debug', 'maintenance', 'plugins'];
+
+    /**
+     * Welche der gemeldeten Punkte sich ohne Rückfrage beheben lassen, und womit. „harden“ und „xmlrpc“ sind Einstellungen des
+     * Webservers, „scan“ ist eine Prüfung, alles andere FIX_STEPS. Das Konto „admin“ fehlt mit Absicht: Ein neuer Anmeldename
+     * sperrte den Betreiber aus.
+     *
+     * @param array<string, mixed> $info
+     * @return array<string, string> Prüfpunkt => Schritt
+     */
+    public static function fixable(array $info): array
+    {
+        $schritte = ['wp_not_scanned' => 'scan', 'wp_vulnerable' => 'update', 'wp_core_outdated' => 'update',
+            'wp_extensions_outdated' => 'update', 'wp_inactive_plugins' => 'plugins', 'wp_file_edit' => 'file-edit',
+            'wp_debug' => 'debug', 'wp_web_rules' => 'harden', 'wp_xmlrpc' => 'xmlrpc', 'wp_maintenance' => 'maintenance'];
+        $da = array_intersect_key($schritte, array_flip(array_column(static::checks($info), 'key')));
+        // Eine Lücke ohne neue Version kann niemand mit einem Klick schließen
+        return static::summary($info)['updates'] > 0 ? $da : array_diff($da, ['update']);
+    }
+
+    /** Was vor dem Beheben gesagt werden muss; leer, wenn nichts verloren geht. @param array<string, string> $schritte */
+    public static function fixWarning(array $schritte): string
+    {
+        $text = '';
+        foreach (['plugins' => 'wordpress.fix_confirm_plugins', 'xmlrpc' => 'wordpress.fix_confirm_xmlrpc'] as $schritt => $schluessel) {
+            if (in_array($schritt, $schritte, true)) {
+                $text .= t($schluessel) . ' ';
+            }
+        }
+
+        return $text === '' ? '' : $text . t('wordpress.fix_confirm');
+    }
+
+    /**
+     * Gemeldete Punkte beheben.
+     *
+     * @param list<string> $keys leer = alle, die gehen
+     * @return array{webserver: bool, queued: bool}
+     */
+    public static function fix(array $website, array $keys = []): array
+    {
+        if (!static::allowedOnWebsite($website)) {
+            throw new RuntimeException(t('wordpress.not_allowed'));
+        }
+        $info = static::info($website);
+        $schritte = static::fixable($info);
+        if ($keys !== []) {
+            $schritte = array_intersect_key($schritte, array_flip($keys));
+        }
+        if ($schritte === []) {
+            throw new RuntimeException(t('wordpress.fix_nothing'));
+        }
+        if (static::busy((int) $website['id'])) {
+            throw new RuntimeException(t('wordpress.busy'));
+        }
+
+        // Erst der Auftrag: Lehnt er ab, ist auch keine Einstellung geändert
+        $lauf = array_values(array_unique(array_intersect($schritte, self::FIX_STEPS)));
+        if ($lauf !== []) {
+            $inaktiv = in_array('plugins', $lauf, true) ? array_column(array_filter((array) ($info['scan']['plugins'] ?? []),
+                static fn ($p): bool => ($p['status'] ?? '') === 'inactive' && static::validPackage((string) ($p['name'] ?? ''))), 'name') : [];
+            static::queue($website, 'wp-fix', array_slice($inaktiv, 0, 40), ['fixes' => $lauf]);
+        } elseif (in_array('scan', $schritte, true)) {
+            static::queue($website, 'wp-scan');
+        }
+
+        $e = (array) ($info['settings'] ?? []);
+        $harden = in_array('harden', $schritte, true);
+        $xmlrpc = in_array('xmlrpc', $schritte, true);
+        $webserver = ($harden || $xmlrpc) && static::saveSettings($website, $harden || (int) ($e['harden'] ?? 0) === 1,
+            $xmlrpc || (int) ($e['xmlrpc'] ?? 0) === 1, (string) ($e['auto_update'] ?? 'off'), (int) ($e['smart'] ?? 1) === 1);
+
+        return ['webserver' => $webserver, 'queued' => $lauf !== [] || in_array('scan', $schritte, true)];
     }
 
     /**

@@ -16,6 +16,7 @@
  * @var string $error
  * @var array{plugins: int, themes: int, core: string, updates: int, inactive: int} $summary
  * @var list<array{key: string, level: string}> $checks
+ * @var array<string, string> $fixable
  * @var list<array<string, mixed>> $vulnerabilities
  * @var bool $vulndbReady
  * @var bool $cronActive
@@ -31,6 +32,14 @@ $plugins = (array) ($scan['plugins'] ?? []);
 $themes = (array) ($scan['themes'] ?? []);
 $ergebnis = (array) ($info['result'] ?? []);
 $farbe = ['high' => 'danger', 'medium' => 'warning', 'low' => 'secondary'];
+$beheben = static function (string $punkt, array $schritte, string $text, string $klasse) use ($base, $aus): string {
+    $frage = \Sernuvio\Core\WordPress::fixWarning($schritte);
+
+    return '<form method="post" action="' . e($base . '/fix') . '" class="' . ($punkt === '' ? 'ms-auto' : 'ms-sm-auto') . ' flex-shrink-0"'
+        . ($frage === '' ? '' : ' data-sv-confirm="' . e($frage) . '"') . '>' . csrf_field()
+        . '<input type="hidden" name="check" value="' . e($punkt) . '">'
+        . '<button type="submit" class="btn btn-sm ' . $klasse . '" ' . $aus . '>' . e($text) . '</button></form>';
+};
 $siteHost = (string) (parse_url((string) ($scan['siteurl'] ?? ''), PHP_URL_HOST) ?? '');
 $datum = static fn (int $zeit): string => $zeit > 0 ? date('d.m.Y H:i', $zeit) : '–';
 $knopf = static function (string $aktion, string $text, string $klasse = 'sv-chip', array $felder = []) use ($base, $aus): string {
@@ -282,18 +291,24 @@ $knopf = static function (string $aktion, string $text, string $klasse = 'sv-chi
 <section class="card mb-3" id="sv-wp-security">
     <div class="card-header bg-transparent d-flex align-items-center gap-2">
         <?= icon('security', 'text-secondary') ?><span class="fw-medium"><?= e(t('wordpress.security_title')) ?></span>
+        <?php if (count($fixable) > 1): ?>
+            <?= $beheben('', $fixable, t('wordpress.fix_all'), 'btn-primary') ?>
+        <?php endif; ?>
     </div>
     <?php if ($checks === []): ?>
         <div class="card-body d-flex align-items-start gap-2"><?= icon('ok', 'text-success mt-1') ?><div><?= e(t('wordpress.checks_ok')) ?></div></div>
     <?php else: ?>
         <ul class="list-group list-group-flush">
             <?php foreach ($checks as $punkt): ?>
-                <li class="list-group-item d-flex align-items-start gap-3">
+                <li class="list-group-item d-flex flex-column flex-sm-row align-items-start gap-2 gap-sm-3">
                     <span class="badge text-bg-<?= e($farbe[$punkt['level']] ?? 'secondary') ?> mt-1"><?= e(t('websec.level_' . $punkt['level'])) ?></span>
-                    <div>
+                    <div class="text-break">
                         <div class="fw-medium"><?= e(t('wordpress.check_' . $punkt['key'] . '_title')) ?></div>
                         <div class="small text-secondary"><?= e(t('wordpress.check_' . $punkt['key'])) ?></div>
                     </div>
+                    <?php if (isset($fixable[$punkt['key']])): ?>
+                        <?= $beheben($punkt['key'], [$fixable[$punkt['key']]], t($punkt['key'] === 'wp_not_scanned' ? 'wordpress.action_wp-scan' : 'wordpress.fix'), 'sv-chip') ?>
+                    <?php endif; ?>
                 </li>
             <?php endforeach; ?>
         </ul>

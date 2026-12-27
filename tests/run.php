@@ -2170,6 +2170,21 @@ pruefe('WordPress: Zusammenfassung, Prüfpunkte und Erkennung', static function 
         'core_update' => '', 'constants' => ['DISALLOW_FILE_EDIT' => 'true'], 'plugins' => [], 'themes' => []]];
     gleich([], \Sernuvio\Core\WordPress::checks($gut), 'gehärtet und aktuell');
     gleich([['key' => 'wp_not_scanned', 'level' => 'low']], \Sernuvio\Core\WordPress::checks(['installed' => true, 'scan' => []]));
+
+    // Beheben: alles Gemeldete außer dem Konto „admin“, und eine Aktualisierung nur, wenn es eine gibt
+    $w = \Sernuvio\Core\WordPress::class;
+    $schritte = $w::fixable($info);
+    gleich(['wp_admin_user'], array_values(array_diff(array_column($w::checks($info), 'key'), array_keys($schritte))), 'nicht behebbar');
+    gleich([], $w::fixable($gut), 'nichts zu beheben');
+    gleich(['wp_not_scanned' => 'scan'], $w::fixable(['installed' => true, 'scan' => []]));
+    $ohne = $info;
+    $ohne['scan']['core_update'] = '';
+    $ohne['scan']['plugins'][0]['update'] = $ohne['scan']['themes'][0]['update'] = false;
+    wahr(!in_array('update', $w::fixable($ohne), true), 'ohne neue Version keine Aktualisierung');
+    gleich('', $w::fixWarning(['file-edit', 'harden', 'update']), 'keine Rückfrage ohne Verlust');
+    wahr($w::fixWarning(['plugins']) !== '' && $w::fixWarning(['xmlrpc']) !== '', 'Rückfrage');
+    preg_match("/'fixes' => array_values\(array_intersect\(\[(.*?)\]/", (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-sitetool'), $m);
+    gleich("'" . implode("', '", $w::FIX_STEPS) . "'", $m[1] ?? '', 'Schritte im Panel = im Helfer');
     gleich([], \Sernuvio\Core\WordPress::checks(['installed' => false]));
 
     $dir = sys_get_temp_dir() . '/sv-wp-' . bin2hex(random_bytes(4));
@@ -2216,6 +2231,39 @@ pruefe('sernuvio-sitetool: Prüfungen und Schadcode-Muster', static function ():
     gleich([3], array_values($zeilen), 'Zeilennummer des Fundes');
     gleich([true, false, false, false], $aus['slug'] ?? null, 'Slugs im Helfer');
     gleich([true, false, false], $aus['host'] ?? null, 'Domains im Helfer');
+});
+pruefe('sernuvio-sitetool: gemeldete Punkte beheben', static function (): void {
+    $dir = sys_get_temp_dir() . '/sv-fix-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    // Nachgebautes WP-CLI: schreibt jeden Aufruf mit; „alt“ ist inaktiv, „neu“ inzwischen wieder aktiv
+    file_put_contents($dir . '/wp', '<?php $a = implode(" ", array_slice($argv, 5)); file_put_contents(__DIR__ . "/aufrufe", $a . "\n", FILE_APPEND);
+        if (str_starts_with($a, "core is-installed")) { exit(is_file(__DIR__ . "/netzwerk") ? 0 : 1); }
+        if (str_starts_with($a, "plugin list")) { echo "alt\nfremd\n"; }');
+    file_put_contents($dir . '/lauf.php', '<?php define("SERNUVIO_SITETOOL_TEST", true); require '
+        . var_export(realpath(__DIR__ . '/../deploy/sernuvio-sitetool'), true) . ';
+        $l = new Lauf(PHP_BINARY, __DIR__ . "/wp", "128M", __DIR__, __DIR__, "a.example", false, null, null);
+        exit(fix($l, ["fixes" => explode(",", $argv[1]), "packages" => ["alt", "neu"]]));');
+    $lauf = static function (string $schritte) use ($dir): array {
+        @unlink($dir . '/aufrufe');
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($dir . '/lauf.php') . ' ' . $schritte . ' 2>&1', $aus, $code);
+
+        return [$code, (string) @file_get_contents($dir . '/aufrufe')];
+    };
+    [$code, $aufrufe] = $lauf('file-edit,debug,maintenance,plugins');
+    gleich(0, $code, 'Rückgabe: ' . $aufrufe);
+    foreach (['config set DISALLOW_FILE_EDIT true', 'config set WP_DEBUG false', 'config set WP_DEBUG_DISPLAY false', 'maintenance-mode deactivate'] as $t) {
+        wahr(str_contains($aufrufe, $t), $t);
+    }
+    wahr(str_contains($aufrufe, "plugin delete -- alt\n"), 'nur gemeldete und noch immer inaktive Plugins: ' . $aufrufe);
+    [, $aufrufe] = $lauf('file-edit');
+    wahr(!str_contains($aufrufe, 'plugin') && !str_contains($aufrufe, 'WP_DEBUG'), 'nur der gewählte Schritt');
+    touch($dir . '/netzwerk');
+    [, $aufrufe] = $lauf('plugins');
+    wahr(!str_contains($aufrufe, 'plugin delete'), 'im Netzwerk wird nichts gelöscht');
+    foreach (['wp', 'lauf.php', 'aufrufe', 'netzwerk'] as $d) {
+        unlink($dir . '/' . $d);
+    }
+    rmdir($dir);
 });
 pruefe('sernuvio-sitetool: Quarantäne verschieben und zurücklegen', static function (): void {
     $dir = sys_get_temp_dir() . '/sv-q-' . bin2hex(random_bytes(4));

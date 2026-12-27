@@ -67,6 +67,7 @@ final class WordPressController extends PackageController
         return [
             'summary' => WordPress::summary($info),
             'checks' => WordPress::checks($info),
+            'fixable' => WordPress::fixable($info),
             'cronActive' => WordPress::cronActive($website),
             'snapshots' => WordPress::snapshots((int) $website['id']),
             'vulnerabilities' => VulnDb::findings($info),
@@ -92,6 +93,28 @@ final class WordPressController extends PackageController
                 trim(Input::text('action') . ' ' . implode(',', array_slice($pakete, 0, 20))));
         } catch (RuntimeException $fehler) {
             Flash::set('error', $fehler->getMessage());
+        }
+
+        Response::redirect($this->back($website));
+    }
+
+    /** Gemeldete Punkte beheben: einen (check) oder alle auf einmal. */
+    public function fix(array $params = []): void
+    {
+        $website = $this->website($params);
+        $punkt = Input::text('check');
+
+        try {
+            $ergebnis = WordPress::fix($website, $punkt === '' ? [] : [$punkt]);
+        } catch (RuntimeException $fehler) {
+            Flash::set('error', $fehler->getMessage());
+            Response::redirect($this->back($website));
+        }
+
+        AuditLog::record('wordpress_job', (string) $website['domain'], 'wp-fix ' . ($punkt === '' ? 'all' : $punkt));
+        Flash::set('success', t($ergebnis['queued'] ? 'wordpress.fix_started' : 'wordpress.saved'));
+        if ($ergebnis['webserver']) {
+            VhostManager::refreshWithFlash($website, 'wordpress.not_managed');
         }
 
         Response::redirect($this->back($website));

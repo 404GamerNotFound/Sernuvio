@@ -144,7 +144,7 @@ final class AppBridge
         '/websites/{id}/phpapp/restart', '/websites/{id}/phpapp/webroot',
         '/websites/{id}/docker/app', '/websites/{id}/docker/config', '/websites/{id}/docker/service',
         '/websites/{id}/wordpress/run', '/websites/{id}/wordpress/settings', '/websites/{id}/wordpress/cron',
-        '/websites/{id}/wordpress/login',
+        '/websites/{id}/wordpress/login', '/websites/{id}/wordpress/fix',
         '/websites/{id}/malware/run', '/websites/{id}/malware/quarantine', '/websites/{id}/malware/restore',
         '/websites/{id}/malware/schedule', '/websites/{id}/malware/purge', '/websites/{id}/malware/ignore',
         '/websites/{id}/ftp', '/websites/{id}/ftp/{account}/password', '/websites/{id}/ftp/{account}/delete', '/credentials/ftp-setup',

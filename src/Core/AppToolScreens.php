@@ -256,8 +256,10 @@ trait AppToolScreens
 
             return $zeilen;
         };
+        $behebbar = $frei ? ($d['fixable'] ?? []) : [];
         $punkte = array_map(static fn (array $p): array => self::item(t('wordpress.check_' . $p['key'] . '_title'), t('wordpress.check_' . $p['key']),
-            t('websec.level_' . $p['level']), match ($p['level']) { 'high' => 'bad', 'medium' => 'warn', default => '' }), $d['checks'] ?? []);
+            t('websec.level_' . $p['level']), match ($p['level']) { 'high' => 'bad', 'medium' => 'warn', default => '' }, isset($behebbar[$p['key']]) ? [
+                self::act(t('wordpress.fix'), $path . '/fix', ['check' => $p['key']], confirm: WordPress::fixWarning([$behebbar[$p['key']]]), icon: 'check')] : []), $d['checks'] ?? []);
         $lecks = array_map(static fn (array $f): array => self::item((string) $f['name'] . ' ' . (string) $f['version'], (string) $f['title'] . "\n"
             . (($f['patched'] ?? '') !== '' ? t('vulndb.patched_in', ['version' => (string) $f['patched']]) : t('vulndb.no_patch')),
             ($f['score'] ?? null) === null ? '?' : number_format((float) $f['score'], 1), ($f['score'] ?? 0) >= 7 ? 'bad' : 'warn'),
@@ -288,7 +290,8 @@ trait AppToolScreens
                     self::field('activate', t('wordpress.install_activate'), 'toggle', true),
                 ], icon: 'add')), ['plugin', 'theme']),
             ]) : null,
-            self::section(t('wordpress.security_title'), $punkte === [] ? [self::text(t('wordpress.checks_ok'), 'ok')] : $punkte),
+            self::section(t('wordpress.security_title'), $punkte === [] ? [self::text(t('wordpress.checks_ok'), 'ok')] : [...$punkte,
+                count($behebbar) > 1 ? self::button(self::act(t('wordpress.fix_all'), $path . '/fix', confirm: WordPress::fixWarning($behebbar), icon: 'check')) : null]),
             self::section(t('app.vulnerabilities'), $lecks),
             self::section(t('app.wp_rules'), [], '', self::act(t('common.save'), $path . '/settings', [], [
                 self::field('harden', t('wordpress.harden_web'), 'toggle', $e['harden'] ?? false, t('wordpress.harden_web_hint')),

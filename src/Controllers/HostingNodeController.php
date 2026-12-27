@@ -553,6 +553,7 @@ final class HostingNodeController
             $extra = [];
             if ($verwalter === WordPress::class) {
                 $extra['parts'] = array_values(array_intersect((array) ($input['parts'] ?? []), ['core', 'plugins', 'themes']));
+                $extra['fixes'] = array_values(array_intersect(WordPress::FIX_STEPS, (array) ($input['fixes'] ?? [])));
                 foreach (['smart', 'minor', 'salts', 'activate', 'auto'] as $schalter) {
                     $extra[$schalter] = ($input[$schalter] ?? false) === true;
                 }
