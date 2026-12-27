@@ -9,10 +9,13 @@ $isSsh = (string) $credential['type'] === 'ssh';
 $webseite = ['id' => (int) $credential['website_id'],
     'domain' => (string) $credential['website_domain'],
     'document_root' => (string) $credential['website_document_root']];
-$verzeichnis = SiteIsolation::displayRoot($webseite);
-$command = $isSsh
+$eigen = (int) ($credential['managed'] ?? 0) === 1;
+// Eigene Zugänge landen direkt in ihrem Ordner und sehen darüber nichts
+$verzeichnis = $eigen ? '/' : SiteIsolation::displayRoot($webseite);
+$sftpPort = \Sernuvio\Core\FtpAccounts::SFTP_PORT;
+$command = $eigen ? 'sftp -P ' . $sftpPort . ' -o User=' . escapeshellarg((string) $credential['username']) . ' ' . escapeshellarg((string) $credential['host']) : ($isSsh
     ? 'ssh -p ' . (int) $credential['port'] . ' -- ' . escapeshellarg($credential['username'] . '@' . $credential['host'])
-    : 'ftp -p ' . escapeshellarg((string) $credential['host']) . ' ' . (int) $credential['port'];
+    : 'ftp -p ' . escapeshellarg((string) $credential['host']) . ' ' . (int) $credential['port']);
 ?>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
     <div>
@@ -37,13 +40,14 @@ $command = $isSsh
 <div class="card">
     <div class="card-header bg-transparent d-flex align-items-center gap-2">
         <?= icon($isSsh ? 'ssh' : 'ftp', 'text-secondary') ?>
-        <span class="fw-medium"><?= e(strtoupper((string) $credential['type'])) ?></span>
+        <span class="fw-medium"><?= e($eigen ? 'SFTP / FTP' : strtoupper((string) $credential['type'])) ?></span>
     </div>
     <div class="card-body">
         <?php
         $rows = [
             ['label' => t('credentials.host'), 'value' => (string) $credential['host']],
-            ['label' => t('credentials.port'), 'value' => (string) (int) $credential['port']],
+            ['label' => $eigen ? t('ftp.port_sftp') : t('credentials.port'), 'value' => (string) ($eigen ? $sftpPort : (int) $credential['port'])],
+            ...($eigen ? [['label' => t('ftp.port_ftp'), 'value' => (string) (int) $credential['port']]] : []),
             ['label' => t('credentials.website'), 'value' => (string) $credential['website_domain']],
             ['label' => t('credentials.website_directory'), 'value' => $verzeichnis],
             ['label' => t('credentials.username'), 'value' => (string) $credential['username']],

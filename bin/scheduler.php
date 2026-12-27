@@ -260,6 +260,33 @@ if (!$dryRun && (int) $now->format('i') % 5 === 0 && \Sernuvio\Core\VmManager::r
     }
 }
 
+// FTP-Zugänge gesperrter, gelöschter und umgezogener Webseiten nachziehen
+if (!$dryRun) {
+    try {
+        \Sernuvio\Core\FtpAccounts::tick();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'FTP-Zugänge: ' . $fehler->getMessage() . "\n");
+    }
+}
+
+// Mailversand: Grenzen an Postfix übergeben, Zählerstände für Anzeige und Hinweise holen
+if (!$dryRun && (int) $now->format('i') % 5 === 0) {
+    try {
+        \Sernuvio\Core\MailManager::tick();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Mailversand: ' . $fehler->getMessage() . "\n");
+    }
+}
+
+// Sicherung des ganzen Servers: Stand merken, zur eingestellten Stunde anstoßen
+if (!$dryRun && (int) $now->format('i') % 5 === 0 && \Sernuvio\Core\ServerBackup::ready()) {
+    try {
+        \Sernuvio\Core\ServerBackup::tick($now);
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Sicherung des Servers: ' . $fehler->getMessage() . "\n");
+    }
+}
+
 // Sicherheitsmeldungen: neue Administratoren, gehäufte Fehlversuche. Alle fünf Minuten.
 if (!$dryRun) {
     \Sernuvio\Core\License::refreshIfDue(time());

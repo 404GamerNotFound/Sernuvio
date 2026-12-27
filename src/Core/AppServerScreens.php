@@ -324,6 +324,48 @@ trait AppServerScreens
         ]);
     }
 
+    public static function mailQueue(array $d, string $path): array
+    {
+        $q = $d['queue'];
+        if ($q === null || $q['total'] === 0) {
+            return self::screen(t('mail_queue.title'), [self::section('', [$q === null ? self::text((string) $d['error'], 'warn') : self::text(t('mail_queue.empty'))])]);
+        }
+        $absender = [];
+        foreach ($q['senders'] as $wer => $zahl) {
+            $absender[] = self::item($wer === '' ? t('mail_queue.bounce') : (string) $wer, '', (string) $zahl, actions: [
+                self::act(t('mail_queue.delete_all'), $path . '/delete', ['sender' => (string) $wer], confirm: t('mail_queue.delete_all_confirm', ['count' => (string) $zahl]), destructive: true, icon: 'delete')], icon: 'user');
+        }
+
+        return self::screen(t('mail_queue.title'), [
+            self::section('', [self::button(self::act(t('mail_queue.flush'), $path . '/flush', icon: 'refresh'))], t('mail_queue.intro')),
+            self::section(t('mail_queue.senders'), $absender),
+            self::section(t('mail_queue.messages', ['shown' => (string) min(50, count($q['messages'])), 'total' => (string) $q['total']]), array_map(static fn (array $m): array => self::item(
+                (string) ($m['recipients'][0]['address'] ?? $m['id']), trim(($m['sender'] === '' ? t('mail_queue.bounce') : $m['sender']) . "\n" . ($m['recipients'][0]['reason'] ?? '')),
+                date('d.m. H:i', $m['time']), actions: [self::act(t('common.delete'), $path . '/delete', ['id' => $m['id']], destructive: true, icon: 'delete')], icon: 'mail'), array_slice($q['messages'], 0, 50))),
+        ]);
+    }
+
+    /** Ziel und Wiederherstellungsdatei nur im Browser: Zugangsdaten gehören nicht hinter einen App-Schlüssel. */
+    public static function serverBackup(array $d, string $path): array
+    {
+        $s = $d['state'];
+        if ($s === null || !$s['configured']) {
+            return self::screen(t('server_backup.title'), [self::section('', [self::text($s === null ? (string) $d['error'] : t('app.server_backup_setup'))])]);
+        }
+        $lauf = $s['run'];
+
+        return self::screen(t('server_backup.title'), [
+            self::section('', [
+                $lauf['state'] === '' ? self::text(t('server_backup.never')) : self::fact(t('server_backup.last'), t('server_backup.state_' . $lauf['state'])),
+                $lauf['ok_at'] > 0 ? self::fact(t('server_backup.state_ok'), date('d.m.Y H:i', $lauf['ok_at'])) : null,
+                $lauf['state'] === 'failed' ? self::text($lauf['error'], 'bad') : null,
+                ($d['recoverySaved'] ?? false) ? null : self::text(t('server_backup.recovery_missing'), 'warn'),
+                $lauf['state'] === 'running' ? null : self::button(self::act(t('server_backup.run'), $path . '/run', icon: 'play')),
+            ]),
+            self::section(t('server_backup.snapshots'), array_map(static fn (array $e): array => self::fact(date('d.m.Y H:i', $e['time']), $e['id'], mono: true), array_slice($lauf['snapshots'], 0, 30))),
+        ]);
+    }
+
     public static function mail(array $d, string $path): array
     {
         $domains = $konten = $grenzen = [];
@@ -349,6 +391,9 @@ trait AppServerScreens
                         ($d['darfKontingent'] ?? false) ? self::field('quota_mb', t('mail.quota') . ' (MB)', 'number', $mb, t('mail.quota_hint')) : null,
                         self::field('forward_to', t('mail.mailbox_forward'), 'email', $k['forward_to'] ?? ''),
                         self::field('forward_keep', t('mail.forward_keep'), 'toggle', $k['forward_keep'] ?? true),
+                        self::field('send_any', t('mail.send_any', ['domain' => (string) $k['domain']]), 'toggle', (int) ($k['send_any'] ?? 0) === 1, t('mail.send_any_hint')),
+                        // Die Route gibt den Wert ohnehin nur Administratoren frei
+                        Auth::isAdmin() ? self::field('send_limit', t('mail.send_limit'), 'number', $k['send_limit'] ?? '', t('mail.send_limit_hint', ['default' => (string) ($d['sendeVorgabe'] ?? 0)])) : null,
                     ], icon: 'settings')], icon: 'user');
         }
         foreach ($d['kontingent'] ?? [] as $dim => $zeile) {
@@ -357,6 +402,7 @@ trait AppServerScreens
         $vorschlaege = array_map(static fn (string $v): ?array => self::button(self::act($v, '/mail/domains', ['domain' => $v], icon: 'add')), $d['vorschlaege'] ?? []);
 
         return self::screen(t('mail.title'), [
+            Auth::isAdmin() && ($d['helperVorhanden'] ?? false) ? self::section('', [self::link(t('mail_queue.title'), '/mail/queue', 'clock')]) : null,
             ($d['helperVorhanden'] ?? false) ? null : self::section('', [self::text(t('mail.not_installed'), 'warn')]),
             self::section(t('mail.quota_heading'), $grenzen),
             self::section(t('mail.domains'), $domains === [] ? [self::text(t('mail.domains_empty'))] : $domains),

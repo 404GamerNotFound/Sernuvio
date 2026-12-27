@@ -36,9 +36,10 @@ use Sernuvio\Repositories\UserRepository;
  * Controller die erste Zeile. Wer hier eine Funktion in `OPERABLE` aufnimmt,
  * ohne das getan zu haben, öffnet eine Tür, keine Funktion.
  *
- * `mirror` und `credentials` bleiben bewusst nur zum Ansehen: die Spiegelung
- * richtet sich auf andere Server, und ein Zugang, den der Kunde selbst
- * anlegt, ist ein Konto auf dem Wirt.
+ *   - `credentials` legt FTP- und SFTP-Zugänge an, die es nur im FTP-Dienst gibt:
+ *     Ordner und Benutzer leitet der root-Helfer aus der Webseite ab.
+ *
+ * `mirror` bleibt bewusst nur zum Ansehen: die Spiegelung richtet sich auf andere Server.
  *
  * Woher die Antwort kommt: das Paket bringt eine Grundausstattung mit, das
  * Konto kann davon abweichen. Ohne Eintrag am Konto gilt das Paket.
@@ -100,7 +101,7 @@ final class FeatureAccess
      * Formulare freischalten, sondern Ausführung; ihre Prüfung sitzt in der
      * jeweiligen Klasse.
      */
-    public const OPERABLE = ['backups', 'tls', 'php', 'protection', 'git', 'login_server', 'robots', 'cache'];
+    public const OPERABLE = ['backups', 'credentials', 'tls', 'php', 'protection', 'git', 'login_server', 'robots', 'cache'];
 
     /** @var array<int, list<string>> */
     private static array $gemerkt = [];

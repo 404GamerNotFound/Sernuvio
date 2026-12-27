@@ -54,6 +54,7 @@ use Sernuvio\Controllers\QuotaController;
 use Sernuvio\Controllers\ScreenshotController;
 use Sernuvio\Controllers\ComposerController;
 use Sernuvio\Controllers\GameServerController;
+use Sernuvio\Controllers\FtpController;
 use Sernuvio\Controllers\GameEggController;
 use Sernuvio\Controllers\GameOperationController;
 use Sernuvio\Controllers\NodeAppController;
@@ -74,6 +75,7 @@ use Sernuvio\Controllers\AnalyticsController;
 use Sernuvio\Controllers\SqliteController;
 use Sernuvio\Controllers\PythonController;
 use Sernuvio\Controllers\TerminalController;
+use Sernuvio\Controllers\ServerBackupController;
 use Sernuvio\Controllers\SettingsController;
 use Sernuvio\Controllers\SshController;
 use Sernuvio\Controllers\SiteIsolationController;
@@ -233,6 +235,8 @@ $router->post('/websites/{id}/ssl/check', [CertController::class, 'check']);
 $router->post('/websites/{id}/ssl/prepare', [CertController::class, 'prepare']);
 $router->post('/websites/{id}/ssl/request', [CertController::class, 'request']);
 $router->post('/websites/{id}/ssl/wildcard', [CertController::class, 'requestWildcard']);
+$router->post('/websites/{id}/ssl/upload', [CertController::class, 'upload']);
+$router->post('/websites/{id}/ssl/remove-own', [CertController::class, 'removeOwn']);
 $router->post('/websites/{id}/ssl/renew', [CertController::class, 'renew']);
 $router->post('/websites/{id}/ssl/activate', [CertController::class, 'activate']);
 
@@ -348,6 +352,10 @@ $router->post('/websites/{id}/backups/{backup}/delete', [BackupController::class
 
 // FTP- und SSH-Zugänge
 $router->get('/credentials', [CredentialController::class, 'index']);
+$router->post('/credentials/ftp-setup', [FtpController::class, 'setup'], admin: true);
+$router->post('/websites/{id}/ftp', [FtpController::class, 'store']);
+$router->post('/websites/{id}/ftp/{account}/password', [FtpController::class, 'password']);
+$router->post('/websites/{id}/ftp/{account}/delete', [FtpController::class, 'destroy']);
 $router->post('/credentials', [CredentialController::class, 'store'], admin: true);
 $router->post('/credentials/{id}/reveal', [CredentialController::class, 'reveal']);
 $router->post('/credentials/{id}/update', [CredentialController::class, 'update'], admin: true);
@@ -363,6 +371,11 @@ $router->post('/monitor/sample', [MonitorController::class, 'sample'], admin: tr
 $router->get('/settings', [SettingsController::class, 'index'], admin: true);
 $router->get('/settings/options', [OptionsController::class, 'show'], admin: true);
 $router->post('/settings/options', [OptionsController::class, 'save'], admin: true);
+$router->get('/settings/server-backup', [ServerBackupController::class, 'show'], admin: true);
+$router->post('/settings/server-backup', [ServerBackupController::class, 'save'], admin: true);
+$router->post('/settings/server-backup/key', [ServerBackupController::class, 'key'], admin: true);
+$router->post('/settings/server-backup/run', [ServerBackupController::class, 'run'], admin: true);
+$router->post('/settings/server-backup/recovery', [ServerBackupController::class, 'recovery'], admin: true);
 $router->get('/settings/protection', [ProtectController::class, 'show'], admin: true);
 $router->post('/settings/protection/fail2ban', [ProtectController::class, 'saveBans'], admin: true);
 $router->post('/settings/protection/unban', [ProtectController::class, 'unban'], admin: true);
@@ -504,6 +517,9 @@ $router->post('/dns/records/delete', [DnsController::class, 'deleteRecord']);
 $router->post('/dns/vorlagen', [DnsController::class, 'applyTemplates']);
 
 $router->get('/mail', [MailController::class, 'index']);
+$router->get('/mail/queue', [MailController::class, 'queue'], admin: true);
+$router->post('/mail/queue/flush', [MailController::class, 'flushQueue'], admin: true);
+$router->post('/mail/queue/delete', [MailController::class, 'deleteQueued'], admin: true);
 $router->get('/mail/dkim-status', [MailController::class, 'dkimStatus']);
 $router->post('/mail/domains', [MailController::class, 'addDomain']);
 $router->post('/mail/domains/delete', [MailController::class, 'deleteDomain']);

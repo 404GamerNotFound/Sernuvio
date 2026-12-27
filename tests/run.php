@@ -1032,7 +1032,7 @@ pruefe('Auffang-Server: im Installer, ohne Verwaltungsmarke, beide Webserver', s
 
 pruefe('ACME-Prüfung: Prüfdatei notfalls über den Helfer, mit denselben Pfadregeln wie certbot', static function (): void {
     $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-cert');
-    wahr(str_contains($helfer, "['issue', 'renew', 'wildcard', 'probe', 'unprobe']"), 'Helfer kennt probe und unprobe');
+    wahr(str_contains($helfer, "['issue', 'renew', 'wildcard', 'probe', 'unprobe', 'upload', 'remove']"), 'Helfer kennt probe und unprobe');
     wahr(str_contains($helfer, 'function webrootErlaubt('), 'gemeinsame Pfadprüfung');
     wahr(str_contains($helfer, "preg_match('/^sernuvio-[a-f0-9]{36}$/D', \$token)"), 'Name der Prüfdatei streng');
     $check = (string) file_get_contents(__DIR__ . '/../src/Core/AcmeCheck.php');
@@ -3695,6 +3695,129 @@ pruefe('lang: Platzhalter stimmen in allen Sprachen überein', static function (
             }
         }
         gleich([], $falsch, 'Platzhalter in ' . $sprache);
+    }
+});
+
+pruefe('Serversicherung: Formular, Fälligkeit und Probleme', static function (): void {
+    $s = \Sernuvio\Core\ServerBackup::class;
+    $r = $s::request(['type' => 's3', 'endpoint' => 'https://S3.example.test/', 'bucket' => '/eimer/', 'region' => '', 'key_id' => 'K', 'secret' => 'x', 'hour' => '3', 'daily' => '7', 'enabled' => '1']);
+    gleich(['s3.example.test', 'eimer', 'us-east-1', 3, true], [$r['target']['endpoint'], $r['target']['path'], $r['target']['region'], $r['hour'], $r['enabled']]);
+    gleich(22, $s::request(['type' => 'sftp', 'host' => 'H.test'])['target']['port']);
+    try {
+        $s::request(['type' => 'ftp']);
+        gleich(true, false, 'unbekanntes Ziel');
+    } catch (RuntimeException) {
+    }
+    gleich(false, $s::due($s::normalize([]), new DateTimeImmutable()), 'ohne Ziel nie fällig');
+    $stand = static fn (array $lauf, array $mehr = []): array => \Sernuvio\Core\ServerBackup::normalize($mehr + ['configured' => true, 'hour' => 2, 'run' => $lauf]);
+    $zeit = static fn (string $t): DateTimeImmutable => new DateTimeImmutable($t);
+    $am = static fn (string $t): int => (new DateTimeImmutable($t))->getTimestamp();
+    gleich(true, $s::due($stand([]), $zeit('2026-12-27 12:00')), 'noch nie');
+    gleich(false, $s::due($stand(['started' => $am('2026-12-26 02:00'), 'state' => 'ok']), $zeit('2026-12-27 01:59')));
+    gleich(true, $s::due($stand(['started' => $am('2026-12-26 02:00'), 'state' => 'ok']), $zeit('2026-12-27 02:00')));
+    gleich(true, $s::due($stand(['started' => $am('2026-12-26 02:00'), 'state' => 'failed']), $zeit('2026-12-27 09:00')), 'nachholen');
+    gleich(false, $s::due($stand(['started' => $am('2026-12-26 02:00'), 'state' => 'running']), $zeit('2026-12-27 09:00')));
+    gleich(false, $s::due($stand([], ['enabled' => false]), $zeit('2026-12-27 09:00')));
+    $jetzt = $am('2026-12-27 12:00');
+    gleich(['', 'failed', 'stale', ''], [$s::problem($stand(['state' => 'ok', 'ok_at' => $jetzt - 86400]), $jetzt), $s::problem($stand(['state' => 'failed']), $jetzt),
+        $s::problem($stand(['state' => 'ok', 'ok_at' => $jetzt - 4 * 86400]), $jetzt), $s::problem($stand(['state' => 'ok', 'ok_at' => $jetzt - 4 * 86400], ['enabled' => false]), $jetzt)]);
+});
+
+pruefe('Fehlertexte der neuen Helfer', static function (): void {
+    $wurzel = dirname(__DIR__);
+    $de = require $wurzel . '/lang/de.php';
+    foreach (['server_backup' => [\Sernuvio\Core\ServerBackup::ERRORS, 'sernuvio-serverbackup'], 'ftp' => [\Sernuvio\Core\FtpAccounts::ERRORS, 'sernuvio-ftp']] as $bereich => [$liste, $helfer]) {
+        preg_match_all("/\bfail\('([a-z_]+)'(?=[,)])/", (string) file_get_contents($wurzel . '/deploy/' . $helfer), $m);
+        gleich([], array_values(array_diff($m[1], $liste)), $helfer);
+        foreach ($liste as $fehler) {
+            gleich(true, isset($de["$bereich.error.$fehler"]), "$bereich.error.$fehler");
+        }
+    }
+});
+
+pruefe('FTP-Zugänge: Namen, Ordner und Liste für den Helfer', static function (): void {
+    $f = \Sernuvio\Core\FtpAccounts::class;
+    gleich([true, true, false, false, false, false], array_map($f::validName(...), ['web', 'a.b-1', 'Web', 'a:b', '-x', "a\n"]));
+    gleich(['', 'wp-content/uploads', null, null, null], array_map($f::path(...), ['/', '/wp-content/uploads/', '../x', 'a//b', '.git']));
+    $z = ['username' => 'web@a.test', 'website_id' => 3, 'website_domain' => 'a.test', 'website_document_root' => '/var/www/vhosts/a.test/', 'path' => '', 'secret_hash' => '$6$x', 'website_status' => 'active', 'hosting_server_id' => null];
+    gleich([['name' => 'web@a.test', 'id' => 3, 'domain' => 'a.test', 'root' => '/var/www/vhosts/a.test', 'sub' => '', 'hash' => '$6$x']],
+        $f::accounts([$z, ['website_status' => 'suspended'] + $z, ['hosting_server_id' => 'zwei'] + $z]));
+});
+
+pruefe('Mail: Sendelimit und erlaubte Absender', static function (): void {
+    $wurzel = dirname(__DIR__);
+    $m = \Sernuvio\Core\MailManager::class;
+    gleich([null, 0, 500, false, false, false], array_map($m::sendLimit(...), [' ', '0', '500', '-1', '1000000', 'viel']));
+    gleich(['b@a.test'], array_keys($m::blocked(['a@a.test' => ['blocked_at' => 5], 'b@a.test' => ['blocked_at' => 50], 'c@a.test' => []], 10)));
+    $konto = ['local_part' => 'info', 'domain' => 'a.test', 'password_hash' => 'x'];
+    $s = $m::state([], [$konto, $konto + ['send_any' => 1, 'send_limit' => 0]], [], 150);
+    gleich([150, null, false, 0, true], [$s['send_limit_default'], $s['accounts'][0]['send_limit'], $s['accounts'][0]['send_any'], $s['accounts'][1]['send_limit'], $s['accounts'][1]['send_any']]);
+
+    // Die Karte für Postfix aus dem root-Helfer, in einem eigenen Prozess
+    $code = 'putenv("SERNUVIO_MAIL_TEST=functions"); require $argv[1]; $d = ["catch_all" => "", "weiter" => ""];'
+        . 'echo "\n#", json_encode(absender(["a.test" => ["catch_all" => "info@a.test"] + $d, "b.test" => ["weiter" => "a.test"] + $d, "c.test" => $d],'
+        . '["info@a.test" => false, "shop@a.test" => true, "x@c.test" => false], ["verkauf@a.test" => "info@a.test", "extern@c.test" => "wer@fremd.test"]));';
+    ['code' => $ende, 'output' => $text] = \Sernuvio\Core\ProcessRunner::run([PHP_BINARY, '-r', $code, '--', $wurzel . '/deploy/sernuvio-mail'], null, [], 20);
+    gleich(0, $ende, $text);
+    $karte = json_decode(substr($text, strrpos($text, "\n#") + 2), true);
+    gleich(['info@a.test', 'shop@a.test'], $karte['info@a.test'], 'shop darf mit jeder Adresse seiner Domain');
+    gleich(['shop@a.test'], $karte['shop@a.test']);
+    gleich(['info@a.test', 'shop@a.test'], $karte['verkauf@a.test']);
+    gleich(['info@a.test', 'shop@a.test'], $karte['@a.test'], 'Catch-All und freigegebenes Postfach');
+    gleich(['info@a.test'], $karte['info@b.test'], 'weitergeleitete Domain');
+    gleich([['x@c.test'], ['-'], false], [$karte['x@c.test'], $karte['extern@c.test'], isset($karte['@c.test'])]);
+});
+
+pruefe('Mail: der Dienst für das Sendelimit zählt Empfänger je Stunde', static function (): void {
+    $wurzel = dirname(__DIR__);
+    $grenzen = tempnam(sys_get_temp_dir(), 'sv');
+    $db = tempnam(sys_get_temp_dir(), 'sv');
+    file_put_contents($grenzen, "* 5\nviel@a.test 0\n");
+    $frage = static fn (string $wer, int $zahl, string $phase = 'DATA'): string => "request=smtpd_access_policy\nprotocol_state=$phase\nsasl_username=$wer\nrecipient_count=$zahl\n\n";
+    $p = proc_open([PHP_BINARY, $wurzel . '/deploy/sernuvio-mail-policy'], [['pipe', 'r'], ['pipe', 'w'], STDERR], $rohre, null, ['SERNUVIO_POLICY_LIMITS' => $grenzen, 'SERNUVIO_POLICY_DB' => $db]);
+    fwrite($rohre[0], $frage('Info@a.test', 3) . $frage('info@a.test', 9, 'RCPT') . $frage('info@a.test', 2) . $frage('info@a.test', 1) . $frage('viel@a.test', 900) . $frage('', 50) . $frage('neu@a.test', 5));
+    fclose($rohre[0]);
+    $antworten = array_map(static fn (string $z): string => substr($z, 7, 5), array_filter(explode("\n", (string) stream_get_contents($rohre[1])), static fn (string $z): bool => str_starts_with($z, 'action=')));
+    proc_close($p);
+    $gesperrt = (new PDO('sqlite:' . $db))->query('SELECT login FROM blocked')->fetchAll(PDO::FETCH_COLUMN);
+    unlink($grenzen);
+    unlink($db);
+    gleich(['DUNNO', 'DUNNO', 'DUNNO', '450 4', 'DUNNO', 'DUNNO', 'DUNNO'], array_values($antworten));
+    gleich(['info@a.test'], $gesperrt);
+});
+
+pruefe('Eigenes Zertifikat: Schlüssel, Namen, Kette und Laufzeit', static function (): void {
+    $cnf = tempnam(sys_get_temp_dir(), 'sv');
+    file_put_contents($cnf, "[req]\ndistinguished_name=d\n[d]\n[ca]\nbasicConstraints=CA:TRUE\n[s]\nsubjectAltName=DNS:a.test,DNS:*.a.test\n");
+    $neu = static function (string $name, string $art, mixed $ca = null, mixed $caKey = null) use ($cnf): array {
+        $o = ['config' => $cnf, 'digest_alg' => 'sha256', 'x509_extensions' => $art, 'private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'];
+        $k = openssl_pkey_new($o);
+        $c = openssl_csr_sign(openssl_csr_new(['commonName' => $name], $k, $o), $ca, $caKey ?? $k, 30, $o, random_int(1, 99999));
+        openssl_x509_export($c, $pem);
+        openssl_pkey_export($k, $privat, null, $o);
+
+        return [$pem, $privat, $c, $k];
+    };
+    $ca = $neu('Pruefstelle', 'ca');
+    $s = $neu('a.test', 's', $ca[2], $ca[3]);
+    $fremd = $neu('b.test', 's');
+    unlink($cnf);
+    $c = \Sernuvio\Core\CustomCertificate::class;
+    // Falsche Reihenfolge, Windows-Zeilen und alles in einem Feld
+    $r = $c::check(str_replace("\n", "\r\n", $ca[0] . $s[0] . $s[1]), '', ['a.test', 'www.a.test', 'c.test'], time());
+    gleich([['a.test', '*.a.test'], ['c.test'], true], [$r['names'], $r['missing'], $r['chain']]);
+    gleich(true, str_contains(strtok($r['pem'], "\n"), 'PRIVATE KEY') && strpos($r['pem'], $s[0]) < strpos($r['pem'], $ca[0]), 'Schlüssel, Zertifikat, Kette');
+    gleich(false, $c::check($s[0], $s[1], ['a.test'], time())['chain'], 'fehlende Zwischenzertifikate');
+    foreach (['error_match' => [$fremd[0], $s[1], ['a.test'], time()], 'error_key' => [$s[0], '', ['a.test'], time()], 'error_cert' => ['', $s[1], ['a.test'], time()], 'error_name' => [$s[0], $s[1], ['c.test'], time()],
+        'error_expired' => [$s[0], $s[1], ['a.test'], time() + 40 * 86400], 'error_not_yet' => [$s[0], $s[1], ['a.test'], time() - 86400],
+        'error_encrypted' => [$s[0], '-----BEGIN ENCRYPTED PRIVATE KEY-----', ['a.test'], time()], 'error_size' => [str_repeat('x', 70000), '', [], time()]] as $grund => $args) {
+        $bekommen = 'angenommen';
+        try {
+            $c::check(...$args);
+        } catch (RuntimeException $e) {
+            $bekommen = $e->getMessage();
+        }
+        gleich(t('cert_own.' . $grund, ['domain' => 'c.test', 'names' => 'a.test, *.a.test']), $bekommen);
     }
 });
 

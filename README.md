@@ -73,6 +73,7 @@ Die wichtigsten Schalter:
 ```bash
 sudo ./install.sh --web                      # im Browser zum Durchklicken, mit Mail, Spieleservern usw.
 sudo ./install.sh --yes                      # ohne Rückfragen
+sudo ./install.sh --with-ftp                 # dazu SFTP und FTP für Webseiten mit ProFTPD (Debian und Ubuntu)
 sudo ./install.sh --with-steam               # dazu Spieleserver mit SteamCMD, ohne Pterodactyl (Debian und Ubuntu, x86-64)
 sudo ./install.sh --with-vms                 # dazu virtuelle Maschinen mit Incus (Debian ab 13, Ubuntu ab 24.04)
 sudo sernuvio-vm --iso=/pfad/windows.iso     # Windows Server aufnehmen, statt die ISO-Datei im Panel hochzuladen
@@ -623,8 +624,20 @@ Webseite läuft immer nur ein Vorgang.
 anders als beim Dateimanager oder den Aufgaben bekommen zugeordnete Benutzer diesen Tab nicht zu
 sehen.
 
-Eine Sicherung an einen anderen Ort zu schieben (zweite Platte, S3, FTP) kann Sernuvio noch nicht.
-Bis dahin: Archiv herunterladen oder `storage/backups/` in die Sicherung des Servers aufnehmen.
+## Sicherung des ganzen Servers
+
+Unter **Einstellungen → Sicherung des ganzen Servers** sicherst du Panel, Webseiten, Datenbanken, Mails, DNS-Zonen und
+Zertifikate jede Nacht verschlüsselt auf einen anderen Server (SFTP), in einen S3-Speicher oder auf eine zweite Platte.
+
+Lade danach die **Wiederherstellungsdatei** herunter und bewahre sie außerhalb des Servers auf. Ohne sie lässt sich die
+Sicherung nicht entschlüsseln. So holst du alles auf einen neuen Server:
+
+```bash
+sudo ./install.sh --web                                   # Sernuvio dort neu einrichten
+sudo sernuvio-serverbackup --restore=/pfad/zur/datei.json
+```
+
+Nicht dabei sind virtuelle Maschinen, Spieleserver und Webseiten auf anderen Servern des Verbunds.
 
 ## Git
 

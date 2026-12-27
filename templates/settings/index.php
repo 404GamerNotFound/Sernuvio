@@ -25,6 +25,7 @@ $bereiche = [
     ],
     'settings.hub_server' => [
         ['/settings/system', 'ok', 'settings.system_title', 'settings.hub_system'],
+        ['/settings/server-backup', 'disk', 'server_backup.title', 'server_backup.hub'],
         ['/settings/php', 'php', 'settings.php_title', 'settings.hub_php'],
         ['/settings/update', 'refresh', 'update.title', 'update.subtitle'],
         ['/settings/system/docker', 'stack', 'docker.title', 'docker.server_intro'],

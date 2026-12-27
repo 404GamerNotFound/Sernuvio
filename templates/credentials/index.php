@@ -45,6 +45,33 @@ $isAdmin = Auth::isAdmin();
     </div>
 <?php endif; ?>
 
+<?php if (($ftp ?? null) !== null): ?>
+    <section class="card mb-3"<?= $ftp['setup']['state'] === 'running' ? ' data-sv-poll="5"' : '' ?>>
+        <div class="card-body d-flex flex-wrap justify-content-between align-items-start gap-3">
+            <div class="min-w-0" style="max-width: 46rem">
+                <div class="fw-medium mb-1"><?= e(t('ftp.service')) ?></div>
+                <?php if ($ftp['message'] !== ''): ?>
+                    <p class="small text-danger mb-0"><?= e($ftp['message']) ?></p>
+                <?php elseif ($ftp['setup']['state'] === 'running'): ?>
+                    <p class="small text-secondary mb-0"><?= e(t('ftp.setup_running')) ?></p>
+                <?php elseif (!$ftp['installed']): ?>
+                    <p class="small text-secondary mb-0"><?= e(t('ftp.setup_intro')) ?></p>
+                    <?php if ($ftp['setup']['state'] === 'failed'): ?><pre class="sv-output small text-danger mt-2 mb-0"><?= e($ftp['setup']['error']) ?></pre><?php endif; ?>
+                <?php else: ?>
+                    <p class="small mb-0 <?= $ftp['running'] ? 'text-secondary' : 'text-danger' ?>"><?= e(t($ftp['running'] ? 'ftp.running' : 'ftp.stopped', ['sftp' => (string) \Sernuvio\Core\FtpAccounts::SFTP_PORT])) ?></p>
+                    <?php if ($ftp['fingerprint'] !== ''): ?><p class="small text-secondary mb-0"><?= e(t('ftp.fingerprint')) ?> <span class="sv-mono text-break"><?= e($ftp['fingerprint']) ?></span></p><?php endif; ?>
+                <?php endif; ?>
+            </div>
+            <?php if ($ftp['message'] === '' && $ftp['setup']['state'] !== 'running' && (!$ftp['installed'] || !$ftp['running'])): ?>
+                <form method="post" action="/credentials/ftp-setup">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-sm btn-primary"><?= e(t('ftp.setup')) ?></button>
+                </form>
+            <?php endif; ?>
+        </div>
+    </section>
+<?php endif; ?>
+
 <?= View::partial('credentials/table', [
     'credentials' => $credentials,
     'showWebsite' => true,

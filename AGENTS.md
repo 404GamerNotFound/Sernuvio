@@ -50,6 +50,7 @@ bin/                      CLI: migrate.php, create-user.php, set-role.php, docto
                           settings.php (Betriebseinstellungen), license.php (Lizenz), cluster.php, cluster-setup.php, cluster-login.php, cluster-hosting.php,
                           package-worker.php (composer|python|nodejs|wordpress|malware|phpapp),
                           plesk-import.php, vulndb.php (Schwachstellen-Feed holen),
+                          server-restore.php (letzter Schritt der Wiederherstellung, vom Helfer aufgerufen),
                           sernuvio-mcp.php (MCP-Server, läuft beim Nutzer)
 config/app.php            Konfiguration (Secret, DB, Abschnitt "hosting")
 config/routes.php         Alle HTTP-Routen, mit Flags für Anmeldung und Adminrechte
@@ -67,7 +68,8 @@ deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           sernuvio-sync-bridge.socket, sernuvio-sync-bridge@.service,
                           sernuvio-sync-catalog.service samt .timer; sernuvio-node und
                           node.ini.example (Node.js-Anwendungen), sernuvio-firewall,
-                          sernuvio-vm (virtuelle Maschinen mit Incus), sernuvio-steam (Spieleserver mit SteamCMD), sernuvio-sitetool und sitetool.ini.example (WordPress,
+                          sernuvio-vm (virtuelle Maschinen mit Incus), sernuvio-steam (Spieleserver mit SteamCMD), sernuvio-serverbackup (ganzer Server),
+                          sernuvio-ftp (ProFTPD), sernuvio-mail-policy (Sendelimit), sernuvio-sitetool und sitetool.ini.example (WordPress,
                           Schadcode-Suche), sernuvio-phpapp und phpapp.ini.example
                           (Laravel), sernuvio-docker und docker.ini.example (Container)
 docs/api.md               REST-API und MCP-Server, für Nutzer
@@ -108,6 +110,8 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           Prüfung: SecurityAudit · Unterdomains: Subdomains
                           App-Brücke: AppBridge, AppScreens, AppDataScreens, AppWebsiteScreens, AppToolScreens,
                           AppServerScreens, AppPanelScreens, AppAccountScreens
+                          Ganzer Server: ServerBackup · FTP und SFTP: FtpAccounts · eigene Zertifikate: CustomCertificate
+                          · Aufruf eines root-Helfers mit JSON: RootHelper
 src/Controllers/          Auth, Account, Dashboard, Website, Credential, Database, File, Cert,
                           Git, Cron, Screenshot, Log, Backup, Monitor, Quota,
                           Protection, PhpSetting, Discovery, User, Settings, Language,
@@ -115,7 +119,7 @@ src/Controllers/          Auth, Account, Dashboard, Website, Credential, Databas
                           Update, HostingNode, HostedWebsite, HostedCert, HostedBackup,
                           HostedCron, HostedLog, HostedRules, HostedGit, GitWebhook,
                           Api (+ ApiError), PleskImport, NodeApp, DnsDiagnosis, Blocking, Firewall, Robots,
-                          Maintenance
+                          Maintenance, ServerBackup, Ftp
 src/Repositories/         User, Website, Credential, Access, Database, Git, Cron, Backup,
                           Metric, Usage, Protection, PhpSetting, WebsiteServer,
                           WebsiteSync, WebsiteMirror, WebsiteLogin, ApiToken, NodeApp,
@@ -257,6 +261,11 @@ bash tests/protect.sh                                # Helfer für Fail2ban und 
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
 sudo php bin/plugin.php install|remove|off|on …; php bin/plugin.php list|check|new|run   # Plugins, siehe docs/plugins.md
+bash tests/serverbackup.sh                           # Sicherung des Servers prüfen (ändert nichts)
+sudo sernuvio-serverbackup --run                     # jetzt sichern (auf dem Server)
+sudo sernuvio-serverbackup --restore=DATEI [--snapshot=ID]   # auf einem neuen Server zurückspielen
+bash tests/ftp.sh                                    # Helfer für FTP und SFTP prüfen (ändert nichts)
+sudo sernuvio-ftp --setup                            # ProFTPD einrichten (auf dem Server)
 bash tests/steam.sh                                  # Helfer für Steam-Spieleserver prüfen (ändert nichts)
 sudo sernuvio-steam --setup                          # SteamCMD einrichten (auf dem Server)
 bash tests/vm.sh                                     # Helfer für virtuelle Maschinen prüfen (ändert nichts)
@@ -432,6 +441,7 @@ GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hi
   kommt der alte Code zurück, die Datenbank nie. Antwortet das Panel nicht auf 8443, prüft es ohne HTTP (`cli`).
 - **Grenze:** Ausgetauscht werden nur Helfer, die schon installiert sind. Die sudo-Regel erneuert jedes Update, auch `get.sh`; so lässt sich ein Server
   reparieren, dessen Panel keinen Helfer starten darf. Neue Helfer und Pakete bringt erst `sudo ./install.sh --web`.
+  Ausnahme: `sernuvio-serverbackup`, `sernuvio-ftp` und `sernuvio-mail-policy` legt schon das Update an, weil sie sich beim Einrichten selbst holen, was fehlt.
   Neue Helfer in `HELFER` (install.sh) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
 - Abschalten: `allow_panel_update = 0` in `/etc/sernuvio/update.conf`.
 - Geprüft: Paketbau, Abruf, Unterschrift, falsches Paket, ältere Version, Anzeige. **Nicht geprüft:** der Lauf auf GitHub und das Einspielen als root.
@@ -1382,6 +1392,12 @@ von HTTPS müssen alle Hostnamen abgedeckt sein. Sernuvio speichert den SSL-Scha
 erfolgreichen Anwenden des vHosts. Bei extern verwalteten vHosts bleibt die Aktivierung bei der
 externen Webserver-Konfiguration. Ein Startfehler des Certbot-Helfers erscheint im Auftragsprotokoll.
 
+### Eigene Zertifikate
+
+Hochladen im Reiter SSL (`CertActions::upload()`, `CustomCertificate::check()`): Text oder Dateien, Reihenfolge egal, Kennwortschutz wird abgelehnt. Panel **und** `sernuvio-cert` prüfen Schlüssel, Laufzeit und Name. Der Auftrag `upload`
+legt das Paar unter `/etc/sernuvio/certs/<domain>` ab (root), der Schlüssel wird danach aus dem Auftrag entfernt. Der Status trägt `source` (`custom` oder `letsencrypt`); `Hosting::sslCertificate()` richtet sich danach. Ein eigenes hat Vorrang und
+sperrt Let's Encrypt, bis es entfernt ist; danach übernimmt ein noch gültiges von Let's Encrypt, sonst geht HTTPS aus. Erneuert wird nichts, gewarnt schon. Nicht für Webseiten auf Hosting-Servern. Nicht auf einem echten Server geprüft.
+
 ## SSH- und FTP-Verbindungsdaten
 
 Jeder Eintrag gehört über `website_id` genau einer Webseite. Neue Einträge nehmen Host und Port
@@ -1398,6 +1414,20 @@ Die Freigabe in Sernuvio gilt ausschließlich für die zugeordnete Webseite. Die
 Verbindungsdaten für bestehende Serverkonten. Ein auf das Hosting-Verzeichnis begrenzter
 Dateizugriff wird im SSH- oder FTP-Dienst des Servers durchgesetzt. Eine SSH-Shell und SFTP
 erfordern unterschiedliche Betriebs- und Rechtekonzepte.
+
+## FTP- und SFTP-Konten
+
+`Core\FtpAccounts`, `FtpController`, `templates/credentials/managed.php`, root-Helfer `deploy/sernuvio-ftp` (Migration 071). Echte Konten mit Kennwort,
+in `access_credentials` mit `managed = 1`; die übrigen Zeilen dort bleiben reine Notizen.
+
+- **ProFTPD** aus den Paketquellen: FTP nur mit TLS auf Port 21 (passiv 40000–40100), SFTP auf **Port 2222**. OpenSSH bleibt unberührt, damit kein Fehler hier die Verwaltung
+  aussperrt. Läuft schon ein anderer FTP-Dienst, bricht die Einrichtung ab und nennt ihn. Nur Debian und Ubuntu.
+- **Keine Systembenutzer:** Die Konten stehen in `/etc/proftpd/sernuvio.passwd`. Benutzer und Gruppe sind die der Webseite (isoliert `svs_…`, sonst der Webserver), der Helfer leitet beides
+  ab und prüft, dass der Ordner zur Webseite gehört. Jedes Konto sieht nur seinen Ordner (`DefaultRoot ~`, keine Verknüpfungen als Wurzel).
+- Der Name endet immer auf `@<domain>`. Das Panel hält das Kennwort verschlüsselt (Anzeige unter „Verbindungsdaten“) und seinen SHA-512-Hash für die Liste.
+- Übergeben wird immer die ganze Liste. `tick()` gleicht jede Minute ab, etwa nach dem Sperren einer Webseite; offene Sitzungen gelöschter Konten enden.
+- Bedienen dürfen Administratoren und Besitzer mit der Funktion `credentials`. Einrichten nur Administratoren (Knopf auf `/credentials`, `--with-ftp`, Web-Einrichtung, Vorgabe aus).
+- Nicht für Webseiten auf Hosting-Servern. Geprüft: `tests/ftp.sh` mit nachgebautem ProFTPD. **Nicht geprüft:** ein echter Dienst und ein echter Client.
 
 ## Externe Webseiten an Sernuvio übergeben
 
@@ -1767,6 +1797,21 @@ Je Git-Repository lässt sich `composer install` nach jedem erfolgreichen Veröf
   Sperren, Rechten und dem Protokoll wie ein Auftrag aus dem Composer-Bereich.
 - Scheitert das Einreihen (etwa weil gerade ein Composer-Lauf läuft), bleibt das Veröffentlichen gültig.
   Das Protokoll nennt den Grund.
+
+## Sicherung des ganzen Servers
+
+`/settings/server-backup` (nur Administratoren, `Core\ServerBackup`, `ServerBackupController`, root-Helfer `deploy/sernuvio-serverbackup`, `bin/server-restore.php`). Mit **restic**: verschlüsselt,
+überträgt nur Geändertes, nach SFTP, S3 oder in einen Ordner auf einer anderen Platte.
+
+- **Inhalt:** Datenbank und Schlüssel des Panels, Ordner der Webseiten, alle MySQL-Datenbanken, SQLite, Postfächer, DNS-Zonen, Webmail, Zertifikate. **Nicht:** virtuelle Maschinen, Spieleserver,
+  Container, Webseiten auf Hosting-Servern. Neue Daten außerhalb dieser Ordner gehören in `stage()`, neue Dateien unter `/etc/sernuvio` in `SECRETS`.
+- Datenbanken werden vorher als Abzug nach `/var/lib/sernuvio/serverbackup/stage` gelegt und danach gelöscht. Fehlt ein Abzug, gilt der Lauf als fehlgeschlagen.
+- **Kennwort der Ablage und Zugangsdaten** stehen in `/etc/sernuvio/serverbackup.json` (root, 0600), das Panel bekommt sie nie zu sehen. Einzige Ausnahme ist die
+  **Wiederherstellungsdatei** (nur mit eigenem Kennwort, keine Ablage im Panel). Ohne sie ist die Sicherung nach einem Ausfall wertlos; deshalb erinnert `Alerts`, bis jemand die passende heruntergeladen hat (`recovery_id`).
+- Der Host-Schlüssel eines SFTP-Ziels wird vor dem Speichern bestätigt. Ein Ziel wird beim Speichern wirklich angefasst. Lokale Ziele nie unter Ordnern, die selbst gesichert werden.
+- **Zurückspielen** (`--restore=`) nur als root auf einem frisch eingerichteten Server ohne Webseiten. Benutzer und Gruppen werden nach Namen zugeordnet, nicht nach Nummer. Was offen bleibt, steht am Ende als Liste.
+- In der App nur Stand und „Jetzt sichern“.
+- Geprüft: `tests/serverbackup.sh` (sichern und zurückspielen mit nachgebautem restic). **Nicht geprüft:** echtes restic, echte Ziele, ein echter Umzug auf einen neuen Server.
 
 ## Zweite Kopie der Sicherungen
 
@@ -3252,17 +3297,18 @@ nicht heraufsetzen und seine eigene Sicherung nicht anstoßen kann, ruft
 deswegen an — und ein Hostingpanel, bei dem man für jede Kleinigkeit anrufen
 muss, ist keines.
 
-Sechs Funktionen sind deshalb bedienbar geworden. Sie stehen in
-`FeatureAccess::OPERABLE`: `php`, `tls`, `protection`, `git`, `backups`,
+Einige Funktionen sind deshalb bedienbar geworden. Sie stehen in
+`FeatureAccess::OPERABLE`, zuerst: `php`, `tls`, `protection`, `git`, `backups`,
 `login_server`. Die Schranke ist nicht gefallen, sie ist **umgezogen**: von
 der Route in den Controller, wo beides bekannt ist — wer fragt und worüber.
 `FeatureAccess::canOperate($website, $feature)` prüft Eigentum **und**
 Freischaltung **und** ob die Funktion überhaupt für Kunden gebaut ist; sie ist
 in jedem der sechs Controller die erste Zeile nach dem Laden der Webseite.
 
-`mirror` und `credentials` bleiben bewusst nur zum Ansehen: die Spiegelung
-richtet sich auf andere Server, und ein Zugang, den der Kunde selbst anlegt,
-ist ein Konto auf dem Wirt.
+`mirror` bleibt bewusst nur zum Ansehen: Die Spiegelung richtet sich auf andere
+Server. `credentials` ist seit 0.31 bedienbar, aber nur für die Konten des
+FTP-Dienstes: Das sind keine Konten auf dem Wirt, und sie enden im Ordner der
+Webseite. Eingetragene Serverkonten ändert weiterhin nur ein Administrator.
 
 ### Warum gerade diese sechs sicher sind
 
@@ -3379,7 +3425,7 @@ die Anmeldedaten seiner Webseite, aber nicht, welche Panel-Konten sich dort anme
 sind fremde Namen und Adressen.
 
 Bei `credentials` verschiebt sich der Umfang statt der Sichtbarkeit: freigeschaltet sieht der
-Besitzer **alle** Zugänge seiner Webseiten, sonst nur die ihm ausdrücklich zugewiesenen.
+Besitzer **alle** Zugänge seiner Webseiten, sonst nur die ihm ausdrücklich zugewiesenen. FTP- und SFTP-Konten legt er damit selbst an.
 
 ### Eine Falle beim Erweitern
 
@@ -3752,6 +3798,15 @@ und nur vorhandenen optionalen Dateien. `modsecurity.conf-recommended` taugt aus
 Regeldateien neu entstehen. Geprüft in Ubuntu 24.04 mit nginx 1.24 und Apache 2.4.58: normale Anfrage 200,
 SQL-Injection/XSS in der Abfrage 403 bei `block`, 200 und Eintrag im Fehlerprotokoll bei `detect`; der Helfer
 nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
+
+### Mail: Absender, Sendelimit, Warteschlange
+
+- **Absender:** `sernuvio-mail` schreibt `/etc/postfix/sernuvio_sender_login` (`absender()`, rein, getestet); für angemeldete Absender gilt `reject_authenticated_sender_login_mismatch`. Ein Postfach sendet nur mit seiner Adresse, seinen
+  Aliassen und denen weitergeleiteter Domains. `mail_accounts.send_any` erlaubt jede Adresse der eigenen Domain. Geprüft wird der Umschlagabsender, **nicht** die Zeile `From:`.
+- **Sendelimit:** `sernuvio-mail-policy`, von Postfix über `spawn` als `sernuvio-mailpol` gestartet, zählt Empfänger je Postfach und Stunde. Vorgabe `mail.send_limit` (200), je Postfach `send_limit` (NULL = Vorgabe, 0 = keine),
+  nur vom Administrator änderbar. Bei einem Fehler lässt er durch. **Mails, die Webseiten über PHP senden, zählen nicht.**
+- **Warteschlange:** `/mail/queue`, nur Administratoren. `absichern()` läuft bei jedem Abgleich und trägt fehlende Einstellungen nach, damit es ohne `install.sh` wirkt.
+- Erreicht ein Postfach die Grenze, gibt es einen Eintrag in `Alerts` und eine Benachrichtigung. Nicht mit einem echten Postfix geprüft.
 
 ### Mail: echtes Zertifikat, Redis, CAA
 
@@ -5325,8 +5380,10 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 - Virtuelle Maschinen und Container mit Incus, mit Konsole, Snapshots und Kontingenten (siehe „Virtuelle Maschinen“).
 - Teile einer Sicherung zurückholen, Erreichbarkeits-Wächter, Sicherheits-Header je Webseite,
   Junk-Lernen über IMAPSieve, Redis mit Kennwort (siehe die gleichnamigen Abschnitte).
+- Sicherung des ganzen Servers mit Wiederherstellung, FTP- und SFTP-Konten, Schutz beim Mailversand, eigene Zertifikate (siehe die gleichnamigen Abschnitte).
 
 **Offen:**
+- Serversicherung, FTP und Sendelimit auf einem echten Server prüfen; FTP-Konten und eigene Zertifikate auf Hosting-Servern; Grenze für Mails aus PHP.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
 - App: Protokollsuche auf Hosting-Knoten.
 - Node.js: Version je Webseite (nvm/fnm oder mehrere Pakete), Ablaufmeldung bei Absturz,
@@ -5372,7 +5429,6 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 - Vorschaubilder: Aufnahme hinter einem Passwortschutz
 - Protokolle: Protokolle von PHP-FPM je Webseite
 - PostgreSQL neben MySQL
-- Eigene Zertifikate hochladen statt nur Let's Encrypt
 - Zertifikate widerrufen und löschen
 - Zertifikate selbst beantragen und erneuern (bisher wird nur geprüft, ob die Datei da ist)
 

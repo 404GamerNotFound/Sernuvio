@@ -59,6 +59,12 @@ final class MailRepository extends Repository
         );
     }
 
+    /** @param ?int $limit null = Vorgabe, 0 = keine Grenze */
+    public function setSending(int $accountId, ?int $limit, bool $any): void
+    {
+        $this->execute('UPDATE mail_accounts SET send_limit = ?, send_any = ? WHERE id = ?', [$limit, $any ? 1 : 0, $accountId]);
+    }
+
     public function setVacation(int $accountId, string $subject, string $text): void
     {
         $this->execute(
@@ -80,7 +86,7 @@ final class MailRepository extends Repository
     public function accounts(): array
     {
         return $this->fetchAll(
-            'SELECT a.id, a.local_part, a.password_hash, a.domain_id, a.vacation_subject, a.vacation_text, a.quota_mb, a.forward_to, a.forward_keep, d.domain
+            'SELECT a.id, a.local_part, a.password_hash, a.domain_id, a.vacation_subject, a.vacation_text, a.quota_mb, a.forward_to, a.forward_keep, a.send_limit, a.send_any, d.domain
              FROM mail_accounts a JOIN mail_domains d ON d.id = a.domain_id
              ORDER BY d.domain, a.local_part'
         );

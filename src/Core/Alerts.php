@@ -93,6 +93,21 @@ final class Alerts
             $aus[] = self::alert('vm-pool', $voll >= 95 ? 'high' : 'medium', t('alerts.vm_pool', ['percent' => $voll]), '', '/vms');
         }
 
+        foreach (array_keys(MailManager::blocked(MailManager::sending(), time() - 86400)) as $adresse) {
+            $aus[] = self::alert('mail-limit:' . $adresse, 'medium', t('alerts.mail_limit', ['address' => (string) $adresse]), t('alerts.mail_limit_detail'), '/mail');
+        }
+
+        $sicherung = ServerBackup::lastStatus();
+        if ($sicherung !== null && $sicherung['configured']) {
+            $was = ServerBackup::problem($sicherung, time());
+            if ($was !== '') {
+                $aus[] = self::alert('server-backup', 'high', t('alerts.server_backup_' . $was), mb_substr($sicherung['run']['error'], 0, 200), '/settings/server-backup');
+            } elseif (!ServerBackup::recoverySaved($sicherung)) {
+                // Ohne diese Datei ist die Sicherung nach einem Plattenausfall wertlos
+                $aus[] = self::alert('server-backup-recovery', 'medium', t('alerts.server_backup_recovery'), '', '/settings/server-backup');
+            }
+        }
+
         // „failed“ heißt: fünfmal hintereinander abgestürzt, danach versucht es systemd nicht mehr
         foreach (array_keys(SteamManager::lastStates(), 'failed', true) as $id) {
             $server = (new SteamRepository())->find((int) $id);

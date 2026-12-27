@@ -8,6 +8,7 @@ use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\AcmeCheck;
 use Sernuvio\Core\CertActions;
 use Sernuvio\Core\CertManager;
+use Sernuvio\Core\CustomCertificate;
 use Sernuvio\Core\CustomerAccess;
 use Sernuvio\Core\DnsRecords;
 use Sernuvio\Core\DnsTemplates;
@@ -212,6 +213,45 @@ final class CertController
         }
 
         CertActions::flash(CertActions::activate($website, $manager)['messages']);
+        Response::redirect(self::back($website));
+    }
+
+    public function upload(array $params = []): void
+    {
+        $this->own($params, static function (array $website, CertManager $manager): array {
+            $text = static function (string $feld): string {
+                $datei = $_FILES[$feld . '_file'] ?? null;
+                if (is_array($datei) && ($datei['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && is_uploaded_file((string) $datei['tmp_name'])) {
+                    return (string) file_get_contents((string) $datei['tmp_name'], false, null, 0, CustomCertificate::MAX_BYTES + 1);
+                }
+
+                return Input::raw($feld);
+            };
+
+            return CertActions::upload($website, $manager, $text('certificate') . "\n" . $text('chain'), $text('private_key'));
+        });
+    }
+
+    public function removeOwn(array $params = []): void
+    {
+        $this->own($params, CertActions::removeCustom(...));
+    }
+
+    /** @param callable(array<string, mixed>, CertManager): list<array{0: string, 1: string}> $vorgang */
+    private function own(array $params, callable $vorgang): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+        try {
+            if ($website['hosting_server_id'] !== null) {
+                throw new RuntimeException(t('cert_own.not_here'));
+            }
+            CertActions::flash($vorgang($website, $manager));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
         Response::redirect(self::back($website));
     }
 

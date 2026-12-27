@@ -1,0 +1,824 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Sicherung des ganzen Servers mit restic: verschlüsselt, nur Änderungen, auf ein Ziel außerhalb.
+ *
+ * Gesichert werden die Datenbank des Panels samt Schlüssel, alle Webseiten, MySQL-Datenbanken, Postfächer, DNS-Zonen
+ * und Zertifikate. Nicht: virtuelle Maschinen, Spieleserver, Programme des Systems.
+ *
+ * Aufträge als JSON über die Standardeingabe. Zugangsdaten zum Ziel und das Kennwort der Sicherung liegen in einer
+ * Datei, die nur root liest; „status“ gibt sie nie heraus. Zurückspielen geht nur auf der Kommandozeile.
+ *
+ * Als root (über sudo ist nur der Aufruf ohne Argumente erlaubt):
+ *   sernuvio-serverbackup --run              jetzt sichern
+ *   sernuvio-serverbackup --recovery         Wiederherstellungsdatei ausgeben
+ *   sernuvio-serverbackup --restore=DATEI [--snapshot=KENNUNG] [--yes]   auf einem neu eingerichteten Server
+ */
+
+const UNIT = 'sernuvio-serverbackup-run.service';
+const TAG = 'sernuvio';
+/** Hierher darf eine Wiederherstellung schreiben, nirgends sonst. Dazu das Basisverzeichnis der Webseiten. */
+const AREAS = ['/var/www', '/srv', '/home', '/var/vmail', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth',
+    '/var/lib/sernuvio/managed-sqlite', '/var/lib/sernuvio/website-sqlite'];
+/** Aus /etc/sernuvio kommt nur zurück, was nicht zum Gerät gehört: Schlüssel und Zertifikate. */
+const SECRETS = ['secret', 'payments.json', 'panel', 'certs'];
+
+$basis = getenv('SERNUVIO_SERVERBACKUP_TEST') ?: '';
+define('ROOT', function_exists('posix_geteuid') && posix_geteuid() === 0 ? '' : $basis);
+define('CONFIG', ROOT . '/etc/sernuvio/serverbackup.json');
+define('KEY', ROOT . '/etc/sernuvio/serverbackup-key');
+define('KNOWN', ROOT . '/etc/sernuvio/serverbackup-known_hosts');
+define('WORK', ROOT . '/var/lib/sernuvio/serverbackup');
+define('STAGE', WORK . '/stage');
+
+/** Fehler als Kennung; das Panel übersetzt sie (server_backup.error.*). */
+function fail(string $key, string $detail = ''): never
+{
+    fwrite(STDOUT, json_encode(['error' => $key, 'detail' => $detail], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+    exit(1);
+}
+
+/** @param array<string, mixed> $daten */
+function answer(array $daten = ['ok' => true]): never
+{
+    fwrite(STDOUT, json_encode($daten, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
+    exit(0);
+}
+
+function program(string $name): ?string
+{
+    foreach (ROOT !== '' ? [ROOT . '/bin/'] : ['/usr/sbin/', '/usr/bin/', '/sbin/', '/bin/'] as $ordner) {
+        if (is_executable($ordner . $name)) {
+            return $ordner . $name;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * @param list<string> $args
+ * @param array<string, string> $env
+ * @param ?string $out Datei, in die die Ausgabe geht (Datenbankabzüge)
+ * @return array{0: int, 1: string} Rückgabewert und Ausgabe samt Fehlertext, höchstens die letzten 256 KB
+ */
+function run(array $args, array $env = [], ?string $out = null): array
+{
+    $args[0] = str_starts_with($args[0], '/') ? $args[0] : (program($args[0]) ?? '');
+    if ($args[0] === '') {
+        return [127, 'Programm fehlt'];
+    }
+    $prozess = @proc_open($args, [0 => ['file', '/dev/null', 'r'], 1 => $out === null ? ['pipe', 'w'] : ['file', $out, 'w'], 2 => $out === null ? ['redirect', 1] : ['pipe', 'w']],
+        $pipes, ROOT !== '' ? ROOT : '/', $env + ['PATH' => (ROOT !== '' ? ROOT . '/bin:' : '') . '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL' => 'C.UTF-8', 'HOME' => '/root',
+            'DEBIAN_FRONTEND' => 'noninteractive', 'NEEDRESTART_MODE' => 'l']);
+    if (!is_resource($prozess)) {
+        return [127, 'nicht startbar'];
+    }
+    $leitung = $pipes[$out === null ? 1 : 2];
+    $aus = '';
+    while (($teil = fread($leitung, 8192)) !== false && ($teil !== '' || !feof($leitung))) {
+        $aus = substr($aus . $teil, -262144);
+    }
+    fclose($leitung);
+
+    return [proc_close($prozess), $aus];
+}
+
+function must(string ...$args): string
+{
+    [$code, $text] = run(array_values($args));
+    if ($code !== 0) {
+        throw new RuntimeException(basename($args[0]) . ': ' . (trim($text) !== '' ? substr(trim($text), -600) : (string) $code));
+    }
+
+    return $text;
+}
+
+function trusted(string $path): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && is_file($path) && !is_link($path) && (ROOT !== '' || ($stat['uid'] === 0 && ($stat['mode'] & 0022) === 0));
+}
+
+function put(string $file, string $content, int $mode = 0600): void
+{
+    $neu = $file . '.neu-' . bin2hex(random_bytes(4));
+    if (!@touch($neu) || !chmod($neu, $mode) || file_put_contents($neu, $content) !== strlen($content) || !rename($neu, $file)) {
+        @unlink($neu);
+        throw new RuntimeException('Schreiben fehlgeschlagen: ' . $file);
+    }
+}
+
+/** @return array<string, mixed> */
+function json(string $file): array
+{
+    $daten = trusted($file) ? json_decode((string) file_get_contents($file), true) : null;
+
+    return is_array($daten) ? $daten : [];
+}
+
+/** @param array<string, mixed> $daten */
+function saveState(array $daten): void
+{
+    put(WORK . '/state.json', json_encode($daten + json(WORK . '/state.json'), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+}
+
+/** Benutzer, Webserver-Benutzer und Ordner des Panels aus root-eigenen Dateien. @return array{user: string, web: string, app: string, base: string} */
+function install(): array
+{
+    $marke = trusted(ROOT . '/etc/sernuvio/installed') ? (string) file_get_contents(ROOT . '/etc/sernuvio/installed') : '';
+    preg_match('/^Oberflaeche: ([a-z_][a-z0-9_-]*):/m', $marke, $u);
+    preg_match('#^Projekt: (/[A-Za-z0-9._/-]+)$#m', $marke, $p);
+    $apply = trusted(ROOT . '/etc/sernuvio/apply.conf') ? (@parse_ini_file(ROOT . '/etc/sernuvio/apply.conf', false, INI_SCANNER_RAW) ?: []) : [];
+    $base = rtrim(trim((string) ($apply['document_root_base'] ?? '')), '/');
+    if (!isset($u[1], $p[1]) || preg_match('#^/[A-Za-z0-9._/-]+$#D', $base) !== 1 || str_contains($base, '..')) {
+        throw new RuntimeException('Sernuvio ist auf diesem Server nicht vollständig eingerichtet.');
+    }
+
+    return ['user' => $u[1], 'web' => trim((string) @file_get_contents(ROOT . '/etc/sernuvio/web-user')) ?: 'www-data', 'app' => ROOT === '' ? (realpath($p[1]) ?: $p[1]) : $p[1], 'base' => $base];
+}
+
+function inside(string $path, string $area): bool
+{
+    return $path === $area || str_starts_with($path, rtrim($area, '/') . '/');
+}
+
+// --- restic ------------------------------------------------------------------
+
+/** @param array<string, mixed> $c @return array{0: list<string>, 1: array<string, string>} Schalter und Umgebung */
+function restic(array $c): array
+{
+    $z = $c['target'];
+    $env = ['RESTIC_PASSWORD' => (string) $c['password'], 'RESTIC_CACHE_DIR' => ROOT . '/var/cache/sernuvio-restic'];
+    $args = ['restic'];
+    if ($z['type'] === 'sftp') {
+        $env['RESTIC_REPOSITORY'] = 'sftp:' . $z['user'] . '@' . $z['host'] . ':' . $z['path'];
+        array_push($args, '-o', 'sftp.command=ssh -i ' . KEY . ' -p ' . (int) $z['port'] . ' -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='
+            . KNOWN . ' -o ConnectTimeout=20 -o ServerAliveInterval=30 ' . $z['user'] . '@' . $z['host'] . ' -s sftp');
+    } elseif ($z['type'] === 's3') {
+        $env += ['RESTIC_REPOSITORY' => 's3:https://' . $z['endpoint'] . '/' . $z['path'], 'AWS_ACCESS_KEY_ID' => $z['key_id'], 'AWS_SECRET_ACCESS_KEY' => $z['secret'],
+            'AWS_DEFAULT_REGION' => $z['region']];
+    } else {
+        $env['RESTIC_REPOSITORY'] = $z['path'];
+    }
+
+    return [$args, $env];
+}
+
+/** @param array<string, mixed> $c @param list<string> $args @return array{0: int, 1: string} */
+function repo(array $c, array $args): array
+{
+    [$kopf, $env] = restic($c);
+
+    return run([...$kopf, ...$args], $env);
+}
+
+/** @param array<string, mixed> $r geprüftes Ziel aus einem Auftrag oder einer Wiederherstellungsdatei @param array<string, mixed> $alt @return array<string, mixed> */
+function target(array $r, array $alt = []): array
+{
+    // Als Verweis: Das gespeicherte Geheimnis kommt erst unten dazu
+    $text = static function (string $feld, string $muster) use (&$r): string {
+        $wert = $r[$feld] ?? null;
+        if (!is_string($wert) || preg_match($muster, $wert) !== 1 || str_contains($wert, '..')) {
+            fail('target_' . $feld);
+        }
+
+        return $wert;
+    };
+    $host = '/^(?=.{1,253}$)[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/D';
+    switch ($r['type'] ?? '') {
+        case 'sftp':
+            $port = $r['port'] ?? null;
+            is_int($port) && $port > 0 && $port < 65536 || fail('target_port');
+
+            return ['type' => 'sftp', 'host' => $text('host', $host), 'port' => $port, 'user' => $text('user', '/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D'),
+                'path' => $text('path', '#^/?[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$#D'),
+                'hostkey' => $text('hostkey', '#^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/]{40,800}={0,2}$#D')];
+        case 's3':
+            // Ein leeres Feld behält das gespeicherte Geheimnis, aber nur für denselben Speicher und dieselbe Kennung
+            $gleich = ($alt['type'] ?? '') === 's3' && $alt['endpoint'] === ($r['endpoint'] ?? null) && $alt['key_id'] === ($r['key_id'] ?? null);
+            if (($r['secret'] ?? '') === '' && $gleich) {
+                $r['secret'] = $alt['secret'];
+            }
+
+            return ['type' => 's3', 'endpoint' => $text('endpoint', '/^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])(:[0-9]{1,5})?$/D'),
+                'path' => $text('path', '#^[a-z0-9][A-Za-z0-9._/-]{1,199}$#D'), 'region' => $text('region', '/^[a-z0-9-]{2,32}$/D'),
+                'key_id' => $text('key_id', '/^[A-Za-z0-9_-]{4,128}$/D'), 'secret' => $text('secret', '#^[\x21-\x7e]{8,256}$#D')];
+        case 'local':
+            $pfad = rtrim($text('path', '#^/[A-Za-z0-9._/-]{1,199}$#D'), '/');
+            // Nie in einen Ordner, der selbst gesichert wird oder dem System gehört
+            foreach (['/etc', '/usr', '/bin', '/sbin', '/lib', '/boot', '/dev', '/proc', '/sys', '/run', '/tmp', '/root', '/var/www', '/var/vmail', '/var/lib', '/home'] as $tabu) {
+                inside($pfad, $tabu) && fail('target_place');
+            }
+
+            return ['type' => 'local', 'path' => $pfad];
+    }
+    fail('target_type');
+}
+
+/** @param array<string, mixed> $r @param array<string, mixed> $alt @return array<string, mixed> */
+function plan(array $r, array $alt = []): array
+{
+    $zahl = static function (string $feld, int $min, int $max) use ($r): int {
+        $wert = $r[$feld] ?? null;
+        is_int($wert) && $wert >= $min && $wert <= $max || fail('request');
+
+        return $wert;
+    };
+
+    return ['target' => target(is_array($r['target'] ?? null) ? $r['target'] : [], $alt['target'] ?? []), 'hour' => $zahl('hour', 0, 23), 'daily' => $zahl('daily', 1, 60),
+        'weekly' => $zahl('weekly', 0, 52), 'monthly' => $zahl('monthly', 0, 60), 'enabled' => ($r['enabled'] ?? true) === true];
+}
+
+/** @param array<string, mixed> $z */
+function writeKnownHost(array $z): void
+{
+    if ($z['type'] === 'sftp') {
+        put(KNOWN, ($z['port'] === 22 ? $z['host'] : '[' . $z['host'] . ']:' . $z['port']) . ' ' . $z['hostkey'] . "\n");
+    }
+}
+
+/** Eigener SSH-Schlüssel nur für diesen Zweck. Gibt den öffentlichen Teil zurück. */
+function publicKey(): string
+{
+    if (!is_file(KEY)) {
+        must('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'sernuvio-sicherung', '-f', KEY);
+        chmod(KEY, 0600);
+    }
+
+    return trim((string) @file_get_contents(KEY . '.pub'));
+}
+
+// --- Sichern -----------------------------------------------------------------
+
+/** Eine SQLite-Datei als ihr Besitzer abziehen: root ließe -wal und -shm zurück, die der Dienst nicht mehr schreiben kann. */
+function snapshot(string $quelle, string $ziel): void
+{
+    $besitzer = ROOT !== '' ? '' : (posix_getpwuid((int) fileowner($quelle))['name'] ?? '');
+    $ordner = WORK . '/abzug-' . bin2hex(random_bytes(6));
+    mkdir($ordner, 0700) || throw new RuntimeException('Arbeitsordner fehlt.');
+    try {
+        $befehl = [PHP_BINARY, '-r', '$d = new PDO("sqlite:" . $argv[1], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); $d->exec("PRAGMA busy_timeout=20000"); $d->exec("VACUUM INTO " . $d->quote($argv[2]));',
+            '--', $quelle, $ordner . '/db'];
+        if ($besitzer !== '' && $besitzer !== 'root') {
+            chown($ordner, $besitzer);
+            array_unshift($befehl, 'runuser', '-u', $besitzer, '--');
+        }
+        must(...$befehl);
+        copy($ordner . '/db', $ziel) || throw new RuntimeException('Abzug fehlt: ' . $quelle);
+    } finally {
+        @unlink($ordner . '/db');
+        @rmdir($ordner);
+    }
+}
+
+function emptyDir(string $ordner): void
+{
+    if (is_dir($ordner) && !is_link($ordner)) {
+        must('rm', '-rf', '--', $ordner);
+    }
+    mkdir($ordner, 0700, true) || throw new RuntimeException('Ordner fehlt: ' . $ordner);
+}
+
+/** Wo PowerDNS seine Zonen hat. */
+function pdnsFile(): ?string
+{
+    foreach (glob(ROOT . '/etc/powerdns/pdns.d/*.conf') ?: [] as $datei) {
+        if (preg_match('#^gsqlite3-database=(/[A-Za-z0-9._/-]+)$#m', (string) file_get_contents($datei), $m) === 1 && is_file(ROOT . $m[1])) {
+            return $m[1];
+        }
+    }
+
+    return null;
+}
+
+/** Legt alles bereit, was nicht einfach kopiert werden kann. @param list<string> $warnungen @param list<string> $verloren Datenbanken ohne Abzug @return list<string> zu sichernde Ordner */
+function stage(array &$warnungen, array &$verloren): array
+{
+    $i = install();
+    emptyDir(STAGE);
+    $db = ROOT . $i['app'] . '/storage/sernuvio.sqlite';
+    is_file($db) || throw new RuntimeException('Die Datenbank des Panels fehlt: ' . $db);
+    snapshot($db, STAGE . '/panel.sqlite');
+    foreach (['/etc/sernuvio' => 'etc', $i['app'] . '/storage/login-server' => 'login-server', $i['app'] . '/config/app.php' => 'app.php'] as $quelle => $ziel) {
+        file_exists(ROOT . $quelle) && must('cp', '-a', '--', ROOT . $quelle, STAGE . '/' . $ziel);
+    }
+    foreach (['pdns' => pdnsFile(), 'webmail' => is_file(ROOT . '/var/lib/sernuvio-webmail/db/roundcube.sqlite') ? '/var/lib/sernuvio-webmail/db/roundcube.sqlite' : null] as $name => $datei) {
+        if ($datei !== null) {
+            snapshot(ROOT . $datei, STAGE . '/' . $name . '.sqlite');
+        }
+    }
+
+    $datenbanken = [];
+    if (program('mysqldump') !== null && program('mysql') !== null) {
+        [$code, $text] = run(['mysql', '-N', '-B', '-e', 'SHOW DATABASES']);
+        if ($code !== 0) {
+            // Ohne Datenbanken wäre es keine Sicherung des Servers. Das muss auffallen.
+            throw new RuntimeException('Die Datenbanken ließen sich nicht lesen: ' . trim($text));
+        }
+        mkdir(STAGE . '/mysql', 0700);
+        foreach (preg_split('/\s+/', trim($text)) ?: [] as $name) {
+            if (in_array($name, ['information_schema', 'performance_schema', 'mysql', 'sys', ''], true)) {
+                continue;
+            }
+            if (preg_match('/^[A-Za-z0-9_$-]{1,64}$/D', $name) !== 1) {
+                $warnungen[] = 'Datenbank mit ungewöhnlichem Namen ausgelassen: ' . $name;
+                continue;
+            }
+            [$code, $text] = run(['mysqldump', '--single-transaction', '--quick', '--routines', '--triggers', '--events', '--add-drop-table', '--force', '--default-character-set=utf8mb4', '--', $name], [],
+                STAGE . '/mysql/' . $name . '.sql');
+            if ($code !== 0) {
+                // Eine kaputte Sicht soll nicht die ganze Datenbank kosten. Fehlt das Ende, ist der Abzug aber nichts wert.
+                $datei = STAGE . '/mysql/' . $name . '.sql';
+                $ende = is_file($datei) ? (string) file_get_contents($datei, false, null, max(0, (int) filesize($datei) - 200)) : '';
+                if (!str_contains($ende, '-- Dump completed')) {
+                    @unlink($datei);
+                    $verloren[] = $name . ' (' . substr(trim($text), -200) . ')';
+                    continue;
+                }
+                $warnungen[] = 'Datenbank ' . $name . ' ist nicht vollständig: ' . substr(trim($text), -300);
+            }
+            $datenbanken[] = $name;
+        }
+    }
+
+    // Ordner: das Basisverzeichnis, dazu Webseiten, die woanders liegen
+    $pfade = array_values(array_filter([$i['base'], '/var/vmail', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth', '/var/lib/sernuvio/managed-sqlite',
+        '/var/lib/sernuvio/website-sqlite'], static fn (string $p): bool => is_dir(ROOT . $p)));
+    $panel = new PDO('sqlite:' . STAGE . '/panel.sqlite');
+    $webseiten = 0;
+    foreach ($panel->query('SELECT domain, document_root FROM websites WHERE hosting_server_id IS NULL')->fetchAll(PDO::FETCH_NUM) ?: [] as [$domain, $wurzel]) {
+        $webseiten++;
+        if ($wurzel === '' || array_filter($pfade, static fn (string $p): bool => inside($wurzel, $p)) !== []) {
+            continue;
+        }
+        $erlaubt = !str_contains($wurzel, '..') && array_filter(AREAS, static fn (string $a): bool => inside($wurzel, $a) && $wurzel !== $a) !== [];
+        if ($erlaubt && is_dir(ROOT . $wurzel)) {
+            $pfade[] = $wurzel;
+        } else {
+            $warnungen[] = "Webseite $domain ausgelassen, ihr Ordner liegt an einer ungewöhnlichen Stelle: $wurzel";
+        }
+    }
+    $panel = null;
+
+    // Wem die Dateien gehören: In der Ablage stehen nur Nummern, und die sind auf einem neuen Server andere
+    $nummern = static function (string $datei) use ($i): array {
+        $aus = [];
+        foreach (file(ROOT . $datei, FILE_IGNORE_NEW_LINES) ?: [] as $zeile) {
+            $t = explode(':', $zeile);
+            if (isset($t[2]) && (in_array($t[0], [$i['user'], $i['web'], 'vmail'], true) || preg_match('/^svs_[a-f0-9]{20}$/D', $t[0]) === 1)) {
+                $aus[$t[0]] = (int) $t[2];
+            }
+        }
+
+        return $aus;
+    };
+    put(STAGE . '/manifest.json', json_encode(['format' => 1, 'created' => gmdate('c'), 'host' => php_uname('n'), 'panel_user' => $i['user'], 'web_user' => $i['web'], 'app' => $i['app'],
+        'base' => $i['base'], 'paths' => $pfade, 'databases' => $datenbanken, 'websites' => $webseiten, 'users' => $nummern('/etc/passwd'), 'groups' => $nummern('/etc/group'),
+        'php' => array_map(basename(...), glob(ROOT . '/etc/php/*', GLOB_ONLYDIR) ?: []), 'dns' => json(ROOT . '/etc/sernuvio/dns.json')], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+    return $pfade;
+}
+
+/** @param array<string, mixed> $c @return list<array{id: string, time: string}> */
+function snapshots(array $c): array
+{
+    [$code, $text] = repo($c, ['snapshots', '--json', '--tag', TAG]);
+    $liste = $code === 0 && ($ab = strpos($text, '[')) !== false ? json_decode(substr($text, $ab), true) : null;
+    $aus = [];
+    foreach (is_array($liste) ? $liste : [] as $s) {
+        if (preg_match('/^[a-f0-9]{8,64}$/D', (string) ($s['short_id'] ?? '')) === 1) {
+            $aus[] = ['id' => $s['short_id'], 'time' => (string) ($s['time'] ?? '')];
+        }
+    }
+    usort($aus, static fn (array $a, array $b): int => strtotime($b['time']) <=> strtotime($a['time']));
+
+    return $aus;
+}
+
+function backup(): void
+{
+    $sperre = fopen(WORK . '/lock', 'c');
+    if ($sperre === false || !flock($sperre, LOCK_EX | LOCK_NB)) {
+        throw new RuntimeException('Es läuft schon eine Sicherung.');
+    }
+    $start = time();
+    $warnungen = $verloren = [];
+    saveState(['state' => 'running', 'started' => $start, 'error' => '']);
+    try {
+        $c = json(CONFIG);
+        isset($c['target'], $c['password']) || throw new RuntimeException('Es ist kein Ziel eingerichtet.');
+        writeKnownHost($c['target']);
+        if ($c['target']['type'] === 'local' && !is_dir(ROOT . $c['target']['path'])) {
+            // Eine nicht eingehängte Platte: restic legte den Ordner sonst auf der Systemplatte an
+            throw new RuntimeException('Der Zielordner fehlt. Ist die Platte eingehängt? ' . $c['target']['path']);
+        }
+        if (repo($c, ['cat', 'config'])[0] !== 0) {
+            [$code, $text] = repo($c, ['init']);
+            $code === 0 || throw new RuntimeException('Das Ziel ist nicht erreichbar oder gehört zu einer anderen Sicherung: ' . substr(trim($text), -500));
+        }
+        repo($c, ['unlock']);
+        $pfade = stage($warnungen, $verloren);
+        [$code, $text] = repo($c, ['backup', '--tag', TAG, '--host', 'sernuvio', '--exclude-caches', '--', STAGE, ...array_map(static fn (string $p): string => ROOT . $p, $pfade)]);
+        // 3: einzelne Dateien waren nicht lesbar, die Sicherung gibt es trotzdem
+        if ($code === 3) {
+            $warnungen[] = 'Einzelne Dateien waren nicht lesbar: ' . substr(trim($text), -400);
+        } elseif ($code !== 0) {
+            throw new RuntimeException(substr(trim($text), -800));
+        }
+        preg_match('/^Added to the repository: ([^\n(]+)/m', $text, $m);
+        $behalten = ['forget', '--tag', TAG, '--group-by', 'tags', '--keep-daily', (string) $c['daily'], '--prune'];
+        foreach (['weekly', 'monthly'] as $art) {
+            $c[$art] > 0 && array_push($behalten, '--keep-' . $art, (string) $c[$art]);
+        }
+        [$code, $aufraeumen] = repo($c, $behalten);
+        $code === 0 || $warnungen[] = 'Alte Stände ließen sich nicht entfernen: ' . substr(trim($aufraeumen), -300);
+        // Einmal in der Woche nachsehen, ob die Ablage heil ist
+        $geprueft = (int) (json(WORK . '/state.json')['checked'] ?? 0);
+        if ($geprueft < time() - 7 * 86400) {
+            [$code, $pruefung] = repo($c, ['check']);
+            $code === 0 || throw new RuntimeException('Die Ablage ist beschädigt: ' . substr(trim($pruefung), -500));
+            $geprueft = time();
+        }
+        // Der Stand ist gespeichert, aber unvollständig. Das darf nicht grün aussehen.
+        $verloren === [] || throw new RuntimeException('Gesichert, aber ohne diese Datenbanken: ' . implode(', ', $verloren));
+        saveState(['state' => 'ok', 'finished' => time(), 'ok_at' => time(), 'seconds' => time() - $start, 'added' => trim($m[1] ?? ''), 'warnings' => array_slice($warnungen, 0, 20), 'error' => '',
+            'checked' => $geprueft, 'snapshots' => snapshots($c)]);
+    } catch (Throwable $e) {
+        saveState(['state' => 'failed', 'finished' => time(), 'warnings' => array_slice($warnungen, 0, 20), 'error' => substr($e->getMessage(), 0, 1000)]);
+        throw $e;
+    } finally {
+        // Die Abzüge enthalten alles im Klartext und werden nicht mehr gebraucht
+        is_dir(STAGE) && run(['rm', '-rf', '--', STAGE]);
+    }
+}
+
+// --- Zurückspielen -------------------------------------------------------------
+
+/**
+ * Setzt Besitzer nach Namen statt nach Nummern: Auf dem neuen Server haben dieselben Konten oft andere Nummern.
+ *
+ * @param array<int, int> $uids @param array<int, int> $gids alte => neue Nummer
+ */
+function remap(string $ordner, array $uids, array $gids): void
+{
+    $setzen = static function (string $pfad) use ($uids, $gids): void {
+        $s = @lstat($pfad);
+        if ($s === false) {
+            return;
+        }
+        $u = $uids[$s['uid']] ?? $s['uid'];
+        $g = $gids[$s['gid']] ?? $s['gid'];
+        if ($u !== $s['uid'] || $g !== $s['gid']) {
+            @lchown($pfad, $u);
+            @lchgrp($pfad, $g);
+            // Beim Wechsel des Besitzers nimmt der Kernel setgid weg; ohne es verlöre die Webseite ihre Gruppe
+            is_link($pfad) || @chmod($pfad, $s['mode'] & 07777);
+        }
+    };
+    $setzen($ordner);
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($ordner, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD) as $e) {
+        $setzen($e->getPathname());
+    }
+}
+
+/** Darf dieser Ordner zurück? Das Verzeichnis im Archiv ist nur eine Angabe. */
+function restorable(string $pfad, string $base): bool
+{
+    return preg_match('#^/[A-Za-z0-9._/-]+$#D', $pfad) === 1 && !str_contains($pfad, '..')
+        && array_filter([...AREAS, $base], static fn (string $a): bool => inside($pfad, $a)) !== [];
+}
+
+function restore(string $datei, string $stand, bool $ja): never
+{
+    $sagen = static function (string $text): void { echo $text . "\n"; };
+    $stopp = static function (string $text): never { fwrite(STDERR, $text . "\n"); exit(1); };
+    $r = json_decode((string) @file_get_contents($datei), true);
+    if (!is_array($r) || ($r['format'] ?? 0) !== 1 || !is_string($r['password'] ?? null)) {
+        $stopp('Das ist keine Wiederherstellungsdatei von Sernuvio.');
+    }
+    $c = plan($r) + ['password' => $r['password']];
+    try {
+        $i = install();
+    } catch (RuntimeException $e) {
+        $stopp($e->getMessage() . "\nRichte Sernuvio zuerst neu ein (install.sh) und starte die Wiederherstellung danach.");
+    }
+    $panelPhp = static fn (string ...$args): array => run(ROOT !== '' ? [PHP_BINARY, ...$args] : ['runuser', '-u', $i['user'], '--', PHP_BINARY, ...$args]);
+    $db = ROOT . $i['app'] . '/storage/sernuvio.sqlite';
+    [$code, $zahl] = $panelPhp('-r', '$d = new PDO("sqlite:" . $argv[1]); echo (int) $d->query("SELECT COUNT(*) FROM websites")->fetchColumn();', '--', $db);
+    if ($code !== 0 || trim($zahl) !== '0') {
+        $stopp('Auf diesem Server gibt es schon Webseiten. Zurückgespielt wird nur auf einem frisch eingerichteten Server.');
+    }
+    if (program('restic') === null) {
+        $sagen('restic wird installiert.');
+        run(['apt-get', 'update', '-q']);
+        [$code, $text] = run(['apt-get', 'install', '-y', '-q', 'restic', 'openssh-client']);
+        $code === 0 || $stopp($text);
+    }
+    is_dir(WORK) || mkdir(WORK, 0700, true);
+    if ($c['target']['type'] === 'sftp') {
+        is_string($r['ssh_key'] ?? null) || $stopp('In der Datei fehlt der SSH-Schlüssel.');
+        put(KEY, $r['ssh_key']);
+        writeKnownHost($c['target']);
+    }
+    $liste = snapshots($c);
+    $liste !== [] || $stopp("Am Ziel ist keine Sicherung zu finden oder es ist nicht erreichbar.\n" . trim(repo($c, ['snapshots'])[1]));
+    $wahl = $stand === '' ? $liste[0] : (array_values(array_filter($liste, static fn (array $s): bool => $s['id'] === $stand))[0] ?? null);
+    if ($wahl === null) {
+        $stopp("Diesen Stand gibt es nicht. Vorhanden:\n" . implode("\n", array_map(static fn (array $s): string => $s['id'] . '  ' . $s['time'], $liste)));
+    }
+    $sagen('Stand ' . $wahl['id'] . ' vom ' . date('d.m.Y H:i', (int) strtotime($wahl['time'])));
+
+    $fremd = WORK . '/restore';
+    emptyDir($fremd);
+    register_shutdown_function(static fn (): array => run(['rm', '-rf', '--', $fremd]));
+    [$code, $text] = repo($c, ['restore', $wahl['id'], '--target', $fremd, '--include', STAGE]);
+    $abzug = $fremd . STAGE;
+    $m = json_decode((string) @file_get_contents($abzug . '/manifest.json'), true);
+    if ($code !== 0 || !is_array($m) || ($m['format'] ?? 0) !== 1) {
+        $stopp("Die Sicherung ließ sich nicht lesen.\n" . substr(trim($text), -800));
+    }
+    if ($m['base'] !== $i['base']) {
+        $stopp("Die Webseiten lagen in {$m['base']}, hier ist {$i['base']} eingestellt. Bitte mit --vhost-root={$m['base']} neu einrichten.");
+    }
+    $pfade = array_values(array_filter((array) $m['paths'], static fn (mixed $p): bool => is_string($p) && restorable($p, $i['base'])));
+    $sagen("Enthalten: {$m['websites']} Webseiten, " . count((array) $m['databases']) . ' Datenbanken, Ordner ' . implode(', ', $pfade));
+    if (!$ja) {
+        echo 'Auf diesem Server zurückspielen? Das ersetzt die Daten des Panels samt Konten. Tippe ja: ';
+        trim((string) fgets(STDIN)) === 'ja' || $stopp('Abgebrochen.');
+    }
+
+    $offen = [];
+    // Der Planer arbeitete sonst mit halb zurückgespielten Daten
+    $cron = run(['systemctl', 'is-active', '--quiet', 'cron'])[0] === 0;
+    $cron && run(['systemctl', 'stop', 'cron']);
+    register_shutdown_function(static function () use ($cron): void { $cron && run(['systemctl', 'start', 'cron']); });
+
+    try {
+        $sagen('Konten der Webseiten anlegen');
+        $uids = $gids = [];
+        // Das Panel und der Webserver können hier anders heißen
+        $hier = static fn (string $name): string => match ($name) { $m['panel_user'] => $i['user'], $m['web_user'] => $i['web'], default => $name };
+        foreach (ROOT !== '' ? [] : (array) $m['groups'] as $name => $alt) {
+            if (preg_match('/^svs_[a-f0-9]{20}$/D', (string) $name) === 1 && posix_getgrnam((string) $name) === false) {
+                must('groupadd', '--system', '--', (string) $name);
+            }
+            $neu = posix_getgrnam($hier((string) $name));
+            if ($neu !== false && $neu['gid'] !== 0 && (int) $alt !== 0) {
+                $gids[(int) $alt] = $neu['gid'];
+            }
+        }
+        foreach (ROOT !== '' ? [] : (array) $m['users'] as $name => $alt) {
+            if (preg_match('/^svs_[a-f0-9]{20}$/D', (string) $name) === 1 && posix_getpwnam((string) $name) === false) {
+                must('useradd', '--system', '--gid', (string) $name, '--groups', 'sernuvio-sftp', '--home-dir', '/site', '--no-create-home', '--shell', '/usr/sbin/nologin', '--', (string) $name);
+            }
+            $neu = posix_getpwnam($hier((string) $name));
+            if ($neu !== false && $neu['uid'] !== 0 && (int) $alt !== 0) {
+                $uids[(int) $alt] = $neu['uid'];
+            }
+        }
+
+        foreach ($pfade as $pfad) {
+            if ($pfad === '/var/vmail' && ROOT === '' && posix_getpwnam('vmail') === false) {
+                $offen[] = 'Postfächer: Auf diesem Server ist Mail nicht eingerichtet. Danach noch einmal zurückspielen.';
+                continue;
+            }
+            $sagen('Dateien: ' . $pfad);
+            [$code, $text] = repo($c, ['restore', $wahl['id'], '--target', ROOT !== '' ? ROOT . '/ziel' : '/', '--include', ROOT . $pfad]);
+            $code === 0 || throw new RuntimeException("$pfad: " . substr(trim($text), -600));
+            if (ROOT === '' && $pfad !== '/etc/letsencrypt') {
+                remap($pfad, $uids, $gids);
+            }
+        }
+        foreach (ROOT !== '' ? [] : (glob('/var/lib/sernuvio/site-jails/svs_*/site', GLOB_ONLYDIR) ?: []) as $site) {
+            $rechte = "u:{$i['user']}:rwX,u:{$i['web']}:r-X,g::rwX,o::---";
+            must('setfacl', '-R', '-b', '--', $site);
+            must('setfacl', '-R', '-m', $rechte, '--', $site);
+            must('setfacl', '-R', '-d', '-m', 'u::rwX,' . $rechte, '--', $site);
+        }
+        foreach (ROOT !== '' ? [] : (glob('/var/lib/sernuvio/managed-sqlite/svs_*', GLOB_ONLYDIR) ?: []) as $ordner) {
+            $laufzeit = posix_getpwnam(basename($ordner)) === false ? $i['web'] : basename($ordner);
+            must('setfacl', '-R', '-b', '--', $ordner);
+            must('setfacl', '-R', '-m', "u:{$i['user']}:rwX,u:$laufzeit:rwX,g::rwX,o::---", '--', $ordner);
+        }
+
+        $sagen('Panel: Schlüssel und Datenbank');
+        foreach (SECRETS as $name) {
+            $quelle = $abzug . '/etc/' . $name;
+            if (file_exists($quelle)) {
+                $ziel = ROOT . '/etc/sernuvio/' . $name;
+                file_exists($ziel) && must('cp', '-a', '--', $ziel, $ziel . '.vor-wiederherstellung');
+                must('cp', '-a', '--no-preserve=ownership', '-T', '--', $quelle, $ziel);
+            }
+        }
+        if (ROOT === '') {
+            foreach (['secret', 'payments.json'] as $name) {
+                is_file("/etc/sernuvio/$name") && chgrp("/etc/sernuvio/$name", posix_getpwnam($i['user'])['gid']);
+            }
+        }
+        must('cp', '-p', '--', $db, $db . '.vor-wiederherstellung');
+        foreach (['-wal', '-shm'] as $rest) {
+            @unlink($db . $rest);
+        }
+        // In die vorhandene Datei: Besitzer und Rechte bleiben
+        file_put_contents($db, (string) file_get_contents($abzug . '/panel.sqlite')) !== false || throw new RuntimeException('Die Datenbank des Panels ließ sich nicht schreiben.');
+        $eigen = $i['app'] . '/storage';
+        if (is_dir($abzug . '/login-server')) {
+            must('cp', '-a', '--', $abzug . '/login-server', ROOT . $eigen . '/');
+            ROOT === '' && must('chown', '-R', $i['user'] . ':', $eigen . '/login-server');
+        }
+        [$code, $text] = $panelPhp(ROOT . $i['app'] . '/bin/migrate.php');
+        $code === 0 || throw new RuntimeException('Datenbank des Panels: ' . trim($text));
+
+        foreach (['pdns' => ['pdns', pdnsFile()], 'webmail' => ['', '/var/lib/sernuvio-webmail/db/roundcube.sqlite']] as $name => [$dienst, $ziel]) {
+            if (!is_file($abzug . '/' . $name . '.sqlite')) {
+                continue;
+            }
+            if ($ziel === null || !is_file(ROOT . $ziel)) {
+                $offen[] = ($name === 'pdns' ? 'DNS-Zonen' : 'Webmail') . ': Der Dienst ist hier nicht eingerichtet.';
+                continue;
+            }
+            $sagen($name === 'pdns' ? 'DNS-Zonen' : 'Webmail');
+            $dienst !== '' && run(['systemctl', 'stop', $dienst]);
+            foreach (['-wal', '-shm'] as $rest) {
+                @unlink(ROOT . $ziel . $rest);
+            }
+            file_put_contents(ROOT . $ziel, (string) file_get_contents($abzug . '/' . $name . '.sqlite'));
+            $dienst !== '' && run(['systemctl', 'start', $dienst]);
+        }
+
+        $sagen('Datenbanken, Webserver, Mail und Zugänge');
+        $dumps = ROOT . $eigen . '/restore-' . bin2hex(random_bytes(6));
+        mkdir($dumps, 0700);
+        try {
+            is_dir($abzug . '/mysql') && must('cp', '-a', '--', $abzug . '/mysql', $dumps . '/mysql');
+            ROOT === '' && must('chown', '-R', $i['user'] . ':', $dumps);
+            [$code, $text] = $panelPhp(ROOT . $i['app'] . '/bin/server-restore.php', $dumps);
+            foreach (array_filter(explode("\n", $text)) as $zeile) {
+                str_starts_with($zeile, 'OFFEN ') ? $offen[] = substr($zeile, 6) : $sagen('  ' . $zeile);
+            }
+            $code === 0 || $offen[] = 'Der letzte Schritt ist nicht ganz durchgelaufen. Wiederholen: sudo -u ' . $i['user'] . ' php ' . $i['app'] . '/bin/server-restore.php';
+        } finally {
+            run(['rm', '-rf', '--', $dumps]);
+        }
+
+        // Datenbanken, die keiner Webseite gehören (Matomo, Pterodactyl), nicht verwerfen
+        emptyDir(WORK . '/abzuege');
+        foreach (['mysql', 'app.php'] as $name) {
+            file_exists($abzug . '/' . $name) && must('cp', '-a', '--', $abzug . '/' . $name, WORK . '/abzuege/');
+        }
+        $offen[] = 'Alle Datenbankabzüge und die alte config/app.php liegen zum Nachsehen unter ' . WORK . '/abzuege. Danach bitte löschen.';
+        $fehlt = array_diff((array) $m['php'], array_map(basename(...), glob(ROOT . '/etc/php/*', GLOB_ONLYDIR) ?: []));
+        $fehlt === [] || $offen[] = 'Diese PHP-Versionen gab es vorher und fehlen hier: ' . implode(', ', $fehlt);
+        $alt = array_filter([(string) ($m['dns']['ipv4'] ?? ''), (string) ($m['dns']['ipv6'] ?? '')]);
+        $neu = json(ROOT . '/etc/sernuvio/dns.json');
+        if ($alt !== [] && ($m['dns']['ipv4'] ?? '') !== ($neu['ipv4'] ?? '')) {
+            $offen[] = 'Der Server hat eine andere Adresse. DNS-Einträge zeigen noch auf ' . implode(', ', $alt) . '.';
+        }
+        put(CONFIG, json_encode($c, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    } catch (Throwable $e) {
+        $stopp("\nAbgebrochen: " . $e->getMessage() . "\nDer vorige Stand des Panels liegt daneben (…vor-wiederherstellung).");
+    }
+    $offen[] = 'Nicht enthalten waren virtuelle Maschinen, Spieleserver, Container und Node.js-Dienste. Node.js und Container startest du bei der Webseite neu.';
+    $sagen("\nZurückgespielt. Melde dich mit deinem alten Konto an.\n\nNoch zu tun:\n- " . implode("\n- ", $offen));
+    exit(0);
+}
+
+// --- Lauf --------------------------------------------------------------------
+
+if (ROOT === '' && (posix_geteuid() !== 0 || !trusted(__FILE__))) {
+    fail('root');
+}
+umask(0077);
+setlocale(LC_CTYPE, 'C.UTF-8', 'en_US.UTF-8');
+
+/** Die Datei, ohne die es auf einem neuen Server nicht weitergeht. */
+function recovery(): string
+{
+    $c = json(CONFIG);
+    isset($c['target'], $c['password']) || fail('not_configured');
+
+    return json_encode(['format' => 1, 'note' => 'Sernuvio: Wiederherstellung des Servers. Sicher aufbewahren, nicht auf diesem Server.', 'host' => php_uname('n')] + $c
+        + ($c['target']['type'] === 'sftp' ? ['ssh_key' => (string) @file_get_contents(KEY)] : []), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+}
+
+if ($argc > 1) {
+    $o = [];
+    foreach (array_slice($argv, 1) as $arg) {
+        preg_match('/^--(run|job|recovery|yes|restore|snapshot)(?:=(.+))?$/D', $arg, $t) === 1 || exit("Aufruf: sernuvio-serverbackup --run | --recovery | --restore=DATEI [--snapshot=KENNUNG] [--yes]\n");
+        $o[$t[1]] = $t[2] ?? '';
+    }
+    if (isset($o['recovery'])) {
+        echo recovery();
+        exit(0);
+    }
+    if (($o['restore'] ?? '') !== '') {
+        restore($o['restore'], $o['snapshot'] ?? '', isset($o['yes']));
+    }
+    try {
+        backup();
+        isset($o['run']) && print("Gesichert.\n");
+        exit(0);
+    } catch (Throwable $e) {
+        fwrite(STDERR, $e->getMessage() . "\n");
+        exit(1);
+    }
+}
+
+$r = json_decode((string) stream_get_contents(STDIN, 65536), true, 6);
+if (!is_array($r) || !is_string($r['action'] ?? null)) {
+    fail('request');
+}
+is_dir(WORK) || @mkdir(WORK, 0700, true) || fail('write');
+$sperre = fopen(WORK . '/request.lock', 'c');
+$sperre !== false && flock($sperre, LOCK_EX) || fail('write');
+
+try {
+    switch ($r['action']) {
+        case 'status':
+            $c = json(CONFIG);
+            $s = json(WORK . '/state.json');
+            if (($s['state'] ?? '') === 'running' && time() - (int) ($s['started'] ?? 0) > 15 && run(['systemctl', 'is-active', '--quiet', UNIT])[0] !== 0) {
+                // Von der Kommandozeile gestartet hält der Lauf die Sperre, aber keine Einheit
+                $f = fopen(WORK . '/lock', 'c');
+                if ($f !== false && flock($f, LOCK_EX | LOCK_NB)) {
+                    $s = ['state' => 'failed', 'error' => 'interrupted'] + $s;
+                }
+            }
+            $ziel = $c['target'] ?? null;
+            if ($ziel !== null) {
+                // Ändert sich, sobald eine früher heruntergeladene Wiederherstellungsdatei nicht mehr passt
+                $c['recovery_id'] = substr(hash('sha256', $c['password'] . json_encode($ziel)), 0, 16);
+                unset($ziel['secret']);
+                $c['same_disk'] = $ziel['type'] === 'local' && @stat(ROOT . $ziel['path'])['dev'] === @stat(ROOT . '/var/lib')['dev'];
+            }
+            unset($c['password']);
+            answer(['configured' => $ziel !== null, 'target' => $ziel, 'restic' => program('restic') !== null, 'public_key' => trim((string) @file_get_contents(KEY . '.pub')), 'run' => $s] + $c);
+            // no break
+        case 'key':
+            answer(['public_key' => publicKey()]);
+            // no break
+        case 'scan':
+            $z = ['host' => $r['host'] ?? '', 'port' => $r['port'] ?? 0];
+            if (!is_string($z['host']) || preg_match('/^(?=.{1,253}$)[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/D', $z['host']) !== 1 || !is_int($z['port']) || $z['port'] < 1 || $z['port'] > 65535) {
+                fail('target_host');
+            }
+            $text = run(['ssh-keyscan', '-T', '10', '-p', (string) $z['port'], '-t', 'ed25519,ecdsa,rsa', '--', $z['host']])[1];
+            foreach (['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ssh-rsa'] as $art) {
+                if (preg_match('#^\S+ (' . $art . ' [A-Za-z0-9+/]+=*)$#m', $text, $t) === 1) {
+                    answer(['hostkey' => $t[1], 'fingerprint' => 'SHA256:' . rtrim(base64_encode(hash('sha256', (string) base64_decode(explode(' ', $t[1])[1]), true)), '=')]);
+                }
+            }
+            fail('unreachable');
+            // no break
+        case 'save':
+            $alt = json(CONFIG);
+            $neu = plan($r, $alt);
+            if (program('restic') === null) {
+                // Als eigene Einheit: Bricht der Aufruf aus der Oberfläche ab, bleibt apt nicht halb fertig stehen
+                $einheit = ['systemd-run', '--quiet', '--collect', '--wait', '--pipe', '--setenv=DEBIAN_FRONTEND=noninteractive', '--setenv=NEEDRESTART_MODE=l', 'apt-get'];
+                run([...$einheit, 'update', '-q']);
+                [$code, $text] = run([...$einheit, 'install', '-y', '-q', 'restic', 'openssh-client']);
+                $code === 0 && program('restic') !== null || fail('restic', substr(trim($text), -400));
+            }
+            $neu['password'] = $alt['password'] ?? rtrim(strtr(base64_encode(random_bytes(33)), '+/', '-_'), '=');
+            $neu['target']['type'] !== 'local' || is_dir(ROOT . $neu['target']['path']) || fail('target_missing');
+            if ($neu['target']['type'] === 'sftp') {
+                publicKey();
+                writeKnownHost($neu['target']);
+            }
+            // Vor dem Speichern wirklich anfassen: Ein Ziel, das nicht geht, fiele sonst erst nachts auf
+            if (repo($neu, ['cat', 'config'])[0] !== 0) {
+                [$code, $text] = repo($neu, ['init']);
+                $code === 0 || fail('target_refused', substr(trim($text), -500));
+            }
+            put(CONFIG, json_encode($neu, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            if (($alt['target'] ?? null) !== null && array_diff_key($alt['target'], ['secret' => 1]) !== array_diff_key($neu['target'], ['secret' => 1])) {
+                // Die Liste gehört zum alten Ziel
+                put(WORK . '/state.json', '{}');
+            }
+            answer();
+            // no break
+        case 'run':
+            json(CONFIG) !== [] || fail('not_configured');
+            run(['systemctl', 'is-active', '--quiet', UNIT])[0] !== 0 || fail('busy');
+            saveState(['state' => 'running', 'started' => time(), 'error' => '']);
+            run(['systemctl', 'reset-failed', UNIT]);
+            [$code, $text] = run(['systemd-run', '--quiet', '--collect', '--no-block', '--unit=' . UNIT, '--property=Nice=10', '--property=IOSchedulingClass=idle',
+                '--property=RuntimeMaxSec=43200', ...(ROOT !== '' ? [PHP_BINARY] : []), __FILE__, '--job']);
+            if ($code !== 0) {
+                saveState(['state' => 'failed', 'finished' => time(), 'error' => trim($text)]);
+                fail('start', trim($text));
+            }
+            answer();
+            // no break
+        case 'recovery':
+            answer(['file' => recovery()]);
+    }
+} catch (RuntimeException $e) {
+    fail('failed', $e->getMessage());
+}
+fail('request');

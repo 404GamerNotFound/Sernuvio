@@ -932,7 +932,7 @@ final class WebsiteController
             'backup_schedule' => $backups['schedule'] ?? '',
             'backup_offsite' => $backups === null ? null
                 : ($backups['remote_url'] !== '' || $backups['copy_dir'] !== ''),
-            'ftp_credentials' => count(array_filter($zugaenge, static fn (array $z): bool => (string) $z['type'] === 'ftp')),
+            'ftp_credentials' => count(array_filter($zugaenge, static fn (array $z): bool => (string) $z['type'] === 'ftp' && (int) $z['managed'] !== 1)),
             'owner_2fa' => $besitzer > 0 ? (new TwoFactorRepository())->enabled($besitzer) : null,
         ];
     }

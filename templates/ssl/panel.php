@@ -35,16 +35,22 @@ $ready = $documentRootExists && $rootAllowed;
 $managed = (bool) $website['vhost_managed'];
 $dnsReady ??= false;
 $actionBase ??= '/websites/' . $id . '/ssl';
+// Hochladen geht nur auf dem Server mit dem Panel
+$lokal = $actionBase === '/websites/' . $id . '/ssl';
+$eigenes = ($cert['source'] ?? '') === 'custom';
 $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], true);
 ?>
 <div class="card mb-3"<?= $busy ? ' data-sv-poll="5"' : '' ?>>
     <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
         <span class="d-flex align-items-center gap-2">
             <?= icon('ssl', 'text-secondary') ?>
-            <span class="fw-medium"><?= e(t('cert.title')) ?></span>
+            <span class="fw-medium"><?= e(t($eigenes ? 'cert_own.certificate' : 'cert.title')) ?></span>
             <span class="badge text-bg-<?= e($tone) ?>"><?= e(t($label)) ?></span>
             <?php if ($istWildcard): ?>
                 <span class="badge text-bg-info"><?= e(t('cert.wildcard_badge')) ?></span>
+            <?php endif; ?>
+            <?php if ($eigenes): ?>
+                <span class="badge text-bg-info"><?= e(t('cert_own.badge')) ?></span>
             <?php endif; ?>
         </span>
         <?php if ($busy): ?>
@@ -87,7 +93,17 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
             <?php endif; ?>
         <?php endif; ?>
 
-        <?php if (!$ready || !$managed || !$vhostReady): ?>
+        <?php if ($eigenes): ?>
+            <div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span><?= e(t('cert_own.active')) ?></span>
+                <form method="post" action="<?= e($actionBase) ?>/remove-own" data-sv-confirm="<?= e(t('cert_own.remove_confirm')) ?>">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-sm btn-outline-danger"><?= e(t('cert_own.remove')) ?></button>
+                </form>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!$managed || (!$eigenes && (!$ready || !$vhostReady))): ?>
             <div class="alert alert-info d-flex align-items-start gap-2" role="alert">
                 <?= icon('info', 'mt-1 flex-shrink-0') ?>
                 <div>
@@ -111,6 +127,7 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
             </div>
         <?php endif; ?>
 
+        <?php if (!$eigenes): ?>
         <div class="d-flex flex-wrap gap-2 mb-3">
             <form method="post" action="<?= e($actionBase) ?>/check">
                 <?= csrf_field() ?>
@@ -187,9 +204,10 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
                 </button>
             </form>
         <?php endif; ?>
+        <?php endif; ?>
 
         <div class="d-flex flex-wrap gap-2">
-            <?php if ($cert['state'] !== 'none'): ?>
+            <?php if ($cert['state'] !== 'none' && !$eigenes): ?>
                 <form method="post" action="<?= e($actionBase) ?>/renew">
                     <?= csrf_field() ?>
                     <button type="submit" class="btn sv-chip d-inline-flex align-items-center gap-2"
@@ -217,10 +235,27 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
 
         <p class="small text-secondary mt-3 mb-0 d-inline-flex align-items-start gap-1">
             <?= icon('info', 'mt-1 flex-shrink-0') ?>
-            <span><?= e(t('cert.autorenew_hint')) ?></span>
+            <span><?= e(t($eigenes ? 'cert_own.no_autorenew' : 'cert.autorenew_hint')) ?></span>
         </p>
     </div>
 </div>
+
+<?php if ($lokal): ?>
+<details class="card mb-3">
+    <summary class="card-header bg-transparent fw-medium"><?= e(t($eigenes ? 'cert_own.replace' : 'cert_own.title')) ?></summary>
+    <form method="post" action="<?= e($actionBase) ?>/upload" enctype="multipart/form-data" class="card-body" autocomplete="off">
+        <?= csrf_field() ?>
+        <p class="small text-secondary"><?= e(t('cert_own.intro')) ?></p>
+        <?php foreach (['certificate' => 'cert_own.certificate', 'chain' => 'cert_own.chain', 'private_key' => 'cert_own.private_key'] as $feld => $titel): ?>
+            <label class="form-label small" for="sv-own-<?= $feld ?>"><?= e(t($titel)) ?></label>
+            <textarea class="form-control form-control-sm sv-mono mb-1" id="sv-own-<?= $feld ?>" name="<?= $feld ?>" rows="3" spellcheck="false"
+                      placeholder="-----BEGIN <?= $feld === 'private_key' ? 'PRIVATE KEY' : 'CERTIFICATE' ?>-----"></textarea>
+            <input type="file" class="form-control form-control-sm mb-3" name="<?= $feld ?>_file" accept=".pem,.crt,.cer,.key,.txt" aria-label="<?= e(t($titel) . ' – ' . t('cert_own.file')) ?>">
+        <?php endforeach; ?>
+        <button type="submit" class="btn btn-primary btn-sm" <?= $busy ? 'disabled' : '' ?>><?= e(t('cert_own.upload')) ?></button>
+    </form>
+</details>
+<?php endif; ?>
 
 <?php if ($jobs !== []): ?>
 <div class="card">

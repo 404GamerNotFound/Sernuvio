@@ -193,9 +193,9 @@ final class WebsiteRepository extends Repository
         $this->execute('UPDATE websites SET vhost_managed = ? WHERE id = ?', [$managed ? 1 : 0, $id]);
     }
 
-    public function setSslEnabled(int $id): void
+    public function setSslEnabled(int $id, bool $enabled = true): void
     {
-        $this->execute('UPDATE websites SET ssl_enabled = 1 WHERE id = ?', [$id]);
+        $this->execute('UPDATE websites SET ssl_enabled = ? WHERE id = ?', [$enabled ? 1 : 0, $id]);
     }
 
     /** Die sechs Quoten einer Webseite. @param array<string, int> $werte */

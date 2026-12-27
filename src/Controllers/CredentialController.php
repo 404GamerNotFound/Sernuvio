@@ -3,11 +3,14 @@ declare(strict_types=1);
 
 namespace Sernuvio\Controllers;
 
+use RuntimeException;
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\App;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\Crypto;
+use Sernuvio\Core\FeatureAccess;
 use Sernuvio\Core\Flash;
+use Sernuvio\Core\FtpAccounts;
 use Sernuvio\Core\Hosting;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\PlanManager;
@@ -25,8 +28,17 @@ final class CredentialController
     public function index(array $params = []): void
     {
         $repository = new CredentialRepository();
+        $ftp = null;
+        if (Auth::isAdmin() && FtpAccounts::installed()) {
+            try {
+                $ftp = FtpAccounts::status() + ['message' => ''];
+            } catch (RuntimeException $e) {
+                $ftp = ['installed' => false, 'running' => false, 'fingerprint' => '', 'setup' => ['state' => '', 'error' => ''], 'message' => $e->getMessage()];
+            }
+        }
 
         View::render('credentials/index', [
+            'ftp' => $ftp,
             'title' => t('credentials.title'),
             'breadcrumb' => [['label' => t('credentials.title')]],
             'credentials' => Auth::isAdmin()
@@ -98,7 +110,7 @@ final class CredentialController
         $id = (int) ($params['id'] ?? 0);
         $credential = (new CredentialRepository())->find($id);
 
-        if ($credential === null || !$this->mayUse($id)) {
+        if ($credential === null || !$this->mayUse($credential)) {
             http_response_code(404);
             View::render('error', [
                 'title' => t('error.title', ['code' => 404]),
@@ -137,7 +149,8 @@ final class CredentialController
             ? '/websites/' . (int) $credential['website_id']
             : '/credentials';
 
-        if ($credential === null) {
+        // Bei eigenen Zugängen hängen Name und Port am FTP-Dienst; ihr Passwort ändert FtpController
+        if ($credential === null || (int) $credential['managed'] === 1) {
             Flash::set('error', t('flash.credential_not_found'));
             Response::redirect($back);
         }
@@ -169,6 +182,15 @@ final class CredentialController
             ? '/websites/' . (int) $credential['website_id']
             : '/credentials';
 
+        if ($credential !== null && (int) $credential['managed'] === 1) {
+            try {
+                FtpAccounts::delete($credential);
+                Flash::set('success', t('flash.credential_deleted'));
+            } catch (RuntimeException $e) {
+                Flash::set('error', $e->getMessage());
+            }
+            Response::redirect($back);
+        }
         $deleted = $credential !== null && (new CredentialRepository())->delete((int) $credential['id']);
         if ($deleted) {
             AuditLog::record('access_deleted', (string) ($credential['username'] ?? ''), (string) ($credential['type'] ?? ''));
@@ -180,9 +202,14 @@ final class CredentialController
         Response::redirect($back);
     }
 
-    /** Administratoren dürfen jeden Zugang einsehen, alle anderen nur zugewiesene. */
-    private function mayUse(int $credentialId): bool
+    /** Administratoren dürfen jeden Zugang einsehen, Besitzer die selbst angelegten, alle anderen nur zugewiesene. @param array<string, mixed> $credential */
+    private function mayUse(array $credential): bool
     {
-        return Auth::isAdmin() || (new AccessRepository())->has((int) Auth::id(), $credentialId);
+        if (Auth::isAdmin() || (new AccessRepository())->has((int) Auth::id(), (int) $credential['id'])) {
+            return true;
+        }
+        $website = (int) $credential['managed'] === 1 ? (new WebsiteRepository())->findForUser((int) $credential['website_id'], (int) Auth::id()) : null;
+
+        return $website !== null && FeatureAccess::canOperate($website, 'credentials');
     }
 }

@@ -344,6 +344,8 @@ mail_einrichten() {
     mail_junk_lernen || alles_gut=1
     mail_opendkim || alles_gut=1
     mail_tls || alles_gut=1
+    # Zählt je Postfach die Empfänger. In Postfix eingetragen wird er von sernuvio-mail.
+    install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-mail-policy" /usr/local/sbin/sernuvio-mail-policy
 
     # Erste Übergabe: legt alle Dateien an, ohne bestehende Postfächer zu verlieren.
     # Das übernimmt die Anwendung selbst; hier nur, wenn noch keine Map existiert.

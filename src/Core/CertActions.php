@@ -136,4 +136,67 @@ final class CertActions
             Flash::set($art, $text);
         }
     }
+
+    /**
+     * Eigenes Zertifikat speichern und HTTPS damit einschalten.
+     *
+     * @return list<array{0: string, 1: string}> Meldungen [Art, Text]
+     */
+    public static function upload(array $website, CertManager $manager, string $certs, string $key): array
+    {
+        $domain = (string) $website['domain'];
+        $geprueft = CustomCertificate::check($certs, $key, AcmeCheck::names($website), time());
+        $manager->storeCustom($domain, $geprueft['pem']);
+        AuditLog::record('certificate_uploaded', $domain);
+        $meldungen = [['success', t('cert_own.saved')]];
+        if (!$geprueft['chain']) {
+            $meldungen[] = ['info', t('cert_own.no_chain')];
+        }
+        if ($geprueft['missing'] !== []) {
+            $meldungen[] = ['info', t('cert_own.missing_names', ['names' => implode(', ', $geprueft['missing'])])];
+
+            return $meldungen;
+        }
+        // Auch wenn HTTPS schon an ist: Der Server-Block zeigt sonst weiter auf das alte Zertifikat
+        return (bool) $website['vhost_managed'] && $website['status'] === 'active' ? [...$meldungen, ...self::activate($website, $manager)['messages']] : $meldungen;
+    }
+
+    /**
+     * Eigenes Zertifikat entfernen. Gibt es noch eines von Let's Encrypt, läuft die Webseite damit weiter, sonst ohne HTTPS.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function removeCustom(array $website, CertManager $manager): array
+    {
+        $domain = (string) $website['domain'];
+        if ($manager->status($domain)['source'] !== 'custom') {
+            return [['error', t('cert_own.none')]];
+        }
+        $vhost = new VhostManager();
+        $verwaltet = (bool) $website['vhost_managed'];
+        if ($verwaltet && (bool) $website['ssl_enabled']) {
+            // Zuerst den Server-Block umstellen: Zeigt er auf eine fehlende Datei, nimmt der Webserver gar keine Änderung mehr an
+            $aus = array_replace($website, ['ssl_enabled' => 0]);
+            $vhost->write($aus);
+            $ergebnis = $vhost->apply();
+            if (!$ergebnis['ok']) {
+                $vhost->write($website);
+
+                return [['error', t('flash.vhost_failed')], ['output', mb_substr($ergebnis['output'], 0, 2000)]];
+            }
+            (new WebsiteRepository())->setSslEnabled((int) $website['id'], false);
+        }
+        $manager->removeCustom($domain);
+        AuditLog::record('certificate_removed', $domain);
+        $meldungen = [['success', t('cert_own.removed')]];
+        $stand = $manager->status($domain);
+        if ($verwaltet && (bool) $website['ssl_enabled']) {
+            if (in_array($stand['state'], ['valid', 'expiring'], true) && $manager->covers($stand, AcmeCheck::names($website))) {
+                return [...$meldungen, ...self::activate($website, $manager)['messages']];
+            }
+            $meldungen[] = ['info', t('cert_own.https_off')];
+        }
+
+        return $meldungen;
+    }
 }

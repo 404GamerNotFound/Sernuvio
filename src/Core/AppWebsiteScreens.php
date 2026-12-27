@@ -453,7 +453,13 @@ trait AppWebsiteScreens
 
         return self::screen(t('credentials.title'), [
             self::section('', $zeilen === [] ? [self::text(t('credentials.empty'))] : $zeilen),
-            Auth::isAdmin() && !$d['hostedOnly'] ? self::section(t('credentials.add'), [],
+            !$d['hostedOnly'] && FtpAccounts::ready() && FeatureAccess::canOperate($w, 'credentials') ? self::section(t('ftp.title'), [],
+                t('ftp.path_hint'), self::act(t('ftp.create'), '/websites/' . (int) $w['id'] . '/ftp', [], [
+                    self::field('name', t('ftp.name'), required: true, hint: '@' . $w['domain']),
+                    self::field('password', t('credentials.password'), 'secure', required: true, hint: t('ftp.password_hint', ['min' => (string) MailManager::MIN_PASSWORD])),
+                    self::field('path', t('ftp.path')),
+                ])) : null,
+            Auth::isAdmin() && !$d['hostedOnly'] ? self::section(t('credentials.add_existing'), [],
                 t('credentials.encryption_note'), self::act(t('credentials.save'), '/credentials', ['website_id' => (string) (int) $w['id']],
                     self::credentialFields())) : null,
         ], subtitle: (string) $w['domain']);
@@ -474,6 +480,17 @@ trait AppWebsiteScreens
     {
         $pfad = '/credentials/' . (int) $c['id'];
         $admin = Auth::isAdmin();
+        if ((int) ($c['managed'] ?? 0) === 1) {
+            $ftp = '/websites/' . (int) $c['website_id'] . '/ftp/' . (int) $c['id'];
+            // In der Übersicht aller Zugänge fehlt der Besitzer der Webseite; dort nur für Administratoren
+            $darf = $admin || (!$mitSeite && FeatureAccess::canOperate((new WebsiteRepository())->find((int) $c['website_id']) ?? [], 'credentials'));
+
+            return self::item((string) $c['username'], $c['path'] === '' ? t('ftp.path_all') : t('ftp.path_only', ['path' => (string) $c['path']]), 'SFTP / FTP', actions: [
+                self::act(t('credentials.connection_info'), $pfad . '/reveal', icon: 'eye'),
+                $darf ? self::act(t('ftp.new_password'), $ftp . '/password', [], [self::field('password', t('credentials.password'), 'secure', required: true)], icon: 'edit') : [],
+                $darf ? self::act(t('common.delete'), $ftp . '/delete', confirm: t('ftp.delete_confirm', ['name' => (string) $c['username']]), destructive: true, icon: 'delete') : [],
+            ], icon: 'key');
+        }
 
         return self::item((string) $c['username'], ($mitSeite ? (string) ($c['website_name'] ?? '') . ' · ' : '')
             . (string) ($c['host'] ?? '') . ':' . (int) ($c['port'] ?? 0), strtoupper((string) $c['type']), actions: [
@@ -918,13 +935,16 @@ trait AppWebsiteScreens
         // Für eine isolierte Webseite gilt in der Sitzung ein anderer Pfad als auf dem Wirt
         $website = (new WebsiteRepository())->find((int) $c['website_id']);
 
+        $eigen = (int) ($c['managed'] ?? 0) === 1;
+
         return self::screen(t('credentials.connection_info'), [self::section((string) $c['website_name'], [
-            self::fact(t('credentials.type'), strtoupper((string) $c['type'])),
+            self::fact(t('credentials.type'), $eigen ? 'SFTP / FTP' : strtoupper((string) $c['type'])),
             self::fact(t('credentials.host'), (string) $c['host'], mono: true),
-            self::fact(t('credentials.port'), (int) $c['port'], mono: true),
+            $eigen ? self::fact(t('ftp.port_sftp'), FtpAccounts::SFTP_PORT, mono: true) : null,
+            self::fact(t($eigen ? 'ftp.port_ftp' : 'credentials.port'), (int) $c['port'], mono: true),
             self::fact(t('credentials.username'), (string) $c['username'], mono: true),
             self::fact(t('credentials.password'), (string) $d['password'], mono: true),
-            $website === null ? null : self::fact(t('credentials.website_directory'), SiteIsolation::displayRoot($website), mono: true),
+            $website === null || $eigen ? null : self::fact(t('credentials.website_directory'), SiteIsolation::displayRoot($website), mono: true),
         ], t('credentials.reveal_warning'))]);
     }
 }

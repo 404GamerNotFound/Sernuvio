@@ -802,16 +802,25 @@ WebsiteNav::publish($website, $nav);
         <?php if ($isAdmin): ?>
             <?= View::partial('websites/isolation', ['website' => $website]) ?>
         <?php endif; ?>
+        <?php
+        $eigeneZugaenge = array_values(array_filter($credentials, static fn (array $z): bool => (int) $z['managed'] === 1));
+        $andereZugaenge = array_values(array_filter($credentials, static fn (array $z): bool => (int) $z['managed'] !== 1));
+        ?>
+        <?php if ($isAdmin || $eigeneZugaenge !== [] || $darf('credentials')): ?>
+            <?= View::partial('credentials/managed', ['website' => $website, 'accounts' => $eigeneZugaenge, 'canEdit' => \Sernuvio\Core\FeatureAccess::canOperate($website, 'credentials')]) ?>
+        <?php endif; ?>
+        <?php if ($andereZugaenge !== [] || !\Sernuvio\Core\FtpAccounts::ready()): ?>
         <?= View::partial('credentials/table', [
-            'credentials' => $credentials,
+            'credentials' => $andereZugaenge,
             'showWebsite' => false,
             'returnTo' => 'website',
             'isAdmin' => $isAdmin,
         ]) ?>
+        <?php endif; ?>
 
         <?php if ($isAdmin && !$isolated): ?>
             <div class="card mt-3">
-                <div class="card-header bg-transparent fw-medium"><?= e(t('credentials.add')) ?></div>
+                <div class="card-header bg-transparent fw-medium"><?= e(t('credentials.add_existing')) ?></div>
                 <div class="card-body">
                     <?= View::partial('credentials/form', [
                         'websites' => [$website],

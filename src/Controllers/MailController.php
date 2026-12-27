@@ -62,6 +62,8 @@ final class MailController
             'minPasswort' => MailManager::MIN_PASSWORD,
             'webmail' => is_file('/opt/sernuvio-webmail/current/public_html/index.php'),
             'verbrauch' => MailManager::usage(),
+            'versand' => MailManager::sending(),
+            'sendeVorgabe' => MailManager::defaultSendLimit(),
             'darfKontingent' => Auth::isAdmin() || MailQuota::limited($grenzen),
             'kontingent' => $eigenes,
             'grenzen' => $grenzen,
@@ -233,7 +235,17 @@ final class MailController
             Response::redirect('/mail');
         }
 
+        // Das Sendelimit schützt den Ruf des ganzen Servers, deshalb setzt es nur der Administrator
+        $limit = $konto['send_limit'] === null ? null : (int) $konto['send_limit'];
+        if (Auth::isAdmin() && isset($_POST['send_limit'])) {
+            $limit = MailManager::sendLimit(Input::text('send_limit'));
+            if ($limit === false) {
+                Flash::set('error', t('mail.invalid_send_limit'));
+                Response::redirect('/mail');
+            }
+        }
         $repo->setMailboxSettings((int) $konto['id'], $kontingent, $weiter, Input::bool('forward_keep'));
+        $repo->setSending((int) $konto['id'], $limit, Input::bool('send_any'));
         AuditLog::record('mail_account_changed', $adresse);
         $this->sync(t('mail.mailbox_saved'));
         Response::redirect('/mail');
@@ -255,6 +267,54 @@ final class MailController
     public function deleteAlias(array $params = []): void
     {
         $this->attempt(static fn (): string => MailActions::deleteAlias(Input::int('id')));
+    }
+
+    /** Warteschlange von Postfix, nur für Administratoren (Route). */
+    public function queue(array $params = []): void
+    {
+        $stand = null;
+        $fehler = '';
+        try {
+            $stand = MailManager::queue();
+        } catch (RuntimeException $e) {
+            $fehler = $e->getMessage();
+        }
+        View::render('mail/queue', [
+            'title' => t('mail_queue.title'),
+            'breadcrumb' => [['label' => t('mail.title'), 'url' => '/mail'], ['label' => t('mail_queue.title')]],
+            'queue' => $stand,
+            'error' => $fehler,
+        ]);
+    }
+
+    public function flushQueue(array $params = []): void
+    {
+        $this->queueAction(static function (): string {
+            MailManager::flushQueue();
+
+            return t('mail_queue.flushed');
+        });
+    }
+
+    public function deleteQueued(array $params = []): void
+    {
+        $this->queueAction(static function (): string {
+            $absender = isset($_POST['sender']) ? Input::text('sender') : null;
+            $zahl = MailManager::deleteQueued(Input::text('id'), $absender);
+            AuditLog::record('mail_queue_deleted', $absender ?? Input::text('id'), (string) $zahl);
+
+            return t('mail_queue.deleted', ['count' => (string) $zahl]);
+        });
+    }
+
+    private function queueAction(callable $vorgang): never
+    {
+        try {
+            Flash::set('success', $vorgang());
+        } catch (RuntimeException $e) {
+            Flash::set('error', $e->getMessage());
+        }
+        Response::redirect('/mail/queue');
     }
 
     /**

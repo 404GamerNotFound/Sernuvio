@@ -1,0 +1,80 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Sendelimit je Postfach: Policy-Dienst für Postfix. Startet Postfix selbst (master.cf, spawn), als eigener
+ * Benutzer ohne Rechte. Gezählt werden Empfänger angemeldeter Absender in der letzten Stunde.
+ *
+ * Grenzen schreibt sernuvio-mail nach /etc/postfix/sernuvio_limits („adresse zahl“, dazu „* zahl“ als Vorgabe; 0 = keine).
+ * Im Zweifel lässt er die Mail durch: Ein Fehler hier darf den Versand nicht anhalten.
+ */
+
+$grenzen = getenv('SERNUVIO_POLICY_LIMITS') ?: '/etc/postfix/sernuvio_limits';
+$datei = getenv('SERNUVIO_POLICY_DB') ?: '/var/lib/sernuvio-mail/policy.sqlite';
+
+function limitFor(string $datei, string $adresse): int
+{
+    $werte = [];
+    foreach (@file($datei, FILE_IGNORE_NEW_LINES) ?: [] as $zeile) {
+        if (preg_match('/^(\S+) (\d{1,7})$/', $zeile, $m) === 1) {
+            $werte[$m[1]] = (int) $m[2];
+        }
+    }
+
+    return $werte[$adresse] ?? $werte['*'] ?? 0;
+}
+
+/** @param array<string, string> $a Angaben von Postfix */
+function decide(array $a, string $grenzen, string $datei): string
+{
+    $wer = strtolower($a['sasl_username'] ?? '');
+    if ($wer === '' || !in_array($a['protocol_state'] ?? '', ['DATA', 'BDAT'], true)) {
+        return 'DUNNO';
+    }
+    $grenze = limitFor($grenzen, $wer);
+    $zahl = max(1, (int) ($a['recipient_count'] ?? 1));
+    $jetzt = time();
+    $db = new PDO('sqlite:' . $datei, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]);
+    $db->exec('CREATE TABLE IF NOT EXISTS sent (login TEXT NOT NULL, at INTEGER NOT NULL, count INTEGER NOT NULL)');
+    $db->exec('CREATE INDEX IF NOT EXISTS sent_login ON sent (login, at)');
+    $db->exec('CREATE TABLE IF NOT EXISTS blocked (login TEXT PRIMARY KEY, at INTEGER NOT NULL, count INTEGER NOT NULL)');
+    // Sofort sperren: Zwei Mails zugleich sähen sonst beide noch Platz unter der Grenze
+    $db->exec('BEGIN IMMEDIATE');
+    random_int(1, 50) === 1 && $db->exec('DELETE FROM sent WHERE at < ' . ($jetzt - 86400));
+    $q = $db->prepare('SELECT COALESCE(SUM(count), 0) FROM sent WHERE login = ? AND at > ?');
+    $q->execute([$wer, $jetzt - 3600]);
+    $bisher = (int) $q->fetchColumn();
+    if ($grenze > 0 && $bisher + $zahl > $grenze) {
+        // Zählt die Versuche in der laufenden Stunde, damit das Panel Bescheid sagen kann
+        $db->prepare('INSERT INTO blocked (login, at, count) VALUES (?, ?, 1) ON CONFLICT(login) DO UPDATE SET count = CASE WHEN at > ? THEN count + 1 ELSE 1 END, at = excluded.at')
+            ->execute([$wer, $jetzt, $jetzt - 3600]);
+        $db->exec('COMMIT');
+
+        return "450 4.7.1 Sending limit reached ($grenze recipients per hour). Please try again later.";
+    }
+    $db->prepare('INSERT INTO sent (login, at, count) VALUES (?, ?, ?)')->execute([$wer, $jetzt, $zahl]);
+    $db->exec('COMMIT');
+
+    return 'DUNNO';
+}
+
+$a = [];
+while (($zeile = fgets(STDIN, 8192)) !== false) {
+    $zeile = rtrim($zeile, "\r\n");
+    if ($zeile !== '') {
+        [$name, $wert] = explode('=', $zeile, 2) + [1 => ''];
+        $a[$name] = $wert;
+        continue;
+    }
+    try {
+        $antwort = decide($a, $grenzen, $datei);
+    } catch (Throwable $e) {
+        openlog('sernuvio-mail-policy', LOG_PID, LOG_MAIL);
+        syslog(LOG_WARNING, $e->getMessage());
+        $antwort = 'DUNNO';
+    }
+    echo 'action=', $antwort, "\n\n";
+    flush();
+    $a = [];
+}

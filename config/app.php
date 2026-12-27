@@ -695,6 +695,13 @@ return [
         'allow_unowned' => getenv('SERNUVIO_PLUGINS_DEV') === '1',
     ],
 
+    // --- E-Mail ------------------------------------------------------------
+    'mail' => [
+        // Empfänger je Postfach und Stunde, 0 = keine Grenze. Bremst ein gestohlenes Postfach,
+        // bevor der Server auf Sperrlisten landet. Je Postfach änderbar.
+        'send_limit' => 200,
+    ],
+
     // --- Abrechnung --------------------------------------------------------
     //
     // Aus, solange nichts eingerichtet ist. Eingeschaltet erscheinen Preise

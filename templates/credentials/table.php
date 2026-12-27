@@ -32,12 +32,15 @@ $spalten = 4 + ($showWebsite ? 1 : 0) + ($isAdmin ? 1 : 0);
                 </thead>
                 <tbody>
                 <?php foreach ($credentials as $credential): ?>
-                    <?php $isSsh = (string) $credential['type'] === 'ssh'; ?>
+                    <?php
+                    $isSsh = (string) $credential['type'] === 'ssh';
+                    $eigen = (int) ($credential['managed'] ?? 0) === 1;
+                    ?>
                     <tr>
                         <td>
                             <span class="badge d-inline-flex align-items-center gap-1 <?= $isSsh ? 'text-bg-dark' : 'text-bg-secondary' ?>">
                                 <?= icon($isSsh ? 'ssh' : 'ftp') ?>
-                                <?= e(strtoupper((string) $credential['type'])) ?>
+                                <?= e($eigen ? 'SFTP / FTP' : strtoupper((string) $credential['type'])) ?>
                             </span>
                         </td>
                         <?php if ($showWebsite): ?>
@@ -70,10 +73,12 @@ $spalten = 4 + ($showWebsite ? 1 : 0) + ($isAdmin ? 1 : 0);
                                     </button>
                                 </form>
                                 <?php if ($isAdmin): ?>
+                                    <?php if (!$eigen): ?>
                                     <button type="button" class="btn btn-sm sv-chip d-inline-flex align-items-center gap-1"
                                             data-bs-toggle="collapse" data-bs-target="#svEdit<?= (int) $credential['id'] ?>"
                                             aria-expanded="false" aria-controls="svEdit<?= (int) $credential['id'] ?>"
                                             title="<?= e(t('credentials.edit')) ?>"><?= icon('edit') ?></button>
+                                    <?php endif; ?>
                                     <form method="post" action="/credentials/<?= (int) $credential['id'] ?>/delete"
                                           data-sv-confirm="<?= e(t('credentials.delete_confirm')) ?>">
                                         <?= csrf_field() ?>
@@ -85,7 +90,7 @@ $spalten = 4 + ($showWebsite ? 1 : 0) + ($isAdmin ? 1 : 0);
                             </div>
                         </td>
                     </tr>
-                    <?php if ($isAdmin): ?>
+                    <?php if ($isAdmin && !$eigen): ?>
                         <tr class="collapse" id="svEdit<?= (int) $credential['id'] ?>">
                             <td colspan="<?= $spalten ?>" class="bg-body-tertiary">
                                 <form method="post" action="/credentials/<?= (int) $credential['id'] ?>/update"

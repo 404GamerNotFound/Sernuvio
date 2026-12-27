@@ -27,6 +27,8 @@ declare(strict_types=1);
 const CONFIG_FILE = '/etc/sernuvio/cert.conf';
 const LOCK_FILE = '/run/sernuvio-cert.lock';
 const LIVE_DIR = '/etc/letsencrypt/live';
+/** Eigene Zertifikate, die jemand hochgeladen hat: <domain>/fullchain.pem und privkey.pem */
+const CUSTOM_DIR = '/etc/sernuvio/certs';
 const PDNS_KEY_FILE = '/etc/sernuvio/powerdns.key';
 const PDNS_API = 'http://127.0.0.1:8081/api/v1/servers/localhost';
 const HOSTNAME_PATTERN = '/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/';
@@ -300,7 +302,8 @@ function refreshStatus(array $config): int
     asPanel(static fn (): bool => @chmod($directory, 0755));
 
     $written = 0;
-    foreach (glob(LIVE_DIR . '/*/cert.pem') ?: [] as $file) {
+    // Eigene zuletzt: Sie gewinnen gegen eines von Let's Encrypt für dieselbe Domain
+    foreach ([...(glob(LIVE_DIR . '/*/cert.pem') ?: []), ...(glob(CUSTOM_DIR . '/*/fullchain.pem') ?: [])] as $file) {
         $name = basename(dirname($file));
         if (preg_match(HOSTNAME_PATTERN, $name) !== 1) {
             continue;
@@ -333,7 +336,8 @@ function refreshStatus(array $config): int
         $status = [
             'domains' => array_keys($domains),
             'expires_at' => gmdate('c', (int) $parsed['validTo_time_t']),
-            'issuer' => (string) ($parsed['issuer']['CN'] ?? ''),
+            'issuer' => (string) ($parsed['issuer']['CN'] ?? $parsed['issuer']['O'] ?? ''),
+            'source' => str_starts_with($file, CUSTOM_DIR . '/') ? 'custom' : 'letsencrypt',
             'checked_at' => gmdate('c'),
         ];
 
@@ -350,6 +354,62 @@ function refreshStatus(array $config): int
  *
  * @return array{code: int, body: mixed}
  */
+/**
+ * Legt ein hochgeladenes Zertifikat ab. Prüft alles selbst: Die Datei kommt aus dem Ordner der Oberfläche.
+ *
+ * @return string Fehler oder leer
+ */
+function storeCustom(string $domain, string $pem): string
+{
+    $key = preg_match('/-----BEGIN ((?:RSA |EC )?PRIVATE KEY)-----.+?-----END \1-----/s', $pem, $m) === 1 ? @openssl_pkey_get_private($m[0]) : false;
+    preg_match_all('/-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----/s', $pem, $m);
+    $leaf = isset($m[0][0]) ? @openssl_x509_read($m[0][0]) : false;
+    if ($key === false || $leaf === false || count($m[0]) > 10 || !openssl_x509_check_private_key($leaf, $key)) {
+        return 'Zertifikat und Schlüssel passen nicht zusammen.';
+    }
+    $parsed = openssl_x509_parse($leaf);
+    if ($parsed === false || (int) ($parsed['validTo_time_t'] ?? 0) <= time()) {
+        return 'Das Zertifikat ist abgelaufen.';
+    }
+    // Neu geschrieben statt übernommen: Es landet nur, was openssl als Zertifikat und Schlüssel versteht
+    $chain = '';
+    foreach ($m[0] as $block) {
+        $cert = @openssl_x509_read($block);
+        if ($cert === false || !openssl_x509_export($cert, $clean)) {
+            return 'Die Kette enthält etwas, das kein Zertifikat ist.';
+        }
+        $chain .= $clean;
+    }
+    if (!openssl_pkey_export($key, $private)) {
+        return 'Der Schlüssel ließ sich nicht lesen.';
+    }
+    $directory = CUSTOM_DIR . '/' . $domain;
+    foreach ([CUSTOM_DIR, $directory] as $path) {
+        if (is_link($path) || (!is_dir($path) && !mkdir($path, 0700)) || fileowner($path) !== posix_geteuid()) {
+            return 'Ordner ließ sich nicht anlegen: ' . $path;
+        }
+        chmod($path, 0700);
+    }
+    $old = umask(0077);
+    try {
+        // Erst beide schreiben, dann beide umbenennen: Schlüssel und Zertifikat dürfen nie auseinanderlaufen
+        foreach (['privkey.pem' => $private, 'fullchain.pem' => $chain] as $name => $text) {
+            if (file_put_contents("$directory/$name.neu", $text) !== strlen($text)) {
+                return 'Schreiben fehlgeschlagen: ' . $directory;
+            }
+        }
+        foreach (['privkey.pem', 'fullchain.pem'] as $name) {
+            if (!rename("$directory/$name.neu", "$directory/$name")) {
+                return 'Schreiben fehlgeschlagen: ' . $directory;
+            }
+        }
+    } finally {
+        umask($old);
+    }
+
+    return '';
+}
+
 function pdns(string $method, string $path, ?array $body = null): array
 {
     requireRootOwned(PDNS_KEY_FILE, 'Der PowerDNS-Schlüssel');
@@ -521,7 +581,7 @@ foreach ($files as $file) {
     $webroot = (string) ($job['webroot'] ?? '');
 
     // Jede Angabe gegen die eigenen Regeln prüfen
-    if (!in_array($action, ['issue', 'renew', 'wildcard', 'probe', 'unprobe'], true)) {
+    if (!in_array($action, ['issue', 'renew', 'wildcard', 'probe', 'unprobe', 'upload', 'remove'], true)) {
         $abort('Unbekannte Aktion: ' . $action);
         $handled++;
         continue;
@@ -602,6 +662,40 @@ foreach ($files as $file) {
             $abort($fehler);
         } else {
             $log(($action === 'probe' ? 'Prüfdatei angelegt: ' : 'Prüfdatei entfernt: ') . $datei);
+            jobRemove($base . '.running');
+            jobMark($base . '.done');
+        }
+        $handled++;
+        continue;
+    }
+
+    // Eigenes Zertifikat ablegen oder entfernen
+    if ($action === 'upload' || $action === 'remove') {
+        $fehler = '';
+        if ($action === 'upload') {
+            // Der Schlüssel steht in einer eigenen Datei, nie im Auftrag, und verschwindet hier sofort
+            $name = (string) ($job['file'] ?? '');
+            $pem = preg_match('/^upload-[a-f0-9]{32}\.pem$/D', $name) === 1 ? jobRead(dirname($base) . '/' . $name) : null;
+            if ($pem !== null) {
+                jobRemove(dirname($base) . '/' . $name);
+            }
+            $fehler = $pem === null ? 'Die hochgeladene Datei fehlt.' : storeCustom($domain, $pem);
+        } else {
+            $ordner = CUSTOM_DIR . '/' . $domain;
+            foreach (['privkey.pem', 'fullchain.pem'] as $name) {
+                is_file("$ordner/$name") && unlink("$ordner/$name");
+            }
+            is_dir($ordner) && @rmdir($ordner);
+            // refreshStatus() schreibt sie neu, wenn es noch eines von Let's Encrypt gibt
+            jobRemove($config['status_dir'] . '/' . $domain . '.json');
+        }
+        if ($fehler !== '') {
+            $abort($fehler);
+        } else {
+            $log($action === 'upload' ? 'Eigenes Zertifikat gespeichert.' : 'Eigenes Zertifikat entfernt.');
+            // Vor der Marke: Die Oberfläche liest den Stand, sobald sie die Marke sieht
+            refreshStatus($config);
+            $changed = $changed || $action === 'upload';
             jobRemove($base . '.running');
             jobMark($base . '.done');
         }

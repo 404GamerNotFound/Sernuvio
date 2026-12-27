@@ -9,6 +9,8 @@
  * @var bool $webmail
  * @var array<string, array{used_kb: int, limit_kb: ?int}> $verbrauch
  * @var bool $darfKontingent
+ * @var array<string, array{hour: int, day: int, blocked_at: int, blocked: int}> $versand
+ * @var int $sendeVorgabe Empfänger je Stunde, 0 = keine Grenze
  * @var list<string> $vorschlaege  Domains von Webseiten ohne Mail
  * @var array<string, array{used: int, limit: int, percent: ?float, over: bool, warn: bool}> $kontingent  nur für Kunden
  * @var array<string, int> $grenzen  wirksame Mail-Grenzen des Kunden
@@ -19,6 +21,8 @@ $verbrauch ??= [];
 $darfKontingent ??= false;
 $kontingent ??= [];
 $grenzen ??= [];
+$versand ??= [];
+$sendeVorgabe ??= 0;
 $jePostfach = (int) ($grenzen['mailbox_quota_mb'] ?? 0);
 $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($kb / 1024, $kb < 10240 ? 1 : 0, ',', '.') . ' MB';
 ?>
@@ -27,11 +31,16 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
         <h1 class="h3 mb-1"><?= e(t('mail.title')) ?></h1>
         <p class="text-secondary mb-0"><?= e(t('mail.intro')) ?></p>
     </div>
-    <?php if ($webmail): ?>
-        <a class="btn btn-outline-primary d-inline-flex align-items-center gap-2" href="/webmail/" target="_blank" rel="noopener">
-            <?= icon('key') ?><span><?= e(t('mail.open_webmail')) ?></span>
-        </a>
-    <?php endif; ?>
+    <div class="d-flex flex-wrap gap-2">
+        <?php if (\Sernuvio\Core\Auth::isAdmin() && $helperVorhanden): ?>
+            <a class="btn sv-chip" href="/mail/queue"><?= icon('clock') ?> <?= e(t('mail_queue.title')) ?></a>
+        <?php endif; ?>
+        <?php if ($webmail): ?>
+            <a class="btn btn-outline-primary d-inline-flex align-items-center gap-2" href="/webmail/" target="_blank" rel="noopener">
+                <?= icon('key') ?><span><?= e(t('mail.open_webmail')) ?></span>
+            </a>
+        <?php endif; ?>
+    </div>
 </div>
 <?php if ($webmail): ?>
     <p class="small text-secondary"><?= e(t('mail.webmail_hint')) ?></p>
@@ -233,6 +242,16 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                 <?php endif; ?>
                             </div>
                         <?php endif; ?>
+                        <?php
+                        $gesendet = $versand[strtolower($konto['local_part'] . '@' . $konto['domain'])] ?? null;
+                        $sendegrenze = (int) ($konto['send_limit'] ?? $sendeVorgabe);
+                        ?>
+                        <?php if ($gesendet !== null): ?>
+                            <div class="small mt-1 <?= $gesendet['blocked_at'] > time() - 3600 ? 'text-danger' : 'text-secondary' ?>">
+                                <?= e(t('mail.sent', ['hour' => (string) $gesendet['hour'], 'day' => (string) $gesendet['day'], 'limit' => $sendegrenze === 0 ? '∞' : (string) $sendegrenze])) ?>
+                                <?php if ($gesendet['blocked_at'] > time() - 3600): ?><br><?= e(t('mail.sent_blocked')) ?><?php endif; ?>
+                            </div>
+                        <?php endif; ?>
                         <details class="mt-2">
                             <summary class="small"><?= e(t('mail.mailbox_settings')) ?></summary>
                             <form method="post" action="/mail/accounts/settings" class="mt-2" style="max-width: 36rem">
@@ -254,6 +273,18 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                            <?= (int) ($konto['forward_keep'] ?? 1) === 1 ? 'checked' : '' ?>>
                                     <label class="form-check-label small" for="mkeep_<?= e((string) $konto['id']) ?>"><?= e(t('mail.forward_keep')) ?></label>
                                 </div>
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input" type="checkbox" name="send_any" value="1" id="many_<?= e((string) $konto['id']) ?>"
+                                           <?= (int) ($konto['send_any'] ?? 0) === 1 ? 'checked' : '' ?>>
+                                    <label class="form-check-label small" for="many_<?= e((string) $konto['id']) ?>"><?= e(t('mail.send_any', ['domain' => (string) $konto['domain']])) ?></label>
+                                </div>
+                                <div class="form-text mb-2"><?= e(t('mail.send_any_hint')) ?></div>
+                                <?php if (\Sernuvio\Core\Auth::isAdmin()): ?>
+                                    <label class="form-label small" for="mlim_<?= e((string) $konto['id']) ?>"><?= e(t('mail.send_limit')) ?></label>
+                                    <input type="number" min="0" max="999999" class="form-control form-control-sm" style="max-width: 14rem" name="send_limit" id="mlim_<?= e((string) $konto['id']) ?>"
+                                           value="<?= e((string) ($konto['send_limit'] ?? '')) ?>" placeholder="<?= $sendeVorgabe ?>">
+                                    <div class="form-text mb-2"><?= e(t('mail.send_limit_hint', ['default' => (string) $sendeVorgabe])) ?></div>
+                                <?php endif; ?>
                                 <button type="submit" class="btn btn-sm btn-primary"><?= e(t('common.save')) ?></button>
                             </form>
                         </details>

@@ -51,7 +51,7 @@ final class CertManager
      *
      * @return array{
      *     state: string, domains: list<string>, expires_at: ?string,
-     *     days_left: ?int, issuer: ?string, checked_at: ?string
+     *     days_left: ?int, issuer: ?string, checked_at: ?string, source: string
      * }
      */
     public function status(string $domain): array
@@ -63,6 +63,7 @@ final class CertManager
             'days_left' => null,
             'issuer' => null,
             'checked_at' => null,
+            'source' => '',
         ];
 
         if (!Hosting::isValidHostname($domain)) {
@@ -96,6 +97,7 @@ final class CertManager
             'days_left' => $daysLeft,
             'issuer' => isset($data['issuer']) ? (string) $data['issuer'] : null,
             'checked_at' => isset($data['checked_at']) ? (string) $data['checked_at'] : null,
+            'source' => ($data['source'] ?? '') === 'custom' ? 'custom' : 'letsencrypt',
         ];
     }
 
@@ -204,6 +206,10 @@ final class CertManager
         if (!Hosting::isValidHostname($domain)) {
             throw new RuntimeException(t('msg.ungueltige_domain', ['v1' => $domain]));
         }
+        // Das eigene hat Vorrang; eines von Let's Encrypt daneben würde nie benutzt
+        if ($this->status($domain)['source'] === 'custom') {
+            throw new RuntimeException(t('cert_own.active'));
+        }
 
         foreach ($aliases as $alias) {
             if (!Hosting::isValidHostname($alias)) {
@@ -254,8 +260,39 @@ final class CertManager
             throw new RuntimeException(t('msg.kein_befehl_konfiguriert_ssl_command'));
         }
 
-        $id = $this->writeJob(['action' => $action, 'domain' => $domain, 'aliases' => [],
-            'webroot' => $webroot, 'token' => $token, 'value' => $value]);
+        $this->runNow(['action' => $action, 'domain' => $domain, 'aliases' => [], 'webroot' => $webroot, 'token' => $token, 'value' => $value]);
+    }
+
+    /** Eigenes Zertifikat an den Helfer geben. @param string $pem geprüft von CustomCertificate */
+    public function storeCustom(string $domain, string $pem): void
+    {
+        $name = 'upload-' . bin2hex(random_bytes(16)) . '.pem';
+        $datei = $this->jobsDir() . '/' . $name;
+        is_dir($this->jobsDir()) || @mkdir($this->jobsDir(), 0750, true);
+        // Erst die Rechte, dann der Schlüssel
+        if (!@touch($datei) || !chmod($datei, 0600) || file_put_contents($datei, $pem) !== strlen($pem)) {
+            @unlink($datei);
+            throw new RuntimeException(t('msg.auftrag_konnte_nicht_geschrieben_werden_2'));
+        }
+        try {
+            $this->runNow(['action' => 'upload', 'domain' => $domain, 'aliases' => [], 'file' => $name]);
+        } finally {
+            @unlink($datei);
+        }
+    }
+
+    public function removeCustom(string $domain): void
+    {
+        $this->runNow(['action' => 'remove', 'domain' => $domain, 'aliases' => []]);
+    }
+
+    /** Auftrag anlegen und auf sein Ende warten. @param array<string, mixed> $auftrag */
+    private function runNow(array $auftrag): void
+    {
+        if (!Hosting::isValidHostname((string) $auftrag['domain'])) {
+            throw new RuntimeException(t('msg.ungueltige_domain', ['v1' => $auftrag['domain']]));
+        }
+        $id = $this->writeJob($auftrag);
         $base = $this->jobsDir() . '/' . $id;
 
         // Wie jeder Auftrag im Hintergrund gestartet, dann auf die Marke gewartet. Nicht
@@ -321,7 +358,7 @@ final class CertManager
         return $this->jobList(
             // Prüfdateien der HTTP-Prüfung sind keine Zertifikatsaufträge
             static fn (array $job): bool => (string) ($job['domain'] ?? '') === $domain
-                && !in_array($job['action'] ?? '', ['probe', 'unprobe'], true),
+                && !in_array($job['action'] ?? '', ['probe', 'unprobe', 'upload', 'remove'], true),
             $limit
         );
     }

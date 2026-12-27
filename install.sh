@@ -98,6 +98,7 @@ MIT_ANALYTICS=1
 MIT_DOCKER=0
 MIT_VMS=0
 MIT_STEAM=0
+MIT_FTP=0
 VM_PLATZ=""
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
@@ -178,6 +179,7 @@ Sernuvio — Einrichtung
   --vms-only               Nur die virtuellen Maschinen einrichten
   --with-steam             Spieleserver mit SteamCMD, ohne Pterodactyl (Debian und Ubuntu, x86-64)
   --steam-only             Nur SteamCMD einrichten
+  --with-ftp               SFTP und FTP für Webseiten mit ProFTPD (Debian und Ubuntu)
   --game-connect           Pterodactyl selbst mit Sernuvio verbinden: Standort, Schlüssel und,
                            mit --with-game-node, dieser Server als Spielhost samt Ports
   --game-origin=…          Adresse, unter der Sernuvio im Browser geöffnet wird; von dort darf
@@ -251,6 +253,7 @@ for arg in "$@"; do
         --with-vms)          MIT_VMS=1 ;;
         --steam-only)        NUR_STEAM=1; MIT_STEAM=1 ;;
         --with-steam)        MIT_STEAM=1 ;;
+        --with-ftp)          MIT_FTP=1 ;;
         --vm-size=*)         VM_PLATZ="${arg#*=}" ;;
         --with-game-panel)   MIT_GAMEPANEL=1 ;;
         --game-panel-host=*) GP_HOST="${arg#*=}" ;;
@@ -1184,7 +1187,7 @@ if [ -n "$WEBUSER" ]; then
     chmod 0644 /etc/sernuvio/web-user
 fi
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam)
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp)
 for helfer in "${HELFER[@]}"; do
     install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
     ok "/usr/local/sbin/$helfer"
@@ -2630,6 +2633,18 @@ if [ "$MIT_HARDENING" -eq 1 ]; then
     # shellcheck source=deploy/hardening.sh
     . "$PROJEKT/deploy/hardening.sh"
     hd_installieren || true
+fi
+
+# Nach dem Serverschutz: Erst dann sind Firewall und Fail2ban da, in die der Dienst sich einträgt
+if [ "$MIT_FTP" -eq 1 ]; then
+    schritt "SFTP und FTP für Webseiten"
+    if [ "$OHNE_PAKETE" -eq 1 ] && [ ! -x /usr/sbin/proftpd ]; then
+        hinweis "Übersprungen, weil Pakete abgewählt sind. Später: sudo sernuvio-ftp --setup"
+    elif /usr/local/sbin/sernuvio-ftp --setup; then
+        ok "Zugänge legt man bei der Webseite unter „Zugänge“ an."
+    else
+        fehler "Der Dienst ließ sich nicht einrichten. Noch einmal versuchen: sudo sernuvio-ftp --setup"
+    fi
 fi
 
 # --- Abschluss -------------------------------------------------------------

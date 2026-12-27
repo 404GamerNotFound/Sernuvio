@@ -69,6 +69,7 @@ final class MailBackup
                     'vacation_subject' => (string) $k['vacation_subject'], 'vacation_text' => (string) $k['vacation_text'],
                     'quota_mb' => (int) $k['quota_mb'], 'forward_to' => (string) $k['forward_to'],
                     'forward_keep' => (int) $k['forward_keep'],
+                    'send_limit' => $k['send_limit'] === null ? null : (int) $k['send_limit'], 'send_any' => (int) $k['send_any'],
                 ];
             }
         }
@@ -126,6 +127,7 @@ final class MailBackup
                 continue;
             }
             $id = $repo->addAccount((int) $domain['id'], $lokal, $hash);
+            $repo->setSending($id, isset($k['send_limit']) ? max(0, (int) $k['send_limit']) : null, (int) ($k['send_any'] ?? 0) === 1);
             $betreff = MailManager::vacationSubject((string) ($k['vacation_subject'] ?? '')) ?? '';
             $text = MailManager::vacationText((string) ($k['vacation_text'] ?? '')) ?? '';
             if ($text !== '') {

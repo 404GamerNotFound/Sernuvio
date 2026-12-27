@@ -70,6 +70,9 @@ final class PanelOptions
             'wordpress.vulndb_hour' => ['type' => 'int', 'default' => 2, 'min' => 0, 'max' => 23, 'unit' => 'hour'],
             'malware.auto_scan_hour' => ['type' => 'int', 'default' => 4, 'min' => 0, 'max' => 23, 'unit' => 'hour'],
         ],
+        'mail' => [
+            'mail.send_limit' => ['type' => 'int', 'default' => 200, 'min' => 0, 'max' => 100000, 'hint' => true],
+        ],
         'tasks' => [
             'cron.timeout' => ['type' => 'int', 'default' => 300, 'min' => 10, 'max' => 3600, 'unit' => 'seconds'],
             'cron.max_tasks_per_website' => ['type' => 'int', 'default' => 50, 'min' => 1, 'max' => 500],

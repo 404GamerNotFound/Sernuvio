@@ -232,13 +232,35 @@ final class NotificationManager
         }
     }
 
-    /** Testmail mit den gespeicherten Einstellungen. Wirft bei Fehlern. */
+    /** Postfächer, die in der letzten Stunde ihr Sendelimit erreicht haben. Eine Meldung je Serie. @param list<string> $adressen */
+    public function mailLimit(array $adressen): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+        $params = ['host' => gethostname() ?: 'localhost', 'accounts' => implode(', ', array_slice($adressen, 0, 10))];
+        $this->transition('mail.limit', $adressen !== [], [t('notifications.subject_mail_limit', $params), t('notifications.body_mail_limit', $params)], null);
+    }
+
+    /** Sicherung des ganzen Servers: eine Meldung je Serie, Entwarnung beim nächsten Erfolg. */
+    public function serverBackup(bool $problem, string $detail): void
+    {
+        if (!$this->settings()['enabled']) {
+            return;
+        }
+        $params = ['host' => gethostname() ?: 'localhost', 'detail' => mb_substr($detail, 0, 500)];
+        $this->transition('server.backup', $problem,
+            [t('notifications.subject_server_backup', $params), t('notifications.body_server_backup', $params)],
+            [t('notifications.subject_server_backup_ok', $params), t('notifications.body_server_backup_ok', $params)]);
+    }
+
     /** Eigene Meldung eines Plugins auf allen eingerichteten Wegen. */
     public function custom(string $subject, string $body): void
     {
         $this->deliver($subject, $body);
     }
 
+    /** Testmail mit den gespeicherten Einstellungen. Wirft bei Fehlern. */
     public function sendTest(): void
     {
         $this->deliver(

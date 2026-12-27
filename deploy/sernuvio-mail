@@ -17,6 +17,11 @@ const POSTFIX_DOMAINS = '/etc/postfix/sernuvio_virtual_domains';
 const POSTFIX_MAILBOXES = '/etc/postfix/sernuvio_virtual_mailboxes';
 const POSTFIX_ALIASES = '/etc/postfix/sernuvio_virtual_aliases';
 const POSTFIX_ALIAS_DOMAINS = '/etc/postfix/sernuvio_virtual_alias_domains';
+const POSTFIX_SENDER = '/etc/postfix/sernuvio_sender_login';
+const POSTFIX_LIMITS = '/etc/postfix/sernuvio_limits';
+const POLICY = '/usr/local/sbin/sernuvio-mail-policy';
+const POLICY_USER = 'sernuvio-mailpol';
+const POLICY_DIR = '/var/lib/sernuvio-mail';
 const RSPAMD_LOCAL = '/etc/rspamd/local.d';
 const RSPAMD_SETTINGS = RSPAMD_LOCAL . '/settings.conf';
 const VMAIL_ROOT = '/var/vmail';
@@ -340,6 +345,128 @@ function laufBereit(string $dienst): bool
     return is_resource($prozess) && proc_close($prozess) === 0;
 }
 
+/** @param list<string> $befehl @return array{0: int, 1: string} Rückgabewert und Ausgabe, ohne Abbruch */
+function versuch(array $befehl, ?string $eingabe = null): array
+{
+    $prozess = @proc_open($befehl, [0 => $eingabe === null ? ['file', '/dev/null', 'r'] : ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+    if (!is_resource($prozess)) {
+        return [127, ''];
+    }
+    if ($eingabe !== null) {
+        fwrite($pipes[0], $eingabe);
+        fclose($pipes[0]);
+    }
+    $ausgabe = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($prozess), $ausgabe];
+}
+
+/**
+ * Wer darf mit welcher Absenderadresse senden? Rein, für Tests.
+ *
+ * Jedes Postfach mit der eigenen Adresse, mit Aliassen und Catch-All-Adressen, die bei ihm landen, und mit seinem Namen
+ * unter einer Domain, die auf seine weitergeleitet wird. Mit `any` jede Adresse der eigenen Domain.
+ *
+ * @param array<string, array{weiter: string, catch_all: string}> $domains
+ * @param array<string, bool> $konten Adresse => darf jede Adresse der Domain
+ * @param array<string, string> $aliase
+ * @return array<string, list<string>> Absender => Postfächer
+ */
+function absender(array $domains, array $konten, array $aliase): array
+{
+    $karte = [];
+    foreach ($konten as $adresse => $jede) {
+        $karte[$adresse][] = $adresse;
+    }
+    foreach ($aliase as $quelle => $ziel) {
+        // Ziel außerhalb dieses Servers: niemand hier darf so senden, die Adresse bleibt aber geschützt
+        $karte[$quelle] ??= [];
+        isset($konten[$ziel]) && $karte[$quelle][] = $ziel;
+    }
+    foreach ($domains as $name => $d) {
+        if (isset($konten[$d['catch_all']])) {
+            $karte['@' . $name][] = $d['catch_all'];
+        }
+        if ($d['weiter'] !== '') {
+            foreach (array_keys($konten) as $adresse) {
+                [$lokal, $domain] = explode('@', $adresse);
+                $domain === $d['weiter'] && $karte[$lokal . '@' . $name][] = $adresse;
+            }
+        }
+    }
+    foreach (array_keys(array_filter($konten)) as $adresse) {
+        $domain = explode('@', $adresse)[1];
+        $karte['@' . $domain][] = $adresse;
+        foreach (array_keys($karte) as $quelle) {
+            // Postfix nimmt den genauesten Treffer; die Domain allein reicht deshalb nicht
+            str_ends_with($quelle, '@' . $domain) && $karte[$quelle][] = $adresse;
+        }
+    }
+    ksort($karte);
+
+    // Eine Zeile ohne Postfach nimmt Postfix nicht an. „-“ kann niemand heißen, der sich anmeldet.
+    return array_map(static fn (array $wer): array => $wer === [] ? ['-'] : array_values(array_unique($wer)), $karte);
+}
+
+/** Absenderprüfung und Sendelimit in Postfix einschalten. Wiederholbar; gibt zurück, ob sich etwas geändert hat. */
+function absichern(): bool
+{
+    $lesen = static fn (string $name): string => trim(versuch(['postconf', '-h', $name])[1]);
+    $setzen = [];
+    if ($lesen('smtpd_sender_login_maps') !== 'hash:' . POSTFIX_SENDER) {
+        $setzen[] = 'smtpd_sender_login_maps = hash:' . POSTFIX_SENDER;
+    }
+    $regel = 'reject_authenticated_sender_login_mismatch';
+    if (!str_contains($alt = $lesen('smtpd_sender_restrictions'), $regel)) {
+        // Zuerst: Ein „permit“ weiter hinten hebelte es sonst aus
+        $setzen[] = 'smtpd_sender_restrictions = ' . $regel . ($alt === '' ? '' : ', ' . $alt);
+    }
+
+    if (is_file(POLICY) && !is_link(POLICY) && fileowner(POLICY) === 0) {
+        if (posix_getpwnam(POLICY_USER) === false) {
+            lauf(['useradd', '--system', '--user-group', '--no-create-home', '--home-dir', POLICY_DIR, '--shell', '/usr/sbin/nologin', POLICY_USER]);
+        }
+        is_dir(POLICY_DIR) || mkdir(POLICY_DIR, 0750) || fail('Ordner nicht anlegbar: ' . POLICY_DIR);
+        is_link(POLICY_DIR) && fail('Verknüpfung statt Ordner: ' . POLICY_DIR);
+        chown(POLICY_DIR, POLICY_USER);
+        chgrp(POLICY_DIR, POLICY_USER);
+        if (!str_contains(versuch(['postconf', '-M', 'sernuvio-policy/unix'])[1], POLICY)) {
+            lauf(['postconf', '-M', 'sernuvio-policy/unix=sernuvio-policy unix - n n - 20 spawn user=' . POLICY_USER . ' argv=' . POLICY]);
+            // Ohne diese Zeile beendet Postfix den Dienst nach 1000 Sekunden mitten in der Arbeit
+            $setzen[] = 'sernuvio-policy_time_limit = 3600s';
+        }
+        if (!str_contains($alt = $lesen('smtpd_data_restrictions'), 'sernuvio-policy')) {
+            // Fällt der Dienst aus, geht die Mail trotzdem durch
+            $setzen[] = 'smtpd_data_restrictions = ' . ($alt === '' ? '' : $alt . ', ') . 'check_policy_service { unix:private/sernuvio-policy, timeout=10s, default_action=DUNNO }';
+        }
+    }
+    $setzen === [] || lauf(['postconf', '-e', ...$setzen]);
+
+    return $setzen !== [];
+}
+
+/** Warteschlange von Postfix. @return list<array{id: string, queue: string, time: int, size: int, sender: string, recipients: list<array{address: string, reason: string}>}> */
+function warteschlange(): array
+{
+    [$code, $text] = versuch(['postqueue', '-j']);
+    $code === 0 || fail('Warteschlange nicht lesbar: ' . trim($text));
+    $liste = [];
+    foreach (explode("\n", $text) as $zeile) {
+        $m = json_decode($zeile, true);
+        if (is_array($m) && isset($m['queue_id'])) {
+            $liste[] = ['id' => (string) $m['queue_id'], 'queue' => (string) ($m['queue_name'] ?? ''), 'time' => (int) ($m['arrival_time'] ?? 0), 'size' => (int) ($m['message_size'] ?? 0),
+                'sender' => strtolower((string) ($m['sender'] ?? '')), 'recipients' => array_map(static fn (array $e): array => ['address' => (string) ($e['address'] ?? ''),
+                    'reason' => substr((string) ($e['delay_reason'] ?? ''), 0, 400)], array_slice((array) ($m['recipients'] ?? []), 0, 5)), 'count' => count((array) ($m['recipients'] ?? []))];
+        }
+    }
+
+    return $liste;
+}
+
+if ((getenv('SERNUVIO_MAIL_TEST') ?: '') === 'functions') {
+    return; // Nur die Funktionen laden (tests/run.php)
+}
 if (posix_geteuid() !== 0) {
     fail('Nur als root ausführbar.');
 }
@@ -365,6 +492,48 @@ if ($aktion === 'usage') {
     // Nur lesen: Verbrauch aller Postfächer, Ausgabe von doveadm unverändert (Tabulatoren)
     $prozess = proc_open(['doveadm', '-f', 'tab', 'quota', 'get', '-A'], [1 => STDOUT, 2 => ['file', '/dev/null', 'w']], $pipes);
     exit(is_resource($prozess) && proc_close($prozess) === 0 ? 0 : 1);
+}
+if ($aktion === 'queue') {
+    $alle = warteschlange();
+    $absender = array_count_values(array_column($alle, 'sender'));
+    arsort($absender);
+    usort($alle, static fn (array $a, array $b): int => $b['time'] <=> $a['time']);
+    echo json_encode(['total' => count($alle), 'senders' => (object) array_slice($absender, 0, 10, true), 'messages' => array_slice($alle, 0, 200)],
+        JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";
+    exit(0);
+}
+if ($aktion === 'queue-flush') {
+    lauf(['postqueue', '-f']);
+    exit(0);
+}
+if ($aktion === 'queue-delete') {
+    $id = (string) ($daten['id'] ?? '');
+    $wer = isset($daten['sender']) ? strtolower((string) $daten['sender']) : null;
+    $ids = $wer === null ? [$id] : array_column(array_filter(warteschlange(), static fn (array $m): bool => $m['sender'] === $wer), 'id');
+    foreach ($ids as $eine) {
+        preg_match('/^[0-9A-Za-z]{5,30}$/D', $eine) === 1 || fail('Ungültige Kennung.');
+    }
+    if ($ids !== []) {
+        [$code, $text] = versuch(['postsuper', '-d', '-'], implode("\n", $ids) . "\n");
+        $code === 0 || fail(trim($text));
+    }
+    echo json_encode(['deleted' => count($ids)]), "\n";
+    exit(0);
+}
+if ($aktion === 'sending') {
+    // Als der Benutzer des Dienstes lesen: root ließe sonst Dateien zurück, die er nicht mehr schreiben kann
+    if (!is_file(POLICY_DIR . '/policy.sqlite')) {
+        echo "{}\n";
+        exit(0);
+    }
+    $lesen = '$d = new PDO("sqlite:" . $argv[1]); $d->exec("PRAGMA busy_timeout=5000"); $t = time(); $a = [];'
+        . 'foreach ($d->query("SELECT login, SUM(CASE WHEN at > " . ($t - 3600) . " THEN count ELSE 0 END), SUM(count) FROM sent WHERE at > " . ($t - 86400) . " GROUP BY login") as $z) { $a[$z[0]] = ["hour" => (int) $z[1], "day" => (int) $z[2]]; }'
+        . 'foreach ($d->query("SELECT login, at, count FROM blocked WHERE at > " . ($t - 86400)) as $z) { $a[$z[0]] = ($a[$z[0]] ?? ["hour" => 0, "day" => 0]) + ["blocked_at" => (int) $z[1], "blocked" => (int) $z[2]]; }'
+        . 'echo json_encode((object) $a, JSON_INVALID_UTF8_SUBSTITUTE);';
+    [$code, $text] = versuch(['runuser', '-u', POLICY_USER, '--', PHP_BINARY, '-r', $lesen, '--', POLICY_DIR . '/policy.sqlite']);
+    $code === 0 || fail(trim($text));
+    echo $text, "\n";
+    exit(0);
 }
 if ($aktion !== '') {
     fail('Unbekannte Aktion: ' . $aktion);
@@ -405,6 +574,13 @@ $konten = [];
 $abwesend = [];
 $kontingente = [];
 $weiterleitung = [];
+$jede = [];
+$grenzen = '';
+$grenze = static function (mixed $wert, string $wer): int {
+    is_int($wert) && $wert >= 0 && $wert <= 1000000 || fail('Ungültiges Sendelimit: ' . $wer);
+
+    return $wert;
+};
 foreach ((array) ($daten['accounts'] ?? []) as $k) {
     $adresse = (string) ($k['address'] ?? '');
     $hash = (string) ($k['hash'] ?? '');
@@ -426,6 +602,10 @@ foreach ((array) ($daten['accounts'] ?? []) as $k) {
     $weiter = strtolower((string) ($k['forward_to'] ?? ''));
     if ($weiter !== '' && (filter_var($weiter, FILTER_VALIDATE_EMAIL) === false || strlen($weiter) > 254 || $weiter === $adresse)) {
         fail('Ungültige Weiterleitung: ' . $adresse);
+    }
+    $jede[$adresse] = ($k['send_any'] ?? false) === true;
+    if (($k['send_limit'] ?? null) !== null) {
+        $grenzen .= $adresse . ' ' . $grenze($k['send_limit'], $adresse) . "\n";
     }
     $konten[$adresse] = $hash;
     $kontingente[$adresse] = $kontingent;
@@ -512,6 +692,13 @@ schreiben(POSTFIX_ALIAS_DOMAINS, $zeilenAliasDomains, 0644);
 schreiben(POSTFIX_MAILBOXES, $zeilenKonten, 0644);
 schreiben(POSTFIX_ALIASES, $zeilenAliase, 0644);
 
+$zeilenAbsender = '';
+foreach (absender($domains, $jede, $aliase) as $quelle => $wer) {
+    $zeilenAbsender .= $quelle . ' ' . implode(', ', $wer) . "\n";
+}
+schreiben(POSTFIX_SENDER, $zeilenAbsender, 0644);
+schreiben(POSTFIX_LIMITS, '* ' . $grenze($daten['send_limit_default'] ?? 0, 'Vorgabe') . "\n" . $grenzen, 0644);
+
 // Passwörter für Dovecot, immer alle sieben Felder: die userdb (passwd-file) findet Zeilen mit nur
 // Benutzer und Passwort sonst nicht. uid, gid und home kommen aus default_fields; das Kontingent
 // als zusätzliches userdb-Feld.
@@ -594,6 +781,8 @@ lauf(['postmap', 'hash:' . POSTFIX_DOMAINS]);
 lauf(['postmap', 'hash:' . POSTFIX_ALIAS_DOMAINS]);
 lauf(['postmap', 'hash:' . POSTFIX_MAILBOXES]);
 lauf(['postmap', 'hash:' . POSTFIX_ALIASES]);
+lauf(['postmap', 'hash:' . POSTFIX_SENDER]);
+absichern();
 
 foreach (['postfix', 'dovecot', 'opendkim', 'rspamd'] as $dienst) {
     if ($dienst === 'rspamd' && !$rspamd) {

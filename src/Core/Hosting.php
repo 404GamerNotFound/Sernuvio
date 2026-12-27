@@ -391,8 +391,20 @@ final class Hosting
         return str_replace('{php_version}', self::phpVersion($phpVersion), $pattern);
     }
 
+    /** Ablage des root-Helfers sernuvio-cert für hochgeladene Zertifikate */
+    private const CUSTOM_CERTIFICATES = '/etc/sernuvio/certs';
+
+    private static function hasCustomCertificate(string $domain): bool
+    {
+        return self::isValidHostname($domain) && (new CertManager())->status($domain)['source'] === 'custom';
+    }
+
     public static function sslCertificate(string $domain): string
     {
+        if (self::hasCustomCertificate($domain)) {
+            return self::CUSTOM_CERTIFICATES . '/' . $domain . '/fullchain.pem';
+        }
+
         return str_replace('{domain}', $domain, (string) App::config(
             'hosting.ssl_certificate',
             '/etc/letsencrypt/live/{domain}/fullchain.pem'
@@ -401,6 +413,10 @@ final class Hosting
 
     public static function sslCertificateKey(string $domain): string
     {
+        if (self::hasCustomCertificate($domain)) {
+            return self::CUSTOM_CERTIFICATES . '/' . $domain . '/privkey.pem';
+        }
+
         return str_replace('{domain}', $domain, (string) App::config(
             'hosting.ssl_certificate_key',
             '/etc/letsencrypt/live/{domain}/privkey.pem'
