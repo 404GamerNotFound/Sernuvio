@@ -258,6 +258,7 @@ final class WebsiteMove
             return false;
         } finally {
             MovePackage::remove('move-' . $id);
+            fclose($sperre);
         }
     }
 

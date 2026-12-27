@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spielt Sernuvio auf einem frischen Server mit den echten Programmen durch. NUR auf einem Wegwerfserver:
 # Es richtet alles ein und ändert das ganze System. Zwei Server, damit die Wiederherstellung wirklich umzieht:
-#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster  /tmp/uebergabe
-#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh zweiter /tmp/uebergabe    (Ordner vom ersten)
+#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster  /mnt/uebergabe
+#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh zweiter /mnt/uebergabe    (Ordner vom ersten)
 # .github/workflows/real.yml macht das auf zwei Maschinen von GitHub.
 set -u
 [ "${SERNUVIO_REAL_TEST:-}" = wegwerfserver ] && [ "$(id -u)" = 0 ] || { echo "Nur auf einem Wegwerfserver, siehe Kopf der Datei."; exit 1; }
@@ -29,6 +29,7 @@ SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --
     --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics --without-webmail --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
+echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
 nginx -t >/dev/null 2>&1 && ok "nginx nimmt die Konfiguration an" || nein "nginx -t" "$(nginx -t 2>&1)"
 
 k="$(mktemp)"
@@ -42,7 +43,7 @@ meldung() { curl -ks -b "$k" -c "$k" "https://127.0.0.1:8443$1" | sed -n 's/.*cl
 anlegen() {
     form /websites "name=$1" "domain=$1" starter=empty isolation=1 > /dev/null
     gleich "$1 angelegt und getrennt" ja "$(panel isoliert "$1")"
-    [ "$(panel isoliert "$1")" = ja ] || { meldung /websites; journalctl -n 30 --no-pager; }
+    [ "$(panel isoliert "$1")" = ja ] || { meldung /websites; journalctl -n 40 --no-pager | grep -v 'systemd\|pam_unix'; }
     gleich "$1 aktiv" active "$(panel aktiv "$1" | tail -n 1)"
 }
 anmelden() { von=/login form /login email=admin@sernuvio.test "password=$1" > /dev/null; hat "Anmeldung" 302 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"; }

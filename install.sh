@@ -799,14 +799,19 @@ dienste_starten() {
     done
 }
 
-# PHP-FPM gilt als vorhanden, wenn es das Programm gibt oder ein Socket läuft.
-# Ein ls über mehrere Pfade scheitert schon, wenn nur einer davon fehlt.
+# PHP-FPM gilt als vorhanden, wenn es das Programm gibt oder ein Socket da ist. Nach dem Entfernen
+# des Pakets bleiben Verweise ins Leere zurück; die zählen nicht.
 fpm_vorhanden() {
     command -v php-fpm >/dev/null 2>&1 && return 0
 
-    local treffer
-    treffer="$(ls /usr/sbin/php-fpm* /usr/sbin/php*-fpm /run/php/php*-fpm.sock /run/php-fpm/*.sock 2>/dev/null | head -1)"
-    [ -n "$treffer" ]
+    local f
+    for f in /usr/sbin/php-fpm* /usr/sbin/php*-fpm; do
+        [ -x "$f" ] && return 0
+    done
+    for f in /run/php/php*-fpm.sock /run/php-fpm/*.sock; do
+        [ -S "$f" ] && return 0
+    done
+    return 1
 }
 
 paket_fehlt() {

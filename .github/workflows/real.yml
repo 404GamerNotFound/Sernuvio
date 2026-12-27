@@ -35,12 +35,12 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: uebergabe, path: /tmp }
       - if: matrix.rolle == 'zweiter'
-        run: sudo tar -C /tmp -xf /tmp/uebergabe.tar
+        run: sudo tar -C /mnt -xf /tmp/uebergabe.tar
       - name: Prüfen
-        run: sudo --preserve-env=SERNUVIO_REAL_TEST bash tests/real.sh ${{ matrix.rolle }} /tmp/uebergabe
+        run: sudo --preserve-env=SERNUVIO_REAL_TEST bash tests/real.sh ${{ matrix.rolle }} /mnt/uebergabe
       # Nur Wegwerfdaten; als tar, damit Rechte und leere Ordner bleiben
       - if: matrix.rolle == 'erster' && !cancelled()
-        run: sudo tar -C /tmp -cf /tmp/uebergabe.tar uebergabe && sudo chmod 644 /tmp/uebergabe.tar
+        run: sudo tar -C /mnt -cf /tmp/uebergabe.tar uebergabe && sudo chmod 644 /tmp/uebergabe.tar
       - if: matrix.rolle == 'erster' && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: uebergabe, path: /tmp/uebergabe.tar, retention-days: 1 }
