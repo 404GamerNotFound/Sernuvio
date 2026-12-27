@@ -72,6 +72,7 @@ final class PanelOptions
         ],
         'mail' => [
             'mail.send_limit' => ['type' => 'int', 'default' => 200, 'min' => 0, 'max' => 100000, 'hint' => true],
+            'mail.web_limit' => ['type' => 'int', 'default' => 200, 'min' => 0, 'max' => 100000, 'hint' => true],
         ],
         'tasks' => [
             'cron.timeout' => ['type' => 'int', 'default' => 300, 'min' => 10, 'max' => 3600, 'unit' => 'seconds'],

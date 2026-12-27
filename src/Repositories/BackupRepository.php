@@ -129,7 +129,7 @@ final class BackupRepository extends Repository
     public function findJobWithWebsite(int $id): ?array
     {
         return $this->fetchOne(
-            'SELECT j.*, w.domain, w.document_root, w.status AS website_status,
+            'SELECT j.*, w.domain, w.origin_domain, w.document_root, w.status AS website_status,
                     w.backup_keep, w.backup_schedule
              FROM backup_jobs j JOIN websites w ON w.id = j.website_id
              WHERE j.id = ?',

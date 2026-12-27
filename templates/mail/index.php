@@ -23,6 +23,7 @@ $kontingent ??= [];
 $grenzen ??= [];
 $versand ??= [];
 $sendeVorgabe ??= 0;
+$mailHost ??= '';
 $jePostfach = (int) ($grenzen['mailbox_quota_mb'] ?? 0);
 $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($kb / 1024, $kb < 10240 ? 1 : 0, ',', '.') . ' MB';
 ?>
@@ -34,6 +35,9 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
     <div class="d-flex flex-wrap gap-2">
         <?php if (\Sernuvio\Core\Auth::isAdmin() && $helperVorhanden): ?>
             <a class="btn sv-chip" href="/mail/queue"><?= icon('clock') ?> <?= e(t('mail_queue.title')) ?></a>
+        <?php endif; ?>
+        <?php if ($helperVorhanden && $domains !== []): ?>
+            <a class="btn sv-chip" href="/mail/log"><?= icon('logs') ?> <?= e(t('mail_log.title')) ?></a>
         <?php endif; ?>
         <?php if ($webmail): ?>
             <a class="btn btn-outline-primary d-inline-flex align-items-center gap-2" href="/webmail/" target="_blank" rel="noopener">
@@ -251,6 +255,20 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                 <?= e(t('mail.sent', ['hour' => (string) $gesendet['hour'], 'day' => (string) $gesendet['day'], 'limit' => $sendegrenze === 0 ? '∞' : (string) $sendegrenze])) ?>
                                 <?php if ($gesendet['blocked_at'] > time() - 3600): ?><br><?= e(t('mail.sent_blocked')) ?><?php endif; ?>
                             </div>
+                        <?php endif; ?>
+                        <?php if ($mailHost !== ''): ?>
+                            <details class="mt-2">
+                                <summary class="small"><?= e(t('mail.setup')) ?></summary>
+                                <div class="small mt-2">
+                                    <p class="mb-2"><?= e(t('mail.setup_hint')) ?></p>
+                                    <dl class="row mb-2">
+                                        <dt class="col-sm-4"><?= e(t('mail.setup_user')) ?></dt><dd class="col-sm-8 sv-mono text-break"><?= e($konto['local_part'] . '@' . $konto['domain']) ?></dd>
+                                        <dt class="col-sm-4">IMAP</dt><dd class="col-sm-8 sv-mono text-break"><?= e($mailHost) ?>, 993, SSL/TLS</dd>
+                                        <dt class="col-sm-4">SMTP</dt><dd class="col-sm-8 sv-mono text-break"><?= e($mailHost) ?>, 587, STARTTLS</dd>
+                                    </dl>
+                                    <a class="btn btn-sm sv-chip" href="/mail/accounts/<?= (int) $konto['id'] ?>/profile"><?= icon('download') ?> <?= e(t('mail.setup_apple')) ?></a>
+                                </div>
+                            </details>
                         <?php endif; ?>
                         <details class="mt-2">
                             <summary class="small"><?= e(t('mail.mailbox_settings')) ?></summary>

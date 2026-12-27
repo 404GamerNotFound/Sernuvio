@@ -384,7 +384,8 @@ final class CronManager
         return json_encode([
             'action' => 'cron-script',
             'id' => (int) $website['id'],
-            'domain' => (string) $website['domain'],
+            'domain' => SiteIsolation::origin($website),
+            'host' => (string) $website['domain'],
             'scope' => SiteIsolation::enabled($website) ? 'site' : 'web',
             'root' => $wurzel,
             'script' => ltrim(substr($script, strlen($wurzel)), '/'),

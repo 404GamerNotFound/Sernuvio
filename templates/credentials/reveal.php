@@ -8,6 +8,7 @@ $isSsh = (string) $credential['type'] === 'ssh';
 // ChrootDirectory auf das Jail, also heißt das Verzeichnis dort /site.
 $webseite = ['id' => (int) $credential['website_id'],
     'domain' => (string) $credential['website_domain'],
+    'origin_domain' => $credential['origin_domain'] ?? null,
     'document_root' => (string) $credential['website_document_root']];
 $eigen = (int) ($credential['managed'] ?? 0) === 1;
 // Eigene Zugänge landen direkt in ihrem Ordner und sehen darüber nichts

@@ -20,6 +20,8 @@ const POSTFIX_ALIAS_DOMAINS = '/etc/postfix/sernuvio_virtual_alias_domains';
 const POSTFIX_SENDER = '/etc/postfix/sernuvio_sender_login';
 const POSTFIX_LIMITS = '/etc/postfix/sernuvio_limits';
 const POLICY = '/usr/local/sbin/sernuvio-mail-policy';
+const SENDMAIL = '/usr/local/bin/sernuvio-sendmail';
+const GUARD = '/usr/local/sbin/sernuvio-mail-guard';
 const POLICY_USER = 'sernuvio-mailpol';
 const POLICY_DIR = '/var/lib/sernuvio-mail';
 const RSPAMD_LOCAL = '/etc/rspamd/local.d';
@@ -446,6 +448,144 @@ function absichern(): bool
     return $setzen !== [];
 }
 
+/**
+ * Protokollzeilen von Postfix zu Vorgängen zusammensetzen: wann, von wem, an wen, was daraus wurde.
+ *
+ * @param iterable<string> $zeilen
+ * @param ?list<string> $domains Nur Vorgänge mit diesen Domains; null = alle
+ * @return list<array{time: string, from: string, to: string, state: string, reason: string}> neueste zuerst, höchstens 300
+ */
+function protokoll(iterable $zeilen, string $suche, ?array $domains): array
+{
+    $von = [];
+    $aus = [];
+    foreach ($zeilen as $zeile) {
+        if (!str_contains($zeile, 'postfix')
+            || preg_match('#^(\S{19,40}|\w{3} [ \d]\d \d\d:\d\d:\d\d) .*?postfix[^\s\[]*/(\w+)\[\d+\]: (.*)$#', $zeile, $m) !== 1) {
+            continue;
+        }
+        [, $zeit, $dienst, $text] = $m;
+        if (preg_match('/^([0-9A-Za-z]{6,20}): from=<([^>]*)>/', $text, $f) === 1) {
+            $von[$f[1]] = $f[2];
+            if (count($von) > 50000) {
+                $von = array_slice($von, 25000, null, true);
+            }
+            continue;
+        }
+        if (preg_match('/^([0-9A-Za-z]{6,20}): to=<([^>]*)>.*? status=(sent|deferred|bounced|expired|undeliverable) \((.*)\)\s*$/', $text, $t) === 1) {
+            $eintrag = [$zeit, $von[$t[1]] ?? '', $t[2], $t[3] === 'sent' || $t[3] === 'deferred' ? $t[3] : 'bounced', $t[4]];
+        } elseif (preg_match('/^(?:NOQUEUE|[0-9A-Za-z]{6,20}): (?:milter-)?reject: (.*?); from=<([^>]*)>(?: to=<([^>]*)>)?/', $text, $t) === 1) {
+            $eintrag = [$zeit, $t[2], $t[3] ?? '', 'rejected', $t[1]];
+        } else {
+            continue;
+        }
+        [$zeit, $f, $t, $stand, $grund] = $eintrag;
+        // Weitergabe an sich selbst (Filter) ist kein Ende
+        if ($domains !== null && array_intersect([strtolower(substr((string) strrchr($f, '@'), 1)), strtolower(substr((string) strrchr($t, '@'), 1))], $domains) === []) {
+            continue;
+        }
+        if ($suche !== '' && stripos($f . "\n" . $t, $suche) === false) {
+            continue;
+        }
+        $aus[] = ['time' => $zeit, 'from' => $f, 'to' => $t, 'state' => $stand, 'reason' => substr($grund, 0, 400)];
+        if (count($aus) > 600) {
+            $aus = array_slice($aus, -300);
+        }
+    }
+
+    return array_reverse(array_slice($aus, -300));
+}
+
+/** Die letzten Protokolle, älteste zuerst: Dateien von rsyslog, sonst das Journal. @return iterable<string> */
+function protokollZeilen(): iterable
+{
+    $da = false;
+    foreach (['/var/log/mail.log.1', '/var/log/mail.log', '/var/log/maillog'] as $datei) {
+        if (is_link($datei) || !is_file($datei) || ($h = @fopen($datei, 'r')) === false) {
+            continue;
+        }
+        $da = true;
+        // Höchstens die letzten 40 MB je Datei
+        if (filesize($datei) > 41943040) {
+            fseek($h, -41943040, SEEK_END);
+            fgets($h);
+        }
+        while (($zeile = fgets($h, 8192)) !== false) {
+            yield $zeile;
+        }
+        fclose($h);
+    }
+    if (!$da && ($h = popen('journalctl --facility=mail --since=-7days --no-pager -q -o short-iso 2>/dev/null', 'r')) !== false) {
+        while (($zeile = fgets($h, 8192)) !== false) {
+            yield $zeile;
+        }
+        pclose($h);
+    }
+}
+
+/** Das Konto, unter dem Webseiten ohne eigenes Konto laufen; leer, wenn unbekannt oder zugleich das des Panels. */
+function webKonto(): string
+{
+    $web = trim((string) @file_get_contents('/etc/sernuvio/web-user'));
+
+    return preg_match('/^[a-z_][a-z0-9_-]{0,30}$/D', $web) === 1 && $web !== 'root' && $web !== (getenv('SUDO_USER') ?: '') ? $web : '';
+}
+
+/**
+ * Mails von Webseiten über SMTP leiten, damit die Grenze sie sieht: PHP bekommt sernuvio-sendmail, das echte sendmail nimmt
+ * von diesen Konten nichts mehr an, und nach außen darf auf Port 25 nur Postfix.
+ *
+ * PHP liest die Einstellung erst nach einem Neuladen. Das geschieht einige Sekunden später und außerhalb dieses Aufrufs, sonst
+ * bräche es die Anfrage ab, aus der heraus das Panel diesen Helfer gerade ruft.
+ */
+function webseitenLeiten(): void
+{
+    foreach ([SENDMAIL, GUARD] as $datei) {
+        if (!is_file($datei) || is_link($datei) || fileowner($datei) !== 0) {
+            return;
+        }
+    }
+    if (!is_dir('/run/systemd/system') || !is_executable('/usr/bin/systemd-run')) {
+        return;
+    }
+    $neu = false;
+    $dienste = [];
+    foreach (glob('/etc/php/*/{fpm,cli}/conf.d', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $ordner) {
+        $ini = $ordner . '/99-sernuvio-mail.ini';
+        $inhalt = "; Von Sernuvio (sernuvio-mail)\nsendmail_path = " . SENDMAIL . " -t -i\n";
+        if (@file_get_contents($ini) !== $inhalt) {
+            schreiben($ini, $inhalt, 0644);
+            $neu = true;
+        }
+        if (preg_match('#^/etc/php/([0-9.]+)/fpm/#', $ordner, $m) === 1) {
+            $dienste[] = 'php' . $m[1] . '-fpm.service';
+        }
+    }
+    $web = webKonto();
+    $gesperrt = '/^(' . implode('|', array_filter([preg_quote($web, '/'), 'svs_[a-f0-9]+'])) . ")$/ gesperrt\n";
+    $tabelle = '/etc/postfix/sernuvio_kein_submit';
+    if (@file_get_contents($tabelle) !== $gesperrt) {
+        schreiben($tabelle, $gesperrt, 0644);
+        $neu = true;
+    }
+    $regel = '!regexp:' . $tabelle . ', static:anyone';
+    $einheit = '/etc/systemd/system/sernuvio-mail-guard.service';
+    $unit = "[Unit]\nDescription=Sernuvio: Port 25 nur für den Mailserver\nAfter=network-pre.target ufw.service firewalld.service\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n"
+        . 'ExecStart=' . GUARD . "\nExecStop=" . GUARD . " --off\n\n[Install]\nWantedBy=multi-user.target\n";
+    if (@file_get_contents($einheit) !== $unit) {
+        schreiben($einheit, $unit, 0644);
+        lauf(['systemctl', 'daemon-reload']);
+        versuch(['systemctl', 'enable', '--now', 'sernuvio-mail-guard.service']);
+    }
+    if (!$neu && trim(versuch(['postconf', '-h', 'authorized_submit_users'])[1]) === $regel) {
+        return;
+    }
+    // Erst PHP neu laden, dann das alte sendmail sperren
+    $befehl = 'systemctl reload ' . implode(' ', array_map(escapeshellarg(...), $dienste)) . ' 2>/dev/null; systemctl try-restart "sernuvio-site-*.service"; sleep 5; postconf -e '
+        . escapeshellarg('authorized_submit_users = ' . $regel) . ' && systemctl reload postfix';
+    versuch(['/usr/bin/systemd-run', '--quiet', '--collect', '--on-active=5', '/bin/sh', '-c', $befehl]);
+}
+
 /** Warteschlange von Postfix. @return list<array{id: string, queue: string, time: int, size: int, sender: string, recipients: list<array{address: string, reason: string}>}> */
 function warteschlange(): array
 {
@@ -499,6 +639,13 @@ if ($aktion === 'queue') {
     arsort($absender);
     usort($alle, static fn (array $a, array $b): int => $b['time'] <=> $a['time']);
     echo json_encode(['total' => count($alle), 'senders' => (object) array_slice($absender, 0, 10, true), 'messages' => array_slice($alle, 0, 200)],
+        JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";
+    exit(0);
+}
+if ($aktion === 'log') {
+    $nur = $daten['domains'] ?? null;
+    $nur === null || is_array($nur) || fail('Ungültige Domains.');
+    echo json_encode(protokoll(protokollZeilen(), substr((string) ($daten['query'] ?? ''), 0, 200), $nur === null ? null : array_map(strval(...), array_values($nur))),
         JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";
     exit(0);
 }
@@ -697,7 +844,9 @@ foreach (absender($domains, $jede, $aliase) as $quelle => $wer) {
     $zeilenAbsender .= $quelle . ' ' . implode(', ', $wer) . "\n";
 }
 schreiben(POSTFIX_SENDER, $zeilenAbsender, 0644);
-schreiben(POSTFIX_LIMITS, '* ' . $grenze($daten['send_limit_default'] ?? 0, 'Vorgabe') . "\n" . $grenzen, 0644);
+$webGrenze = $grenze($daten['web_limit'] ?? 0, 'Webseiten');
+$zeilenWeb = 'web:* ' . $webGrenze . "\n" . (webKonto() === '' ? '' : 'web:' . webKonto() . ' ' . $webGrenze . "\n");
+schreiben(POSTFIX_LIMITS, '* ' . $grenze($daten['send_limit_default'] ?? 0, 'Vorgabe') . "\n" . $zeilenWeb . $grenzen, 0644);
 
 // Passwörter für Dovecot, immer alle sieben Felder: die userdb (passwd-file) findet Zeilen mit nur
 // Benutzer und Passwort sonst nicht. uid, gid und home kommen aus default_fields; das Kontingent
@@ -783,6 +932,7 @@ lauf(['postmap', 'hash:' . POSTFIX_MAILBOXES]);
 lauf(['postmap', 'hash:' . POSTFIX_ALIASES]);
 lauf(['postmap', 'hash:' . POSTFIX_SENDER]);
 absichern();
+webseitenLeiten();
 
 foreach (['postfix', 'dovecot', 'opendkim', 'rspamd'] as $dienst) {
     if ($dienst === 'rspamd' && !$rspamd) {

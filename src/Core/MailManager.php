@@ -319,10 +319,11 @@ final class MailManager
      * @param list<array{domain: string, local_part: string, destination: string}> $aliase
      * @return array<string, mixed>
      */
-    public static function state(array $domains, array $konten, array $aliase, int $sendLimit = self::SEND_LIMIT): array
+    public static function state(array $domains, array $konten, array $aliase, int $sendLimit = self::SEND_LIMIT, int $webLimit = self::SEND_LIMIT): array
     {
         return [
             'send_limit_default' => $sendLimit,
+            'web_limit' => $webLimit,
             'domains' => array_map(static fn (array $d): array => [
                 'domain' => $d['domain'],
                 'dkim_selector' => $d['dkim_selector'],
@@ -366,9 +367,9 @@ final class MailManager
             ];
         }
 
-        $grenze = self::defaultSendLimit();
-        self::run(self::state($domains, $repo->accounts(), $repo->aliases(), $grenze));
-        SecuritySettings::save([self::APPLIED => (string) $grenze]);
+        self::run(self::state($domains, $repo->accounts(), $repo->aliases(), self::defaultSendLimit(), self::webLimit()));
+        SecuritySettings::save([self::APPLIED => self::wanted()]);
+        MailSetup::refresh();
     }
 
     public static function defaultSendLimit(): int
@@ -376,19 +377,51 @@ final class MailManager
         return max(0, (int) App::config('mail.send_limit', self::SEND_LIMIT));
     }
 
+    /** Mails je Stunde und Webseite; Webseiten ohne eigenes Konto teilen sich die Grenze. 0 = keine. */
+    public static function webLimit(): int
+    {
+        return max(0, (int) App::config('mail.web_limit', self::SEND_LIMIT));
+    }
+
+    /** Was der Helfer umgesetzt haben muss. Eine neue PHP-Version braucht die Umleitung ebenfalls. */
+    private static function wanted(): string
+    {
+        return self::defaultSendLimit() . ' ' . self::webLimit() . ' ' . count(glob('/etc/php/*/fpm/conf.d', GLOB_ONLYDIR) ?: []);
+    }
+
+    /**
+     * Anmeldename des Sendelimits, wie ihn ein Mensch versteht: bei Webseiten die Domain.
+     *
+     * @param list<array<string, mixed>> $websites
+     */
+    public static function senderName(string $login, array $websites): string
+    {
+        if (!str_starts_with($login, 'web:')) {
+            return $login;
+        }
+        foreach ($websites as $w) {
+            if ($login === 'web:' . SiteIsolation::account($w)) {
+                return (string) $w['domain'];
+            }
+        }
+
+        return t('mail.web_shared');
+    }
+
     /** Planer: nach einem Update und nach einer anderen Vorgabe einmal an Postfix übergeben, Zählerstände merken. */
     public static function tick(): void
     {
-        if (!is_file('/usr/local/sbin/' . self::HELPER) || (new MailRepository())->domains() === []) {
+        // Auch ohne Postfächer: Webseiten verschicken trotzdem Mails
+        if (!is_file('/usr/local/sbin/' . self::HELPER) || !is_file('/etc/postfix/sernuvio_virtual_domains')) {
             return;
         }
-        if (SecuritySettings::get(self::APPLIED) !== (string) self::defaultSendLimit()) {
+        if (SecuritySettings::get(self::APPLIED) !== self::wanted()) {
             self::sync();
         }
         $stand = self::command(['action' => 'sending']);
         @file_put_contents(App::root() . '/storage/mail-sending.json', json_encode((object) $stand), LOCK_EX);
         $gebremst = self::blocked($stand, time() - 3600);
-        (new NotificationManager())->mailLimit(array_keys($gebremst));
+        (new NotificationManager())->mailLimit(array_map(static fn (string|int $wer): string => self::senderName((string) $wer, (new \Sernuvio\Repositories\WebsiteRepository())->all()), array_keys($gebremst)));
     }
 
     /**
@@ -435,6 +468,26 @@ final class MailManager
                     (array) $m['recipients'])], (array) ($r['messages'] ?? [])))];
     }
 
+    /**
+     * Was aus Mails wurde, aus dem Protokoll von Postfix, neueste zuerst.
+     *
+     * @param ?list<string> $domains null = alle (Administratoren)
+     * @return list<array{time: string, from: string, to: string, state: string, reason: string}>
+     */
+    public static function log(string $query, ?array $domains): array
+    {
+        if ($domains === []) {
+            return [];
+        }
+
+        return array_values(array_map(static function (array $m): array {
+            $zeit = strtotime((string) $m['time']);
+
+            return ['time' => $zeit === false ? (string) $m['time'] : date('d.m.Y H:i:s', $zeit), 'from' => (string) $m['from'], 'to' => (string) $m['to'],
+                'state' => in_array($m['state'], ['sent', 'deferred', 'bounced', 'rejected'], true) ? $m['state'] : 'deferred', 'reason' => (string) $m['reason']];
+        }, array_filter(self::command(['action' => 'log', 'query' => mb_substr(trim($query), 0, 200), 'domains' => $domains]), is_array(...))));
+    }
+
     public static function flushQueue(): void
     {
         self::command(['action' => 'queue-flush']);
@@ -446,7 +499,7 @@ final class MailManager
         return (int) (self::command(['action' => 'queue-delete'] + ($sender === null ? ['id' => $id] : ['sender' => $sender]))['deleted'] ?? 0);
     }
 
-    /** @param array<string, string> $auftrag @return array<string, mixed> */
+    /** @param array<string, mixed> $auftrag @return array<string, mixed> */
     private static function command(array $auftrag): array
     {
         $r = ProcessRunner::run(['sudo', '-n', '/usr/local/sbin/' . self::HELPER], null, ['PATH' => '/usr/sbin:/usr/bin:/sbin:/bin'], 60, 4194304,

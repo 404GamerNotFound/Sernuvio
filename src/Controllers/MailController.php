@@ -15,6 +15,7 @@ use Sernuvio\Core\Input;
 use Sernuvio\Core\MailActions;
 use Sernuvio\Core\MailManager;
 use Sernuvio\Core\MailQuota;
+use Sernuvio\Core\MailSetup;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\MailRepository;
@@ -63,6 +64,7 @@ final class MailController
             'webmail' => is_file('/opt/sernuvio-webmail/current/public_html/index.php'),
             'verbrauch' => MailManager::usage(),
             'versand' => MailManager::sending(),
+            'mailHost' => MailSetup::host(),
             'sendeVorgabe' => MailManager::defaultSendLimit(),
             'darfKontingent' => Auth::isAdmin() || MailQuota::limited($grenzen),
             'kontingent' => $eigenes,
@@ -227,7 +229,7 @@ final class MailController
         }
         // Auch der Administrator bleibt im Paket des Kunden; mehr gibt es über die Grenzen am Benutzer
         if ($quelle !== null && $kontingent !== $alt) {
-            $this->abbrechenBei(MailQuota::sizeProblem($kontingent, $alt, $quelle['limits'], MailQuota::usage((int) $quelle['user']['id'])));
+            $this->abbrechenBei(MailQuota::sizeProblem($kontingent, $alt, $quelle['limits'], $quelle['used']));
         }
         $weiter = MailManager::mailboxForward(Input::text('forward_to'), $adresse);
         if ($weiter === null) {
@@ -283,8 +285,51 @@ final class MailController
             'title' => t('mail_queue.title'),
             'breadcrumb' => [['label' => t('mail.title'), 'url' => '/mail'], ['label' => t('mail_queue.title')]],
             'queue' => $stand,
+            'web' => self::websiteSending(),
+            'webLimit' => MailManager::webLimit(),
             'error' => $fehler,
         ]);
+    }
+
+    /** Zustellprotokoll. Kunden sehen nur Mails ihrer eigenen Domains. */
+    public function log(array $params = []): void
+    {
+        if (!CustomerAccess::may('mail')) {
+            Flash::set('error', t('mail.no_access'));
+            Response::redirect('/');
+        }
+        $domains = Auth::isAdmin() ? null : array_values(array_map(static fn (array $d): string => (string) $d['domain'], $this->visibleDomains(new MailRepository())));
+        $suche = mb_substr(trim((string) ($_GET['q'] ?? '')), 0, 200);
+        $eintraege = null;
+        $fehler = '';
+        try {
+            $eintraege = MailManager::log($suche, $domains);
+        } catch (RuntimeException $e) {
+            $fehler = $e->getMessage();
+        }
+        View::render('mail/log', [
+            'title' => t('mail_log.title'),
+            'breadcrumb' => [['label' => t('mail.title'), 'url' => '/mail'], ['label' => t('mail_log.title')]],
+            'query' => $suche,
+            'entries' => $eintraege,
+            'error' => $fehler,
+        ]);
+    }
+
+    /** Einrichtungsprofil eines Postfachs für iPhone, iPad und Mac. */
+    public function profile(array $params = []): void
+    {
+        $konto = array_values(array_filter((new MailRepository())->accounts(), static fn (array $k): bool => (int) $k['id'] === (int) ($params['id'] ?? 0)))[0] ?? null;
+        $host = MailSetup::host();
+        if ($konto === null || $host === '') {
+            Flash::set('error', t($konto === null ? 'mail.not_found' : 'mail.setup_no_host'));
+            Response::redirect('/mail');
+        }
+        $this->erlaubt((string) $konto['domain']);
+        header('Content-Type: application/x-apple-aspen-config');
+        header('Content-Disposition: attachment; filename="mail.mobileconfig"');
+        header('Cache-Control: no-store');
+        echo MailSetup::appleProfile($konto['local_part'] . '@' . $konto['domain'], $host);
     }
 
     public function flushQueue(array $params = []): void
@@ -305,6 +350,21 @@ final class MailController
 
             return t('mail_queue.deleted', ['count' => (string) $zahl]);
         });
+    }
+
+    /** Mails von Webseiten: Name, je Stunde, je Tag, gebremst. @return list<array{name: string, hour: int, day: int, blocked: bool}> */
+    private static function websiteSending(): array
+    {
+        $websites = (new \Sernuvio\Repositories\WebsiteRepository())->all();
+        $aus = [];
+        foreach (MailManager::sending() as $wer => $z) {
+            if (str_starts_with((string) $wer, 'web:')) {
+                $aus[] = ['name' => MailManager::senderName((string) $wer, $websites), 'hour' => $z['hour'], 'day' => $z['day'], 'blocked' => $z['blocked_at'] > time() - 3600];
+            }
+        }
+        usort($aus, static fn (array $a, array $b): int => $b['day'] <=> $a['day']);
+
+        return $aus;
     }
 
     private function queueAction(callable $vorgang): never

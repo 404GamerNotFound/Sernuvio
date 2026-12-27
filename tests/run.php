@@ -904,7 +904,7 @@ pruefe('Mail: Zustand mit Zusatzfeldern und Vorgaben', static function (): void 
 // --- DNS-Vorlagen ---
 pruefe('DNS-Vorlagen: Standardeinträge mit gültigen Inhalten', static function (): void {
     $liste = \Sernuvio\Core\DnsTemplates::build('Example.com', '192.0.2.10', '2001:db8::10', 'mail.example.com', null);
-    gleich(8, count($liste), 'ohne DKIM: A, AAAA, MX, SPF, DMARC, CAA und A/AAAA für mail.example.com');
+    gleich(10, count($liste), 'ohne DKIM: A, AAAA, MX, zweimal SRV, SPF, DMARC, CAA und A/AAAA für mail.example.com');
     $namen = array_map(static fn (array $v): string => $v['type'] . ' ' . $v['name'], $liste);
     wahr(in_array('CAA example.com.', $namen, true), 'CAA am Apex');
     wahr(in_array('A example.com.', $namen, true), 'A am Apex mit Punkt');
@@ -3816,7 +3816,7 @@ pruefe('FTP-Zugänge: Namen, Ordner und Liste für den Helfer', static function 
     gleich([true, true, false, false, false, false], array_map($f::validName(...), ['web', 'a.b-1', 'Web', 'a:b', '-x', "a\n"]));
     gleich(['', 'wp-content/uploads', null, null, null], array_map($f::path(...), ['/', '/wp-content/uploads/', '../x', 'a//b', '.git']));
     $z = ['username' => 'web@a.test', 'website_id' => 3, 'website_domain' => 'a.test', 'website_document_root' => '/var/www/vhosts/a.test/', 'path' => '', 'secret_hash' => '$6$x', 'website_status' => 'active', 'hosting_server_id' => null];
-    gleich([['name' => 'web@a.test', 'id' => 3, 'domain' => 'a.test', 'root' => '/var/www/vhosts/a.test', 'sub' => '', 'hash' => '$6$x']],
+    gleich([['name' => 'web@a.test', 'id' => 3, 'domain' => 'a.test', 'origin' => 'a.test', 'root' => '/var/www/vhosts/a.test', 'sub' => '', 'hash' => '$6$x']],
         $f::accounts([$z, ['website_status' => 'suspended'] + $z, ['hosting_server_id' => 'zwei'] + $z]));
 });
 
@@ -3860,6 +3860,158 @@ pruefe('Mail: der Dienst für das Sendelimit zählt Empfänger je Stunde', stati
     unlink($db);
     gleich(['DUNNO', 'DUNNO', 'DUNNO', '450 4', 'DUNNO', 'DUNNO', 'DUNNO'], array_values($antworten));
     gleich(['info@a.test'], $gesperrt);
+});
+
+pruefe('cPanel-Umzug: Bestand, Zone, Weiterleitungen und Kennwörter', static function (): void {
+    $c = \Sernuvio\Core\CpanelDetails::class;
+    $konten = ['data' => ['acct' => [
+        ['user' => 'muster', 'domain' => 'muster.test', 'email' => 'Chef@muster.test, zwei@x.test', 'plan' => 'Gross', 'suspended' => 0, 'disklimit' => '5120M', 'maxsql' => '10', 'maxpop' => 'unlimited', 'maxaddons' => '3'],
+        ['user' => 'root;x', 'domain' => 'b.test'], ['user' => 'zu', 'plan' => 'undefined', 'suspended' => 1]]]];
+    $d = static fn (string $name, string $art, string $root, string $user = 'muster'): array => ['domain' => $name, 'domain_type' => $art, 'docroot' => $root, 'user' => $user, 'php_version' => 'ea-php82'];
+    $domains = ['data' => ['domains' => [
+        $d('muster.test', 'main', '/home/muster/public_html'), $d('zusatz.test', 'addon', '/home/muster/public_html/zusatz.test'),
+        $d('zusatz.muster.test', 'sub', '/home/muster/public_html/zusatz.test'), $d('blog.muster.test', 'sub', '/home2/muster/blog'),
+        $d('alias.test', 'parked', '/home/muster/public_html'), $d('zu.test', 'main', '/home/zu/../root', 'zu'), $d('fremd.test', 'main', '/home/b/x', 'root;x')]]];
+    $dbs = ['muster' => ['result' => ['data' => [['database' => 'muster_wp1', 'users' => ['muster_wp', 'x y']], ['database' => 'Muster-GROSS', 'users' => []]]]]];
+    $pops = ['muster' => ['result' => ['data' => [['email' => 'info@muster.test'], ['email' => 'info@zusatz.test'], ['email' => '../x@muster.test'], ['email' => 'muster']]]]];
+    $sites = array_column($c::parse($konten, $domains, $dbs, $pops), null, 'domain');
+    $namen = array_keys($sites);
+    sort($namen);
+    gleich(['blog.muster.test', 'muster.test', 'zu.test', 'zusatz.test'], $namen, 'Unterdomain einer Zusatzdomain und Alias sind keine eigenen Webseiten');
+    $m = $sites['muster.test'];
+    gleich([['alias.test'], [['name' => 'muster_wp1', 'users' => ['muster_wp']]], ['info'], ['zusatz.test'], '8.2'], [$m['aliases'], $m['databases'], $m['mailboxes'], $m['excludes'], $m['php']]);
+    gleich(['chef@muster.test', ['max_disk_mb' => 5120, 'max_databases' => 10, 'max_mailboxes' => 0, 'max_websites' => 4]], [$m['customer']['email'], $m['plan']['limits']]);
+    gleich(['muster.test', '/home2/muster', []], [$sites['blog.muster.test']['parent'], $sites['blog.muster.test']['home'], $sites['blog.muster.test']['databases']]);
+    gleich(['suspended', '', null, null], [$sites['zu.test']['status'], $sites['zu.test']['root'], $sites['zu.test']['plan'], $sites['zu.test']['customer']], 'Pfad nach oben abgewiesen');
+
+    $zone = $c::records(['data' => ['zone' => [['record' => [['type' => 'SOA', 'name' => 'muster.test.'], ['type' => 'A', 'name' => 'muster.test.', 'address' => '192.0.2.1'],
+        ['type' => 'A', 'name' => 'cpanel.muster.test.', 'address' => '192.0.2.1'], ['type' => 'MX', 'name' => 'muster.test.', 'exchange' => 'muster.test', 'preference' => '0'],
+        ['type' => 'TXT', 'name' => 'muster.test.', 'txtdata' => 'v=spf1 ip4:192.0.2.1 -all']]]]]], 'muster.test');
+    gleich(['A', 'MX', 'TXT'], array_column($zone, 'type'));
+    $r = \Sernuvio\Core\PleskDetails::rrsets('muster.test.', $zone, ['192.0.2.1'], '198.51.100.7', '');
+    gleich(2, $r['replaced'], 'Adresse und SPF umgeschrieben');
+    gleich(['info' => ['a@x.test', 'b@x.test']], $c::forwards("info@muster.test: a@x.test, b@x.test\n*: muster\nprog@muster.test: \"|/usr/bin/php x\"\nweg@muster.test: :fail: nein\n", 'muster.test'));
+    $hash = '$6$salz$' . str_repeat('a', 86);
+    gleich(['info' => $hash], $c::shadow("info:$hash:17000::::::\nalt:\$1\$x\$abc:1::::::\n"));
+});
+
+pruefe('Domain ändern: Konto bleibt, Ordner und Namen ziehen mit', static function (): void {
+    $i = \Sernuvio\Core\SiteIsolation::class;
+    $r = \Sernuvio\Core\WebsiteRename::class;
+    $basis = dirname(\Sernuvio\Core\GitManager::websiteDir('x'));
+    $site = ['id' => 7, 'domain' => 'alt.test', 'aliases' => 'www.alt.test neu.test', 'ssl_enabled' => 1, 'document_root' => $basis . '/alt.test/httpdocs', 'origin_domain' => null];
+    $neu = $r::renamed($site, 'neu.test', true);
+    gleich(['neu.test', 'www.alt.test alt.test', $basis . '/neu.test/httpdocs', 0], [$neu['domain'], $neu['aliases'], $neu['document_root'], $neu['ssl_enabled']]);
+    gleich($i::account($site), $i::account($neu), 'gleiches Systemkonto');
+    gleich(\Sernuvio\Core\FpmPool::name($site), \Sernuvio\Core\FpmPool::name($neu), 'gleicher PHP-Pool');
+    // Isoliert: Der Pfad hängt am Konto, nicht an der Domain. Auch nach der zweiten Änderung
+    $iso = ['document_root' => $i::root($site)] + $site;
+    $zwei = $r::renamed($r::renamed($iso, 'neu.test', false), 'dritte.test', false);
+    wahr($i::enabled($zwei) && $zwei['document_root'] === $iso['document_root'] && $zwei['origin_domain'] === 'alt.test' && $zwei['aliases'] === 'www.alt.test', 'bleibt isoliert');
+    // Eigener Ordner außerhalb bleibt, ein ähnlich beginnender Name auch
+    gleich('/srv/web', $r::renamed(['document_root' => '/srv/web'] + $site, 'neu.test', false)['document_root']);
+    gleich($basis . '/alt.test2/x', $r::renamed(['document_root' => $basis . '/alt.test2/x'] + $site, 'neu.test', false)['document_root']);
+});
+
+pruefe('Mailkontingent: bei Wiederverkäufern gilt die engere Grenze', static function (): void {
+    $q = \Sernuvio\Core\MailQuota::class;
+    $werte = static fn (int $grenze, int $belegt): array => ['limits' => array_fill_keys($q::LIMITS, $grenze), 'used' => array_fill_keys($q::COUNTED, $belegt)];
+    gleich([10, 9], [($e = $q::tighter($werte(5, 1), $werte(10, 9)))['limits']['max_mailboxes'], $e['used']['max_mailboxes']], 'Gruppe ist fast voll');
+    gleich([5, 1], [($e = $q::tighter($werte(5, 1), $werte(0, 900)))['limits']['max_mailboxes'], $e['used']['max_mailboxes']], 'ohne Grenze der Gruppe');
+    gleich([10, 10], [($e = $q::tighter($werte(0, 1), $werte(10, 10)))['limits']['max_mailboxes'], $e['used']['max_mailboxes']], 'Kunde ohne eigene Grenze');
+});
+
+pruefe('Mail: Webseiten werden am Konto ihrer Verbindung erkannt und gezählt', static function (): void {
+    $dir = sys_get_temp_dir() . '/sv-pol-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    $ich = posix_getpwuid(posix_geteuid())['name'];
+    // 40000 → 25 gehört dem laufenden Konto; 40001 ist die Gegenseite (Postfix, root) und darf nicht zählen
+    file_put_contents($dir . '/tcp', "  sl  local_address rem_address st\n   0: 0100007F:9C40 0100007F:0019 01 00000000:00000000 00:00000000 00000000 " . posix_geteuid() . " 0 1\n   1: 0100007F:0019 0100007F:9C41 01 0:0 0:0 0 0 0 2\n");
+    file_put_contents($dir . '/tcp6', "  sl\n   0: 00000000000000000000000001000000:9C42 00000000000000000000000001000000:0019 01 0:0 0:0 0 " . posix_geteuid() . " 0 3\n");
+    $frage = static fn (string $ip, int $port, int $zahl): string => "protocol_state=DATA\nsasl_username=\nclient_address=$ip\nclient_port=$port\nrecipient_count=$zahl\n\n";
+    $lauf = static function (string $grenzen, string $fragen) use ($dir): array {
+        file_put_contents($dir . '/limits', $grenzen);
+        $p = proc_open([PHP_BINARY, dirname(__DIR__) . '/deploy/sernuvio-mail-policy'], [['pipe', 'r'], ['pipe', 'w'], STDERR], $r, null,
+            ['SERNUVIO_POLICY_LIMITS' => $dir . '/limits', 'SERNUVIO_POLICY_DB' => $dir . '/db', 'SERNUVIO_POLICY_PROC' => $dir]);
+        fwrite($r[0], $fragen);
+        fclose($r[0]);
+        preg_match_all('/^action=(\S+)/m', (string) stream_get_contents($r[1]), $m);
+        proc_close($p);
+
+        return $m[1];
+    };
+    $alle = $frage('127.0.0.1', 40000, 4) . $frage('::1', 40002, 2) . $frage('127.0.0.1', 40001, 99) . $frage('203.0.113.5', 40000, 99) . $frage('::1', 40002, 1);
+    gleich(['DUNNO', '450', 'DUNNO', 'DUNNO', 'DUNNO'], $lauf("* 1\nweb:* 5\nweb:$ich 5\n", $alle), 'gemeinsames Konto, IPv4 und IPv6 zusammen');
+    gleich(['DUNNO', 'DUNNO', 'DUNNO', 'DUNNO', 'DUNNO'], $lauf("* 1\nweb:* 5\n", $alle), 'fremde Konten bleiben unberührt');
+    gleich(['web:' . $ich], (new PDO('sqlite:' . $dir . '/db'))->query('SELECT DISTINCT login FROM sent')->fetchAll(PDO::FETCH_COLUMN));
+    array_map(unlink(...), glob($dir . '/*'));
+    rmdir($dir);
+    $w = ['id' => 7, 'domain' => 'a.test'];
+    gleich(['a.test', t('mail.web_shared'), 'x@a.test'], [\Sernuvio\Core\MailManager::senderName('web:' . \Sernuvio\Core\SiteIsolation::account($w), [$w]),
+        \Sernuvio\Core\MailManager::senderName('web:www-data', [$w]), \Sernuvio\Core\MailManager::senderName('x@a.test', [$w])]);
+});
+
+pruefe('sernuvio-sendmail: Kopf, Empfänger und Übergabe per SMTP', static function (): void {
+    $helfer = dirname(__DIR__) . '/deploy/sernuvio-sendmail';
+    // Kleiner SMTP-Server in einem eigenen Prozess: schreibt mit und lehnt „voll@“ ab
+    $server = proc_open([PHP_BINARY, '-r', '$s = stream_socket_server("tcp://127.0.0.1:0"); echo stream_socket_get_name($s, false), "\n";
+        for ($n = 0; $n < 2; $n++) { $c = stream_socket_accept($s, 20); fwrite($c, "220 x\r\n"); $data = false;
+        while (($z = fgets($c)) !== false) { fwrite(STDERR, $z); $b = strtoupper(substr($z, 0, 4));
+            if ($data) { if ($z === ".\r\n") { $data = false; fwrite($c, "250 ok\r\n"); } continue; }
+            if ($b === "DATA") { $data = true; fwrite($c, "354 los\r\n"); } elseif ($b === "QUIT") { fwrite($c, "221 x\r\n"); break; }
+            elseif ($b === "EHLO") { fwrite($c, "250-x\r\n250 SIZE 1\r\n"); } else { fwrite($c, str_contains($z, "voll@") ? "450 voll\r\n" : "250 ok\r\n"); } } fclose($c); }'],
+        [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $rohre);
+    $adresse = trim((string) fgets($rohre[1]));
+    $senden = static function (string $mail, array $optionen) use ($helfer, $adresse): int {
+        $p = proc_open([PHP_BINARY, $helfer, ...$optionen], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $r, null, ['SERNUVIO_SENDMAIL_HOST' => $adresse]);
+        fwrite($r[0], $mail);
+        fclose($r[0]);
+        stream_get_contents($r[2]);
+
+        return proc_close($p);
+    };
+    gleich(0, $senden("To: \"Muster, A <x>\" <a@x.test>,\n b@x.test\nCc: Team: c@x.test;\nBcc: geheim@x.test\nSubject: Hallo\n\n.Punkt\nText\n", ['-t', '-i', '-fshop@a.test']), 'angenommen');
+    gleich(75, $senden("Subject: x\n\ny", ['-i', '-f', 'shop@a.test', 'voll@x.test']), 'abgelehnt: PHP erfährt es');
+    $text = (string) stream_get_contents($rohre[2]);
+    proc_close($server);
+    preg_match_all('/^RCPT TO:<(.*)>/m', $text, $an);
+    gleich(['a@x.test', 'b@x.test', 'c@x.test', 'geheim@x.test', 'voll@x.test'], $an[1]);
+    wahr(str_contains($text, "MAIL FROM:<shop@a.test>\r\n") && str_contains($text, "\r\n\r\n..Punkt\r\nText\r\n.\r\n"), 'Absender und verdoppelter Punkt');
+    wahr(!str_contains($text, 'Bcc') && str_contains($text, 'From: shop@a.test') && str_contains($text, 'Message-ID: <') && str_contains($text, "\r\nDate: "), 'Bcc fehlt, Pflichtköpfe ergänzt');
+});
+
+pruefe('Mail: Zustellprotokoll und Dateien für Mailprogramme', static function (): void {
+    $zeilen = [
+        "2026-12-27T21:00:01.123456+01:00 host postfix/qmgr[10]: ABC1234567: from=<info@a.test>, size=900, nrcpt=2 (queue active)",
+        "2026-12-27T21:00:02+01:00 host postfix/smtp[11]: ABC1234567: to=<kunde@gross.test>, relay=mx.gross.test[192.0.2.1]:25, delay=1, dsn=2.0.0, status=sent (250 ok (id 5))",
+        "Dec 27 21:00:03 host postfix/smtp[11]: ABC1234567: to=<weg@gross.test>, orig_to=<x@a.test>, relay=none, delay=1, dsn=5.1.1, status=bounced (unknown user)",
+        "Dec 27 21:00:04 host postfix/submission/smtpd[12]: connect from x",
+        "Dec 27 21:00:05 host postfix/smtpd[12]: NOQUEUE: reject: RCPT from x[192.0.2.9]: 554 5.7.1 <info@b.test>: Relay access denied; from=<spam@bad.test> to=<info@b.test> proto=ESMTP helo=<x>",
+        "Dec 27 21:00:06 host postfix/cleanup[13]: DEF1234567: milter-reject: END-OF-MESSAGE from x[192.0.2.9]: 5.7.1 Spam message rejected; from=<spam@bad.test> to=<info@a.test> proto=ESMTP",
+        'Dec 27 21:00:07 host sshd[1]: status=sent (egal)',
+    ];
+    $code = 'putenv("SERNUVIO_MAIL_TEST=functions"); require $argv[1]; $z = json_decode($argv[2], true);'
+        . 'echo "\n#", json_encode([protokoll($z, "", null), protokoll($z, "KUNDE@", null), protokoll($z, "", ["b.test"]), protokoll($z, "", [])]);';
+    ['output' => $text] = \Sernuvio\Core\ProcessRunner::run([PHP_BINARY, '-r', $code, '--', dirname(__DIR__) . '/deploy/sernuvio-mail', json_encode($zeilen)], null, [], 20);
+    [$alle, $suche, $b, $keine] = json_decode(substr($text, strrpos($text, "\n#") + 2), true);
+    gleich(['rejected', 'rejected', 'bounced', 'sent'], array_column($alle, 'state'), 'neueste zuerst');
+    gleich([['time' => '2026-12-27T21:00:02+01:00', 'from' => 'info@a.test', 'to' => 'kunde@gross.test', 'state' => 'sent', 'reason' => '250 ok (id 5)']], $suche);
+    gleich(['info@b.test'], array_column($b, 'to'), 'Kunde sieht nur seine Domain');
+    gleich([], $keine);
+
+    $m = \Sernuvio\Core\MailSetup::class;
+    foreach ([$m::thunderbird('a&b.test', 'mail.a.test'), $m::outlook('mail.a.test'), $m::appleProfile('info@a.test', 'mail.a.test')] as $xml) {
+        $x = simplexml_load_string($xml);
+        wahr($x !== false && str_contains($xml, 'mail.a.test') && str_starts_with($xml, '<?xml'), 'gültiges XML');
+    }
+    $config = ['log_bases' => ['/var/www/vhosts'], 'socket_bases' => ['/run/php']];
+    foreach (['nginx', 'apache'] as $server) {
+        foreach ([0, 31005] as $port) {
+            $conf = vhostFuerTest($server, ['nodePort' => $port, 'errorPages' => [], 'robots' => ['serve' => false, 'noindex' => false, 'mail' => true]]);
+            wahr(str_contains($conf, 'mail-autodiscover.xml'), $server . ' liefert die Dateien aus');
+            gleich(null, checkContent($conf, $config), $server . ' besteht die Positivliste');
+        }
+    }
 });
 
 pruefe('Eigenes Zertifikat: Schlüssel, Namen, Kette und Laufzeit', static function (): void {

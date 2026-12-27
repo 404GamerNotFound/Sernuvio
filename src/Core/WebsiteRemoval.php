@@ -24,6 +24,12 @@ final class WebsiteRemoval
     /** @return list<string> Was übrig blieb, als fertige Sätze */
     public static function run(array $site): array
     {
+        return [...self::local($site), ...self::forget($site)];
+    }
+
+    /** Alles auf diesem Server, der Eintrag im Panel bleibt. Auch für die alte Fassung nach einem Umzug. @return list<string> */
+    public static function local(array $site): array
+    {
         $id = (int) $site['id'];
         $domain = (string) $site['domain'];
         if (CmsInstaller::busy($id) && $site['status'] === 'active') {
@@ -78,7 +84,7 @@ final class WebsiteRemoval
             $versuch(t('website.tab_ssl'), static fn () => (new CertManager())->forgetDomain($domain));
         }
 
-        return [...$rest, ...self::forget($site)];
+        return $rest;
     }
 
     /**
@@ -198,7 +204,7 @@ final class WebsiteRemoval
     }
 
     /** Nur ein Wunsch: sernuvio-apply prüft Domain und Ordner selbst und löscht als root. */
-    private static function purge(string $domain, bool $dateien, string $root): void
+    public static function purge(string $domain, bool $dateien, string $root): void
     {
         if (trim((string) App::config('hosting.apply_command', '')) === '') {
             throw new RuntimeException(t('msg.kein_befehl_konfiguriert_hosting_apply_com'));

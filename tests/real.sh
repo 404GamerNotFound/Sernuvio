@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Spielt Sernuvio auf einem frischen Server mit den echten Programmen durch. NUR auf einem Wegwerfserver:
+# Es richtet alles ein und ändert das ganze System. Zwei Server, damit die Wiederherstellung wirklich umzieht:
+#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster  /tmp/uebergabe
+#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh zweiter /tmp/uebergabe    (Ordner vom ersten)
+# .github/workflows/real.yml macht das auf zwei Maschinen von GitHub.
+set -u
+[ "${SERNUVIO_REAL_TEST:-}" = wegwerfserver ] && [ "$(id -u)" = 0 ] || { echo "Nur auf einem Wegwerfserver, siehe Kopf der Datei."; exit 1; }
+rolle="${1:-}"; ueber="${2:-}"
+case "$rolle" in erster|zweiter) ;; *) echo "erster oder zweiter"; exit 1 ;; esac
+[ -n "$ueber" ] || { echo "Ordner für die Übergabe fehlt"; exit 1; }
+hier="$(cd "$(dirname "$0")/.." && pwd)"; p=/opt/sernuvio
+gut=0; schlecht=0
+ok() { gut=$((gut+1)); echo "ok      $1"; }
+nein() { schlecht=$((schlecht+1)); echo "FEHLER  $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | tail -n 25 | sed 's/^/        /'; }
+gleich() { if [ "$2" = "$3" ]; then ok "$1"; else nein "$1" "erwartet: $2
+bekommen: $3"; fi; }
+hat() { case "$3" in *"$2"*) ok "$1" ;; *) nein "$1" "fehlt: $2
+in: $3" ;; esac; }
+panel() { (cd "$p" && runuser -u sernuvio -- env SERNUVIO_REAL_TEST=wegwerfserver php tests/real.php "$@" 2>&1); }
+seite() { curl -sS --max-time 20 --resolve "$1:80:127.0.0.1" "http://$1${2:-/}" 2>&1; }
+warte() { local i; for ((i = 0; i < $1; i++)); do eval "$2" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+kw="$(openssl rand -hex 12)"
+
+echo "== Einrichten"
+mkdir -p "$p"; cp -a "$hier/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
+(composer dump-autoload --quiet || true) 2>/dev/null
+SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --server-name=server.sernuvio.test --mysql-local --with-ftp \
+    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics --without-webmail --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
+code=$?
+[ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
+nginx -t >/dev/null 2>&1 && ok "nginx nimmt die Konfiguration an" || nein "nginx -t" "$(nginx -t 2>&1)"
+
+k="$(mktemp)"
+form() { # Pfad, Felder …
+    local pfad="$1" csrf; shift
+    csrf="$(curl -ks -b "$k" -c "$k" "https://127.0.0.1:8443${von:-/websites}" | grep -o 'name="_token" value="[^"]*"' | head -n 1 | cut -d'"' -f4)"
+    local f a=(--data-urlencode "_token=$csrf"); for f in "$@"; do a+=(--data-urlencode "$f"); done
+    curl -ks -b "$k" -c "$k" -o /dev/null -w '%{http_code} %{redirect_url}' "${a[@]}" "https://127.0.0.1:8443$pfad"
+}
+meldung() { curl -ks -b "$k" -c "$k" "https://127.0.0.1:8443$1" | sed -n 's/.*class="alert[^>]*>//p' | sed 's/<[^>]*>//g' | head -n 5; }
+anlegen() {
+    form /websites "name=$1" "domain=$1" starter=empty isolation=1 > /dev/null
+    gleich "$1 angelegt und getrennt" ja "$(panel isoliert "$1")"
+    [ "$(panel isoliert "$1")" = ja ] || { meldung /websites; journalctl -n 30 --no-pager; }
+    gleich "$1 aktiv" active "$(panel aktiv "$1" | tail -n 1)"
+}
+anmelden() { von=/login form /login email=admin@sernuvio.test "password=$1" > /dev/null; hat "Anmeldung" 302 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"; }
+inhalt() { # Domain, Datenbank
+    local r u; r="$(panel site "$1" document_root)"; u="$(panel site "$1" konto)"
+    runuser -u "$u" -- sh -c "echo 'Inhalt von $1' > '$r/index.html'; echo '<?php echo get_current_user(), \" \", posix_geteuid();' > '$r/wer.php'" || nein "$1: Inhalt schreiben"
+    form "/websites/$(panel site "$1" id)/databases" "name=$2" > /dev/null
+    mysql "sv_$2" -e "CREATE TABLE t (w VARCHAR(50)); INSERT INTO t VALUES ('Größe $2')" || nein "$1: Datenbank" "$(meldung /websites)"
+}
+
+if [ "$rolle" = erster ]; then
+    install -d -m 0777 "$ueber"; install -d -m 0700 "$ueber/ablage"; install -d -o sernuvio -g sernuvio -m 0700 "$ueber/paket"
+    anmelden "$kw"
+    echo "== Webseiten"
+    anlegen a.test; anlegen b.test; inhalt a.test eins; inhalt b.test zwei
+    hat "a.test antwortet" 'Inhalt von a.test' "$(seite a.test)"
+    ka="$(panel site a.test konto)"; ra="$(panel site a.test document_root)"; rb="$(panel site b.test document_root)"
+    gleich "PHP läuft als eigenes Konto" "$(id -u "$ka")" "$(seite a.test /wer.php | awk '{print $NF}')"
+    runuser -u "$ka" -- cat "$rb/index.html" >/dev/null 2>&1 && nein "a.test darf b.test lesen" || ok "a.test kommt nicht an b.test"
+    runuser -u "$ka" -- cat /etc/sernuvio/secret "$p/storage/sernuvio.sqlite" >/dev/null 2>&1 && nein "a.test liest das Panel" || ok "a.test kommt nicht ans Panel"
+
+    echo "== Mail"
+    m="$(panel mail a.test post "Kennwort-$kw")"; case "$m" in *Fatal*|*Exception*) nein "Postfach" "$m" ;; *) ok "Postfach" ;; esac
+    ss -ltn | grep -q ':25 ' && ok "Postfix läuft" || nein "Postfix" "$(journalctl -u 'postfix*' -n 20 --no-pager)"
+    postfix check 2>/tmp/pc && ok "postfix check" || nein "postfix check" "$(cat /tmp/pc)"
+    cat > "$ra/mail.php" <<'P'
+<?php $n = (int) $_GET['n']; $o = 0; for ($i = 0; $i < $n; $i++) { $o += mail('post@a.test', 'Test ' . $_GET['t'] . $i, "Hallo\n.\nEnde", 'From: web@a.test') ? 1 : 0; } echo $o, ' angenommen';
+P
+    chown "$ka" "$ra/mail.php"
+    gleich "Webseite verschickt" '1 angenommen' "$(seite a.test '/mail.php?n=1&t=eins')"
+    warte 20 "grep -rqs 'Test eins0' /var/vmail/a.test/post" && ok "Mail liegt im Postfach" || nein "Mail kam nicht an" "$(postqueue -p; journalctl -t postfix/smtpd -t postfix/lmtp -t postfix/pipe -t dovecot -n 25 --no-pager)"
+    grep -rqs '^Ende' /var/vmail/a.test/post && ok "Text nach einer Zeile mit Punkt bleibt" || nein "Text abgeschnitten"
+    hat "Im Mailprotokoll" '"state":"sent"' "$(panel maillog post@a.test)"
+    viele="$(seite a.test '/mail.php?n=230&t=viele' | awk '{print $1}')"
+    [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 230 ] && ok "Grenze greift ($viele von 230)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t postfix/smtpd -n 10 --no-pager)"
+    printf 'Subject: x\n\nx\n' | runuser -u "$ka" -- timeout 10 python3 -c "import socket;s=socket.create_connection(('127.0.0.1',25),5);print(s.recv(99))" >/dev/null 2>&1 && nein "Webseite erreicht Port 25 an der Grenze vorbei" || ok "Port 25 ist für Webseiten zu"
+    hat "autoconfig für Thunderbird" '<incomingServer' "$(seite a.test /.well-known/autoconfig/mail/config-v1.1.xml)"
+    hat "autodiscover für Outlook" '<Protocol>' "$(curl -sS --resolve a.test:80:127.0.0.1 -d '<x/>' http://a.test/autodiscover/autodiscover.xml 2>&1)"
+
+    echo "== FTP und SFTP"
+    warte 60 "[ -s /etc/proftpd/conf.d/sernuvio.conf ]"
+    f="$(panel ftp a.test dateien "Ftp-$kw")"; [[ "$f" =~ ^[0-9]+$ ]] && ok "Zugang angelegt" || nein "Zugang" "$f"
+    proftpd -t >/tmp/pt 2>&1 && ok "ProFTPD nimmt die Konfiguration an" || nein "proftpd -t" "$(cat /tmp/pt)"
+    command -v lftp >/dev/null || apt-get install -y -q lftp >/dev/null 2>&1
+    echo hochgeladen > /tmp/hoch.txt
+    l="$(timeout 60 lftp -u "dateien@a.test,Ftp-$kw" -e 'set ssl:verify-certificate no; set ftp:ssl-force true; set net:max-retries 1; put /tmp/hoch.txt; ls; bye' ftp://127.0.0.1 2>&1)"
+    hat "Hochladen über FTP mit TLS" hoch.txt "$l"
+    gleich "Datei gehört der Webseite" "$ka" "$(stat -c %U "$ra/hoch.txt" 2>&1)"
+    timeout 20 curl -sS -u "dateien@a.test:Ftp-$kw" ftp://127.0.0.1/ >/dev/null 2>&1 && nein "FTP ohne Verschlüsselung geht" || ok "FTP ohne Verschlüsselung abgelehnt"
+    l="$(timeout 60 lftp -u "dateien@a.test,Ftp-$kw" -e 'set sftp:auto-confirm yes; set net:max-retries 1; ls; cat hoch.txt; ls /etc/passwd; bye' sftp://127.0.0.1:2222 2>&1)"
+    hat "SFTP" hochgeladen "$l"
+    case "$l" in *root:*) nein "SFTP kommt aus dem Ordner heraus" "$l" ;; *) ok "SFTP bleibt im Ordner" ;; esac
+
+    echo "== Domain ändern"
+    anlegen alt.test; inhalt alt.test drei; ko="$(panel site alt.test konto)"
+    u="$(panel umbenennen alt.test neu.test)"
+    hat "neu.test antwortet" 'Inhalt von alt.test' "$(seite neu.test)"
+    gleich "Konto bleibt" "$ko" "$(panel site neu.test konto)"; [ "$(panel site neu.test id)" -gt 0 ] 2>/dev/null || nein "Umbenennen" "$u"
+    gleich "PHP läuft weiter" "$(id -u "$ko")" "$(seite neu.test /wer.php | awk '{print $NF}')"
+
+    echo "== Sicherung"
+    panel sichern "$ueber/ablage" > "$ueber/wiederherstellung.json"
+    grep -q '"password"' "$ueber/wiederherstellung.json" && ok "Ziel angelegt, Wiederherstellungsdatei da" || nein "Ziel" "$(cat "$ueber/wiederherstellung.json")"
+    s="$(sernuvio-serverbackup --run 2>&1)"; hat "Gesichert mit restic" Gesichert "$s"
+    # Nach der Sicherung: diese Webseite gibt es auf dem zweiten Server nur durch den Umzug
+    echo "== Webseite packen"
+    anlegen umzug.test; inhalt umzug.test vier
+    hat "Paket" archive.tar.gz "$(panel packen umzug.test "$ueber/paket")"
+    echo "$kw" > "$ueber/kennwort"
+    echo "== Löschen"
+    kb="$(panel site b.test konto)"; panel loeschen b.test > /tmp/loe
+    id "$kb" >/dev/null 2>&1 && nein "Konto von b.test noch da" "$(cat /tmp/loe)" || ok "Konto weg"
+    [ -e "$rb" ] && nein "Dateien von b.test noch da" "$(cat /tmp/loe)" || ok "Dateien weg"
+    mysql -N -e "SHOW DATABASES LIKE 'sv\\_zwei'" | grep -q . && nein "Datenbank noch da" || ok "Datenbank weg"
+else
+    chown -R root:root "$ueber/ablage"; chown -R sernuvio:sernuvio "$ueber/paket"; chmod 0711 "$ueber"
+    alt="$(cat "$ueber/kennwort")"
+    echo "== Wiederherstellen"
+    w="$(sernuvio-serverbackup --restore="$ueber/wiederherstellung.json" --yes 2>&1)"; code=$?
+    [ $code = 0 ] && ok "Wiederhergestellt" || nein "Wiederherstellung ($code)" "$w"
+    echo "$w" | tail -n 25
+    anmelden "$alt"
+    for d in a.test b.test neu.test; do
+        n=$d; [ $d = neu.test ] && n=alt.test
+        hat "$d antwortet" "Inhalt von $n" "$(seite $d)"
+        gleich "$d: PHP als eigenes Konto" "$(id -u "$(panel site $d konto)" 2>&1)" "$(seite $d /wer.php | awk '{print $NF}')"
+    done
+    gleich "Datenbank samt Umlaut" 'Größe eins' "$(mysql --default-character-set=utf8mb4 -N -e 'SELECT w FROM sv_eins.t' 2>&1)"
+    grep -rqs 'Test eins0' /var/vmail/a.test/post && ok "Mails sind da" || nein "Mails fehlen" "$(ls -laR /var/vmail 2>&1 | head -n 20)"
+    doveadm auth test post@a.test "Kennwort-$alt" >/tmp/da 2>&1 && ok "Postfach nimmt das alte Kennwort" || nein "Anmeldung am Postfach" "$(cat /tmp/da)"
+    nginx -t >/dev/null 2>&1 && ok "nginx -t" || nein "nginx -t" "$(nginx -t 2>&1)"
+    echo "== Umgezogene Webseite"
+    anlegen umzug.test
+    hat "Auspacken" '[' "$(panel auspacken umzug.test "$ueber/paket")"
+    hat "umzug.test antwortet" 'Inhalt von umzug.test' "$(seite umzug.test)"
+    gleich "PHP als eigenes Konto" "$(id -u "$(panel site umzug.test konto)")" "$(seite umzug.test /wer.php | awk '{print $NF}')"
+    gleich "Datenbank" 'Größe vier' "$(mysql --default-character-set=utf8mb4 -N -e 'SELECT w FROM sv_vier.t' 2>&1)"
+fi
+echo "== Prüfung des Panels"
+php bin/doctor.php || true
+journalctl --since '-60 min' --no-pager 2>/dev/null | grep -iE 'PHP (Warning|Fatal|Notice|Deprecated)' | sort | uniq -c | sort -rn | head -n 10
+rm -f "$k"
+echo "$gut in Ordnung, $schlecht Fehler"
+[ $schlecht = 0 ]

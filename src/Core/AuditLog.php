@@ -23,7 +23,11 @@ final class AuditLog
      */
     public static function record(string $action, string $target = '', string $detail = '', ?array $actor = null): void
     {
-        $actor ??= Auth::user();
+        // Handelt jemand für einen Kunden, steht hier, wer es wirklich war
+        if ($actor === null && ($acting = Auth::acting()) !== null && $action !== 'acting_started') {
+            $detail = trim(mb_substr($detail, 0, 300) . ' · ' . t('acting.audit', ['email' => (string) $acting['user']['email']]), ' ·');
+        }
+        $actor ??= Auth::real();
         Plugins::emit($action, ['target' => $target, 'detail' => $detail, 'user' => $actor === null ? null : array_intersect_key($actor, ['id' => 1, 'email' => 1, 'name' => 1, 'role' => 1])]);
 
         try {

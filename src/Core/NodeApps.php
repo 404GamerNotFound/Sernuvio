@@ -594,7 +594,7 @@ final class NodeApps extends PackageJobs
         $auftrag = json_encode($extra + [
             'action' => $action,
             'id' => (int) $website['id'],
-            'domain' => (string) $website['domain'],
+            'domain' => SiteIsolation::origin($website),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 
         return ProcessRunner::run(['sudo', '-n', self::HELPER], null,

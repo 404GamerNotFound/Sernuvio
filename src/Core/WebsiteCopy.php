@@ -190,6 +190,7 @@ final class WebsiteCopy
                 }
             } else {
                 $sites->updateSettings($targetId, [
+                    'name' => $name,
                     'php_version' => $php, 'ssl_enabled' => false, 'status' => 'suspended',
                     'document_root' => $root, 'aliases' => '', 'vhost_managed' => true,
                 ]);

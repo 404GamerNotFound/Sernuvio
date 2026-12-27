@@ -127,6 +127,14 @@ final class PlanManager
             return '';
         }
 
+        // Bei Kunden eines Wiederverkäufers muss es auch in dessen Paket passen
+        if ((int) ($user['reseller_id'] ?? 0) > 0) {
+            $reseller = (new UserRepository())->find((int) $user['reseller_id']);
+            if ($reseller !== null && $this->check($reseller, $dimension, $zusatz) !== '') {
+                return t('plan.exceeded_reseller');
+            }
+        }
+
         $plan = $this->planOf($user);
         $grenze = $this->limits($plan)[$dimension];
 

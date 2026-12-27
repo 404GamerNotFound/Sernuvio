@@ -444,7 +444,7 @@ final class DockerApps
      */
     private static function call(array $website, string $aktion, array $extra, int $timeout): array
     {
-        return self::run($extra + ['action' => $aktion, 'id' => (int) $website['id'], 'domain' => (string) $website['domain']], $timeout);
+        return self::run($extra + ['action' => $aktion, 'id' => (int) $website['id'], 'domain' => SiteIsolation::origin($website)], $timeout);
     }
 
     /** @param array<string, mixed> $request @return array{code: int, output: string} */

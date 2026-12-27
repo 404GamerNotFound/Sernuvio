@@ -109,7 +109,7 @@ final class PleskMigration
     {
         $kunde = is_array($site['customer'] ?? null) ? $site['customer'] : null;
         if ($kunde === null) {
-            $this->say('Kein Kunde in Plesk (Domain des Administrators); die Webseite bleibt beim Administrator.');
+            $this->say('Kein Kunde am alten Server (Domain des Administrators); die Webseite bleibt beim Administrator.');
 
             return 0;
         }
@@ -142,13 +142,13 @@ final class PleskMigration
             if ($vorhanden === null) {
                 // Funktionen vom ersten bestehenden Paket: ohne welche sähe der Kunde fast nichts
                 $vorlage = $plans->all()[0] ?? null;
-                $planId = $plans->create((string) $paket['name'], 'Aus Plesk übernommen', 0,
+                $planId = $plans->create((string) $paket['name'], 'Vom alten Server übernommen', 0,
                     array_map('intval', (array) $paket['limits']));
                 $funktionen = new FeatureRepository();
                 if ($vorlage !== null) {
                     $funktionen->setPlanFeatures($planId, $funktionen->forPlan((int) $vorlage['id']));
                 }
-                $this->say('Paket „' . $paket['name'] . '" angelegt, Grenzen aus Plesk, Funktionen '
+                $this->say('Paket „' . $paket['name'] . '" angelegt, Grenzen vom alten Server, Funktionen '
                     . ($vorlage !== null ? 'wie Paket „' . $vorlage['name'] . '"' : 'keine') . ' — bitte unter Pakete prüfen.');
             } else {
                 $planId = (int) $vorhanden['id'];
@@ -173,7 +173,7 @@ final class PleskMigration
         if ($dns === null) {
             $this->say(($site['parent'] ?? '') !== ''
                 ? 'Unterdomain: ihre Einträge liegen in der Zone der übergeordneten Domain.'
-                : 'Keine DNS-Zone in Plesk; nichts zu tun.');
+                : 'Keine DNS-Zone auf dem alten Server; nichts zu tun.');
 
             return;
         }
@@ -259,8 +259,9 @@ final class PleskMigration
     {
         $source = (string) $site['root'];
         $target = rtrim((string) $website['document_root'], '/');
-        if ($source === '' || !PleskImport::validRoot($source)) {
-            throw new RuntimeException('Kein übertragbares Dokumentenverzeichnis auf dem Plesk-Server.');
+        $cpanel = ($site['panel'] ?? '') === 'cpanel';
+        if ($source === '' || !($cpanel ? CpanelDetails::validRoot($source) : PleskImport::validRoot($source))) {
+            throw new RuntimeException('Kein übertragbares Dokumentenverzeichnis auf dem alten Server.');
         }
         if (!is_dir($target) || !is_writable($target)) {
             throw new RuntimeException('Das Dokumentenverzeichnis hier ist nicht beschreibbar: ' . $target);
@@ -271,7 +272,9 @@ final class PleskMigration
             && (string) @file_get_contents($placeholder) === Hosting::placeholder((string) $website['domain'])) {
             @unlink($placeholder);
         }
-        $result = PleskImport::pipe('tar -C ' . escapeshellarg($source) . ' -czf - .',
+        // Ordner anderer Domains, die in diesem liegen, kommen mit ihrer eigenen Webseite
+        $ohne = implode('', array_map(static fn (string $o): string => ' --exclude=' . escapeshellarg('./' . $o), array_filter((array) ($site['excludes'] ?? []), is_string(...))));
+        $result = PleskImport::pipe('tar -C ' . escapeshellarg($source) . $ohne . ' -czf - .',
             ['tar', '-xzf', '-', '-C', $target, '--no-same-owner', '--no-same-permissions', '--warning=no-unknown-keyword'],
             self::TRANSFER_TIMEOUT);
         if ($result['code'] !== 0) {
@@ -316,7 +319,7 @@ final class PleskMigration
                 }
                 $dump = $this->work . '/' . $name . '.sql';
                 $result = PleskImport::pipe(
-                    'MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysqldump -uadmin --single-transaction --quick --routines '
+                    (($site['panel'] ?? '') === 'cpanel' ? 'mysqldump --defaults-file=/root/.my.cnf' : 'MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysqldump -uadmin') . ' --single-transaction --quick --routines '
                         . '--triggers --events --default-character-set=utf8mb4 ' . escapeshellarg($name),
                     ['dd', 'of=' . $dump, 'status=none'], self::TRANSFER_TIMEOUT);
                 if ($result['code'] !== 0 || !is_file($dump)) {
@@ -397,7 +400,7 @@ final class PleskMigration
     {
         $domain = (string) $site['domain'];
         $boxes = array_values(array_filter((array) $site['mailboxes'], 'is_string'));
-        if ($boxes === []) {
+        if ($boxes === [] && (array) ($site['forwards'] ?? []) === []) {
             $this->say('Keine Postfächer.');
 
             return;
@@ -414,8 +417,19 @@ final class PleskMigration
             $this->say('Mail-Domain ' . $domain . ' angelegt (neuer DKIM-Schlüssel, DNS-Eintrag im Mail-Bereich).');
         }
 
-        $auth = PleskImport::remote('/usr/local/psa/admin/bin/mail_auth_view', 120);
-        $passwords = $auth['code'] === 0 ? PleskImport::parseMailAuth($auth['output']) : [];
+        $cpanel = ($site['panel'] ?? '') === 'cpanel';
+        $home = (string) ($site['home'] ?? '');
+        if ($cpanel && (preg_match('#^/home[0-9]{0,3}/[a-z][a-z0-9_-]{0,31}$#D', $home) !== 1 || !Hosting::isValidHostname($domain))) {
+            throw new RuntimeException('Ungültiges Konto.');
+        }
+        $passwords = [];
+        $hashes = [];
+        if ($cpanel) {
+            $hashes = CpanelDetails::shadow(PleskImport::remote('cat ' . escapeshellarg($home . '/etc/' . $domain . '/shadow'), 30)['output']);
+        } else {
+            $auth = PleskImport::remote('/usr/local/psa/admin/bin/mail_auth_view', 120);
+            $passwords = $auth['code'] === 0 ? PleskImport::parseMailAuth($auth['output']) : [];
+        }
         $existing = [];
         foreach ($repository->accounts() as $account) {
             $existing[(string) $account['local_part'] . '@' . (string) $account['domain']] = true;
@@ -428,24 +442,40 @@ final class PleskMigration
                 continue;
             }
             $plain = $passwords[$address] ?? null;
-            $known = $plain !== null && MailManager::validPassword($plain);
+            $known = isset($hashes[$local]) || ($plain !== null && MailManager::validPassword($plain));
             $repository->addAccount((int) $mailDomain['id'], $local,
-                MailManager::hashPassword($known ? $plain : bin2hex(random_bytes(16))));
+                $hashes[$local] ?? MailManager::hashPassword($known ? $plain : bin2hex(random_bytes(16))));
             $created++;
             if (!$known) {
                 $this->say('Postfach ' . $address . ': Passwort nicht lesbar, ein zufälliges ist gesetzt — im Mail-Bereich neu vergeben.');
             }
         }
+        foreach ((array) ($site['forwards'] ?? []) as $lokal => $ziele) {
+            $da = array_filter($repository->aliases(), static fn (array $a): bool => $a['domain'] === $domain && $a['local_part'] === (string) $lokal);
+            if ($da === [] && !isset($existing[$lokal . '@' . $domain])) {
+                foreach ((array) $ziele as $adresse) {
+                    $repository->addAlias((int) $mailDomain['id'], (string) $lokal, (string) $adresse);
+                }
+                $this->say('Weiterleitung ' . $lokal . '@' . $domain . ' übernommen.');
+            }
+        }
         MailManager::sync();
         $this->say($created . ' Postfach/Postfächer angelegt.');
 
-        // Mails: Plesk legt sie unter /var/qmail/mailnames/<domain>/<postfach>/Maildir ab,
+        if ($boxes === []) {
+            return;
+        }
+        // Mails: cPanel legt sie unter /home/<konto>/mail/<domain>/<postfach> ab, schon als Maildir. Plesk legt sie unter /var/qmail/mailnames/<domain>/<postfach>/Maildir ab,
         // Sernuvio unter /var/vmail/<domain>/<postfach>. tar benennt beim Packen um.
         $archive = $this->work . '/mail.tar.gz';
         $list = implode(' ', array_map(static fn (string $box): string => escapeshellarg($box), $boxes));
         $command = 'cd ' . escapeshellarg('/var/qmail/mailnames/' . $domain) . ' && for b in ' . $list
             . '; do [ -d "$b/Maildir" ] && printf "%s\n" "$b/Maildir"; done | tar -czf - --exclude="dovecot.index*" '
             . '--exclude="dovecot-keywords" ' . escapeshellarg('--transform=s,^\([^/]*\)/Maildir,' . $domain . '/\1,') . ' -T -';
+        if ($cpanel) {
+            $command = 'cd ' . escapeshellarg($home . '/mail') . ' && for b in ' . $list . '; do [ -d "' . $domain . '/$b" ] && printf "%s\n" "' . $domain . '/$b"; done | tar -czf - '
+                . '--exclude="dovecot*" --exclude="maildirsize" -T -';
+        }
         $result = PleskImport::pipe($command, ['dd', 'of=' . $archive, 'status=none'], self::TRANSFER_TIMEOUT);
         if ($result['code'] !== 0 || !is_file($archive)) {
             throw new RuntimeException('Mails ließen sich nicht packen: ' . mb_substr(trim($result['output']), 0, 600));

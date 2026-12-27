@@ -40,6 +40,7 @@ use Sernuvio\Core\Migrator;
 use Sernuvio\Core\PasswordReset;
 use Sernuvio\Core\SafeFiles;
 use Sernuvio\Core\WebsiteRemoval;
+use Sernuvio\Core\WebsiteRename;
 use Sernuvio\Payments\PaymentEvent;
 use Sernuvio\Repositories\ApiTokenRepository;
 use Sernuvio\Repositories\CronRepository;
@@ -427,13 +428,114 @@ pruefe('Webseite löschen: alles weg, Fremdes bleibt', static function () use ($
     WebsiteRemoval::run($link);
     wahr(!is_link("$vhosts/link.example") && is_file($panel . '/storage/bleibt.txt'), 'Verknüpfung verfolgt');
 
+    // Domain ändern: Der Ordner zieht mit, die alte Adresse ist frei, Aufgaben und Zugänge passen
+    $alt1 = $neu('alt.example');
+    $id = (int) $alt1['id'];
+    $db->prepare("INSERT INTO cron_tasks (website_id, name, type, target, schedule, created_at) VALUES (?, 'a', 'url', 'https://alt.example/cron.php?k=1', '0 3 * * *', 'x')")->execute([$id]);
+    $db->prepare("INSERT INTO access_credentials (website_id, type, host, port, username, secret_encrypted, managed) VALUES (?, 'ftp', 'h', 21, 'web@alt.example', 'x', 1)")->execute([$id]);
+    $hinweise = WebsiteRename::run($alt1, 'Neu.example', true);
+    $jetzt = (array) $repo->find($id);
+    gleich(['neu.example', 'neu.example', 'alt.example', 'alt.example', "$vhosts/neu.example/httpdocs"],
+        [$jetzt['domain'], $jetzt['name'], $jetzt['aliases'], $jetzt['origin_domain'], $jetzt['document_root']], implode(' | ', $hinweise));
+    wahr(is_file("$vhosts/neu.example/httpdocs/index.php") && !file_exists("$vhosts/alt.example"), 'Ordner');
+    wahr(is_file("$abgelegt/neu.example.conf") && !is_file("$abgelegt/alt.example.conf") && !is_file("$ziel/alt.example.conf"), 'Konfiguration');
+    wahr(str_contains((string) file_get_contents("$abgelegt/neu.example.conf"), 'alt.example'), 'alter Name bleibt erreichbar');
+    gleich(false, is_dir("$tmp/log/alt.example"), 'alte Protokolle ' . implode(' | ', $hinweise));
+    gleich('https://neu.example/cron.php?k=1', $db->query('SELECT target FROM cron_tasks WHERE website_id = ' . $id)->fetchColumn());
+    gleich('web@neu.example', $db->query('SELECT username FROM access_credentials WHERE website_id = ' . $id)->fetchColumn());
+    wirft(static fn () => WebsiteRename::run($jetzt, 'fremd.example/x', false), 'ungültiger Name');
+    mkdir("$vhosts/belegt.example/httpdocs", 0755, true);
+    wirft(static fn () => WebsiteRename::run($jetzt, 'belegt.example', false), 'belegter Ordner');
+    wahr(is_file("$vhosts/neu.example/httpdocs/index.php"), 'nach Ablehnung unverändert');
+
     // Klappt das Anwenden nicht, ist nichts passiert
     $steht = $neu('steht.example');
     file_put_contents($helfer, '<?php fwrite(STDERR, "Read-only file system"); exit(1);');
     wirft(static fn () => WebsiteRemoval::run($steht), 'Fehler beim Anwenden übergangen');
     wahr(is_file("$abgelegt/steht.example.conf") && $repo->find((int) $steht['id']) !== null && is_file($steht['document_root'] . '/index.php'), 'halb gelöscht');
+    wirft(static fn () => WebsiteRename::run($jetzt, 'dritte.example', false), 'Umbenennen trotz Fehler');
+    wahr(is_file("$vhosts/neu.example/httpdocs/index.php") && !file_exists("$vhosts/dritte.example") && is_file("$abgelegt/neu.example.conf")
+        && !is_file("$abgelegt/dritte.example.conf") && $repo->find($id)['domain'] === 'neu.example', 'halb umbenannt');
     file_put_contents($einstellungen, $alt);
     App::init($panel);
+});
+
+pruefe('Webseite umziehen: Ablauf, Umschalten und Rückweg', static function () use ($vhosts, $panel): void {
+    $db = Database::connection();
+    $repo = new WebsiteRepository();
+    $db->prepare("INSERT INTO sync_servers (name, address, port, host_key) VALUES ('Zweiter', '10.0.0.2', 22, 'x')")->execute();
+    $knoten = (int) $db->lastInsertId();
+    $id = $repo->create('Umzug', 'umzug.example', $vhosts . '/umzug.example/httpdocs', vhostManaged: true, status: 'suspended');
+    mkdir($vhosts . '/umzug.example/httpdocs', 0755, true);
+    // Größer als ein Stück und nicht zu verdichten
+    file_put_contents($vhosts . '/umzug.example/httpdocs/gross.bin', random_bytes(\Sernuvio\Core\HostedBackups::CHUNK + 5000));
+    $moves = new \Sernuvio\Repositories\MoveRepository();
+    $moves->put('website_robots', $id, ['mode' => 'managed', 'content' => 'User-agent: *', 'updated_at' => '2026-01-01 00:00:00', 'fremd' => 1, 'id' => 999]);
+    wirft(static fn () => \Sernuvio\Core\MovePackage::read('/tmp', '../../etc/passwd', 0), 'fremde Datei im Paket');
+
+    // Das tar von macOS kennt --warning nicht
+    $einstellungen = $panel . '/config/app.php';
+    $alt = (string) file_get_contents($einstellungen);
+    if (PHP_OS_FAMILY === 'Darwin') {
+        file_put_contents($panel . '/tar', "#!/bin/bash\nfor a in \"\$@\"; do case \"\$a\" in --warning=*|--) ;; *) b+=(\"\$a\") ;; esac; done\nexec /usr/bin/tar \"\${b[@]}\"\n");
+        chmod($panel . '/tar', 0755);
+        file_put_contents($einstellungen, str_replace("'tar' => 'tar'", "'tar' => " . var_export($panel . '/tar', true), $alt));
+        App::init($panel);
+    }
+
+    $rufe = [];
+    $dort = \Sernuvio\Core\MovePackage::dir('ziel-im-test');
+    $fehlschlag = '';
+    \Sernuvio\Core\WebsiteMove::$channel = static function (array $site, string $was, array $i) use (&$rufe, &$fehlschlag, $dort): array {
+        $rufe[] = $was;
+        if ($was === $fehlschlag) {
+            throw new RuntimeException('Absicht');
+        }
+
+        return match ($was) {
+            'provision' => ['root' => '/var/lib/sernuvio/site-jails/svs_' . str_repeat('a', 20) . '/site', 'php_version' => '8.3'],
+            'move-put' => (static function () use ($i, $dort): array {
+                \Sernuvio\Core\MovePackage::append($dort, $i['file'], $i['offset'], (string) base64_decode($i['data'], true));
+
+                return [];
+            })(),
+            'move-files' => ['files' => \Sernuvio\Core\MovePackage::files($dort)],
+            'move-state' => ['status' => 'done', 'notes' => ['Hinweis']],
+            'move-clean' => (static function () use ($dort): array {
+                array_map(unlink(...), glob($dort . '/*') ?: []);
+
+                return [];
+            })(),
+            default => [],
+        };
+    };
+    $stand = static function () use ($panel, $id, $knoten): void {
+        file_put_contents($panel . '/storage/moves/' . $id . '.json', json_encode(['status' => 'running', 'step' => 'check', 'from' => null, 'to' => $knoten, 'started' => time()]));
+    };
+    try {
+        $vorher = $repo->find($id);
+        $stand();
+        $fehlschlag = 'move-import';
+        gleich(false, \Sernuvio\Core\WebsiteMove::run($id));
+        gleich($vorher, $repo->find($id), 'Nach einem Fehler bleibt alles beim Alten');
+        gleich(['move-clean', 'site-retire'], array_slice($rufe, -2), 'Ziel wird geräumt');
+        gleich('Absicht', \Sernuvio\Core\WebsiteMove::state($id)['message'] ?? '');
+
+        $rufe = [];
+        $fehlschlag = '';
+        $stand();
+        wahr(\Sernuvio\Core\WebsiteMove::run($id), (string) (\Sernuvio\Core\WebsiteMove::state($id)['message'] ?? ''));
+        gleich(['move-check', 'provision', 'move-put', 'move-put', 'move-put', 'move-files', 'move-import', 'move-state', 'move-clean'], $rufe);
+        $jetzt = $repo->find($id);
+        gleich([$knoten, 'active', 0, 0, '8.3'], [(int) $jetzt['hosting_server_id'], $jetzt['status'], (int) $jetzt['vhost_managed'], (int) $jetzt['ssl_enabled'], $jetzt['php_version']]);
+        gleich([], $moves->rows('website_robots', $id), 'Einstellungen liegen jetzt dort');
+        gleich(['Hinweis'], \Sernuvio\Core\WebsiteMove::state($id)['notes']);
+        wahr(is_file($vhosts . '/umzug.example/httpdocs/gross.bin'), 'Der alte Stand bleibt bis zum Aufräumen');
+    } finally {
+        \Sernuvio\Core\WebsiteMove::$channel = null;
+        file_put_contents($einstellungen, $alt);
+        App::init($panel);
+    }
 });
 
 foreach ($fehler as $zeile) {

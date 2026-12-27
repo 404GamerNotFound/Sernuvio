@@ -187,6 +187,10 @@ trait AppWebsiteScreens
                 ($d['hosted']['address'] ?? null) === null ? null : self::fact(t('app.dns_target'), (string) $d['hosted']['address'], mono: true),
                 $vorschau === '' ? null : ['type' => 'link', 'label' => t('preview.link'), 'path' => '', 'url' => $vorschau,
                     'icon' => 'eye', 'detail' => '', 'badge' => '', 'tone' => ''],
+                $loeschen === '' || $wartet ? null : self::button(self::act(t('rename.title'), $eigen . '/rename', [], [
+                    self::field('domain', t('rename.new'), hint: t('rename.stays'), required: true),
+                    self::field('alias', t('rename.alias', ['domain' => (string) $w['domain']]), 'toggle', true),
+                ], icon: 'link')),
                 $wartet ? self::button(self::act(t('hosting.retry'), $eigen . '/hosting/retry')) : null,
             ]),
             $cms,

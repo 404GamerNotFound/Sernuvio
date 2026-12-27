@@ -153,6 +153,13 @@ final class FeatureAccess
             }
         }
 
+        // Kunden eines Wiederverkäufers bekommen höchstens, was er selbst hat. Spieleserver und virtuelle Maschinen
+        // zählen nicht gegen sein Paket, deshalb gibt es sie dort nicht.
+        if ((int) ($user['reseller_id'] ?? 0) > 0) {
+            $reseller = (new UserRepository())->find((int) $user['reseller_id']);
+            $aktiv = array_values(array_diff($reseller === null ? [] : array_intersect($aktiv, self::forUser($reseller)), ['games', 'vms']));
+        }
+
         return self::$gemerkt[$id] = $aktiv;
     }
 

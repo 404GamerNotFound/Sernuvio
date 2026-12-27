@@ -96,6 +96,7 @@ function arbeite(int $jobId, BackupManager $manager, BackupRepository $sicherung
     $website = [
         'id' => $websiteId,
         'domain' => (string) $job['domain'],
+        'origin_domain' => $job['origin_domain'],
         'document_root' => (string) $job['document_root'],
         'status' => (string) $job['website_status'],
     ];

@@ -346,6 +346,9 @@ mail_einrichten() {
     mail_tls || alles_gut=1
     # Zählt je Postfach die Empfänger. In Postfix eingetragen wird er von sernuvio-mail.
     install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-mail-policy" /usr/local/sbin/sernuvio-mail-policy
+    # Mails von Webseiten: gehen darüber statt über das echte sendmail, damit die Grenze auch für sie gilt
+    install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-sendmail" /usr/local/bin/sernuvio-sendmail
+    install -o root -g root -m 0755 "$PROJEKT/deploy/sernuvio-mail-guard" /usr/local/sbin/sernuvio-mail-guard
 
     # Erste Übergabe: legt alle Dateien an, ohne bestehende Postfächer zu verlieren.
     # Das übernimmt die Anwendung selbst; hier nur, wenn noch keine Map existiert.

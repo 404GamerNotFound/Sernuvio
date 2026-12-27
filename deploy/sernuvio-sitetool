@@ -1281,6 +1281,8 @@ try {
     $action = $request['action'] ?? '';
     $id = $request['id'] ?? null;
     $domain = $request['domain'] ?? null;
+    // Name, unter dem die Webseite heute erreichbar ist; das Konto leitet sich aus dem ursprünglichen ab
+    $host = hostname($request['host'] ?? null) ? $request['host'] : $domain;
     $scope = $request['scope'] ?? 'site';
     $packages = $request['packages'] ?? [];
 
@@ -1407,7 +1409,7 @@ try {
         }
 
         umask(0002);
-        arbeite(new Lauf($php, $wp, $memory, $wurzel, $zuhause, $domain, $https, $curl, $clam),
+        arbeite(new Lauf($php, $wp, $memory, $wurzel, $zuhause, $host, $https, $curl, $clam),
             $action, $auftrag, $webUser, (int) $konto['uid'], (int) $konto['gid']);
     }
 
@@ -1446,7 +1448,7 @@ try {
         throw new RuntimeException('Cannot secure the site tool home directory.');
     }
 
-    arbeite(new Lauf($php, $wp, $memory, $site, $home, $domain, $https, $curl, $clam),
+    arbeite(new Lauf($php, $wp, $memory, $site, $home, $host, $https, $curl, $clam),
         $action, $auftrag, $user, (int) $account['uid'], (int) $account['gid']);
 } catch (Throwable $error) {
     fwrite(STDERR, $error->getMessage() . "\n");

@@ -219,7 +219,7 @@ final class PhpApp extends PackageJobs
         $auftrag = json_encode([
             'action' => $aktion,
             'id' => (int) $website['id'],
-            'domain' => (string) $website['domain'],
+            'domain' => SiteIsolation::origin($website),
             'php' => preg_match('/^[5-8]\.[0-9]$/D', (string) ($website['php_version'] ?? '')) === 1 ? (string) $website['php_version'] : '',
             'worker' => $werte['worker'],
             'scheduler' => $werte['scheduler'],
@@ -276,7 +276,7 @@ final class PhpApp extends PackageJobs
         }
         if (static::installed() && ($werte['worker'] || $werte['scheduler'])) {
             $lauf = ProcessRunner::run(['sudo', '-n', static::HELPER], null, [static::REQUEST_VAR => json_encode([
-                'action' => 'disable', 'id' => (int) $website['id'], 'domain' => (string) $website['domain'],
+                'action' => 'disable', 'id' => (int) $website['id'], 'domain' => SiteIsolation::origin($website),
             ], JSON_THROW_ON_ERROR), 'PATH' => '/usr/sbin:/usr/bin:/sbin:/bin'], 60, 65536, t('phpapp.start_failed'));
             if ($lauf['code'] !== 0) {
                 throw new RuntimeException(t('phpapp.retire_failed') . ' ' . NodeApps::cleanOutput($lauf['output']));

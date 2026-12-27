@@ -202,6 +202,19 @@ $robotsZeilen = static function () use ($robots, $errorDir, $serverHeader): arra
         $zeilen[] = '    alias ' . $errorDir . '/robots.txt;';
         $zeilen[] = '}';
     }
+    // Einrichtung von Mailprogrammen (Core\MailSetup). Outlook fragt per POST, das nginx für Dateien ablehnt: daher error_page
+    if ($robots['mail'] ?? false) {
+        $zeilen[] = '';
+        $zeilen[] = 'location = /.well-known/autoconfig/mail/config-v1.1.xml {';
+        $zeilen[] = '    alias ' . $errorDir . '/mail-autoconfig.xml;';
+        $zeilen[] = '}';
+        foreach (['/autodiscover/autodiscover.xml', '/Autodiscover/Autodiscover.xml'] as $pfad) {
+            $zeilen[] = 'location = ' . $pfad . ' {';
+            $zeilen[] = '    error_page 405 =200 $uri;';
+            $zeilen[] = '    alias ' . $errorDir . '/mail-autodiscover.xml;';
+            $zeilen[] = '}';
+        }
+    }
 
     return $zeilen;
 };

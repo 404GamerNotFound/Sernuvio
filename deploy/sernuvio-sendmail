@@ -1,0 +1,167 @@
+#!/usr/bin/php -n
+<?php
+declare(strict_types=1);
+
+/**
+ * sendmail für PHP-Webseiten: nimmt die Mail wie sendmail entgegen und gibt sie per SMTP an Postfix auf diesem Server.
+ *
+ * Nur so kennt Postfix das Konto der Webseite und kann Mails je Stunde begrenzen (sernuvio-mail-policy). Außerdem dürfen
+ * Webseiten mit eigenem Konto das echte sendmail nicht benutzen (NoNewPrivileges sperrt setgid). Läuft mit den Rechten der Webseite.
+ */
+
+const FEHLER = 75; // EX_TEMPFAIL: PHP meldet der Webseite, dass die Mail nicht weg ist
+
+$host = getenv('SERNUVIO_SENDMAIL_HOST') ?: '127.0.0.1:25';
+
+/** @param list<string> $argv @return array{from: ?string, to: list<string>, fromHeaders: bool, dots: bool} */
+function optionen(array $argv): array
+{
+    $o = ['from' => null, 'to' => [], 'fromHeaders' => false, 'dots' => true];
+    for ($i = 1; $i < count($argv); $i++) {
+        $a = $argv[$i];
+        if ($a === '--') {
+            array_push($o['to'], ...array_slice($argv, $i + 1));
+            break;
+        }
+        if ($a === '' || $a[0] !== '-') {
+            $o['to'][] = $a;
+        } elseif (in_array($a[1] ?? '', ['f', 'r'], true)) {
+            $o['from'] = strlen($a) > 2 ? substr($a, 2) : ($argv[++$i] ?? '');
+        } elseif ($a[1] === 't') {
+            $o['fromHeaders'] = true;
+            $o['dots'] = $o['dots'] && !str_contains($a, 'i');
+        } elseif ($a === '-i' || $a === '-oi') {
+            $o['dots'] = false;
+        } elseif (strlen($a) === 2 && in_array($a[1], ['F', 'B', 'N', 'R', 'V', 'X', 'o'], true)) {
+            $i++; // Wert dahinter gehört zur Option
+        }
+    }
+
+    return $o;
+}
+
+/** Adressen aus einer Kopfzeile. @return list<string> */
+function adressen(string $wert): array
+{
+    // Namen in Anführungszeichen und Kommentare können Kommas und @ enthalten
+    $wert = (string) preg_replace(['/"(?:[^"\\\\]|\\\\.)*"(?!@)/', '/\([^()]*\)/'], ' ', $wert);
+    $aus = [];
+    foreach (preg_split('/[,;]/', $wert) ?: [] as $teil) {
+        $teil = preg_match('/<([^<>]*)>/', $teil, $m) === 1 ? $m[1] : (string) preg_replace('/^[^:]*:(?=.*@)/', '', $teil);
+        $aus[] = trim($teil);
+    }
+
+    return array_values(array_filter($aus, static fn (string $a): bool => $a !== ''));
+}
+
+/**
+ * Kopf und Text trennen, Empfänger lesen, Bcc entfernen, fehlende Kopfzeilen ergänzen.
+ *
+ * @return array{message: string, to: list<string>}
+ */
+function vorbereiten(string $roh, bool $fromHeaders, string $from, string $rechner): array
+{
+    $roh = str_replace(["\r\n", "\r"], "\n", $roh);
+    $teile = explode("\n\n", $roh, 2);
+    $kopf = [];
+    foreach (explode("\n", ltrim($teile[0], "\n")) as $zeile) {
+        if ($zeile !== '' && ($zeile[0] === ' ' || $zeile[0] === "\t") && $kopf !== []) {
+            $kopf[count($kopf) - 1] .= "\n" . $zeile;
+        } elseif (preg_match('/^[!-9;-~]+[ \t]*:/', $zeile) === 1) {
+            $kopf[] = $zeile;
+        } elseif ($zeile !== '') {
+            // Kein Kopf: Ab hier ist es Text
+            $teile = [implode("\n", $kopf), substr(ltrim($roh, "\n"), (int) strpos(ltrim($roh, "\n"), $zeile))];
+            break;
+        }
+    }
+    $to = [];
+    $da = [];
+    $bleibt = [];
+    foreach ($kopf as $zeile) {
+        [$name, $wert] = explode(':', $zeile, 2);
+        $name = strtolower(trim($name));
+        if ($fromHeaders && in_array($name, ['to', 'cc', 'bcc'], true)) {
+            array_push($to, ...adressen(str_replace("\n", ' ', $wert)));
+        }
+        if ($name !== 'bcc') {
+            $bleibt[] = $zeile;
+            $da[$name] = true;
+        }
+    }
+    isset($da['from']) || $bleibt[] = 'From: ' . $from;
+    isset($da['date']) || $bleibt[] = 'Date: ' . date('r');
+    isset($da['message-id']) || $bleibt[] = 'Message-ID: <' . bin2hex(random_bytes(12)) . '@' . $rechner . '>';
+
+    return ['message' => implode("\n", $bleibt) . "\n\n" . ($teile[1] ?? ''), 'to' => array_values(array_unique($to))];
+}
+
+function gueltig(string $adresse): bool
+{
+    return strlen($adresse) <= 320 && preg_match('/^[^\s<>\x00-\x1f\x7f]+$/', $adresse) === 1;
+}
+
+/** @param resource $leitung */
+function antwort($leitung, ?string $befehl, string $erwartet): string
+{
+    if ($befehl !== null) {
+        fwrite($leitung, $befehl . "\r\n");
+    }
+    do {
+        $zeile = fgets($leitung, 4096);
+        if ($zeile === false) {
+            throw new RuntimeException('Verbindung zum Mailserver abgebrochen.');
+        }
+    } while (($zeile[3] ?? '') === '-');
+    if ($zeile[0] !== $erwartet) {
+        throw new RuntimeException(trim($zeile));
+    }
+
+    return $zeile;
+}
+
+if ((getenv('SERNUVIO_SENDMAIL_TEST') ?: '') === 'functions') {
+    return;
+}
+
+$o = optionen($argv);
+$rechner = preg_match('/^[a-z0-9.-]+$/i', (string) gethostname()) === 1 ? (string) gethostname() : 'localhost';
+$konto = function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'web') : 'web';
+$from = $o['from'] ?? $konto . '@' . $rechner;
+$from = trim($from, '<> ');
+$roh = (string) stream_get_contents(STDIN);
+if ($o['dots'] && preg_match('/^\.\r?$/m', $roh, $m, PREG_OFFSET_CAPTURE) === 1) {
+    $roh = substr($roh, 0, $m[0][1]);
+}
+$mail = vorbereiten($roh, $o['fromHeaders'], $from, $rechner);
+$empfaenger = array_map(static fn (string $a): string => str_contains($a, '@') ? $a : $a . '@' . $rechner, [...$o['to'], ...$mail['to']]);
+
+try {
+    if ($empfaenger === [] || ($from !== '' && !gueltig($from)) || array_filter($empfaenger, static fn (string $a): bool => !gueltig($a)) !== []) {
+        throw new RuntimeException('Keine oder ungültige Empfänger.');
+    }
+    $leitung = @stream_socket_client('tcp://' . $host, $nr, $grund, 10);
+    if ($leitung === false) {
+        throw new RuntimeException('Mailserver nicht erreichbar: ' . $grund);
+    }
+    stream_set_timeout($leitung, 120);
+    antwort($leitung, null, '2');
+    antwort($leitung, 'EHLO ' . $rechner, '2');
+    antwort($leitung, 'MAIL FROM:<' . $from . '>', '2');
+    foreach (array_unique($empfaenger) as $a) {
+        antwort($leitung, 'RCPT TO:<' . $a . '>', '2');
+    }
+    antwort($leitung, 'DATA', '3');
+    $text = str_replace("\n", "\r\n", (string) preg_replace('/^\./m', '..', rtrim($mail['message'], "\n") . "\n"));
+    for ($i = 0; $i < strlen($text); $i += $n) {
+        $n = fwrite($leitung, substr($text, $i, 65536));
+        if ($n === false || $n === 0) {
+            throw new RuntimeException('Verbindung zum Mailserver abgebrochen.');
+        }
+    }
+    antwort($leitung, '.', '2');
+    fwrite($leitung, "QUIT\r\n");
+} catch (Throwable $e) {
+    fwrite(STDERR, 'sernuvio-sendmail: ' . $e->getMessage() . "\n");
+    exit(FEHLER);
+}

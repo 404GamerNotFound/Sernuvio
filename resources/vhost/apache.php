@@ -53,7 +53,8 @@ $fehlerseiten = static function () use ($errorPages, $errorDir, $robots, $securi
     foreach ($securityHeaders as $kopf) {
         $conf .= "\n" . \Sernuvio\Core\SecurityHeaders::apache($kopf);
     }
-    if ($errorPages === [] && !$robotsDatei) {
+    $mail = (bool) ($robots['mail'] ?? false);
+    if ($errorPages === [] && !$robotsDatei && !$mail) {
         return $conf;
     }
 
@@ -61,6 +62,11 @@ $fehlerseiten = static function () use ($errorPages, $errorDir, $robots, $securi
     $conf .= "\n\n<Directory \"$errorDir\">\n    Require all granted\n</Directory>";
     if ($robotsDatei) {
         $conf .= "\nAlias \"/robots.txt\" \"$errorDir/robots.txt\"";
+    }
+    if ($mail) {
+        $conf .= "\nAlias \"/.well-known/autoconfig/mail/config-v1.1.xml\" \"$errorDir/mail-autoconfig.xml\""
+            . "\nAlias \"/autodiscover/autodiscover.xml\" \"$errorDir/mail-autodiscover.xml\""
+            . "\nAlias \"/Autodiscover/Autodiscover.xml\" \"$errorDir/mail-autodiscover.xml\"";
     }
     if ($errorPages === []) {
         return $conf;
@@ -311,7 +317,9 @@ $nodeBody = static function () use ($preview, $sperre, $wartung, $documentRoot, 
             . "RewriteRule \\.($endungen)\$ - [F,NC]";
     }
 
-    $ausnahme = 'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/acme-challenge|sernuvio-errors)/|robots\.txt$)';
+    $ausnahme = ($robots['mail'] ?? false)
+        ? 'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/(?:acme-challenge|autoconfig)|sernuvio-errors)/|robots\.txt$|[Aa]utodiscover/)'
+        : 'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/acme-challenge|sernuvio-errors)/|robots\.txt$)';
     $conf .= "\n\n# Node.js-Anwendung"
         . "\nProxyPreserveHost On"
         . ($proxyHealthPath === '' ? "\nRequestHeader set X-Forwarded-Proto \"expr=%{REQUEST_SCHEME}\"" : '')

@@ -1,0 +1,46 @@
+# Spielt Einrichtung, Mail, FTP, Sicherung und Umzug auf zwei frischen Servern mit echten Programmen durch (tests/real.sh).
+# Läuft auf Knopfdruck und für Zweige, die mit pruefung/ beginnen.
+name: Echter Server
+on:
+  workflow_dispatch:
+  push:
+    branches: ['pruefung/**']
+permissions:
+  contents: read
+env:
+  SERNUVIO_REAL_TEST: wegwerfserver
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        rolle: [erster, zweiter]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # Die Maschinen von GitHub bringen vieles schon mit; ein frischer Server nicht
+      - name: Vorinstalliertes entfernen
+        run: |
+          composer dump-autoload --quiet
+          sudo systemctl stop docker mysql apache2 nginx 2>/dev/null || true
+          sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y -q 'mysql*' 'apache2*' 'nginx*' 'php*' > /dev/null
+          sudo rm -rf /var/lib/mysql /etc/mysql /etc/php /etc/nginx /etc/apache2 /var/www/html
+          sudo rm -f /usr/bin/composer /usr/local/bin/composer
+          sudo apt-get update -q > /dev/null
+      - if: matrix.rolle == 'zweiter'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: uebergabe, path: /tmp }
+      - if: matrix.rolle == 'zweiter'
+        run: sudo tar -C /tmp -xf /tmp/uebergabe.tar
+      - name: Prüfen
+        run: sudo --preserve-env=SERNUVIO_REAL_TEST bash tests/real.sh ${{ matrix.rolle }} /tmp/uebergabe
+      # Nur Wegwerfdaten; als tar, damit Rechte und leere Ordner bleiben
+      - if: matrix.rolle == 'erster' && !cancelled()
+        run: sudo tar -C /tmp -cf /tmp/uebergabe.tar uebergabe && sudo chmod 644 /tmp/uebergabe.tar
+      - if: matrix.rolle == 'erster' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: uebergabe, path: /tmp/uebergabe.tar, retention-days: 1 }

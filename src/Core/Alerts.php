@@ -94,7 +94,10 @@ final class Alerts
         }
 
         foreach (array_keys(MailManager::blocked(MailManager::sending(), time() - 86400)) as $adresse) {
-            $aus[] = self::alert('mail-limit:' . $adresse, 'medium', t('alerts.mail_limit', ['address' => (string) $adresse]), t('alerts.mail_limit_detail'), '/mail');
+            $web = str_starts_with((string) $adresse, 'web:');
+            $wer = $web ? MailManager::senderName((string) $adresse, (new \Sernuvio\Repositories\WebsiteRepository())->all()) : (string) $adresse;
+            $aus[] = self::alert('mail-limit:' . $adresse, 'medium', t($web ? 'alerts.mail_web_limit' : 'alerts.mail_limit', ['address' => $wer]),
+                t($web ? 'alerts.mail_web_limit_detail' : 'alerts.mail_limit_detail'), '/mail');
         }
 
         $sicherung = ServerBackup::lastStatus();

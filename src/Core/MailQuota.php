@@ -57,7 +57,7 @@ final class MailQuota
      */
     public static function usage(int $ownerId): array
     {
-        $namen = (new OwnershipRepository())->domainsOf($ownerId);
+        $namen = (new OwnershipRepository())->domainsOfGroup($ownerId);
         $leer = ['max_mail_domains' => 0, 'max_mailboxes' => 0, 'max_mail_aliases' => 0, 'max_mail_storage_mb' => 0];
         if ($namen === []) {
             return $leer;
@@ -103,7 +103,9 @@ final class MailQuota
      * Das Konto, dem eine Mail-Domain zählt, mit seinen wirksamen Grenzen.
      * Null ohne Besitzer oder für Administratoren: dann gilt keine Grenze.
      *
-     * @return array{user: array<string, mixed>, limits: array<string, int>}|null
+     * `used` ist die Belegung dazu. Bei Kunden eines Wiederverkäufers gilt je Wert die engere der beiden Grenzen.
+     *
+     * @return array{user: array<string, mixed>, limits: array<string, int>, used: array<string, int>}|null
      */
     public static function accountFor(string $domain): ?array
     {
@@ -113,7 +115,31 @@ final class MailQuota
             return null;
         }
 
-        return ['user' => $user, 'limits' => self::limit($user, (new PlanManager())->planOf($user))];
+        $paar = static fn (array $u): array => ['limits' => self::limit($u, (new PlanManager())->planOf($u)), 'used' => self::usage((int) $u['id'])];
+        $werte = $paar($user);
+        $reseller = (int) ($user['reseller_id'] ?? 0) > 0 ? (new UserRepository())->find((int) $user['reseller_id']) : null;
+
+        return ['user' => $user] + ($reseller === null ? $werte : self::tighter($werte, $paar($reseller)));
+    }
+
+    /**
+     * Je Wert die Grenze, unter der weniger frei ist. 0 = keine Grenze. Rein.
+     *
+     * @param array{limits: array<string, int>, used: array<string, int>} $a
+     * @param array{limits: array<string, int>, used: array<string, int>} $b
+     * @return array{limits: array<string, int>, used: array<string, int>}
+     */
+    public static function tighter(array $a, array $b): array
+    {
+        foreach (self::LIMITS as $feld) {
+            $frei = static fn (array $x): int => $x['limits'][$feld] > 0 ? $x['limits'][$feld] - ($x['used'][$feld] ?? 0) : PHP_INT_MAX;
+            if ($frei($b) < $frei($a)) {
+                $a['limits'][$feld] = $b['limits'][$feld];
+                isset($b['used'][$feld]) && $a['used'][$feld] = $b['used'][$feld];
+            }
+        }
+
+        return $a;
     }
 
     // --- Reine Regeln, ohne Datenbank, damit die Tests sie prüfen können ----------

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Nur der Mailserver darf nach außen auf Port 25 verbinden, dazu root und das Panel. Sonst umginge eine gehackte Webseite
+# die Grenze, indem sie fremde Mailserver selbst anspricht. Andere Anbieter erreicht sie weiter über 587 und 465.
+# Läuft beim Start des Servers (sernuvio-mail-guard.service). --off nimmt die Regeln zurück.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+KETTE=SERNUVIO-MAIL
+panel=$(sed -nE 's/^Oberflaeche: ([a-z_][a-z0-9_-]*):.*$/\1/p' /etc/sernuvio/installed 2>/dev/null | head -1)
+web=$(cat /etc/sernuvio/web-user 2>/dev/null || true)
+for ipt in iptables ip6tables; do
+    command -v "$ipt" >/dev/null 2>&1 || continue
+    if [ "$ipt" = ip6tables ] && [ ! -e /proc/net/if_inet6 ]; then continue; fi
+    while "$ipt" -w 10 -D OUTPUT -p tcp --dport 25 ! -o lo -j "$KETTE" 2>/dev/null; do :; done
+    "$ipt" -w 10 -F "$KETTE" 2>/dev/null || true
+    if [ "${1:-}" = --off ]; then
+        "$ipt" -w 10 -X "$KETTE" 2>/dev/null || true
+        continue
+    fi
+    "$ipt" -w 10 -N "$KETTE" 2>/dev/null || true
+    for konto in root postfix "$panel"; do
+        # Alter Aufbau, Panel und Webseiten unter einem Konto: dann keine Ausnahme
+        [ -n "$konto" ] && [ "$konto" != "$web" ] && id "$konto" >/dev/null 2>&1 || continue
+        "$ipt" -w 10 -A "$KETTE" -m owner --uid-owner "$konto" -j RETURN
+    done
+    "$ipt" -w 10 -A "$KETTE" -p tcp -j REJECT --reject-with tcp-reset
+    "$ipt" -w 10 -I OUTPUT 1 -p tcp --dport 25 ! -o lo -j "$KETTE"
+done

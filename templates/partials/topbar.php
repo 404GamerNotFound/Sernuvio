@@ -3,7 +3,8 @@
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\View;
 
-$user = Auth::user() ?? [];
+$user = Auth::real() ?? [];
+$konten = isset($user['id']) ? (new \Sernuvio\Repositories\MemberRepository())->accountsFor((int) $user['id']) : [];
 ?>
 <header class="sv-topbar">
     <button class="btn btn-sm sv-chip d-lg-none" type="button"
@@ -52,6 +53,14 @@ $user = Auth::user() ?? [];
                         <span><?= e(t('account.title')) ?></span>
                     </a>
                 </li>
+                <?php if (($user['role'] ?? '') === 'user' && (int) ($user['member_only'] ?? 0) === 0 && Auth::acting() === null): ?>
+                    <li><a class="dropdown-item d-flex align-items-center gap-2" href="/team"><?= icon('users') ?><span><?= e(t('team.title')) ?></span></a></li>
+                <?php endif; ?>
+                <?php foreach ($konten as $k): ?>
+                    <li><form method="post" action="/acting/<?= (int) $k['id'] ?>/start" class="px-1"><?= csrf_field() ?>
+                        <button type="submit" class="dropdown-item d-flex align-items-center gap-2"><?= icon('assign') ?><span class="text-truncate" style="max-width: 14rem"><?= e(t('acting.switch', ['name' => (string) $k['name']])) ?></span></button>
+                    </form></li>
+                <?php endforeach; ?>
                 <li>
                     <form method="post" action="/logout" class="px-1">
                         <?= csrf_field() ?>

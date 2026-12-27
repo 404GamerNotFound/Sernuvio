@@ -55,6 +55,7 @@ final class AppBridge
         '/dns' => 'dns',
         '/mail' => 'mail',
         '/mail/queue' => 'mailQueue',
+        '/mail/log' => 'mailLog',
         '/users' => 'users',
         '/users/{id}' => 'user',
         '/plans' => 'plans',
@@ -93,7 +94,7 @@ final class AppBridge
     public const ACTIONS = [
         '/account/profile', '/account/password',
         '/account/sessions/revoke-others', '/account/sessions/{session}/revoke',
-        '/websites', '/websites/discover', '/websites/{id}/copy', '/websites/{id}/delete',
+        '/websites', '/websites/discover', '/websites/{id}/copy', '/websites/{id}/delete', '/websites/{id}/rename',
         '/websites/{id}/hosting/retry', '/websites/{id}/hosting/delete', '/websites/{id}/cms/retry',
         '/websites/{id}/settings', '/websites/{id}/php-runtime', '/websites/{id}/owner',
         '/websites/{id}/vhost/write', '/websites/{id}/vhost/apply', '/websites/{id}/vhost/manage',

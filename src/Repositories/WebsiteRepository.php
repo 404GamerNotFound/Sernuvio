@@ -90,7 +90,7 @@ final class WebsiteRepository extends Repository
     public function publishHosted(int $id, string $root, string $version): void
     {
         $this->execute(
-            "UPDATE websites SET document_root = ?, php_version = ?, status = 'active' WHERE id = ? AND hosting_key IS NOT NULL",
+            "UPDATE websites SET document_root = ?, php_version = ?, status = 'active' WHERE id = ? AND (hosting_key IS NOT NULL OR status = 'suspended')",
             [$root, $version, $id]
         );
     }
@@ -188,6 +188,21 @@ final class WebsiteRepository extends Repository
     }
 
     /** Webserver-Konfiguration von Sernuvio verwalten lassen (oder nicht). */
+    /** @param array<string, mixed> $site aus WebsiteRename::renamed() */
+    public function rename(int $id, array $site): void
+    {
+        $this->execute('UPDATE websites SET domain = ?, aliases = ?, origin_domain = ?, document_root = ?, ssl_enabled = ?,
+            name = CASE WHEN name = domain THEN ? ELSE name END WHERE id = ?',
+            [$site['domain'], $site['aliases'], $site['origin_domain'], $site['document_root'], (int) $site['ssl_enabled'], $site['domain'], $id]);
+    }
+
+    /** Nach einem gescheiterten Umzug hierher: Die Webseite liegt weiter auf ihrem Hosting-Server. @param array<string, mixed> $row */
+    public function restoreRemote(int $id, array $row): void
+    {
+        $this->execute('UPDATE websites SET hosting_server_id = ?, document_root = ?, vhost_managed = ?, status = ?, php_version = ?, aliases = ?, waf_mode = ?, ssl_enabled = ?, web_dir = ? WHERE id = ?',
+            [$row['hosting_server_id'], $row['document_root'], $row['vhost_managed'], $row['status'], $row['php_version'], $row['aliases'], $row['waf_mode'], $row['ssl_enabled'], $row['web_dir'], $id]);
+    }
+
     public function setVhostManaged(int $id, bool $managed): void
     {
         $this->execute('UPDATE websites SET vhost_managed = ? WHERE id = ?', [$managed ? 1 : 0, $id]);

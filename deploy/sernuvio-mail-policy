@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 /**
- * Sendelimit je Postfach: Policy-Dienst für Postfix. Startet Postfix selbst (master.cf, spawn), als eigener
+ * Sendelimit je Postfach und je Webseite: Policy-Dienst für Postfix. Startet Postfix selbst (master.cf, spawn), als eigener
  * Benutzer ohne Rechte. Gezählt werden Empfänger angemeldeter Absender in der letzten Stunde.
+ *
+ * Mails von Webseiten kommen ohne Anmeldung von diesem Server. Zu welchem Konto die Verbindung gehört, steht in /proc/net/tcp;
+ * gezählt wird dann unter „web:<konto>“.
  *
  * Grenzen schreibt sernuvio-mail nach /etc/postfix/sernuvio_limits („adresse zahl“, dazu „* zahl“ als Vorgabe; 0 = keine).
  * Im Zweifel lässt er die Mail durch: Ein Fehler hier darf den Versand nicht anhalten.
@@ -22,13 +25,51 @@ function limitFor(string $datei, string $adresse): int
         }
     }
 
-    return $werte[$adresse] ?? $werte['*'] ?? 0;
+    return $werte[$adresse] ?? $werte[str_starts_with($adresse, 'web:') ? 'web:*' : '*'] ?? 0;
+}
+
+/**
+ * Das Konto, dem die Verbindung auf diesem Server gehört, oder null.
+ *
+ * @param array<string, string> $a
+ */
+function localAccount(array $a, string $proc = '/proc/net'): ?string
+{
+    $port = (int) ($a['client_port'] ?? 0);
+    $ip = @inet_pton($a['client_address'] ?? '');
+    if ($port < 1 || $ip === false) {
+        return null;
+    }
+    $hex = static fn (string $bytes): string => strtoupper(implode('', array_map(static fn (string $wort): string => bin2hex(strrev($wort)), str_split($bytes, 4))));
+    // Eine IPv4-Verbindung kann auch als ::ffff:a.b.c.d in der Tabelle für IPv6 stehen
+    $orte = strlen($ip) === 4 ? ['tcp' => $hex($ip), 'tcp6' => $hex(str_repeat("\0", 10) . "\xff\xff" . $ip)] : ['tcp6' => $hex($ip)];
+    foreach ($orte as $tabelle => $adresse) {
+        $gesucht = $adresse . ':' . sprintf('%04X', $port);
+        foreach (@file($proc . '/' . $tabelle, FILE_IGNORE_NEW_LINES) ?: [] as $zeile) {
+            $f = preg_split('/\s+/', trim($zeile)) ?: [];
+            if (($f[1] ?? '') === $gesucht && str_ends_with($f[2] ?? '', ':0019') && ctype_digit($f[7] ?? '')) {
+                return function_exists('posix_getpwuid') ? (posix_getpwuid((int) $f[7])['name'] ?? null) : null;
+            }
+        }
+    }
+
+    return null;
+}
+
+/** Konten, unter denen Webseiten laufen: jedes eigene (svs_…) und das gemeinsame, das in den Grenzen steht. */
+function websiteLogin(?string $konto, string $grenzen): string
+{
+    return $konto !== null && (str_starts_with($konto, 'svs_') || str_contains("\n" . (string) @file_get_contents($grenzen), "\nweb:" . $konto . ' '))
+        ? 'web:' . $konto : '';
 }
 
 /** @param array<string, string> $a Angaben von Postfix */
 function decide(array $a, string $grenzen, string $datei): string
 {
     $wer = strtolower($a['sasl_username'] ?? '');
+    if ($wer === '' && in_array($a['protocol_state'] ?? '', ['DATA', 'BDAT'], true)) {
+        $wer = websiteLogin(localAccount($a, getenv('SERNUVIO_POLICY_PROC') ?: '/proc/net'), $grenzen);
+    }
     if ($wer === '' || !in_array($a['protocol_state'] ?? '', ['DATA', 'BDAT'], true)) {
         return 'DUNNO';
     }

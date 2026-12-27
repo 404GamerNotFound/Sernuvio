@@ -87,6 +87,7 @@ final class PleskImport
             'trusted' => ($data['trusted'] ?? false) === true,
             'checked' => is_string($data['checked'] ?? null) ? $data['checked'] : null,
             'plesk' => is_string($data['plesk'] ?? null) ? $data['plesk'] : '',
+            'panel' => ($data['panel'] ?? '') === 'cpanel' ? 'cpanel' : 'plesk',
         ];
     }
 
@@ -156,17 +157,22 @@ final class PleskImport
         self::saveSource($source);
     }
 
-    /** Verbindung prüfen: `plesk version` auf dem Ziel. */
+    /** Verbindung prüfen und erkennen, ob dort Plesk oder cPanel läuft. */
     public static function check(): string
     {
-        $result = self::remote('plesk version', 30);
+        $result = self::remote('if [ -x /usr/local/cpanel/cpanel ]; then echo "cPanel $(/usr/local/cpanel/cpanel -V)"; else plesk version; fi', 30);
+        if ($result['code'] === 0 && preg_match('/^cPanel\s+([0-9][0-9.]*)/m', $result['output'], $match) === 1) {
+            self::saveSource(['checked' => date('Y-m-d H:i:s'), 'plesk' => 'cPanel ' . $match[1], 'panel' => 'cpanel'] + self::source());
+
+            return 'cPanel ' . $match[1];
+        }
         if ($result['code'] !== 0 || preg_match('/Product version:\s*(.+)/i', $result['output'], $match) !== 1) {
             throw new RuntimeException(t('plesk.check_failed', ['output' => mb_substr(trim($result['output']), 0, 400)]));
         }
         $source = self::source();
         $source['checked'] = date('Y-m-d H:i:s');
-        // "Plesk Obsidian 18.0.81" → "Obsidian 18.0.81": die Oberfläche nennt Plesk selbst
-        $source['plesk'] = (string) preg_replace('/^Plesk\s+/i', '', trim($match[1]));
+        $source['plesk'] = 'Plesk ' . preg_replace('/^Plesk\s+/i', '', trim($match[1]));
+        $source['panel'] = 'plesk';
         self::saveSource($source);
 
         return $source['plesk'];
@@ -293,7 +299,7 @@ final class PleskImport
     /** Eine SQL-Abfrage auf der psa-Datenbank, Spalten durch Tabulator getrennt. */
     public static function query(string $sql): string
     {
-        $result = self::remote('plesk db -N -B -e ' . escapeshellarg($sql), 120);
+        $result = self::remote((self::source()['panel'] === 'cpanel' ? 'mysql --defaults-file=/root/.my.cnf' : 'plesk db') . ' -N -B -e ' . escapeshellarg($sql), 120);
         if ($result['code'] !== 0) {
             throw new RuntimeException(t('plesk.query_failed', ['output' => mb_substr(trim($result['output']), 0, 400)]));
         }
@@ -319,6 +325,9 @@ final class PleskImport
      */
     public static function inventory(): array
     {
+        if (self::source()['panel'] === 'cpanel') {
+            return self::store(CpanelDetails::inventory());
+        }
         $sites = self::parseSites(
             self::query("SELECT d.id, d.name, d.status, IFNULL(h.www_root, ''), IFNULL(h.php_handler_id, '') "
                 . "FROM domains d JOIN hosting h ON h.dom_id = d.id WHERE d.htype = 'vrt_hst' ORDER BY d.name"),
@@ -327,7 +336,13 @@ final class PleskImport
                 . "LEFT JOIN db_users u ON u.db_id = db.id WHERE db.type = 'mysql' GROUP BY db.id, db.dom_id, db.name"),
             self::query("SELECT m.dom_id, m.mail_name FROM mail m WHERE m.postbox = 'true'")
         );
-        $sites = self::withDetails($sites);
+
+        return self::store(self::withDetails($sites));
+    }
+
+    /** @param list<array<string, mixed>> $sites @return list<array<string, mixed>> */
+    private static function store(array $sites): array
+    {
         self::ensureDir(self::dir());
         file_put_contents(self::dir() . '/inventory.json', json_encode(['read_at' => date('Y-m-d H:i:s'), 'sites' => $sites],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);

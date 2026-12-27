@@ -324,6 +324,14 @@ trait AppServerScreens
         ]);
     }
 
+    public static function mailLog(array $d, string $path): array
+    {
+        $liste = array_map(static fn (array $m): array => self::item(($m['from'] === '' ? t('mail_queue.bounce') : $m['from']) . ' → ' . $m['to'], $m['reason'], $m['time'] . ' · ' . t('mail_log.state_' . $m['state']),
+            match ($m['state']) { 'sent' => 'ok', 'deferred' => 'warn', default => 'bad' }, icon: 'mail'), array_slice($d['entries'] ?? [], 0, 100));
+
+        return self::screen(t('mail_log.title'), [self::section('', $liste !== [] ? $liste : [self::text($d['entries'] === null ? (string) $d['error'] : t('mail_log.empty'))], t('mail_log.intro'))]);
+    }
+
     public static function mailQueue(array $d, string $path): array
     {
         $q = $d['queue'];
@@ -403,6 +411,7 @@ trait AppServerScreens
 
         return self::screen(t('mail.title'), [
             Auth::isAdmin() && ($d['helperVorhanden'] ?? false) ? self::section('', [self::link(t('mail_queue.title'), '/mail/queue', 'clock')]) : null,
+            ($d['helperVorhanden'] ?? false) && ($d['domains'] ?? []) !== [] ? self::section('', [self::link(t('mail_log.title'), '/mail/log', 'logs')]) : null,
             ($d['helperVorhanden'] ?? false) ? null : self::section('', [self::text(t('mail.not_installed'), 'warn')]),
             self::section(t('mail.quota_heading'), $grenzen),
             self::section(t('mail.domains'), $domains === [] ? [self::text(t('mail.domains_empty'))] : $domains),

@@ -12,7 +12,7 @@ final class CredentialRepository extends Repository
      * damit es nicht versehentlich in einer Ansicht landet.
      */
     private const LIST_COLUMNS = 'c.id, c.website_id, c.type, c.host, c.port, c.username, c.created_at, c.managed, c.path,
-        w.name AS website_name, w.domain AS website_domain, w.document_root AS website_document_root,
+        w.name AS website_name, w.domain AS website_domain, w.origin_domain, w.document_root AS website_document_root,
         (SELECT COUNT(*) FROM user_website_access a WHERE a.access_credential_id = c.id) AS user_count';
 
     private const FROM = ' FROM access_credentials c JOIN websites w ON w.id = c.website_id';
@@ -84,10 +84,20 @@ final class CredentialRepository extends Repository
         );
     }
 
+    /** Namen der eigenen Zugänge enden auf die Domain der Webseite. */
+    public function renameDomain(int $websiteId, string $old, string $new): void
+    {
+        foreach ($this->fetchAll('SELECT id, username FROM access_credentials WHERE website_id = ? AND managed = 1', [$websiteId]) as $z) {
+            if (str_ends_with((string) $z['username'], '@' . $old)) {
+                $this->execute('UPDATE access_credentials SET username = ? WHERE id = ?', [substr((string) $z['username'], 0, -strlen($old)) . $new, (int) $z['id']]);
+            }
+        }
+    }
+
     /** Von Sernuvio angelegte Zugänge samt dem, was der FTP-Dienst braucht. @return list<array<string, mixed>> */
     public function managed(): array
     {
-        return $this->fetchAll('SELECT c.id, c.website_id, c.username, c.path, c.secret_hash, w.domain AS website_domain, w.document_root AS website_document_root,
+        return $this->fetchAll('SELECT c.id, c.website_id, c.username, c.path, c.secret_hash, w.domain AS website_domain, w.origin_domain, w.document_root AS website_document_root,
             w.status AS website_status, w.hosting_server_id' . self::FROM . ' WHERE c.managed = 1 ORDER BY c.username');
     }
 

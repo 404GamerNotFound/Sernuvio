@@ -142,6 +142,7 @@ final class PlanRepository extends Repository
      *
      * @return array<string, int>
      */
+    /** Bei einem Wiederverkäufer zählen seine Kunden mit. */
     public function usageForUser(int $userId, string $monatVon, string $monatBis): array
     {
         $zeile = $this->fetchOne(
@@ -164,8 +165,8 @@ final class PlanRepository extends Repository
                 COALESCE(SUM((SELECT COALESCE(SUM(f.bytes), 0) FROM website_traffic f
                               WHERE f.website_id = w.id AND f.day >= ? AND f.day <= ?)), 0) AS traffic
              FROM websites w
-             WHERE w.owner_id = ?',
-            [$monatVon, $monatBis, $userId]
+             WHERE w.owner_id = ? OR w.owner_id IN (SELECT id FROM users WHERE reseller_id = ?)',
+            [$monatVon, $monatBis, $userId, $userId]
         );
 
         return [

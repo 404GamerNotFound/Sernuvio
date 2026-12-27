@@ -4,6 +4,8 @@
  *
  * @var ?array{total: int, senders: array<string, int>, messages: list<array<string, mixed>>} $queue
  * @var string $error
+ * @var list<array{name: string, hour: int, day: int, blocked: bool}> $web
+ * @var int $webLimit
  */
 ?>
 <div class="mb-4 d-flex flex-wrap justify-content-between align-items-start gap-2">
@@ -19,6 +21,20 @@
     <?php endif; ?>
 </div>
 
+<?php if ($web !== []): ?>
+    <section class="card mb-4">
+        <div class="card-header bg-transparent fw-medium"><?= e(t('mail_queue.web')) ?></div>
+        <ul class="list-group list-group-flush">
+            <?php foreach (array_slice($web, 0, 20) as $w): ?>
+                <li class="list-group-item d-flex flex-wrap justify-content-between gap-2">
+                    <span class="text-break"><?= e($w['name']) ?></span>
+                    <span class="small <?= $w['blocked'] ? 'text-danger' : 'text-secondary' ?>"><?= e(t('mail.sent', ['hour' => (string) $w['hour'], 'day' => (string) $w['day'], 'limit' => $webLimit === 0 ? '∞' : (string) $webLimit])) ?></span>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+        <div class="card-body small text-secondary border-top"><?= e(t('mail_queue.web_hint')) ?></div>
+    </section>
+<?php endif; ?>
 <?php if ($queue === null): ?>
     <div class="alert alert-warning" role="alert"><?= e($error) ?></div>
     <?php return; ?>

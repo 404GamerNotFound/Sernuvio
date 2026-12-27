@@ -302,10 +302,41 @@ unset($group);
                     <?= icon('refresh') ?><span><?= e(t('website_sync.tab')) ?></span>
                 </a>
             <?php endif; ?>
+            <?php if ($isAdmin && (\Sernuvio\Core\ClusterHosting::nodes() !== [] || \Sernuvio\Core\WebsiteMove::state((int) $website['id']) !== null)): ?>
+                <a href="<?= e($url) ?>/move" class="btn sv-chip d-inline-flex align-items-center gap-2"><?= icon('server') ?><span><?= e(t('move.button')) ?></span></a>
+            <?php endif; ?>
+            <button type="button" class="btn sv-chip d-inline-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#sv-site-rename">
+                <?= icon('link') ?><span><?= e(t('rename.title')) ?></span>
+            </button>
             <button type="button" class="btn btn-outline-danger d-inline-flex align-items-center gap-2"
                     data-bs-toggle="modal" data-bs-target="#sv-site-delete">
                 <?= icon('delete') ?><span><?= e(t('common.delete')) ?></span>
             </button>
+        </div>
+        <div class="modal fade" id="sv-site-rename" tabindex="-1" aria-labelledby="sv-site-rename-title" aria-hidden="true">
+            <div class="modal-dialog">
+                <form class="modal-content" method="post" action="<?= e($url) ?>/rename">
+                    <?= csrf_field() ?>
+                    <div class="modal-header">
+                        <h2 class="modal-title h6" id="sv-site-rename-title"><?= e(t('rename.title')) ?></h2>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= e(t('common.cancel')) ?>"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p><?= e(t('rename.intro')) ?></p>
+                        <label class="form-label" for="sv-site-rename-domain"><?= e(t('rename.new')) ?></label>
+                        <input type="text" class="form-control sv-mono" id="sv-site-rename-domain" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="example.com">
+                        <div class="form-check mt-3">
+                            <input class="form-check-input" type="checkbox" id="sv-site-rename-alias" name="alias" value="1" checked>
+                            <label class="form-check-label" for="sv-site-rename-alias"><?= e(t('rename.alias', ['domain' => (string) $website['domain']])) ?></label>
+                        </div>
+                        <p class="text-body-secondary small mt-3 mb-0"><?= e(t('rename.stays')) ?></p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn sv-chip" data-bs-dismiss="modal"><?= e(t('common.cancel')) ?></button>
+                        <button type="submit" class="btn btn-primary"><?= e(t('rename.title')) ?></button>
+                    </div>
+                </form>
+            </div>
         </div>
         <div class="modal fade" id="sv-site-delete" tabindex="-1" aria-labelledby="sv-site-delete-title" aria-hidden="true">
             <div class="modal-dialog">

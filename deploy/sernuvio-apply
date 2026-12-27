@@ -230,7 +230,7 @@ function compileRule(string $vorlage): array
     // Fehlerseiten-Ordner: nur ein Ordner namens "errors" unterhalb einer
     // erlaubten Basis (siehe isErrorDir)
     if (str_starts_with($vorlage, 'alias %path%/') || str_starts_with($vorlage, 'Alias "/.sernuvio-errors/"')
-        || str_starts_with($vorlage, 'Alias "/robots.txt"')) {
+        || str_starts_with($vorlage, 'Alias "/robots.txt"') || str_contains($vorlage, '"%path%/mail-auto')) {
         $art = 'errdir';
     }
 
@@ -348,6 +348,13 @@ function nginxTemplates(): array
         // robots.txt aus dem Fehlerseiten-Ordner und X-Robots-Tag
         'location = /robots.txt {',
         'alias %path%/robots.txt;',
+        // Einrichtung von Mailprogrammen
+        'location = /.well-known/autoconfig/mail/config-v1.1.xml {',
+        'alias %path%/mail-autoconfig.xml;',
+        'location = /autodiscover/autodiscover.xml {',
+        'location = /Autodiscover/Autodiscover.xml {',
+        'error_page 405 =200 $uri;',
+        'alias %path%/mail-autodiscover.xml;',
         'add_header X-Robots-Tag "noindex, nofollow" always;',
 
         // Sicherheits-Header je Webseite (Core\SecurityHeaders, feste Vorlagen)
@@ -478,6 +485,7 @@ function apacheTemplates(): array
         'ProxyPreserveHost On',
         'RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"',
         'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/acme-challenge|sernuvio-errors)/|robots\.txt$)',
+        'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/(?:acme-challenge|autoconfig)|sernuvio-errors)/|robots\.txt$|[Aa]utodiscover/)',
         'RewriteCond %{HTTP:Upgrade} =websocket [NC]',
         'RewriteRule ^/?(.*)$ ws://127.0.0.1:%port%/$1 [P,L]',
         'RewriteRule ^/?(.*)$ http://127.0.0.1:%port%/$1 [P,L]',
@@ -491,6 +499,9 @@ function apacheTemplates(): array
 
         // robots.txt aus dem Fehlerseiten-Ordner und X-Robots-Tag
         'Alias "/robots.txt" "%path%/robots.txt"',
+        'Alias "/.well-known/autoconfig/mail/config-v1.1.xml" "%path%/mail-autoconfig.xml"',
+        'Alias "/autodiscover/autodiscover.xml" "%path%/mail-autodiscover.xml"',
+        'Alias "/Autodiscover/Autodiscover.xml" "%path%/mail-autodiscover.xml"',
         'Header always set X-Robots-Tag "noindex, nofollow"',
 
         // Sicherheits-Header je Webseite (Core\SecurityHeaders, feste Vorlagen)

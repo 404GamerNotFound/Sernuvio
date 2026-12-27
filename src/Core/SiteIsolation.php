@@ -23,12 +23,18 @@ final class SiteIsolation
 
     public static function account(array $site): string
     {
-        return 'svs_' . substr(hash('sha256', $site['id'] . ':' . $site['domain']), 0, 20);
+        return 'svs_' . substr(hash('sha256', $site['id'] . ':' . self::origin($site)), 0, 20);
     }
 
     public static function root(array $site): string
     {
         return self::BASE . '/site-jails/' . self::account($site) . '/site';
+    }
+
+    /** Der Name, aus dem sich Konto, Ordner und Dienste ableiten. Er bleibt, wenn die Domain später geändert wird. */
+    public static function origin(array $site): string
+    {
+        return (string) ($site['origin_domain'] ?? '') !== '' ? (string) $site['origin_domain'] : (string) $site['domain'];
     }
 
     public static function isPath(string $path): bool
@@ -235,7 +241,7 @@ final class SiteIsolation
 
     public function run(array $site, string $action, array $extra = []): void
     {
-        $request = ['action' => $action, 'id' => (int) $site['id'], 'domain' => $site['domain']] + $extra;
+        $request = ['action' => $action, 'id' => (int) $site['id'], 'domain' => self::origin($site)] + $extra;
         // Großzügige Frist: beim Umstellen setzt der Helfer Besitz und Rechte
         // für das ganze Verzeichnis, und das dauert bei vielen Dateien.
         $ergebnis = ProcessRunner::helper(self::HELPER, $request, 1800, t('isolation.unavailable'));

@@ -23,11 +23,22 @@ final class CronRepository extends Repository
         return $this->fetchOne('SELECT * FROM cron_tasks WHERE id = ?', [$id]);
     }
 
+    /** Adressen geplanter Aufrufe auf die neue Domain umstellen. */
+    public function renameDomain(int $websiteId, string $old, string $new): void
+    {
+        foreach ($this->fetchAll("SELECT id, target FROM cron_tasks WHERE website_id = ? AND type = 'url'", [$websiteId]) as $z) {
+            $neu = preg_replace('#^(https?://)' . preg_quote($old, '#') . '(?=[/?]|$)#i', '${1}' . $new, (string) $z['target']);
+            if ($neu !== null && $neu !== $z['target']) {
+                $this->execute('UPDATE cron_tasks SET target = ? WHERE id = ?', [$neu, (int) $z['id']]);
+            }
+        }
+    }
+
     /** Eine Aufgabe samt der Webseite, zu der sie gehört. */
     public function findWithWebsite(int $id): ?array
     {
         return $this->fetchOne(
-            'SELECT t.*, w.domain, w.document_root, w.php_version, w.aliases, w.ssl_enabled, w.status AS website_status
+            'SELECT t.*, w.domain, w.origin_domain, w.document_root, w.php_version, w.aliases, w.ssl_enabled, w.status AS website_status
              FROM cron_tasks t JOIN websites w ON w.id = t.website_id
              WHERE t.id = ?',
             [$id]
@@ -43,7 +54,7 @@ final class CronRepository extends Repository
     public function dueCandidates(): array
     {
         return $this->fetchAll(
-            'SELECT t.*, w.domain, w.document_root, w.php_version, w.aliases, w.ssl_enabled, w.status AS website_status
+            'SELECT t.*, w.domain, w.origin_domain, w.document_root, w.php_version, w.aliases, w.ssl_enabled, w.status AS website_status
              FROM cron_tasks t JOIN websites w ON w.id = t.website_id
              WHERE t.enabled = 1 AND w.status = \'active\'
              ORDER BY t.id'

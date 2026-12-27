@@ -10,6 +10,17 @@ use Sernuvio\Core\Repository;
 /** Wem gehören DNS-Zonen, und welche Domains hat ein Kunde über seine Webseiten. */
 final class OwnershipRepository extends Repository
 {
+    /** Wie domainsOf(), bei einem Wiederverkäufer samt seinen Kunden. Für Kontingente, nie für Rechte. @return list<string> */
+    public function domainsOfGroup(int $userId): array
+    {
+        $namen = $this->domainsOf($userId);
+        foreach ($this->fetchAll('SELECT id FROM users WHERE reseller_id = ?', [$userId]) as $kunde) {
+            array_push($namen, ...$this->domainsOf((int) $kunde['id']));
+        }
+
+        return array_values(array_unique($namen));
+    }
+
     /** @return list<string> Domains und Aliasnamen aller Webseiten dieses Kontos, klein geschrieben */
     public function domainsOf(int $userId): array
     {

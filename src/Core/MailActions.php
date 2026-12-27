@@ -33,7 +33,7 @@ final class MailActions
         $size = 0;
         $owner = MailQuota::accountFor($domain);
         if ($owner !== null) {
-            $used = MailQuota::usage((int) $owner['user']['id']);
+            $used = $owner['used'];
             self::refuse(MailQuota::countProblem('max_mailboxes', $owner['limits'], $used));
             $size = MailQuota::newMailboxSize($owner['limits'], $used);
             if ($size === null) {
@@ -116,7 +116,7 @@ final class MailActions
     {
         $owner = MailQuota::accountFor($domain);
         if ($owner !== null) {
-            self::refuse(MailQuota::countProblem($field, $owner['limits'], MailQuota::usage((int) $owner['user']['id'])));
+            self::refuse(MailQuota::countProblem($field, $owner['limits'], $owner['used']));
         }
     }
 

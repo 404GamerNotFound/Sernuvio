@@ -15,9 +15,16 @@ $isAdminUser = \Sernuvio\Core\Role::isAdmin((string) $user['role']);
             </div>
         </div>
     </div>
-    <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/users">
-        <?= icon('back') ?><span><?= e(t('users.title')) ?></span>
-    </a>
+    <div class="d-flex flex-wrap gap-2">
+        <?php if (!$isAdminUser): ?>
+            <form method="post" action="/acting/<?= $userId ?>/start"><?= csrf_field() ?>
+                <button type="submit" class="btn btn-primary"><?= e(t('acting.start')) ?></button>
+            </form>
+        <?php endif; ?>
+        <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/users">
+            <?= icon('back') ?><span><?= e(t('users.title')) ?></span>
+        </a>
+    </div>
 </div>
 
 <?php if ($isAdminUser): ?>
@@ -50,6 +57,28 @@ $isAdminUser = \Sernuvio\Core\Role::isAdmin((string) $user['role']);
                 <div class="form-text"><?= e(t('hosting.account_placement_hint')) ?></div>
             </form>
         </div>
+    </section>
+    <section class="card mb-3">
+        <form method="post" action="/users/<?= $userId ?>/reseller" class="card-body">
+            <?= csrf_field() ?>
+            <label for="account-reseller" class="form-label fw-medium"><?= e(t('reseller.title')) ?></label>
+            <div class="input-group">
+                <select class="form-select" id="account-reseller" name="reseller">
+                    <option value="0"><?= e(t('reseller.none')) ?></option>
+                    <option value="self" <?= (int) $user['reseller'] === 1 ? 'selected' : '' ?>><?= e(t('reseller.self')) ?></option>
+                    <?php foreach ($resellers as $r): if ((int) $r['id'] === $userId) { continue; } ?>
+                        <option value="<?= (int) $r['id'] ?>" <?= (int) $user['reseller_id'] === (int) $r['id'] ? 'selected' : '' ?>><?= e(t('reseller.belongs', ['name' => (string) $r['name']])) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <button type="submit" class="btn btn-primary"><?= e(t('common.save')) ?></button>
+            </div>
+            <div class="form-text"><?= e(t('reseller.hint')) ?></div>
+            <?php foreach (['reseller.customers' => $resellerCustomers, 'team.title' => $members] as $text => $liste): if ($liste === []) { continue; } ?>
+                <div class="small mt-2"><?= e(t($text)) ?>:
+                    <?php foreach ($liste as $i => $k): ?><?= $i > 0 ? ', ' : '' ?><a href="/users/<?= (int) $k['id'] ?>"><?= e($k['email']) ?></a><?php endforeach; ?>
+                </div>
+            <?php endforeach; ?>
+        </form>
     </section>
     <?= \Sernuvio\Core\View::partial('plans/account', [
         'user' => $user,

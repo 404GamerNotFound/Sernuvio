@@ -658,6 +658,19 @@ final class WebsiteController
                 Response::redirect('/websites');
             }
             $account = $this->cmsAccount('/websites');
+            if ($cms === 'wordpress' && self::isolateNew()) {
+                $id = $this->createIsolated($name, $domain, $documentRoot, $besitzer, false);
+                if ($id !== null) {
+                    try {
+                        CmsInstaller::queue($id, $cms, $account);
+                        CmsInstaller::start();
+                    } catch (Throwable) {
+                        Flash::set('error', t('cms.queue_failed'));
+                    }
+                    AuditLog::record('website_created', $domain, $cms);
+                    Response::redirect('/websites/' . $id);
+                }
+            }
             $pdo = Database::connection();
             $id = null;
             try {
@@ -702,6 +715,15 @@ final class WebsiteController
             } catch (RuntimeException $exception) {
                 Flash::set('error', $exception->getMessage());
                 Response::redirect('/websites');
+            }
+        }
+
+        if ($managed && self::isolateNew()) {
+            $id = $this->createIsolated($name, $domain, $documentRoot, $besitzer, true);
+            if ($id !== null) {
+                AuditLog::record('website_created', $domain);
+                Flash::set('success', t('websites.created_isolated'));
+                Response::redirect('/websites/' . $id);
             }
         }
 
@@ -752,6 +774,48 @@ final class WebsiteController
                 : t('flash.database_error', ['message' => $exception->getMessage()]));
             Response::redirect('/websites');
         }
+    }
+
+    /** Eigenes Systemkonto für neue Webseiten: Vorgabe, solange der Helfer da ist und niemand es abwählt. */
+    private static function isolateNew(): bool
+    {
+        return SiteIsolation::available() && Input::text('isolation') !== '0';
+    }
+
+    /**
+     * Webseite gleich mit eigenem Systemkonto anlegen. Null heißt: hat nicht geklappt, es blieb nichts zurück, und die Webseite
+     * entsteht wie früher im gemeinsamen Konto. Der Grund steht dann als Hinweis da.
+     */
+    private function createIsolated(string $name, string $domain, string $documentRoot, int $besitzer, bool $placeholder): ?int
+    {
+        $repository = new WebsiteRepository();
+        try {
+            $id = $repository->create($name, $domain, $documentRoot, vhostManaged: true, status: 'suspended');
+        } catch (PDOException $exception) {
+            Flash::set('error', $exception->getCode() === '23000'
+                ? t('flash.website_exists') : t('flash.database_error', ['message' => $exception->getMessage()]));
+            Response::redirect('/websites');
+        }
+        try {
+            \Sernuvio\Core\HostedSite::provision((array) $repository->find($id), $placeholder);
+        } catch (Throwable $error) {
+            $site = $repository->find($id);
+            if ($site !== null) {
+                try {
+                    \Sernuvio\Core\WebsiteRemoval::run($site);
+                } catch (Throwable $rest) {
+                    error_log('Sernuvio: ' . $domain . ' nach gescheiterter Isolation: ' . $rest->getMessage());
+                    Flash::set('error', $error->getMessage());
+                    Response::redirect('/websites/' . $id);
+                }
+            }
+            Flash::set('info', t('websites.isolation_failed', ['reason' => mb_substr($error->getMessage(), 0, 500)]));
+
+            return null;
+        }
+        $this->besitzerSetzen($id, $besitzer);
+
+        return $id;
     }
 
     public function retryCms(array $params = []): void

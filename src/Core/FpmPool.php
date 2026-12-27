@@ -38,7 +38,7 @@ final class FpmPool
 
     public static function name(array $site): string
     {
-        return 'sernuvio-' . substr(hash('sha256', $site['id'] . ':' . $site['domain']), 0, 20);
+        return 'sernuvio-' . substr(hash('sha256', $site['id'] . ':' . SiteIsolation::origin($site)), 0, 20);
     }
 
     public static function socket(array $site): string

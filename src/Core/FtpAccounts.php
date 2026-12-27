@@ -75,7 +75,8 @@ final class FtpAccounts
         foreach ($zeilen as $z) {
             // Eine gesperrte Webseite sperrt auch ihre Zugänge
             if ($z['website_status'] === 'active' && $z['hosting_server_id'] === null) {
-                $aus[] = ['name' => (string) $z['username'], 'id' => (int) $z['website_id'], 'domain' => (string) $z['website_domain'], 'root' => rtrim((string) $z['website_document_root'], '/'),
+                $aus[] = ['name' => (string) $z['username'], 'id' => (int) $z['website_id'], 'domain' => (string) $z['website_domain'],
+                    'origin' => (string) ($z['origin_domain'] ?? '') !== '' ? (string) $z['origin_domain'] : (string) $z['website_domain'], 'root' => rtrim((string) $z['website_document_root'], '/'),
                     'sub' => (string) $z['path'], 'hash' => (string) $z['secret_hash']];
             }
         }

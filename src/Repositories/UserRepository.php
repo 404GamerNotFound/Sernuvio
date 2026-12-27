@@ -11,7 +11,7 @@ use Sernuvio\Core\Role;
 final class UserRepository extends Repository
 {
     private const PUBLIC_COLUMNS = 'id, email, name, role, created_at, session_version, plan_id, hosting_server_id,
-        max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent, max_vms, max_vm_cpu, max_vm_memory_mb, max_vm_disk_gb,
+        reseller, reseller_id, member_only, max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent, max_vms, max_vm_cpu, max_vm_memory_mb, max_vm_disk_gb,
         max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb';
 
     /** @param array<string, ?int> $limits NULL übernimmt den Wert aus dem Paket */
@@ -166,6 +166,12 @@ final class UserRepository extends Repository
         ) > 0;
     }
 
+    /** Dieses Konto gibt es nur als Zugang zu einem anderen (account_members). */
+    public function markMember(int $id): void
+    {
+        $this->execute('UPDATE users SET member_only = 1 WHERE id = ?', [$id]);
+    }
+
     public function updateName(int $id, string $name): bool
     {
         return $this->execute('UPDATE users SET name = ? WHERE id = ?', [$name, $id]) > 0;
@@ -173,7 +179,11 @@ final class UserRepository extends Repository
 
     public function delete(int $id): bool
     {
-        return $this->execute('DELETE FROM users WHERE id = ?', [$id]) > 0;
+        $this->execute('UPDATE users SET reseller_id = NULL WHERE reseller_id = ?', [$id]);
+        $weg = $this->execute('DELETE FROM users WHERE id = ?', [$id]) > 0;
+        (new MemberRepository())->prune();
+
+        return $weg;
     }
 
     public function count(): int

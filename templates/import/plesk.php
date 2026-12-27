@@ -39,7 +39,7 @@ $jobBadge = [
             <div class="col-md-5">
                 <label class="form-label" for="sv-plesk-host"><?= e(t('plesk.host')) ?></label>
                 <input class="form-control sv-mono" id="sv-plesk-host" name="host" required maxlength="253"
-                       value="<?= e($source['host']) ?>" placeholder="plesk.example.com">
+                       value="<?= e($source['host']) ?>" placeholder="server.example.com">
             </div>
             <div class="col-md-2">
                 <label class="form-label" for="sv-plesk-port"><?= e(t('plesk.port')) ?></label>

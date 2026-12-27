@@ -21,6 +21,7 @@ use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Core\Subdomains;
 use Sernuvio\Core\View;
 use Sernuvio\Core\WebsiteRemoval;
+use Sernuvio\Core\WebsiteRename;
 use Sernuvio\Repositories\HostedDatabaseRepository;
 use Sernuvio\Repositories\OwnershipRepository;
 use Sernuvio\Repositories\UserRepository;
@@ -59,12 +60,7 @@ final class HostedWebsiteController
                 throw new RuntimeException($limit);
             }
             HostedSite::assertDomainAvailable($domain);
-            // Eine Unterdomain gehört dem, dem die Domain darüber gehört
-            $namen = new OwnershipRepository();
-            $eltern = Subdomains::closestParent($domain, $namen->websiteNames(null));
-            if (!Auth::isAdmin() && $eltern !== null && !in_array($eltern, $namen->domainsOf((int) $owner['id']), true)) {
-                throw new RuntimeException(t('hosting.parent_taken', ['domain' => $eltern]));
-            }
+            self::assertParent($domain, (int) $owner['id']);
             $key = bin2hex(random_bytes(32));
             $capabilities = $placement > 0
                 ? ClusterHosting::request(['hosting_server_id' => $placement, 'hosting_key' => $key],
@@ -105,6 +101,54 @@ final class HostedWebsiteController
         $site = $repository->find($id);
         if ($site !== null) {
             self::provision($site);
+        }
+        Response::redirect('/websites/' . $id);
+    }
+
+    /** Eine Unterdomain gehört dem, dem die Domain darüber gehört. */
+    private static function assertParent(string $domain, int $ownerId): void
+    {
+        $namen = new OwnershipRepository();
+        $eltern = Subdomains::closestParent($domain, $namen->websiteNames(null));
+        if (!Auth::isAdmin() && $eltern !== null && !in_array($eltern, $namen->domainsOf($ownerId), true)) {
+            throw new RuntimeException(t('hosting.parent_taken', ['domain' => $eltern]));
+        }
+    }
+
+    /** Domain ändern, für lokale Webseiten und die auf Hosting-Servern. Darf der Administrator und der Besitzer. */
+    public function rename(array $params): void
+    {
+        $lock = ClusterHosting::lock();
+        $id = (int) ($params['id'] ?? 0);
+        $site = (new WebsiteRepository())->find($id);
+        if ($site === null || (!Auth::isAdmin() && ((int) ($site['owner_id'] ?? 0) !== Auth::id() || !HostedSite::validKey($site['hosting_key'] ?? null)))) {
+            Flash::set('error', t('flash.website_not_found'));
+            Response::redirect('/websites');
+        }
+        $neu = strtolower(trim(Input::text('domain'), " ."));
+        $alias = Input::text('alias') === '1';
+        $cmsLock = CmsInstaller::lockWebsite($id);
+        try {
+            self::assertParent($neu, (int) ($site['owner_id'] ?? 0));
+            if ($site['hosting_server_id'] === null) {
+                $hinweise = WebsiteRename::run($site, $neu, $alias);
+            } else {
+                if ($site['status'] !== 'active') {
+                    throw new RuntimeException(t('hosting.unavailable'));
+                }
+                in_array($neu, Hosting::parseAliases((string) $site['aliases'], (string) $site['domain']), true) || HostedSite::assertDomainAvailable($neu);
+                $hinweise = array_filter((array) (ClusterHosting::request($site, 'site-rename', ['domain' => $neu, 'alias' => $alias], 4, 240)['left'] ?? []), 'is_string');
+                $zeile = WebsiteRename::renamed($site, $neu, $alias);
+                (new WebsiteRepository())->rename($id, $zeile);
+            }
+            unset($_SESSION['website_nav']);
+            AuditLog::record('website_renamed', (string) $site['domain'], $neu);
+            Flash::set('success', t('rename.done', ['domain' => $neu]));
+            foreach ($hinweise as $hinweis) {
+                Flash::set('info', $hinweis);
+            }
+        } catch (RuntimeException $error) {
+            Flash::set('error', $error->getMessage());
         }
         Response::redirect('/websites/' . $id);
     }

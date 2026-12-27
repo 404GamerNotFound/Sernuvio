@@ -21,6 +21,16 @@ final class GitRepository extends Repository
         );
     }
 
+    /** Liegt das Ziel der Veröffentlichung im umbenannten Ordner der Webseite, zieht der gespeicherte Pfad mit. */
+    public function moveTarget(int $websiteId, string $from, string $to): void
+    {
+        foreach ($this->fetchAll('SELECT id, target_path FROM git_repositories WHERE website_id = ?', [$websiteId]) as $z) {
+            if (str_starts_with((string) $z['target_path'] . '/', $from . '/')) {
+                $this->execute('UPDATE git_repositories SET target_path = ? WHERE id = ?', [$to . substr((string) $z['target_path'], strlen($from)), (int) $z['id']]);
+            }
+        }
+    }
+
     public function find(int $id): ?array
     {
         return $this->fetchOne(

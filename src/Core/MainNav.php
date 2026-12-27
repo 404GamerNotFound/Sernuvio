@@ -22,6 +22,7 @@ final class MainNav
         'mail' => ['hosting', 'key', 'nav.mail'],
         'games' => ['hosting', 'stack', 'nav.games'],
         'vms' => ['hosting', 'server', 'nav.vms'],
+        'customers' => ['hosting', 'users', 'nav.customers'],
         'billing' => ['hosting', 'billing', 'nav.billing'],
         'servers' => ['admin', 'database', 'nav.servers'],
         'security' => ['admin', 'shield', 'nav.security'],
@@ -144,8 +145,13 @@ final class MainNav
             $seiten[] = $seite('vms', '/vms', 'nav.vms', 'server');
         }
         if (!$admin) {
+            $fremd = Auth::acting();
+            $selbst = $fremd === null || $fremd['level'] === 'admin';
+            if ($selbst && (int) ($konto['reseller'] ?? 0) === 1) {
+                $seiten[] = $seite('customers', '/customers', 'nav.customers', 'users');
+            }
             // Rechnungen sieht nur ein Kunde: Ein Administrator hat keinen Vertrag mit sich selbst
-            if (App::config('billing.enabled', false) === true) {
+            if ($selbst && App::config('billing.enabled', false) === true) {
                 $seiten[] = $seite('billing', '/billing', 'nav.billing', 'billing');
             }
 

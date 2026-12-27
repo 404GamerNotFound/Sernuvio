@@ -496,7 +496,8 @@ abstract class PackageJobs
             'action' => (string) $job['action'],
             'scope' => $isoliert ? 'site' : 'web',
             'id' => (int) $website['id'],
-            'domain' => (string) $website['domain'],
+            'domain' => SiteIsolation::origin($website),
+            'host' => (string) $website['domain'],
             'root' => $isoliert ? '' : (string) ($website['document_root'] ?? ''),
             'packages' => array_values((array) ($job['packages'] ?? [])),
         ], JSON_THROW_ON_ERROR);

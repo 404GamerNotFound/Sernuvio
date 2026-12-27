@@ -47,6 +47,12 @@ final class DnsTemplates
             $add($mailFqdn, 'AAAA', $ipv6 === '' ? null : DnsRecords::content('AAAA', $ipv6), '');
         }
 
+        // Mailprogramme finden den Server auch ohne Webseite (RFC 6186)
+        if ($mailFqdn !== null) {
+            $add('_imaps._tcp.' . $zone, 'SRV', DnsRecords::content('SRV', '0 1 993 ' . $mailHost), '');
+            $add('_submission._tcp.' . $zone, 'SRV', DnsRecords::content('SRV', '0 1 587 ' . $mailHost), '');
+        }
+
         $add($zone, 'TXT', DnsRecords::content('TXT', 'v=spf1 mx -all'), '"v=spf1');
 
         if ($dkimPublic !== null && $dkimPublic !== '') {

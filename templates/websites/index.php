@@ -245,6 +245,14 @@ use Sernuvio\Core\View;
                     </fieldset>
                 <?php endif; ?>
 
+                <?php if (Auth::isAdmin() && \Sernuvio\Core\SiteIsolation::available()): ?>
+                    <div class="form-check form-switch mb-3">
+                        <input type="hidden" name="isolation" value="0">
+                        <input class="form-check-input" type="checkbox" role="switch" name="isolation" value="1" id="website-isolation" checked>
+                        <label class="form-check-label" for="website-isolation"><?= e(t('websites.isolation_new')) ?></label>
+                        <div class="form-text mt-0"><?= e(t('websites.isolation_new_hint')) ?></div>
+                    </div>
+                <?php endif; ?>
 <?php if ($allowCustomDocroot): ?>
                 <fieldset data-sv-custom-root>
                     <a class="small" data-bs-toggle="collapse" href="#svCustomRoot" role="button"

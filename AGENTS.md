@@ -148,6 +148,7 @@ storage/cms-install/      Aufträge der CMS-Installation samt Protokoll (0700)
 storage/sessions/         Sitzungen der Oberfläche, getrennt von denen der Webseiten (0700)
 storage/plesk-import/     Verbindung, Bestand, Aufträge und Arbeitsordner des Plesk-Umzugs (0700)
 storage/nodejs-jobs/      npm-Aufträge der Node.js-Anwendungen samt Protokoll
+storage/moves/            Umzüge zwischen eigenen Servern: Stand je Webseite, Pakete (0700)
 ```
 
 ## Gemeinsame Bausteine
@@ -289,6 +290,8 @@ sudo ./install.sh --web [--web-port=8444] [--web-minutes=60]  # im Browser einri
 sudo ./install.sh [--yes] [--no-packages]           # Server einrichten (wiederholbar)
 bash tests/web-setup.sh                              # Web-Einrichtung mit nachgebautem install.sh (ändert nichts)
 bash tests/install.sh                                # Dienste, Platzprüfung und Abbruchmeldung von install.sh (ändert nichts)
+php bin/website-move.php --site=<id>                 # Umzug zwischen eigenen Servern (startet die Oberfläche)
+sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster|zweiter <ordner>   # alles mit echten Programmen, NUR auf Wegwerfservern
 php bin/games-connect.php --check|<https-Adresse>    # Spieleserver-Panel verbinden (Schlüssel über stdin, von install.sh)
 sudo ./install.sh --panel-user=sernuvio             # eigener Benutzer samt FPM-Pool für die Oberfläche
 sudo ./install.sh --keep-web-user                   # alter Aufbau: Oberfläche als Webserver-Benutzer
@@ -554,6 +557,9 @@ Webseiten die vorhandene signierte Schnittstelle.
 
 ## Webseiten-Isolation und SFTP
 
+**Neue Webseiten sind von Anfang an getrennt** (`WebsiteController::isolateNew()`, Schalter „Eigenes Systemkonto“ beim Anlegen, Vorgabe an), wenn der Server es kann. Scheitert das Einrichten,
+entsteht die Webseite wie früher im gemeinsamen Pool, mit Hinweis. Auch WordPress läuft dann im eigenen Konto. Bestehende Webseiten stellt man weiter von Hand um:
+
 Administratoren stellen eine verwaltete Webseite unter **Webseiten → Webseite → Zugänge →
 Webseiten-Isolation und SFTP** um. Der Ablauf setzt die Webseite zunächst auf „Gesperrt“.
 Vor dem Kopieren müssen externe Schreibzugriffe pausieren, die Git-Verbindung getrennt und
@@ -711,6 +717,38 @@ liegen, und eine neue Webseite unter derselben Domain erbte deren Zugriffe; auch
 - Neue Daten je Webseite außerhalb von Tabellen mit `ON DELETE CASCADE` gehören in `WebsiteRemoval::forget()`, neue Ordner in die beiden Helfer.
 - Hosting-Server: `site-retire` mit `purge`. Ein älterer Knoten kennt das nicht, behält die Dateien und lehnt bei Datenbanken ab.
 - Geprüft: `tests/security.php` mit dem echten Code von `sernuvio-apply`. **Nicht geprüft:** `purge` im Isolationshelfer, certbot, Matomo und ein echter Server.
+
+## Domain einer Webseite ändern
+
+`Core\WebsiteRename` (Knopf „Domain ändern“, `/websites/{id}/rename`, auch in der App und auf Hosting-Servern über `site-rename`). Umbenannt wird `<vhost_root>/<domain>`, danach wird die
+Konfiguration neu geschrieben; bis die neue Domain ausgeliefert wird, führt jeder Fehler zum alten Stand zurück. Auf Wunsch bleibt die alte Domain als weiterer Name.
+
+- **Systemkonto, Dienste und Ordner im Jail hängen an `websites.origin_domain`** (Migration 073), nicht an der aktuellen Domain. Wer einem root-Helfer eine Webseite nennt, übergibt
+  `SiteIsolation::origin($site)`, sonst leitet er nach einer Umbenennung ein anderes Konto ab.
+- HTTPS ist danach aus, bis es ein neues Zertifikat gibt. WordPress bekommt neue Adressen. E-Mail und DNS bleiben bei der alten Domain; die Oberfläche sagt das.
+
+## Webseite auf einen anderen eigenen Server umziehen
+
+`/websites/{id}/move` (nur Administratoren, `Core\WebsiteMove` steuert vom Hauptserver, `Core\MovePackage` packt und packt aus, `bin/website-move.php`, Aufträge `move-*`). Hauptserver → Hosting-Server, zurück oder
+zwischen zweien; das Paket läuft in Stücken über den Hauptserver, mit Prüfsumme je Datei.
+
+- Während des Umzugs ist die Webseite gesperrt und der Router weist Änderungen an ihr ab. Scheitert etwas, geht sie am alten Ort wieder an, und das Ziel wird geräumt.
+- **Die alte Fassung bleibt gesperrt liegen**, bis ein Administrator sie auf derselben Seite löscht.
+- Mit kommen Dateien, Datenbanken samt Kennwörtern, SQLite und die Tabellen in `MoveRepository::TABLES`. Neue Tabelle mit `website_id`: dort eintragen, wenn ihre Zeilen auf einem anderen Server gelten.
+  **Nicht mit:** Zertifikat, DNS (die neue Adresse steht am Ende da), FTP-Zugänge, Sicherungen, Protokolle, Git. Node.js, Laravel-Dienste und Container müssen vorher aus sein.
+- Am Ziel ist die Webseite immer isoliert. `.htaccess` gilt dort nicht; darauf weist das Ergebnis hin.
+- Geprüft: `tests/security.php` (Ablauf und Rückweg mit nachgebauter Leitung). **Nicht geprüft:** zwei echte Server.
+
+## Als Kunde anmelden, mehrere Zugänge, Wiederverkäufer
+
+`Repositories\MemberRepository`, `TeamController`, Migration 072 (`account_members`, `users.reseller`, `reseller_id`, `member_only`).
+
+- **`Auth::user()` ist das Konto, in dem gearbeitet wird, `Auth::real()` der angemeldete Mensch.** Eigentum und Rechte fragen `user()`; alles, was den Menschen betrifft (Kennwort, 2FA, Sitzungen, API-Schlüssel), `real()`.
+  Das Ereignisprotokoll hält immer den Menschen fest. Ein Balken oben zeigt, in wessen Konto man ist.
+- **`/acting/{id}/start`** dürfen Administratoren, der Wiederverkäufer des Kontos und eingeladene Zugänge (`Auth::mayActFor()`, bei jeder Anfrage neu geprüft). Nie in das Konto eines Administrators.
+- **Zugänge** (`/team`): Der Kunde lädt andere ein, mit „verwalten“ oder „nur ansehen“. Nur ansehen setzt der Router durch: kein POST (`actingProblem()`).
+- **Wiederverkäufer** (`/customers`): legt eigene Kunden an, höchstens mit den Funktionen und Grenzen, die er selbst hat. Der Verbrauch seiner Kunden zählt gegen sein Paket.
+- Nicht in der App. API-Schlüssel arbeiten nur im eigenen Konto.
 
 ## Programmcode auf mehreren Instanzen aktualisieren
 
@@ -3824,9 +3862,23 @@ nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
 - **Absender:** `sernuvio-mail` schreibt `/etc/postfix/sernuvio_sender_login` (`absender()`, rein, getestet); für angemeldete Absender gilt `reject_authenticated_sender_login_mismatch`. Ein Postfach sendet nur mit seiner Adresse, seinen
   Aliassen und denen weitergeleiteter Domains. `mail_accounts.send_any` erlaubt jede Adresse der eigenen Domain. Geprüft wird der Umschlagabsender, **nicht** die Zeile `From:`.
 - **Sendelimit:** `sernuvio-mail-policy`, von Postfix über `spawn` als `sernuvio-mailpol` gestartet, zählt Empfänger je Postfach und Stunde. Vorgabe `mail.send_limit` (200), je Postfach `send_limit` (NULL = Vorgabe, 0 = keine),
-  nur vom Administrator änderbar. Bei einem Fehler lässt er durch. **Mails, die Webseiten über PHP senden, zählen nicht.**
+  nur vom Administrator änderbar. Bei einem Fehler lässt er durch.
 - **Warteschlange:** `/mail/queue`, nur Administratoren. `absichern()` läuft bei jedem Abgleich und trägt fehlende Einstellungen nach, damit es ohne `install.sh` wirkt.
 - Erreicht ein Postfach die Grenze, gibt es einen Eintrag in `Alerts` und eine Benachrichtigung. Nicht mit einem echten Postfix geprüft.
+
+### Mails aus Webseiten
+
+- `mail()` läuft über `/usr/local/bin/sernuvio-sendmail`, das sich per SMTP bei Postfix meldet. So kennt `sernuvio-mail-policy` das Systemkonto (`web:<konto>`) und zählt Empfänger je Stunde; Vorgabe `mail.web_limit` (200), 0 = keine.
+  Webseiten ohne eigenes Konto teilen sich eine Grenze. Das echte sendmail ginge in isolierten Diensten ohnehin nicht (`NoNewPrivileges`).
+- `sernuvio-mail-guard` (iptables, eigener Dienst) sperrt Port 25 nach außen für alle außer Postfix, root und Panel. 587 und 465 bleiben frei. `sernuvio-mail-guard --off` nimmt das zurück.
+- Wer verschickt, steht auf `/mail/queue`; an der Grenze gibt es einen Eintrag in `Alerts`.
+
+### Mailprotokoll und automatische Einrichtung
+
+- **`/mail/log`**: Was wurde aus einer Mail? Der Helfer (`log` in `sernuvio-mail`) liest das Postfix-Protokoll und gibt nur Zeit, Absender, Empfänger, Ergebnis und Grund heraus, Kunden nur für ihre Domains.
+- **Einrichtung** (`Core\MailSetup`): Thunderbird und Outlook holen feste Dateien von der Webseite der Domain (`/.well-known/autoconfig/mail/config-v1.1.xml`, `/autodiscover/autodiscover.xml`; Zeilen in beiden
+  vHost-Vorlagen und in der Positivliste), dazu SRV-Einträge aus den DNS-Vorlagen. Für iPhone und Mac gibt es ein Profil je Postfach zum Herunterladen. Nie mit Kennwort.
+- Outlook verlangt dafür HTTPS mit gültigem Zertifikat. Nicht mit echten Mailprogrammen geprüft.
 
 ### Mail: echtes Zertifikat, Redis, CAA
 
@@ -4147,6 +4199,17 @@ SHA-256-Fingerabdrucks (Leaf-Zertifikat) und heftet ihn dann an. Damit iOS das a
 Zertifikat höchstens 825 Tage gelten und `serverAuth` tragen (siehe „Konten und Anmeldung“,
 HTTPS für die Oberfläche); ältere Installationen bekommen es mit dem nächsten Lauf von `install.sh`. Ein öffentlich gültiges
 Zertifikat (Let's Encrypt) wird nicht angeheftet, damit Erneuerungen nichts brechen.
+
+## Umzug von cPanel
+
+Dieselbe Seite, Verbindung und Aufträge wie bei Plesk (nächster Abschnitt); `PleskImport::check()` erkennt, was dort läuft, und merkt es sich in `source.json` (`panel`). Nur das Lesen ist eigen: `Core\CpanelDetails`
+fragt `whmapi1` und `uapi` als JSON, die Auswertung ist rein und getestet.
+
+- **Datenbanken gehören bei cPanel zum Konto**, nicht zu einer Domain; sie kommen mit der Hauptdomain. Zur Zusatzdomain gehört eine gleichnamige Unterdomain, die ausgelassen wird. Geparkte Domains werden weitere Namen.
+- Liegt eine Zusatzdomain im Ordner der Hauptdomain, bleibt sie dort außen vor (`excludes`).
+- Postfächer behalten ihr Kennwort (SHA-512-Hash aus `~/etc/<domain>/shadow`), Datenbankbenutzer ihres. Weiterleitungen kommen aus `/etc/valiases`, nur an Adressen, nie an Programme.
+- Nicht übernommen: Cronjobs, FTP-Konten, Zertifikate, Filter.
+- **Nicht gegen ein echtes cPanel geprüft**, die Antworten sind nach der Dokumentation angenommen.
 
 ## Umzug aus Plesk
 
@@ -5406,8 +5469,12 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   Junk-Lernen über IMAPSieve, Redis mit Kennwort (siehe die gleichnamigen Abschnitte).
 - Sicherung des ganzen Servers mit Wiederherstellung, FTP- und SFTP-Konten, Schutz beim Mailversand, eigene Zertifikate (siehe die gleichnamigen Abschnitte).
 
+- Neue Webseiten von Anfang an getrennt, Grenze für Mails aus Webseiten, Mailprotokoll und automatische Einrichtung, Als Kunde anmelden, mehrere Zugänge, Wiederverkäufer, Domain ändern, Umzug zwischen eigenen
+  Servern, Umzug von cPanel (siehe die gleichnamigen Abschnitte).
+
 **Offen:**
-- Serversicherung, FTP und Sendelimit auf einem echten Server prüfen; FTP-Konten und eigene Zertifikate auf Hosting-Servern; Grenze für Mails aus PHP.
+- `tests/real.sh` (über `.github/workflows/real.yml`, Knopf „Run workflow“ oder Zweig `pruefung/…`) spielt Einrichtung, Mail, FTP, Sicherung und Wiederherstellung auf zwei frischen Servern durch. Noch nie gelaufen.
+- FTP-Konten und eigene Zertifikate auf Hosting-Servern.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
 - App: Protokollsuche auf Hosting-Knoten.
 - Node.js: Version je Webseite (nvm/fnm oder mehrere Pakete), Ablaufmeldung bei Absturz,

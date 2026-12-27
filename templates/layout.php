@@ -28,6 +28,7 @@ $sidebar = View::partial('partials/sidebar', ['currentPath' => $currentPath]);
     <div class="sv-main">
         <?= View::partial('partials/topbar', ['breadcrumb' => $breadcrumb]) ?>
         <main class="sv-content">
+            <?= View::partial('partials/acting') ?>
             <?= View::partial('partials/area-tabs', ['currentPath' => $currentPath]) ?>
             <?php
             $pendingMigrations = Auth::isAdmin() ? Migrator::pendingForApp() : [];

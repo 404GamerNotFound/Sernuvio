@@ -700,6 +700,8 @@ return [
         // Empfänger je Postfach und Stunde, 0 = keine Grenze. Bremst ein gestohlenes Postfach,
         // bevor der Server auf Sperrlisten landet. Je Postfach änderbar.
         'send_limit' => 200,
+        // Empfänger je Webseite und Stunde für Mails aus PHP; Webseiten ohne eigenes Konto teilen sich die Grenze.
+        'web_limit' => 200,
     ],
 
     // --- Abrechnung --------------------------------------------------------

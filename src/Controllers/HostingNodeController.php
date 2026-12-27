@@ -32,6 +32,8 @@ use Sernuvio\Core\SyncStatus;
 use Sernuvio\Core\Terminal;
 use Sernuvio\Core\UpdateManager;
 use Sernuvio\Core\Version;
+use Sernuvio\Core\WebsiteMove;
+use Sernuvio\Core\WebsiteRename;
 use Sernuvio\Core\WebsiteSync;
 use Sernuvio\Core\WordPress;
 use Sernuvio\Repositories\WebsiteRepository;
@@ -84,7 +86,7 @@ final class HostingNodeController
             // Dasselbe gilt für reine Leseabrufe, die im Takt kommen oder lange
             // laufen: Protokolle nachladen und Stücke herunterladen.
             $lock = str_starts_with($operation, 'terminal-')
-                || in_array($operation, ['log-index', 'log-read', 'log-stats', 'log-chunk', 'backup-chunk', 'server-status'], true)
+                || in_array($operation, ['log-index', 'log-read', 'log-stats', 'log-chunk', 'backup-chunk', 'server-status', 'move-state', 'move-files', 'move-chunk', 'move-put'], true)
                 ? null : ClusterHosting::lock();
             // Berechtigungen hat der Hauptserver geprüft; hier gibt es keine
             // Anmeldung, und Aufträge (Composer, WordPress, …) liefen sonst ins Leere
@@ -204,6 +206,10 @@ final class HostingNodeController
             return $this->nodejs($site, $operation, $input);
         }
 
+        if (str_starts_with($operation, 'move-')) {
+            return WebsiteMove::perform($site, $key, $operation, $input);
+        }
+
         if ($operation === 'check-domain') {
             HostedSite::assertDomainAvailable($this->text($input, 'domain'));
             return ['wordpress' => CmsInstaller::availableForHosted()];
@@ -226,6 +232,11 @@ final class HostingNodeController
             if ($operation === 'prepare-site') {
                 return [];
             }
+            // Beim Umzug: dieselbe PHP-Version, wenn es sie hier gibt
+            $php = $this->text($input, 'php', 10);
+            if ($php !== '' && in_array($php, Hosting::installedFpmVersions(), true) && version_compare($php, '8.2', '>=')) {
+                $site['php_version'] = $php;
+            }
             return HostedSite::provision($site, ($input['starter'] ?? '') !== 'wordpress');
         }
         if ($operation === 'site-retire' && $site === null) {
@@ -233,6 +244,11 @@ final class HostingNodeController
         }
         if ($site === null || $site['hosting_server_id'] !== null) {
             throw new RuntimeException(t('flash.website_not_found'));
+        }
+        if ($operation === 'site-rename') {
+            $lock = CmsInstaller::lockWebsite((int) $site['id']);
+
+            return ['left' => WebsiteRename::run($site, $this->text($input, 'domain', 253), ($input['alias'] ?? false) === true)];
         }
         if ($operation === 'site-retire') {
             $lock = CmsInstaller::lockWebsite((int) $site['id']);

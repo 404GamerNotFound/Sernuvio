@@ -27,6 +27,7 @@ use Sernuvio\Repositories\CredentialRepository;
 use Sernuvio\Repositories\FeatureRepository;
 use Sernuvio\Repositories\GameServerRepository;
 use Sernuvio\Repositories\InvoiceRepository;
+use Sernuvio\Repositories\MemberRepository;
 use Sernuvio\Repositories\PlanRepository;
 use Sernuvio\Repositories\SubscriptionRepository;
 use Sernuvio\Repositories\UserRepository;
@@ -89,6 +90,9 @@ final class UserController
             'vmState' => Role::isAdmin((string) $user['role']) ? [] : VmQuota::state($user, $plan),
             'mailState' => MailQuota::state($user, $plan),
             'ownedSites' => (new WebsiteRepository())->ownedBy((int) $user['id']),
+            'resellers' => (new MemberRepository())->resellers(),
+            'resellerCustomers' => (new MemberRepository())->customersOf((int) $user['id']),
+            'members' => (new MemberRepository())->membersOf((int) $user['id']),
             'title' => (string) $user['name'],
             'breadcrumb' => [
                 ['label' => t('users.title'), 'url' => '/users'],
@@ -167,14 +171,49 @@ final class UserController
             Response::redirect('/users/' . $id);
         }
 
+        self::setPassword($user, $neu);
+        Flash::set('success', t('flash.user_password_changed', ['email' => (string) $user['email']]));
+        Response::redirect('/users/' . $id);
+    }
+
+    /** Neues, schon geprüftes Kennwort setzen und das Konto überall abmelden. @param array<string, mixed> $user */
+    public static function setPassword(array $user, string $neu): void
+    {
+        $id = (int) $user['id'];
         (new UserRepository())->updatePassword($id, password_hash($neu, PASSWORD_DEFAULT));
         AuditLog::record('user_password_reset', (string) $user['email']);
         // Ein zurückgesetztes Konto ist auf allen Geräten abgemeldet, auch dem eigenen.
         (new \Sernuvio\Repositories\SessionRepository())->deleteAll($id);
         // Auch die API-Schlüssel: Wer das Konto übernommen hatte, kann sich welche angelegt haben
         (new \Sernuvio\Repositories\ApiTokenRepository())->deleteAll($id);
+    }
 
-        Flash::set('success', t('flash.user_password_changed', ['email' => (string) $user['email']]));
+    /** Wiederverkäufer ein- oder ausschalten, oder das Konto einem Wiederverkäufer zuordnen. */
+    public function assignReseller(array $params = []): void
+    {
+        $lock = ClusterHosting::lock();
+        $id = (int) ($params['id'] ?? 0);
+        $user = (new UserRepository())->find($id);
+        if ($user === null || Role::isAdmin((string) $user['role'])) {
+            $this->notFound();
+
+            return;
+        }
+        $konten = new MemberRepository();
+        $wahl = Input::text('reseller');
+        $an = $wahl === 'self';
+        $zu = $an ? 0 : (int) $wahl;
+        if ($zu > 0 && ($zu === $id || !in_array($zu, array_map(static fn (array $r): int => (int) $r['id'], $konten->resellers()), true))) {
+            Flash::set('error', t('flash.user_not_found'));
+            Response::redirect('/users/' . $id);
+        }
+        if ($an !== ((int) $user['reseller'] === 1)) {
+            $konten->setReseller($id, $an);
+        }
+        $an || $konten->assignReseller($id, $zu > 0 ? $zu : null);
+        FeatureAccess::forget($id);
+        AuditLog::record('user_reseller_changed', (string) $user['email']);
+        Flash::set('success', t('team.saved'));
         Response::redirect('/users/' . $id);
     }
 

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Sernuvio\Core;
 
+use Sernuvio\Repositories\MemberRepository;
 use Sernuvio\Repositories\SessionRepository;
 use Sernuvio\Repositories\UserRepository;
 
@@ -10,6 +11,14 @@ final class Auth
 {
     /** @var array<string, mixed>|null */
     private static ?array $user = null;
+
+    /** @var array<string, mixed>|null Wer wirklich angemeldet ist */
+    private static ?array $real = null;
+
+    /** @var array{user: array<string, mixed>, level: string}|false|null false = noch nicht nachgesehen */
+    private static array|false|null $acting = false;
+
+    private static bool $own = false;
 
     /** Schlüssel in der Sitzung für das Token dieser Anmeldung. */
     private const ROW = 'session_row';
@@ -51,15 +60,104 @@ final class Auth
     }
 
     /**
-     * Der angemeldete Benutzer, frisch aus der Datenbank geladen und für die
-     * Dauer des Requests gemerkt. Liefert null, wenn das Konto inzwischen
-     * gelöscht wurde; dann wird die Session verworfen.
+     * Das Konto, für das gerade gearbeitet wird: das eigene oder das eines Kunden (siehe actFor). Alle Rechte und
+     * Eigentumsfragen laufen hierüber. Wer wirklich angemeldet ist, sagt real().
+     *
      * @return array<string, mixed>|null
      */
     public static function user(): ?array
     {
         if (self::$user !== null) {
             return self::$user;
+        }
+        $real = self::real();
+        $acting = self::$own ? null : self::acting();
+
+        return self::$user = $acting === null ? $real : $acting['user'];
+    }
+
+    /**
+     * Darf die angemeldete Person in diesem Konto arbeiten, und wie weit?
+     * admin: Administrator · manage: Wiederverkäufer oder Zugang zum Verwalten · read: nur ansehen
+     *
+     * @param array<string, mixed> $ziel
+     */
+    public static function mayActFor(array $ziel): ?string
+    {
+        $real = self::real();
+        if ($real === null || ($ziel['role'] ?? '') !== Role::USER || (int) $ziel['id'] === (int) ($real['id'] ?? 0)) {
+            return null;
+        }
+        if (Role::isAdmin((string) $real['role'])) {
+            return 'admin';
+        }
+        if ((int) ($real['reseller'] ?? 0) === 1 && (int) ($ziel['reseller_id'] ?? 0) === (int) $real['id']) {
+            return 'manage';
+        }
+        $stufe = (new MemberRepository())->level((int) $ziel['id'], (int) $real['id']);
+
+        return in_array($stufe, ['manage', 'read'], true) ? $stufe : null;
+    }
+
+    /** @return array{user: array<string, mixed>, level: string}|null */
+    public static function acting(): ?array
+    {
+        if (self::$acting !== false) {
+            return self::$acting;
+        }
+        self::$acting = null;
+        $real = self::real();
+        // Ohne Sitzung (API, Planer) handelt niemand für andere
+        if ($real === null || !isset($_SESSION) || (!isset($_SESSION['user_id']) && !isset($_SESSION['cluster_login_token']))) {
+            return null;
+        }
+        if (!isset($_SESSION['acting_for']) && (int) ($real['member_only'] ?? 0) === 1) {
+            // Diese Anmeldung gibt es nur wegen eines fremden Kontos: gleich dorthin
+            $_SESSION['acting_for'] = (int) ((new MemberRepository())->accountsFor((int) $real['id'])[0]['id'] ?? 0);
+        }
+        $id = (int) ($_SESSION['acting_for'] ?? 0);
+        $ziel = $id > 0 ? (new UserRepository())->find($id) : null;
+        $stufe = $ziel === null ? null : self::mayActFor($ziel);
+        if ($id > 0 && $stufe === null) {
+            unset($_SESSION['acting_for'], $_SESSION['website_nav']);
+        }
+
+        return self::$acting = $stufe === null ? null : ['user' => $ziel, 'level' => $stufe];
+    }
+
+    /** In ein anderes Konto wechseln, 0 = zurück ins eigene. Die Berechtigung prüft acting() bei jeder Anfrage. */
+    public static function actFor(int $userId): void
+    {
+        $_SESSION['acting_for'] = $userId;
+        unset($_SESSION['website_nav']);
+        self::$user = null;
+        self::$acting = false;
+    }
+
+    /** Für diese Anfrage gilt das eigene Konto, auch wenn jemand für einen Kunden arbeitet (Mein Konto, Anmeldedienst). */
+    public static function useOwn(bool $own): void
+    {
+        self::$own = $own;
+        self::$user = null;
+    }
+
+    private static function forgetCache(): void
+    {
+        self::$user = null;
+        self::$real = null;
+        self::$acting = false;
+    }
+
+    /**
+     * Der angemeldete Benutzer, frisch aus der Datenbank geladen und für die
+     * Dauer des Requests gemerkt. Liefert null, wenn das Konto inzwischen
+     * gelöscht wurde; dann wird die Session verworfen.
+     * @return array<string, mixed>|null
+     */
+    public static function real(): ?array
+    {
+        if (self::$real !== null) {
+            return self::$real;
         }
 
         $id = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : 0;
@@ -75,7 +173,7 @@ final class Auth
                 unset($_SESSION['cluster_login_token']);
             }
 
-            return self::$user = $user;
+            return self::$real = $user;
         }
 
         $user = (new UserRepository())->find($id);
@@ -119,7 +217,7 @@ final class Auth
             return null;
         }
 
-        return self::$user = $user;
+        return self::$real = $user;
     }
 
     /**
@@ -133,6 +231,8 @@ final class Auth
     public static function actAs(array $user): void
     {
         self::$user = $user;
+        self::$real = $user;
+        self::$acting = null;
     }
 
     /** @param array<string, mixed> $user */
@@ -145,8 +245,8 @@ final class Auth
     /** Die Sitzung verliert ihre Anmeldung, die Sprachwahl darf bleiben. */
     private static function forget(): void
     {
-        unset($_SESSION['user_id'], $_SESSION['user_version']);
-        self::$user = null;
+        unset($_SESSION['user_id'], $_SESSION['user_version'], $_SESSION['acting_for']);
+        self::forgetCache();
     }
 
     public static function isAdmin(): bool
@@ -159,7 +259,7 @@ final class Auth
     public static function login(int $userId): void
     {
         session_regenerate_id(true);
-        unset($_SESSION['cluster_login_token'], $_SESSION['cluster_login_request']);
+        unset($_SESSION['cluster_login_token'], $_SESSION['cluster_login_request'], $_SESSION['acting_for'], $_SESSION['website_nav']);
         self::closeRow();
         $_SESSION['user_id'] = $userId;
         $_SESSION['user_version'] = (new UserRepository())->sessionVersion($userId);
@@ -172,7 +272,7 @@ final class Auth
             (string) ($_SERVER['REMOTE_ADDR'] ?? ''),
             (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')
         );
-        self::$user = null;
+        self::forgetCache();
     }
 
     /** Hash des Tokens dieser Anmeldung, oder null, wenn die Sitzung keines trägt. */
@@ -207,14 +307,14 @@ final class Auth
         }
 
         $_SESSION['user_version'] = (new UserRepository())->sessionVersion($id);
-        self::$user = null;
+        self::forgetCache();
     }
 
     public static function loginCluster(string $token): void
     {
         self::closeRow();
-        unset($_SESSION['user_id'], $_SESSION['user_version'], $_SESSION[self::ROW]);
-        self::$user = null;
+        unset($_SESSION['user_id'], $_SESSION['user_version'], $_SESSION[self::ROW], $_SESSION['acting_for']);
+        self::forgetCache();
         session_regenerate_id(true);
         $_SESSION['cluster_login_token'] = $token;
     }
@@ -222,7 +322,7 @@ final class Auth
     public static function logout(): void
     {
         self::closeRow();
-        self::$user = null;
+        self::forgetCache();
         $locale = $_SESSION['_locale'] ?? null;
         $_SESSION = [];
         // Die Sprachwahl überlebt das Abmelden, damit die Login-Seite passend erscheint.
@@ -235,7 +335,8 @@ final class Auth
     /** Eigenes Passwort noch einmal abfragen, bevor ein Schutz gelockert wird. */
     public static function confirmPassword(string $password): bool
     {
-        $id = self::id();
+        // Immer das Kennwort der angemeldeten Person, nie das des Kunden
+        $id = isset(self::real()['id']) ? (int) self::real()['id'] : null;
         $konto = $id === null ? null : (new UserRepository())->findWithHash($id);
 
         return $konto !== null && password_verify($password, (string) $konto['password_hash']);

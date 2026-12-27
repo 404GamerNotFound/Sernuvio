@@ -261,7 +261,7 @@ final class Terminal
         $meta = [
             'user_id' => (int) $user['id'],
             'website_id' => $website === null ? 0 : (int) $website['id'],
-            'domain' => $vm !== null ? 'VM ' . $vm['name'] : ($website === null ? '' : (string) $website['domain']),
+            'domain' => $vm !== null ? 'VM ' . $vm['name'] : ($website === null ? '' : SiteIsolation::origin($website)),
             'mode' => $vm !== null ? 'vm' : ($website === null ? 'admin' : 'site'),
             'vm_id' => (int) ($vm['id'] ?? 0),
             'columns' => $columns,
@@ -806,7 +806,7 @@ final class Terminal
         $auftrag = json_encode([
             'action' => 'prepare',
             'id' => (int) $website['id'],
-            'domain' => (string) $website['domain'],
+            'domain' => SiteIsolation::origin($website),
             'columns' => 80,
             'rows' => 24,
         ], JSON_THROW_ON_ERROR);
