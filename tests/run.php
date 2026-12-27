@@ -1590,6 +1590,9 @@ pruefe('Hauptleiste: Bereiche der Webseite unter Webseiten', static function ():
     $live = \Sernuvio\Core\WebsiteNav::forPath('/websites/5');
     wahr($live['live'] === true && $live['groups']['main'][0]['target'] === 'sv-manage', 'Detailseite: vollständige Liste');
     \Sernuvio\Core\WebsiteNav::reset();
+    $_SESSION = ['website_nav' => [5 => ['name' => 'Kunde', 'groups' => ['data' => [
+        ['key' => 'files.title', 'label' => 'Files', 'icon' => 'files', 'href' => '/websites/5/files', 'locked' => null]]]]]];
+    gleich(t('files.title'), \Sernuvio\Core\WebsiteNav::forPath('/websites/5/files')['groups']['data'][0]['label'], 'nach einem Sprachwechsel übersetzt');
     $_SESSION = [];
     $leiste = (string) file_get_contents(__DIR__ . '/../templates/partials/sidebar.php');
     wahr(str_contains($leiste, 'WebsiteNav::forPath'), 'Leiste fragt die Bereiche ab');
@@ -2232,6 +2235,22 @@ pruefe('sernuvio-sitetool: Prüfungen und Schadcode-Muster', static function ():
     gleich([true, false, false, false], $aus['slug'] ?? null, 'Slugs im Helfer');
     gleich([true, false, false], $aus['host'] ?? null, 'Domains im Helfer');
 });
+pruefe('Vorlagen: jeder feste Link führt auf eine Seite', static function (): void {
+    preg_match_all("/->get\('([^']+)'/", (string) file_get_contents(__DIR__ . '/../config/routes.php'), $m);
+    $muster = array_map(static fn (string $r): string => '#^' . preg_replace('/\\\\\{[a-z_]+\\\\\}/', '[^/]+', preg_quote($r, '#')) . '$#D', $m[1]);
+    $fehlt = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__ . '/../templates', FilesystemIterator::SKIP_DOTS)) as $datei) {
+        preg_match_all('#href="(/(?:[^"<]|<\?=.*?\?>)*)"#', (string) file_get_contents((string) $datei), $links);
+        foreach ($links[1] as $link) {
+            $pfad = (string) preg_replace('/[?\#].*$/', '', (string) preg_replace(['#(?<=[a-z])<\?=.*?\?>$#', '/<\?=.*?\?>/'], ['', '1'], $link));
+            if (str_starts_with($pfad, '/assets/') || $pfad === '/webmail/' || array_filter($muster, static fn (string $r): bool => preg_match($r, $pfad) === 1) !== []) {
+                continue;
+            }
+            $fehlt[] = basename((string) $datei) . ': ' . $link;
+        }
+    }
+    gleich([], $fehlt, 'Links ohne Seite');
+});
 pruefe('sernuvio-sitetool: gemeldete Punkte beheben', static function (): void {
     $dir = sys_get_temp_dir() . '/sv-fix-' . bin2hex(random_bytes(4));
     mkdir($dir);
@@ -2249,9 +2268,18 @@ pruefe('sernuvio-sitetool: gemeldete Punkte beheben', static function (): void {
 
         return [$code, (string) @file_get_contents($dir . '/aufrufe')];
     };
+    // Wie nach der Installation ohne eigenes Konto: nur lesbar. Der hängende Wartungsmodus ist älter als zehn Minuten.
+    file_put_contents($dir . '/wp-config.php', '<?php // Inhalt');
+    chmod($dir . '/wp-config.php', 0440);
+    file_put_contents($dir . '/.maintenance', '<?php $upgrading = 1;');
     [$code, $aufrufe] = $lauf('file-edit,debug,maintenance,plugins');
     gleich(0, $code, 'Rückgabe: ' . $aufrufe);
-    foreach (['config set DISALLOW_FILE_EDIT true', 'config set WP_DEBUG false', 'config set WP_DEBUG_DISPLAY false', 'maintenance-mode deactivate'] as $t) {
+    clearstatcache();
+    wahr(!is_file($dir . '/.maintenance'), 'Wartungsmodus beendet');
+    gleich('660', decoct(fileperms($dir . '/wp-config.php') & 0777), 'wp-config.php beschreibbar, nicht für alle');
+    gleich('<?php // Inhalt', file_get_contents($dir . '/wp-config.php'), 'Inhalt unverändert');
+    gleich([], glob($dir . '/.wp-config-*'), 'keine Reste');
+    foreach (['config set DISALLOW_FILE_EDIT true', 'config set WP_DEBUG false', 'config set WP_DEBUG_DISPLAY false'] as $t) {
         wahr(str_contains($aufrufe, $t), $t);
     }
     wahr(str_contains($aufrufe, "plugin delete -- alt\n"), 'nur gemeldete und noch immer inaktive Plugins: ' . $aufrufe);
@@ -2260,7 +2288,7 @@ pruefe('sernuvio-sitetool: gemeldete Punkte beheben', static function (): void {
     touch($dir . '/netzwerk');
     [, $aufrufe] = $lauf('plugins');
     wahr(!str_contains($aufrufe, 'plugin delete'), 'im Netzwerk wird nichts gelöscht');
-    foreach (['wp', 'lauf.php', 'aufrufe', 'netzwerk'] as $d) {
+    foreach (['wp', 'lauf.php', 'aufrufe', 'netzwerk', 'wp-config.php'] as $d) {
         unlink($dir . '/' . $d);
     }
     rmdir($dir);

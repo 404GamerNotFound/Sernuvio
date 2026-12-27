@@ -52,7 +52,7 @@ $badge = [
                     ?>
                     <tr>
                         <td>
-                            <a class="text-decoration-none" href="/websites/<?= $id ?>/cron"><?= e($task['name']) ?></a>
+                            <a class="text-decoration-none" href="/websites/<?= $id ?>?tab=cron"><?= e($task['name']) ?></a>
                         </td>
                         <td>
                             <a class="text-decoration-none" href="/websites/<?= $id ?>"><?= e($task['website_name']) ?></a>

@@ -4426,7 +4426,8 @@ Migration 056 (`wordpress_sites`, Funktion für alle Pakete). API `GET /wordpres
   `data-sv-confirm` am Knopf nach (app.js liest dafür `submitter`).
 - **Beheben** (`WordPress::fixable()`, `fix()`, `POST …/wordpress/fix`, Vorgang `wp-fix`): ein Knopf je Prüfpunkt und einer für alle, auch in App, API und auf Knoten. Neuer Prüfpunkt: Schritt in
   `fixable()` und bei Bedarf in `FIX_STEPS` samt `fix()` im Helfer. Aktualisiert wird intelligent und zuerst. Vor dem Löschen inaktiver Plugins und dem Sperren von `xmlrpc.php` wird gefragt; in einem
-  WordPress-Netzwerk wird nicht gelöscht. Das Konto `admin` bleibt Handarbeit. Nur mit nachgebautem WP-CLI geprüft.
+  WordPress-Netzwerk wird nicht gelöscht. Das Konto `admin` bleibt Handarbeit. **Falle:** Ohne Isolation gehört `wp-config.php` der Oberfläche (0640); vor jedem Schreiben
+  ersetzt `configWritable()` im Helfer sie durch eine gleiche Datei des Webserver-Kontos. Nur mit nachgebautem WP-CLI geprüft.
 - **Benachrichtigung:** schlägt eine Aktualisierung fehl oder wird sie zurückgerollt, meldet
   `NotificationManager::wordpressUpdate()` das einmal je Serie (`wordpress.<id>`); ein gelungener Lauf
   beendet die Serie still. Die Übersichtskarte „Sicherheit und Pflege“ auf dem Dashboard zeigt offene

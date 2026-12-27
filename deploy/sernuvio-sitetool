@@ -223,6 +223,10 @@ final class Lauf
             return ['code' => 127, 'output' => "WP-CLI fehlt.\n"];
         }
 
+        if ($args[0] === 'config' && in_array($args[1] ?? '', ['set', 'delete', 'shuffle-salts'], true)) {
+            $this->configWritable();
+        }
+
         if ($zeigen) {
             echo '$ wp ' . implode(' ', $args) . "\n";
         }
@@ -230,6 +234,56 @@ final class Lauf
         return $this->exec(array_merge([$this->php, '-d', 'memory_limit=' . $this->memory,
             '-d', 'display_errors=stderr', $this->wp, '--path=' . $this->site,
             '--skip-plugins', '--skip-themes', '--no-color'], $args), $zeigen);
+    }
+
+    /**
+     * wp-config.php für dieses Konto beschreibbar machen.
+     *
+     * Bei einer Webseite ohne eigenes Konto gehört sie der Oberfläche und ist für den Webserver nur lesbar. Der Ordner ist
+     * beschreibbar, also tritt eine gleiche Datei des eigenen Kontos an ihre Stelle. Dafür braucht es kein root.
+     */
+    private function configWritable(): void
+    {
+        $datei = $this->site . '/wp-config.php';
+        clearstatcache();
+        if (is_link($datei) || !is_file($datei) || is_writable($datei)) {
+            return;
+        }
+        $rechte = ((int) fileperms($datei) & 0777) | 0660;
+        $inhalt = @file_get_contents($datei);
+        // Beginnt mit einem Punkt: Der Webserver liefert solche Dateien nicht aus
+        $neu = $this->site . '/.wp-config-' . bin2hex(random_bytes(8)) . '.php';
+        $alt = umask(0077);
+        $ziel = is_string($inhalt) && $inhalt !== '' ? @fopen($neu, 'x') : false;
+        umask($alt);
+        if ($ziel === false) {
+            return;
+        }
+        $ok = fwrite($ziel, (string) $inhalt) === strlen((string) $inhalt);
+        $ok = fclose($ziel) && $ok;
+        @chgrp($neu, (int) filegroup($datei));
+        if (!$ok || !chmod($neu, $rechte) || !rename($neu, $datei)) {
+            @unlink($neu);
+        }
+        clearstatcache();
+    }
+
+    /**
+     * Wartungsmodus beenden. WP-CLI rührt eine Datei, die älter als zehn Minuten ist, nicht mehr an („already deactivated“);
+     * die Anzeige bliebe dann für immer stehen.
+     */
+    public function maintenanceOff(): int
+    {
+        $datei = $this->site . '/.maintenance';
+        clearstatcache();
+        if (is_file($datei) && !@unlink($datei)) {
+            echo "Die Datei .maintenance lässt sich nicht löschen.\n";
+
+            return 1;
+        }
+        echo "Wartungsmodus aus.\n";
+
+        return 0;
     }
 
     /** @return mixed JSON aus einem WP-CLI-Aufruf, oder null */
@@ -514,7 +568,7 @@ function update(Lauf $lauf, array $auftrag): int
             $pakete === [] ? ['--all'] : array_merge(['--'], $pakete)), true)['code']);
     }
 
-    $lauf->wp(['maintenance-mode', 'deactivate'], false);
+    $lauf->maintenanceOff();
     $lauf->wp(['cache', 'flush'], false);
 
     $lauf->ergebnis['snapshot'] = $stand === null ? '' : basename($stand);
@@ -561,8 +615,8 @@ function fix(Lauf $lauf, array $auftrag): int
     if (in_array('debug', $schritte, true)) {
         $code = max($code, $setze('WP_DEBUG', 'false'), $setze('WP_DEBUG_DISPLAY', 'false'));
     }
-    if (in_array('maintenance', $schritte, true) && $lauf->wp(['maintenance-mode', 'is-active'], false)['code'] === 0) {
-        $code = max($code, $lauf->wp(['maintenance-mode', 'deactivate'])['code']);
+    if (in_array('maintenance', $schritte, true)) {
+        $code = max($code, $lauf->maintenanceOff());
     }
     if (in_array('plugins', $schritte, true)) {
         if ($lauf->wp(['core', 'is-installed', '--network'], false)['code'] === 0) {
@@ -601,7 +655,7 @@ function wordpress(Lauf $lauf, string $aktion, array $auftrag): int
         'wp-verify' => max($lauf->wp(['core', 'verify-checksums'])['code'],
             $lauf->wp(['plugin', 'verify-checksums', '--all'])['code']),
         'wp-maintenance-on' => $lauf->wp(['maintenance-mode', 'activate'])['code'],
-        'wp-maintenance-off' => $lauf->wp(['maintenance-mode', 'deactivate'])['code'],
+        'wp-maintenance-off' => $lauf->maintenanceOff(),
         'wp-harden' => max(
             $lauf->wp(['config', 'set', 'DISALLOW_FILE_EDIT', 'true', '--raw', '--type=constant'])['code'],
             ($auftrag['salts'] ?? false) === true ? $lauf->wp(['config', 'shuffle-salts'])['code'] : 0),

@@ -372,142 +372,143 @@ unset($group);
 // Reiter, dessen Stand erst beim Aufruf vom Hosting-Knoten kommt). Gesperrte
 // Einträge stehen grau mit Schloss in ihrer Gruppe, damit man sieht, dass es
 // die Funktion gibt.
-$navItem = static fn (string $label, string $icon, array $extra = []): array
-    => $extra + ['label' => $label, 'icon' => $icon, 'target' => null, 'href' => null, 'active' => false,
+// Benannt wird mit dem Textschlüssel: Die Leiste merkt sich die Liste, und die Sprache kann danach wechseln.
+$navItem = static fn (string $key, string $icon, array $extra = []): array
+    => $extra + ['key' => $key, 'label' => t($key), 'icon' => $icon, 'target' => null, 'href' => null, 'active' => false,
         'badge' => null, 'locked' => null];
 $lockReason = t($website['status'] === 'active' ? 'hosting.feature_remote' : 'hosting.feature_pending');
 $nav = ['main' => [], 'data' => [], 'dev' => [], 'security' => [], 'server' => []];
-$nav['main'][] = $navItem(t('website.tab_overview'), 'dashboard', ['target' => 'sv-manage', 'href' => $url, 'active' => $manageActive]);
+$nav['main'][] = $navItem('website.tab_overview', 'dashboard', ['target' => 'sv-manage', 'href' => $url, 'active' => $manageActive]);
 
 if ($hostedOnly) {
     // Webseite auf einem Hosting-Knoten (oder noch in der Einrichtung)
-    $nav['data'][] = $navItem(t('files.title'), 'files', ['href' => $url . '?tab=files', 'active' => $filesActive]);
-    $nav['data'][] = $navItem(t('website.tab_databases'), 'database', ['href' => $url . '?tab=databases',
+    $nav['data'][] = $navItem('files.title', 'files', ['href' => $url . '?tab=files', 'active' => $filesActive]);
+    $nav['data'][] = $navItem('website.tab_databases', 'database', ['href' => $url . '?tab=databases',
         'active' => $hostedDbActive, 'badge' => [(string) ($hosted['databaseCount'] ?? 0), 'light']]);
     $remoteGroups = ['ssl' => ['security', 'ssl'], 'backups' => ['data', 'disk'], 'cron' => ['dev', 'cron'],
         'protected' => ['security', 'protected'], 'routing' => ['server', 'link'], 'git' => ['dev', 'git']];
     foreach ($remoteLabels as $remoteKey => $remoteLabel) {
         [$gruppe, $symbol] = $remoteGroups[$remoteKey];
         $nav[$gruppe][] = ($remoteTabs[$remoteKey] ?? false)
-            ? $navItem(t($remoteLabel), $symbol, ['href' => $url . '?tab=' . $remoteKey, 'active' => $hostedRemoteTab === $remoteKey])
-            : $navItem(t($remoteLabel), $symbol, ['locked' => $lockReason]);
+            ? $navItem($remoteLabel, $symbol, ['href' => $url . '?tab=' . $remoteKey, 'active' => $hostedRemoteTab === $remoteKey])
+            : $navItem($remoteLabel, $symbol, ['locked' => $lockReason]);
     }
     if ($remoteTabs['logs'] ?? false) {
-        $nav['dev'][] = $navItem(t('tile.logs'), 'logs', ['href' => $url . '/hosting/logs']);
+        $nav['dev'][] = $navItem('tile.logs', 'logs', ['href' => $url . '/hosting/logs']);
     }
     if ($composerReady) {
-        $nav['dev'][] = $navItem(t('website.tab_composer'), 'composer', ['href' => $url . '/composer']);
+        $nav['dev'][] = $navItem('website.tab_composer', 'composer', ['href' => $url . '/composer']);
     }
     if ($pythonReady) {
-        $nav['dev'][] = $navItem(t('tile.python'), 'python', ['href' => $url . '/python']);
+        $nav['dev'][] = $navItem('tile.python', 'python', ['href' => $url . '/python']);
     }
     if ($nodeReady) {
-        $nav['dev'][] = $navItem(t('tile.nodejs'), 'nodejs', ['href' => $url . '/nodejs']);
+        $nav['dev'][] = $navItem('tile.nodejs', 'nodejs', ['href' => $url . '/nodejs']);
     }
     // Was es auf Knoten noch nicht gibt; Administratoren sehen mehr davon
-    $nav['data'][] = $navItem(t('nav.credentials'), 'ftp', ['locked' => $lockReason]);
+    $nav['data'][] = $navItem('nav.credentials', 'ftp', ['locked' => $lockReason]);
     if ($isAdmin) {
-        $nav['data'][] = $navItem(t('website.tab_usage'), 'activity', ['locked' => $lockReason]);
-        $nav['server'][] = $navItem(t('website.tab_webserver'), 'stack', ['locked' => $lockReason]);
-        $nav['server'][] = $navItem(t('website_sync.tab'), 'refresh', ['locked' => $lockReason]);
+        $nav['data'][] = $navItem('website.tab_usage', 'activity', ['locked' => $lockReason]);
+        $nav['server'][] = $navItem('website.tab_webserver', 'stack', ['locked' => $lockReason]);
+        $nav['server'][] = $navItem('website_sync.tab', 'refresh', ['locked' => $lockReason]);
     }
-    $nav['server'][] = $navItem(t('website.tab_settings'), 'settings', ['locked' => $lockReason]);
+    $nav['server'][] = $navItem('website.tab_settings', 'settings', ['locked' => $lockReason]);
 } else {
-    $tab = static fn (string $key, string $label, string $icon, array $extra = []): array
-        => $navItem($label, $icon, $extra + ['target' => 'sv-' . $key, 'href' => $url . '?tab=' . $key, 'active' => $active($key)]);
+    $tab = static fn (string $key, string $text, string $icon, array $extra = []): array
+        => $navItem($text, $icon, $extra + ['target' => 'sv-' . $key, 'href' => $url . '?tab=' . $key, 'active' => $active($key)]);
 
     // Inhalte und Daten
-    $nav['data'][] = $navItem(t('files.title'), 'files', $documentRootExists ? ['href' => $url . '/files']
+    $nav['data'][] = $navItem('files.title', 'files', $documentRootExists ? ['href' => $url . '/files']
         : ['locked' => t('website.document_root_missing')]);
     if ($tabs['databases'] ?? false) {
-        $nav['data'][] = $tab('databases', t('website.tab_databases'), 'database', ['badge' => [(string) $dbCount, 'light']]);
+        $nav['data'][] = $tab('databases', 'website.tab_databases', 'database', ['badge' => [(string) $dbCount, 'light']]);
     }
-    $nav['data'][] = $tab('access', t('nav.credentials'), 'ftp', ['badge' => [(string) $credentialCount, 'light']]);
+    $nav['data'][] = $tab('access', 'nav.credentials', 'ftp', ['badge' => [(string) $credentialCount, 'light']]);
     if ($tabs['backups'] ?? false) {
-        $nav['data'][] = $tab('backups', t('website.tab_backups'), 'disk',
+        $nav['data'][] = $tab('backups', 'website.tab_backups', 'disk',
             ['badge' => $backups['list'] !== [] ? [(string) count($backups['list']), 'light'] : null]);
     }
     if ($tabs['usage'] ?? false) {
-        $nav['data'][] = $tab('usage', t('website.tab_usage'), 'activity',
+        $nav['data'][] = $tab('usage', 'website.tab_usage', 'activity',
             ['badge' => $usage['exceeded'] !== [] ? [(string) count($usage['exceeded']), 'danger'] : null]);
     }
 
     // Entwicklung
     if ($tabs['php'] ?? false) {
-        $nav['dev'][] = $tab('php', t('website.tab_php'), 'php');
+        $nav['dev'][] = $tab('php', 'website.tab_php', 'php');
     }
     if ($tabs['cron'] ?? false) {
-        $nav['dev'][] = $tab('cron', t('website.tab_cron'), 'cron',
+        $nav['dev'][] = $tab('cron', 'website.tab_cron', 'cron',
             ['badge' => $cron['tasks'] !== [] ? [(string) count($cron['tasks']), 'secondary'] : null]);
     }
     if ($tabs['git'] ?? false) {
-        $nav['dev'][] = $tab('git', t('website.tab_git'), 'git',
+        $nav['dev'][] = $tab('git', 'website.tab_git', 'git',
             ['badge' => ($git['behind'] ?? 0) > 0 ? [(string) (int) $git['behind'], 'warning'] : null]);
     }
     if ($composerReady) {
-        $nav['dev'][] = $navItem(t('website.tab_composer'), 'composer', ['href' => $url . '/composer']);
+        $nav['dev'][] = $navItem('website.tab_composer', 'composer', ['href' => $url . '/composer']);
     }
     if ($pythonReady) {
-        $nav['dev'][] = $navItem(t('tile.python'), 'python', ['href' => $url . '/python']);
+        $nav['dev'][] = $navItem('tile.python', 'python', ['href' => $url . '/python']);
     }
     if ($nodeReady) {
-        $nav['dev'][] = $navItem(t('tile.nodejs'), 'nodejs', ['href' => $url . '/nodejs']);
+        $nav['dev'][] = $navItem('tile.nodejs', 'nodejs', ['href' => $url . '/nodejs']);
     }
     if ($phpAppReady ?? false) {
-        $nav['dev'][] = $navItem(t('tile.phpapp'), 'php', ['href' => $url . '/phpapp']);
+        $nav['dev'][] = $navItem('tile.phpapp', 'php', ['href' => $url . '/phpapp']);
     }
     if ($dockerReady ?? false) {
-        $nav['dev'][] = $navItem(t('tile.docker'), 'stack', ['href' => $url . '/docker']);
+        $nav['dev'][] = $navItem('tile.docker', 'stack', ['href' => $url . '/docker']);
     }
     if (\Sernuvio\Core\Terminal::available() && \Sernuvio\Core\Terminal::allowedOnWebsite($website)) {
         // Ein Verweis, keine Lasche: die Seite bringt xterm.js mit, knapp 300 KB
-        $nav['dev'][] = $navItem(t('website.tab_terminal'), 'ssh', ['href' => $url . '/terminal']);
+        $nav['dev'][] = $navItem('website.tab_terminal', 'ssh', ['href' => $url . '/terminal']);
     }
     if ($logsEnabled) {
-        $nav['dev'][] = $navItem(t('tile.logs'), 'logs', ['href' => $url . '/logs']);
+        $nav['dev'][] = $navItem('tile.logs', 'logs', ['href' => $url . '/logs']);
     }
     if (($wpReady ?? false) && ($wpVersion ?? null) !== null) {
-        $nav['dev'][] = $navItem(t('tile.wordpress'), 'wordpress', ['href' => $url . '/wordpress',
+        $nav['dev'][] = $navItem('tile.wordpress', 'wordpress', ['href' => $url . '/wordpress',
             'badge' => ($wpSummary['updates'] ?? 0) > 0 ? [(string) (int) $wpSummary['updates'], 'warning'] : null]);
     }
 
     // Sicherheit
     if ($tabs['ssl'] ?? false) {
-        $nav['security'][] = $tab('ssl', t('website.tab_ssl'), 'ssl', ['badge' => ($cert['status']['state'] ?? '') === 'expiring'
+        $nav['security'][] = $tab('ssl', 'website.tab_ssl', 'ssl', ['badge' => ($cert['status']['state'] ?? '') === 'expiring'
             ? [(string) (int) $cert['status']['days_left'], 'warning'] : null]);
     }
     if ($tabs['security'] ?? false) {
-        $nav['security'][] = $tab('security', t('website.tab_security'), 'shield',
+        $nav['security'][] = $tab('security', 'website.tab_security', 'shield',
             ['badge' => $securityUrgent > 0 ? [(string) $securityUrgent, 'warning'] : null]);
     }
     if ($tabs['protected'] ?? false) {
-        $nav['security'][] = $tab('protected', t('website.tab_protected'), 'protected',
+        $nav['security'][] = $tab('protected', 'website.tab_protected', 'protected',
             ['badge' => $protected['dirs'] !== [] ? [(string) count($protected['dirs']), 'light'] : null]);
     }
     if ($malwareReady ?? false) {
-        $nav['security'][] = $navItem(t('tile.malware'), 'bug', ['href' => $url . '/malware',
+        $nav['security'][] = $navItem('tile.malware', 'bug', ['href' => $url . '/malware',
             'badge' => ($malwareInfo['findings'] ?? []) !== [] ? [(string) count((array) $malwareInfo['findings']), 'danger'] : null]);
     }
     if (($isAdmin || $darf('login_server')) && $loginServer !== null) {
-        $nav['security'][] = $navItem(t('website.tab_login_server'), 'key', ['target' => 'sv-login', 'href' => $url . '#sv-login',
+        $nav['security'][] = $navItem('website.tab_login_server', 'key', ['target' => 'sv-login', 'href' => $url . '#sv-login',
             'badge' => $loginServer['client'] !== null && (int) $loginServer['client']['enabled'] === 1
                 ? [t('login_server.on'), 'success'] : null]);
     }
 
     // Server und Verwaltung
     if ($tabs['webserver'] ?? false) {
-        $nav['server'][] = $tab('webserver', t('website.tab_webserver'), 'stack');
+        $nav['server'][] = $tab('webserver', 'website.tab_webserver', 'stack');
     }
     if ($tabs['sync'] ?? false) {
-        $nav['server'][] = $tab('sync', t('website_sync.tab'), 'refresh',
+        $nav['server'][] = $tab('sync', 'website_sync.tab', 'refresh',
             ['badge' => count($syncTargets) > 0 ? [(string) count($syncTargets), 'secondary'] : null]);
     }
     if ($tabs['settings'] ?? false) {
-        $nav['server'][] = $tab('settings', t('website.tab_settings'), 'settings');
+        $nav['server'][] = $tab('settings', 'website.tab_settings', 'settings');
     }
 }
 if (\Sernuvio\Core\Analytics::available() && (int) ($website['analytics_site_id'] ?? 0) > 0) {
-    $nav['data'][] = $navItem(t('website.tab_analytics'), 'activity', ['href' => '/websites/' . (int) $website['id'] . '/statistik']);
+    $nav['data'][] = $navItem('website.tab_analytics', 'activity', ['href' => '/websites/' . (int) $website['id'] . '/statistik']);
 }
 // In die Hauptleiste unter „Webseiten“ (partials/sidebar.php über WebsiteNav).
 // Hier auf der Seite bleibt nur die wischbare Zeile für schmale Bildschirme:

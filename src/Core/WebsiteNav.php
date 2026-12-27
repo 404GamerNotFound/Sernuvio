@@ -46,7 +46,7 @@ final class WebsiteNav
         $slim = [];
         foreach ($groups as $group => $items) {
             foreach ($items as $item) {
-                $slim[$group][] = ['label' => (string) $item['label'], 'icon' => (string) $item['icon'],
+                $slim[$group][] = ['key' => $item['key'] ?? null, 'label' => (string) $item['label'], 'icon' => (string) $item['icon'],
                     'href' => $item['href'] ?? null, 'locked' => $item['locked'] ?? null];
             }
         }
@@ -78,6 +78,10 @@ final class WebsiteNav
         foreach ($stored['groups'] as $group => $items) {
             foreach ((array) $items as $item) {
                 $href = is_string($item['href'] ?? null) ? $item['href'] : null;
+                if (is_string($item['key'] ?? null)) {
+                    // Die Sprache kann seit dem Merken gewechselt haben
+                    $item['label'] = t($item['key']);
+                }
                 // Unterseiten: aktiv ist der Eintrag, dessen Adresse (ohne Anfrage) diese Seite ist
                 $groups[(string) $group][] = $item + ['target' => null, 'badge' => null,
                     'active' => $href !== null && !str_contains($href, '?') && self::pathOf($href) === $path];
