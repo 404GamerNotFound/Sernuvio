@@ -18,6 +18,9 @@
 #
 set -euo pipefail
 
+# Ubuntu startet nach jeder Paketinstallation von selbst Dienste neu, viele zugleich. nginx kam dabei nicht immer wieder hoch.
+export NEEDRESTART_MODE=l
+
 # --- Ausgabe ---------------------------------------------------------------
 
 if [ -t 1 ] && [ "$(tput colors 2>/dev/null || echo 0)" -ge 8 ]; then
@@ -2662,6 +2665,23 @@ if [ "$MIT_FTP" -eq 1 ]; then
 fi
 
 # --- Abschluss -------------------------------------------------------------
+
+if [ -d /run/systemd/system ]; then
+    webdienst=nginx
+    if [ "$WEBSERVER" = apache ]; then
+        webdienst=apache2
+        command -v apache2 >/dev/null 2>&1 || webdienst=httpd
+    fi
+    if ! systemctl is-active --quiet "$webdienst"; then
+        systemctl reset-failed "$webdienst" >/dev/null 2>&1 || true
+        if systemctl start "$webdienst" >/dev/null 2>&1; then
+            hinweis "$webdienst lief nicht und wurde gestartet."
+        else
+            fehler "$webdienst startet nicht:"
+            journalctl -u "$webdienst" -n 8 --no-pager -o cat 2>/dev/null | sed 's/^/        /' >&2 || true
+        fi
+    fi
+fi
 
 schritt "Einrichtung festhalten"
 

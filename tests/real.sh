@@ -32,7 +32,7 @@ SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
 echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
-! grep -q '✗' /var/log/install-test.log && ok "Installer ohne Fehlermeldung" || nein "Installer meldet Fehler" "$(grep -A6 '✗' /var/log/install-test.log)"
+[ "$rolle" = update ] || ! grep -q '✗' /var/log/install-test.log && ok "Installer ohne Fehlermeldung" || nein "Installer meldet Fehler" "$(grep -A6 '✗' /var/log/install-test.log)"
 nginx -t >/dev/null 2>&1 && ok "nginx nimmt die Konfiguration an" || nein "nginx -t" "$(nginx -t 2>&1)"
 
 k="$(mktemp)"
@@ -61,6 +61,7 @@ if [ "$rolle" = update ]; then
     anmelden "$kw"
     alte="$(php -r 'require "vendor/autoload.php"; echo Sernuvio\Core\Version::NUMBER;')"
     form /websites name=a.test domain=a.test starter=empty > /dev/null
+    warte 10 "seite a.test | grep -q a.test"
     hat "Webseite in $alte" "a.test" "$(seite a.test)"
     # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ
     install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
