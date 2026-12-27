@@ -1492,7 +1492,7 @@ in `access_credentials` mit `managed = 1`; die übrigen Zeilen dort bleiben rein
 - Der Name endet immer auf `@<domain>`. Das Panel hält das Kennwort verschlüsselt (Anzeige unter „Verbindungsdaten“) und seinen SHA-512-Hash für die Liste.
 - Übergeben wird immer die ganze Liste. `tick()` gleicht jede Minute ab, etwa nach dem Sperren einer Webseite; offene Sitzungen gelöschter Konten enden.
 - Bedienen dürfen Administratoren und Besitzer mit der Funktion `credentials`. Einrichten nur Administratoren (Knopf auf `/credentials`, `--with-ftp`, Web-Einrichtung, Vorgabe aus).
-- Nicht für Webseiten auf Hosting-Servern. Geprüft: `tests/ftp.sh` mit nachgebautem ProFTPD. **Nicht geprüft:** ein echter Dienst und ein echter Client.
+- Nicht für Webseiten auf Hosting-Servern. Geprüft: `tests/ftp.sh` und `tests/real.sh` (echtes ProFTPD, lftp).
 
 ## Externe Webseiten an Sernuvio übergeben
 
@@ -1874,7 +1874,7 @@ Je Git-Repository lässt sich `composer install` nach jedem erfolgreichen Veröf
 - Der Host-Schlüssel eines SFTP-Ziels wird vor dem Speichern bestätigt. Ein Ziel wird beim Speichern wirklich angefasst. Lokale Ziele nie unter Ordnern, die selbst gesichert werden.
 - **Zurückspielen** (`--restore=`) nur als root auf einem frisch eingerichteten Server ohne Webseiten. Benutzer und Gruppen werden nach Namen zugeordnet, nicht nach Nummer. Was offen bleibt, steht am Ende als Liste.
 - In der App nur Stand und „Jetzt sichern“.
-- Geprüft: `tests/serverbackup.sh` (sichern und zurückspielen mit nachgebautem restic). **Nicht geprüft:** echtes restic, echte Ziele, ein echter Umzug auf einen neuen Server.
+- Geprüft: `tests/serverbackup.sh` und `tests/real.sh` (echtes restic, Ordner als Ziel, Wiederherstellung auf einem zweiten Server). **Nicht geprüft:** SFTP und S3 als Ziel.
 
 ## Zweite Kopie der Sicherungen
 
@@ -3864,7 +3864,7 @@ nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
 - **Sendelimit:** `sernuvio-mail-policy`, von Postfix über `spawn` als `sernuvio-mailpol` gestartet, zählt Empfänger je Postfach und Stunde. Vorgabe `mail.send_limit` (200), je Postfach `send_limit` (NULL = Vorgabe, 0 = keine),
   nur vom Administrator änderbar. Bei einem Fehler lässt er durch.
 - **Warteschlange:** `/mail/queue`, nur Administratoren. `absichern()` läuft bei jedem Abgleich und trägt fehlende Einstellungen nach, damit es ohne `install.sh` wirkt.
-- Erreicht ein Postfach die Grenze, gibt es einen Eintrag in `Alerts` und eine Benachrichtigung. Nicht mit einem echten Postfix geprüft.
+- Erreicht ein Postfach die Grenze, gibt es einen Eintrag in `Alerts` und eine Benachrichtigung. Geprüft mit echtem Postfix (`tests/real.sh`), für angemeldete Postfächer nur nachgebaut.
 
 ### Mails aus Webseiten
 
@@ -5473,7 +5473,9 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   Servern, Umzug von cPanel (siehe die gleichnamigen Abschnitte).
 
 **Offen:**
-- `tests/real.sh` (über `.github/workflows/real.yml`, Knopf „Run workflow“ oder Zweig `pruefung/…`) spielt Einrichtung, Mail, FTP, Sicherung und Wiederherstellung auf zwei frischen Servern durch. Noch nie gelaufen.
+- `tests/real.sh` (über `.github/workflows/real.yml`, Knopf „Run workflow“ oder Zweig `pruefung/…`) spielt Einrichtung, Mail, FTP, Sicherung und Wiederherstellung auf zwei frischen Servern (Ubuntu 24.04, nginx) durch. **Vor jedem
+  Release mit Änderungen an Installer, Helfern, Mail oder Sicherung laufen lassen.** Gleich beim ersten Mal (27.12.2026) fand er, was kein nachgebauter Befehl zeigte: Isolation wurde unter Ubuntu 24.04 nie
+  eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Offen: Debian 13, Apache.
 - FTP-Konten und eigene Zertifikate auf Hosting-Servern.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
 - App: Protokollsuche auf Hosting-Knoten.

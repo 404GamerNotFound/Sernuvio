@@ -80,7 +80,14 @@ P
     hat "Im Mailprotokoll" '"state":"sent"' "$(panel maillog post@a.test)"
     viele=0; for i in $(seq 1 12); do n="$(seite a.test "/mail.php?n=20&t=viele$i" | awk '{print $1}')"; [[ "$n" =~ ^[0-9]+$ ]] || n=0; viele=$((viele+n)); done
     [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 240 ] && ok "Grenze greift ($viele von 240)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t postfix/smtpd -n 10 --no-pager)"
-    printf 'Subject: x\n\nx\n' | runuser -u "$ka" -- timeout 10 python3 -c "import socket;s=socket.create_connection(('127.0.0.1',25),5);print(s.recv(99))" >/dev/null 2>&1 && nein "Webseite erreicht Port 25 an der Grenze vorbei" || ok "Port 25 ist für Webseiten zu"
+    # Über 127.0.0.1 zählt Postfix mit. Nach außen (eine Testadresse, die niemandem gehört) muss sofort abgewiesen werden
+    aussen() { runuser -u "$1" -- python3 -c "
+import socket
+try: socket.create_connection(('192.0.2.1', 25), 4)
+except ConnectionRefusedError: print('zu')
+except Exception: print('offen')"; }
+    gleich "Port 25 nach außen ist für Webseiten zu" zu "$(aussen "$ka")"
+    gleich "für Postfix offen" offen "$(aussen postfix)"
     hat "autoconfig für Thunderbird" '<incomingServer' "$(seite a.test /.well-known/autoconfig/mail/config-v1.1.xml)"
     hat "autodiscover für Outlook" '<Protocol>' "$(curl -sS --resolve a.test:80:127.0.0.1 -d '<x/>' http://a.test/autodiscover/autodiscover.xml 2>&1)"
 
@@ -108,7 +115,8 @@ P
     echo "== Sicherung"
     panel sichern "$ueber/ablage" > "$ueber/wiederherstellung.json"
     grep -q '"password"' "$ueber/wiederherstellung.json" && ok "Ziel angelegt, Wiederherstellungsdatei da" || nein "Ziel" "$(cat "$ueber/wiederherstellung.json")"
-    s="$(sernuvio-serverbackup --run 2>&1)"; hat "Gesichert mit restic" Gesichert "$s"
+    # Der Planer sichert von selbst, sobald ein Ziel da ist
+    for _ in $(seq 1 24); do s="$(sernuvio-serverbackup --run 2>&1)"; case "$s" in *"läuft schon"*) sleep 5 ;; *) break ;; esac; done; hat "Gesichert mit restic" Gesichert "$s"
     # Nach der Sicherung: diese Webseite gibt es auf dem zweiten Server nur durch den Umzug
     echo "== Webseite packen"
     anlegen umzug.test; inhalt umzug.test vier
