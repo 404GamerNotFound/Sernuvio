@@ -383,6 +383,12 @@ abstract class PackageJobs
         return in_array(static::read($id)['state'] ?? '', ['queued', 'running', 'delegated'], true);
     }
 
+    /** Webseite gelöscht: auch Ergebnisse, Funde und Listen, nicht nur der letzte Auftrag. */
+    public static function forgetWebsite(int $id): void
+    {
+        array_map('unlink', array_filter(glob(static::directory() . '/' . $id . '.*') ?: [], 'is_file'));
+    }
+
     public static function forget(int $id): void
     {
         @unlink(static::directory() . '/' . $id . '.json');

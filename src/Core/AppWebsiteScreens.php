@@ -224,8 +224,9 @@ trait AppWebsiteScreens
                     ? self::link(t('website.tab_analytics'), $eigen . '/statistik', 'chart') : null,
                 self::logStatsLink($d, $reiter),
                 $admin && !$entfernt ? self::link(t('website_copy.title'), $eigen . '/copy', 'copy') : null,
-                $loeschen === '' ? null : self::button(self::act(t('app.website_delete'), $loeschen, [], [],
-                    t('app.website_delete_confirm', ['domain' => (string) $w['domain']]), true, 'delete')),
+                $loeschen === '' ? null : self::button(self::act(t('app.website_delete'), $loeschen, [], [
+                    self::field('confirm', t('db.delete_typed', ['name' => (string) $w['domain']]), hint: t('websites.delete_confirm') . ' ' . t('websites.delete_stays'), required: true),
+                ], destructive: true, icon: 'delete')),
             ]),
         ], $cms !== null && in_array($job['state'] ?? '', ['queued', 'installing'], true), (string) $w['domain']);
     }

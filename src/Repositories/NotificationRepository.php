@@ -40,6 +40,14 @@ final class NotificationRepository extends Repository
         return $this->fetchOne('SELECT * FROM notification_state WHERE alert_key = ?', [$key]);
     }
 
+    /** @param list<string> $keys */
+    public function forget(array $keys): void
+    {
+        foreach ($keys as $key) {
+            $this->execute('DELETE FROM notification_state WHERE alert_key = ?', [$key]);
+        }
+    }
+
     /** Ohne Versandzeit bleibt die bisherige erhalten. */
     public function setState(string $key, bool $active, ?string $sentAt): void
     {

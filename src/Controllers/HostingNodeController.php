@@ -236,8 +236,7 @@ final class HostingNodeController
         }
         if ($operation === 'site-retire') {
             $lock = CmsInstaller::lockWebsite((int) $site['id']);
-            HostedSite::retire($site);
-            return [];
+            return ['left' => HostedSite::retire($site, ($input['purge'] ?? false) === true)];
         }
         if ($operation === 'db-inspect') {
             return HostedDatabases::inspect($site);

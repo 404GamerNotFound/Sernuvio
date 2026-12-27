@@ -86,6 +86,7 @@ final class SystemCheck
                 $this->checkVhostRoot(),
                 $this->checkWebserver(),
                 $this->checkFpmSockets(),
+                ...$this->checkFpmSandbox(),
                 $this->checkHelpers(),
                 $this->checkSudo(),
                 $this->checkScheduler(),
@@ -291,6 +292,21 @@ final class SystemCheck
         $auswahl = $vorgabe === '' ? 'automatisch: ' : 'Vorgabe: ';
 
         return $this->result('fpm', 'PHP-FPM', self::OK, $liste . ' (' . $auswahl . $benutzt . ')', '');
+    }
+
+    /** Abgeschotteter PHP-Dienst (Debian 13): Die root-Helfer erben ein schreibgeschütztes /etc. Siehe deploy/fpm-sandbox.sh. */
+    private function checkFpmSandbox(): array
+    {
+        $systemctl = $this->which('systemctl');
+        $pools = glob('/etc/php/*/fpm/pool.d/sernuvio-panel.conf') ?: [];
+        if ($systemctl === null || $pools === []) {
+            return [];
+        }
+        $dienst = 'php' . basename(dirname((string) end($pools), 3)) . '-fpm.service';
+        $lauf = ProcessRunner::run([$systemctl, 'show', $dienst, '-p', 'ProtectSystem', '-p', 'RestrictNamespaces'], null, ['LC_ALL' => 'C'], 5, 4096, '');
+
+        return $lauf['code'] !== 0 || preg_match('/=(?!no$|$)/m', trim($lauf['output'])) !== 1 ? []
+            : [$this->result('fpm_sandbox', t('syscheck.fpm_sandbox'), self::FAIL, $dienst, t('syscheck.fpm_sandbox_hint'))];
     }
 
     private function checkHelpers(): array

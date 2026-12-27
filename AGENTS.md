@@ -261,6 +261,7 @@ bash tests/protect.sh                                # Helfer für Fail2ban und 
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
 sudo php bin/plugin.php install|remove|off|on …; php bin/plugin.php list|check|new|run   # Plugins, siehe docs/plugins.md
+bash tests/fpm-sandbox.sh                            # Freigabe des PHP-Dienstes prüfen (ändert nichts)
 bash tests/serverbackup.sh                           # Sicherung des Servers prüfen (ändert nichts)
 sudo sernuvio-serverbackup --run                     # jetzt sichern (auf dem Server)
 sudo sernuvio-serverbackup --restore=DATEI [--snapshot=ID]   # auf einem neuen Server zurückspielen
@@ -445,6 +446,17 @@ GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hi
   Neue Helfer in `HELFER` (install.sh) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
 - Abschalten: `allow_panel_update = 0` in `/etc/sernuvio/update.conf`.
 - Geprüft: Paketbau, Abruf, Unterschrift, falsches Paket, ältere Version, Anzeige. **Nicht geprüft:** der Lauf auf GitHub und das Einspielen als root.
+
+## Abgeschotteter PHP-Dienst
+
+Debian ab 13 startet PHP-FPM mit `ProtectSystem=full`, `RestrictNamespaces`, `PrivateDevices` und weiteren Sperren. Alles, was das Panel über sudo startet, erbt sie:
+`/etc` ist schreibgeschützt, und kein Helfer kann etwas einrichten („Read-only file system“, gemeldet am 27.12.2026 beim Anwenden und bei WordPress). Aus dem Planer lief
+dasselbe, weil cron nicht abgeschottet ist. `deploy/fpm-sandbox.sh` (`fpm_freigeben`, von `install.sh` und jedem Update) nimmt den Dienst mit dem Pool der Oberfläche davon aus,
+per Ergänzung `/etc/systemd/system/<dienst>.d/sernuvio.conf`, und startet ihn neu, sonst gilt sie nicht.
+
+- **Nicht über `nsenter` lösen:** `RestrictNamespaces` verbietet es. `systemd-run` zeigte Kennwörter in den Eigenschaften der Einheit.
+- Isolierte Webseiten haben eigene Dienste und bleiben abgeschottet. Nicht isolierte im selben Dienst verlieren die Sperren mit, wie auf Debian 12 und Ubuntu.
+- `SystemCheck::checkFpmSandbox()` meldet den Zustand. Test: `bash tests/fpm-sandbox.sh`. **Auf einem echten Debian 13 ungetestet.**
 
 ## Eigener Benutzer für die Oberfläche
 
@@ -682,8 +694,23 @@ aus einer Zugangsdaten-Zeile, muss die Domain mitgeben.
 - SFTP startet in `/site` und akzeptiert hinterlegte öffentliche Ed25519-Schlüssel. Host und
   Port kommen aus der Panel-Konfiguration. Shell, SSH-Weiterleitungen und Passwortanmeldung
   sind gesperrt. Ein entfernter Schlüssel kann keine neue Sitzung beginnen. Beim Löschen der
-  Webseite entfernt der Helfer die Zugangsschlüssel und stoppt den FPM-Dienst. Die Dateien bleiben
-  für eine spätere manuelle Sicherung oder Bereinigung erhalten.
+  Webseite entfernt `purge` Dienst, Ordner und Systemkonto (siehe „Webseite löschen").
+
+## Webseite löschen
+
+`Core\WebsiteRemoval` nimmt alles mit: Dateien, Datenbanken (MySQL und SQLite samt Archiven), Sicherungen auf diesem Server, Protokolle,
+Statistik (Traffic, Erreichbarkeit, Lesemarken, Matomo-Seite), Zertifikat, Git-Klon, Aufträge. Verlangt den getippten Domainnamen. Vorher blieben Dateien und Protokolle
+liegen, und eine neue Webseite unter derselben Domain erbte deren Zugriffe; auch die Webserver-Konfiguration verschwand erst beim nächsten Anwenden.
+
+- **Bis die Webseite vom Netz ist, bricht jeder Fehler ab**, danach geht es bis zum Ende, und Übriggebliebenes kommt als Hinweis. Der eigene PHP-Pool muss vor den Dateien weg:
+  Ein Pool mit fehlendem Ordner lässt den ganzen PHP-Dienst nicht mehr starten.
+- **Gelöscht wird als root nur nach einem Wunsch** (`purge.<domain>` im Ablageordner, `purgeSites()` in `sernuvio-apply`): genau `<document_root_base>/<domain>` und nur, wenn keine
+  Webserver-Konfiguration mehr auf den Ordner zeigt. Übernommene Webseiten (`vhost_managed = 0`), eigene Dokumentenverzeichnisse und Ordner, in denen eine andere Webseite liegt, bleiben.
+- Das Zertifikat bleibt, wenn eine Datei unter `/etc` es noch nennt, etwa Postfix (`forget` in `sernuvio-cert`).
+- **Bleiben:** E-Mail, DNS-Zone, Kopien von Sicherungen an anderen Orten, Spiegel, Ereignisprotokoll. Der Text im Löschfenster nennt das; bei Änderungen beides anpassen.
+- Neue Daten je Webseite außerhalb von Tabellen mit `ON DELETE CASCADE` gehören in `WebsiteRemoval::forget()`, neue Ordner in die beiden Helfer.
+- Hosting-Server: `site-retire` mit `purge`. Ein älterer Knoten kennt das nicht, behält die Dateien und lehnt bei Datenbanken ab.
+- Geprüft: `tests/security.php` mit dem echten Code von `sernuvio-apply`. **Nicht geprüft:** `purge` im Isolationshelfer, certbot, Matomo und ein echter Server.
 
 ## Programmcode auf mehreren Instanzen aktualisieren
 
@@ -1321,7 +1348,7 @@ root-eigenen Konfiguration. Zusätzlich gilt:
   Webseite ist der ACME-Pfad ein anderer und liegt absichtlich außerhalb.
   Webseiten auf einem Knoten bleiben außen vor; von hier aufgelöst wäre ihr
   Pfad eine Aussage über den falschen Rechner.
-- Nur die Aktionen `issue` und `renew`. Kein `revoke`, kein `delete`.
+- Kein `revoke`. Gelöscht wird ein Zertifikat nur zusammen mit seiner Webseite (`forget`).
 - Nur ein Lauf gleichzeitig (Sperrdatei), hängende Aufträge gelten nach 15 Minuten als gescheitert.
 
 **Automatische Erneuerung** übernimmt der Zeitplan von certbot selbst. Damit der Webserver danach
@@ -1482,8 +1509,7 @@ Weitere Regeln:
 - Passwörter werden erzeugt, nie eingegeben, und liegen mit `Crypto::encrypt()` verschlüsselt.
 - Schlägt beim Anlegen ein späterer Schritt fehl, wird das bereits Angelegte im MySQL-Server
   wieder entfernt, damit keine verwaiste Datenbank zurückbleibt.
-- Eine Webseite mit Datenbanken lässt sich **nicht** löschen. Die Datenbanken müssen zuerst
-  einzeln gelöscht werden, sonst gingen Daten unbemerkt verloren.
+- Wird die Webseite gelöscht, gehen ihre Datenbanken mit (siehe „Webseite löschen").
 
 ### Die Oberfläche: eine Liste statt dreier Karten
 
@@ -1540,8 +1566,7 @@ Die Anlage verwendet die für CMS, Webseiten-Einstellungen und Isolation bestehe
 Webseite. Die Anwendung initialisiert und prüft eine temporäre SQLite-Datei. Ein Hardlink im
 selben Verzeichnis veröffentlicht die fertige Datei atomar und erhält eine bereits vorhandene Datei.
 Das Dateiverzeichnis ist der Katalog. Dadurch braucht die Funktion keine Migration der Panel-Datenbank.
-Die Dateien zählen bei Datenbankanzahl und Verbrauch mit. Vorhandene Dateien sperren die Löschung
-des Website-Datensatzes. Auf bereitgestellten Hosting-Webseiten können Besitzer und Administratoren
+Die Dateien zählen bei Datenbankanzahl und Verbrauch mit. Auf bereitgestellten Hosting-Webseiten können Besitzer und Administratoren
 SQLite-Dateien separat archivieren. Der herkömmliche Datenbank-Reiter zeigt verwaltete Dateien an.
 
 Der bestehende root-Helfer `deploy/sernuvio-site-isolation` richtet über `sqlite-prepare` das
@@ -2414,14 +2439,9 @@ liegen außerhalb der Dokumentenwurzel. `022_hosted_databases.sql` hält die Dat
 für die Paketprüfung im Hauptpanel. Ein abgebrochener Auftrag lässt sich mit demselben Namen
 wiederholen. Der separate WordPress-Datenbankplatz zählt weiterhin zum Kontingent.
 
-Beim Löschen entfernt der Hosting-Server erst den vHost und legt den isolierten Dienst und
-seine SFTP-Zugänge still. Das Hauptpanel entfernt seinen Eintrag nach Bestätigung des Knotens.
-Das Webverzeichnis bleibt zur Wiederherstellung erhalten. Vorhandene Datenbanken müssen einzeln
-mit Namensbestätigung entfernt werden. SQLite-Dateien samt Journaldateien werden unter
-`/var/lib/sernuvio/site-sqlite-archives/` zur Wiederherstellung abgelegt. Bei laufendem PHP
-hält der Helfer den Dienst für die Archivierung kurz an. MySQL wird nach Bestätigung aus dem
-Datenbankserver gelöscht. Zertifikate, Sicherungen, Aufgaben, Protokolle, geschützte
-Verzeichnisse, Weiterleitungen und Git haben eigene Cluster-Aufträge (nächste Abschnitte).
+Beim Löschen räumt der Hosting-Server alles ab, was zur Webseite gehört (siehe „Webseite löschen"), danach entfernt das Hauptpanel
+seinen Eintrag. Zertifikate, Sicherungen, Aufgaben, Protokolle, geschützte Verzeichnisse, Weiterleitungen und Git haben eigene
+Cluster-Aufträge (nächste Abschnitte).
 
 ### Muster: Reiter, deren Arbeit auf dem Knoten geschieht
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use RuntimeException;
+use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\ClusterHosting;
 use Sernuvio\Core\CmsInstaller;
@@ -19,6 +20,7 @@ use Sernuvio\Core\SiteFiles;
 use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Core\Subdomains;
 use Sernuvio\Core\View;
+use Sernuvio\Core\WebsiteRemoval;
 use Sernuvio\Repositories\HostedDatabaseRepository;
 use Sernuvio\Repositories\OwnershipRepository;
 use Sernuvio\Repositories\UserRepository;
@@ -274,6 +276,10 @@ final class HostedWebsiteController
             return;
         }
         $id = (int) $site['id'];
+        if (strtolower(Input::text('confirm')) !== (string) $site['domain']) {
+            Flash::set('error', t('flash.db_confirm_mismatch', ['name' => (string) $site['domain']]));
+            Response::redirect('/websites/' . $id);
+        }
         $cmsLock = CmsInstaller::lockWebsite($id);
         try {
             if (CmsInstaller::busy($id) && $site['status'] === 'active') {
@@ -281,13 +287,17 @@ final class HostedWebsiteController
             }
             \Sernuvio\Core\Plugins::emit('website.deleting', ['website' => $site]);
             if ($site['hosting_server_id'] === null) {
-                HostedSite::retire($site);
+                $rest = HostedSite::retire($site, true);
             } else {
-                ClusterHosting::request($site, 'site-retire');
-                (new WebsiteRepository())->delete($id);
-                CmsInstaller::forget($id);
+                // Ein Knoten mit älterer Fassung kennt 'purge' nicht: Er behält die Dateien und lehnt bei Datenbanken ab
+                $rest = array_filter((array) (ClusterHosting::request($site, 'site-retire', ['purge' => true], 4, 240)['left'] ?? []), 'is_string');
+                $rest = [...$rest, ...WebsiteRemoval::forget($site)];
             }
+            AuditLog::record('website_deleted', (string) $site['domain']);
             Flash::set('success', t('flash.website_deleted'));
+            foreach ($rest as $hinweis) {
+                Flash::set('info', $hinweis);
+            }
         } catch (RuntimeException $error) {
             Flash::set('error', $error->getMessage());
             Response::redirect('/websites/' . $id);

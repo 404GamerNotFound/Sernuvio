@@ -421,6 +421,11 @@ final class VhostManager
             Plugins::emit('vhost.applied');
         }
 
-        return ['ok' => $ergebnis['code'] === 0, 'output' => trim($ergebnis['output'])];
+        $ausgabe = trim($ergebnis['output']);
+        if ($ergebnis['code'] !== 0 && str_contains($ausgabe, 'Read-only file system')) {
+            $ausgabe = t('vhost.read_only') . "\n\n" . $ausgabe;
+        }
+
+        return ['ok' => $ergebnis['code'] === 0, 'output' => $ausgabe];
     }
 }

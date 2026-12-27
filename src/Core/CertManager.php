@@ -286,6 +286,13 @@ final class CertManager
         $this->runNow(['action' => 'remove', 'domain' => $domain, 'aliases' => []]);
     }
 
+    /** Nach dem Löschen der Webseite: Zertifikat samt Erneuerung und alle Aufträge entfernen. */
+    public function forgetDomain(string $domain): void
+    {
+        $this->runNow(['action' => 'forget', 'domain' => $domain, 'aliases' => []]);
+        $this->jobForget('domain', $domain);
+    }
+
     /** Auftrag anlegen und auf sein Ende warten. @param array<string, mixed> $auftrag */
     private function runNow(array $auftrag): void
     {

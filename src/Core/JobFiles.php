@@ -97,6 +97,17 @@ trait JobFiles
         return $jobs;
     }
 
+    /** Alle Aufträge samt Protokoll löschen, bei denen $feld diesen Wert hat. */
+    public function jobForget(string $feld, int|string $wert): void
+    {
+        foreach (glob($this->jobsDir() . '/*.json') ?: [] as $file) {
+            $data = json_decode((string) @file_get_contents($file), true);
+            if (is_array($data) && ($data[$feld] ?? null) === $wert) {
+                array_map('unlink', array_filter(glob(substr($file, 0, -4) . '*') ?: [], 'is_file'));
+            }
+        }
+    }
+
     /**
      * Läuft oder wartet noch etwas?
      *

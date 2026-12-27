@@ -749,6 +749,12 @@ final class CronManager
         touch($this->queueDir() . '/' . $websiteId . '-' . $taskId);
     }
 
+    /** Webseite gelöscht: Eingereihtes nicht mehr starten. */
+    public function forgetWebsite(int $websiteId): void
+    {
+        array_map('unlink', glob($this->queueDir() . '/' . $websiteId . '-*') ?: []);
+    }
+
     public function queued(): int
     {
         return count(glob($this->queueDir() . '/*-*') ?: []);

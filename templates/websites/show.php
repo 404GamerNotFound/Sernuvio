@@ -302,13 +302,35 @@ unset($group);
                     <?= icon('refresh') ?><span><?= e(t('website_sync.tab')) ?></span>
                 </a>
             <?php endif; ?>
-            <form method="post" action="<?= e($url . ($hosted === null ? '/delete' : '/hosting/delete')) ?>"
-                  data-sv-confirm="<?= e(t($hosted === null ? 'websites.delete_confirm' : 'hosting.site_delete_confirm')) ?>">
-                <?= csrf_field() ?>
-                <button type="submit" class="btn btn-outline-danger d-inline-flex align-items-center gap-2">
-                    <?= icon('delete') ?><span><?= e(t('common.delete')) ?></span>
-                </button>
-            </form>
+            <button type="button" class="btn btn-outline-danger d-inline-flex align-items-center gap-2"
+                    data-bs-toggle="modal" data-bs-target="#sv-site-delete">
+                <?= icon('delete') ?><span><?= e(t('common.delete')) ?></span>
+            </button>
+        </div>
+        <div class="modal fade" id="sv-site-delete" tabindex="-1" aria-labelledby="sv-site-delete-title" aria-hidden="true">
+            <div class="modal-dialog">
+                <form class="modal-content" method="post" action="<?= e($url . ($hosted === null ? '/delete' : '/hosting/delete')) ?>">
+                    <?= csrf_field() ?>
+                    <div class="modal-header">
+                        <h2 class="modal-title h6" id="sv-site-delete-title"><?= e(t('app.website_delete')) ?></h2>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= e(t('common.cancel')) ?>"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p><?= e(t('websites.delete_confirm')) ?></p>
+                        <?php if (($website['vhost_managed'] ?? 0) != 1 && $hosted === null): ?>
+                            <p><?= e(t('websites.delete_external')) ?></p>
+                        <?php endif; ?>
+                        <p class="text-body-secondary"><?= e(t('websites.delete_stays')) ?></p>
+                        <label class="form-label" for="sv-site-delete-name"><?= e(t('db.delete_typed', ['name' => (string) $website['domain']])) ?></label>
+                        <input type="text" class="form-control sv-mono" id="sv-site-delete-name" name="confirm"
+                               autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn sv-chip" data-bs-dismiss="modal"><?= e(t('common.cancel')) ?></button>
+                        <button type="submit" class="btn btn-danger"><?= e(t('common.delete')) ?></button>
+                    </div>
+                </form>
+            </div>
         </div>
     <?php endif; ?>
 </div>

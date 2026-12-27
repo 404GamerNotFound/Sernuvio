@@ -59,6 +59,9 @@ function requireRootOwned(string $path, string $label): void
 /** Protokolle der Webseiten. Der ganze Pfad gehört root, lesen darf nur das Panel. */
 const LOG_ROOT = '/var/log/sernuvio';
 
+/** Arbeitsordner der Werkzeuge je Dokumentenverzeichnis: Stände, Quarantäne, Zwischenspeicher. */
+const TOOL_HOMES = ['/var/lib/sernuvio/composer-homes', '/var/lib/sernuvio/python-envs', '/var/lib/sernuvio/sitetool-homes'];
+
 /** @return array<string, string> */
 function readConfig(string $path): array
 {
@@ -1113,6 +1116,82 @@ function clearLogs(string $staging): int
     return $anzahl;
 }
 
+/** Einen Baum löschen, ohne Verknüpfungen zu folgen. rm arbeitet mit Ordnergriffen, ein Tausch unterwegs führt es nicht hinaus. */
+function removeTree(string $path): bool
+{
+    if (@lstat($path) === false) {
+        return true;
+    }
+    $lauf = proc_open(['/bin/rm', '-rf', ...(PHP_OS_FAMILY === 'Linux' ? ['--one-file-system'] : []), '--', $path],
+        [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    is_resource($lauf) && proc_close($lauf);
+    clearstatcache();
+
+    return @lstat($path) === false;
+}
+
+/**
+ * Gelöschte Webseiten aufräumen (purge.example.com, Inhalt {"files": bool, "root": Pfad}): Protokolle, auf Wunsch der
+ * Ordner <document_root_base>/<domain>. Gelöscht wird nur dieser eine Ordner, und nur, wenn keine
+ * Webserver-Konfiguration mehr auf ihn zeigt, auch keine fremde.
+ *
+ * @param array<string, mixed> $config
+ * @param list<string> $homes
+ * @return ?list<string> Probleme; null, wenn es nichts zu tun gab
+ */
+function purgeSites(array $config, string $logRoot = LOG_ROOT, array $homes = TOOL_HOMES): ?array
+{
+    $probleme = null;
+    foreach (scandir($config['staging_dir']) ?: [] as $entry) {
+        if (preg_match('/^purge\.((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63})$/D', $entry, $m) !== 1) {
+            continue;
+        }
+        $probleme ??= [];
+        $domain = $m[1];
+        $marke = $config['staging_dir'] . '/' . $entry;
+        $wunsch = is_file($marke) && !is_link($marke) ? json_decode((string) file_get_contents($marke, false, null, 0, 8192), true) : null;
+        unlink($marke);
+
+        if (is_file($config['staging_dir'] . '/' . $domain . '.conf') || is_file($config['target_dir'] . '/' . $domain . '.conf')) {
+            $probleme[] = "$domain wird noch ausgeliefert, nichts gelöscht.";
+            continue;
+        }
+        if (!removeTree($logRoot . '/' . $domain)) {
+            $probleme[] = 'Protokolle ließen sich nicht löschen: ' . $logRoot . '/' . $domain;
+        }
+        $base = (string) $config['document_root_base'];
+        if (($wunsch['files'] ?? false) !== true || substr_count($base, '/') < 2) {
+            continue;
+        }
+        $ordner = $base . '/' . $domain;
+        $benutzt = '';
+        foreach ([...(glob($config['target_dir'] . '/*') ?: []), ...(glob($config['staging_dir'] . '/*.conf') ?: [])] as $datei) {
+            if (is_file($datei) && preg_match('#' . preg_quote($ordner, '#') . '(?![A-Za-z0-9._-])#', (string) file_get_contents($datei)) === 1) {
+                $benutzt = basename($datei);
+            }
+        }
+        if ($benutzt !== '') {
+            $probleme[] = "$ordner bleibt: $benutzt verwendet den Ordner noch.";
+            continue;
+        }
+        // Was die Werkzeuge außerhalb des Ordners abgelegt haben, heißt nach dem aufgelösten Dokumentenverzeichnis
+        $echt = realpath($ordner);
+        $wurzel = is_string($wunsch['root'] ?? null) ? realpath($wunsch['root']) : false;
+        if ($echt !== false && $wurzel !== false && str_starts_with($wurzel . '/', $echt . '/') && !is_link($ordner)) {
+            foreach ($homes as $home) {
+                removeTree($home . '/' . substr(hash('sha256', $wurzel), 0, 20));
+            }
+        }
+        if (removeTree($ordner)) {
+            info('  gelöscht: ' . $ordner);
+        } else {
+            $probleme[] = 'Ordner ließ sich nicht vollständig löschen: ' . $ordner;
+        }
+    }
+
+    return $probleme;
+}
+
 // ---------------------------------------------------------------------------
 
 // Wird der Helfer eingebunden statt aufgerufen, endet er hier. So kann ein
@@ -1132,6 +1211,13 @@ $config = readConfig(CONFIG_FILE);
 
 // Ein Wunsch zum Leeren wendet nichts an: Wer ein Protokoll leert, meint nicht seine offenen Änderungen
 if (clearLogs($config['staging_dir']) > 0) {
+    exit(0);
+}
+
+// Ebenso das Aufräumen nach dem Löschen: Die Konfiguration der Webseite ist dann schon weg
+$probleme = purgeSites($config);
+if ($probleme !== null) {
+    $probleme === [] || fail(implode("\n", $probleme));
     exit(0);
 }
 

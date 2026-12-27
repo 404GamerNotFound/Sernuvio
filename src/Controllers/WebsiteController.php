@@ -52,6 +52,7 @@ use Sernuvio\Core\Response;
 use Sernuvio\Core\View;
 use Sernuvio\Core\VhostManager;
 use Sernuvio\Core\VhostTakeover;
+use Sernuvio\Core\WebsiteRemoval;
 use Sernuvio\Core\WebsiteSync;
 use Sernuvio\Core\WebsiteLogin;
 use Sernuvio\Core\WebsiteSqlite;
@@ -1122,76 +1123,25 @@ final class WebsiteController
             Response::redirect('/websites/' . $id);
         }
 
-        // Datenbanken müssen zuerst einzeln gelöscht werden. Sonst bliebe eine
-        // verwaiste MySQL-Datenbank stehen oder es gingen Daten still verloren.
-        if ((new DatabaseRepository())->countForWebsite($id) > 0
-            || WebsiteSqlite::info((string) $website['domain']) !== null
-            || WebsiteSqlite::managed($website) !== []) {
-            Flash::set('error', t('flash.website_has_databases'));
+        // Hier verschwindet alles auf einmal. Ein weggeklickter Dialog ist dafür zu wenig Widerstand
+        if (strtolower(Input::text('confirm')) !== (string) $website['domain']) {
+            Flash::set('error', t('flash.db_confirm_mismatch', ['name' => (string) $website['domain']]));
             Response::redirect('/websites/' . $id);
         }
 
-        // Eine laufende Node.js-Anwendung zuerst abbauen: danach kennt sie niemand mehr
         try {
             Plugins::emit('website.deleting', ['website' => $website]);
-            NodeApps::retire($website);
-            PhpApp::retire($website);
-            DockerApps::retire($website);
-        } catch (RuntimeException $error) {
+            $rest = WebsiteRemoval::run($website);
+        } catch (Throwable $error) {
             Flash::set('error', $error->getMessage());
             Response::redirect('/websites/' . $id);
         }
 
-        if (SiteIsolation::enabled($website)) {
-            try {
-                (new SiteIsolation())->run($website, 'retire');
-            } catch (RuntimeException $error) {
-                Flash::set('error', $error->getMessage());
-                Response::redirect('/websites/' . $id);
-            }
-        }
-
-        // Erst die abgelegte Konfiguration entfernen, damit der nächste Lauf des
-        // Helfers sie auch aus der Webserver-Konfiguration nimmt.
-        try {
-            (new VhostManager())->remove((string) $website['domain']);
-        } catch (RuntimeException) {
-            // Ein ungültiger Domainname hat nie eine Datei erzeugt
-        }
-
-        // Das Vorschaubild gehört zur Webseite und geht mit ihr
-        if (ScreenshotManager::isEnabled()) {
-            (new ScreenshotManager())->forget($id);
-        }
-
-        // Die Sicherungen ebenso: die Einträge nimmt die Datenbank mit, die
-        // Archive liegen auf der Platte und müssen von Hand weg.
-        if (BackupManager::isEnabled()) {
-            try {
-                (new BackupManager())->removeAll($id);
-            } catch (RuntimeException) {
-                // Kein Ablageort eingerichtet: dann liegt dort auch nichts
-            }
-        }
-
-        // Gemessene Belegung und die Lesemarke des Zugriffsprotokolls gehören
-        // zur Webseite; die Zeilen in der Datenbank nimmt die Kaskade mit.
-        if (QuotaManager::isEnabled()) {
-            (new QuotaManager())->forget($id);
-        }
-
-        if (MonitorManager::isEnabled()) {
-            try {
-                (new MonitorManager())->forget($id);
-            } catch (RuntimeException) {
-                // Kein Arbeitsordner: dann liegt dort auch keine Lesemarke
-            }
-        }
-
         AuditLog::record('website_deleted', (string) $website['domain']);
-        (new WebsiteRepository())->delete($id);
-        CmsInstaller::forget($id);
         Flash::set('success', t('flash.website_deleted'));
+        foreach ($rest as $hinweis) {
+            Flash::set('info', $hinweis);
+        }
         Response::redirect('/websites');
     }
 

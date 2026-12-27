@@ -410,6 +410,19 @@ function storeCustom(string $domain, string $pem): string
     return '';
 }
 
+/** Nennt noch eine Konfiguration unter /etc das Zertifikat dieser Domain? */
+function stillUsed(string $domain): bool
+{
+    foreach (['/etc/letsencrypt/live/' . $domain . '/', CUSTOM_DIR . '/' . $domain . '/'] as $pfad) {
+        exec('/usr/bin/grep -rlsF --exclude-dir=letsencrypt -- ' . escapeshellarg($pfad) . ' /etc', $treffer, $code);
+        if ($code === 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 function pdns(string $method, string $path, ?array $body = null): array
 {
     requireRootOwned(PDNS_KEY_FILE, 'Der PowerDNS-Schlüssel');
@@ -581,7 +594,7 @@ foreach ($files as $file) {
     $webroot = (string) ($job['webroot'] ?? '');
 
     // Jede Angabe gegen die eigenen Regeln prüfen
-    if (!in_array($action, ['issue', 'renew', 'wildcard', 'probe', 'unprobe', 'upload', 'remove'], true)) {
+    if (!in_array($action, ['issue', 'renew', 'wildcard', 'probe', 'unprobe', 'upload', 'remove', 'forget'], true)) {
         $abort('Unbekannte Aktion: ' . $action);
         $handled++;
         continue;
@@ -699,6 +712,33 @@ foreach ($files as $file) {
             jobRemove($base . '.running');
             jobMark($base . '.done');
         }
+        $handled++;
+        continue;
+    }
+
+    // Webseite gelöscht: Zertifikate samt Erneuerung weg, außer etwas benutzt sie noch, etwa der Mailserver
+    if ($action === 'forget') {
+        if (stillUsed($domain)) {
+            $log('Das Zertifikat bleibt, eine andere Konfiguration verwendet es noch.');
+        } else {
+            foreach (['privkey.pem', 'fullchain.pem'] as $name) {
+                is_file(CUSTOM_DIR . "/$domain/$name") && unlink(CUSTOM_DIR . "/$domain/$name");
+            }
+            is_dir(CUSTOM_DIR . '/' . $domain) && @rmdir(CUSTOM_DIR . '/' . $domain);
+            $code = 0;
+            if (is_file('/etc/letsencrypt/renewal/' . $domain . '.conf')) {
+                exec(escapeshellarg((string) $config['certbot']) . ' delete --non-interactive --cert-name ' . escapeshellarg($domain) . ' 2>&1', $aus, $code);
+                $log(implode("\n", $aus));
+            }
+            if ($code !== 0) {
+                $abort('certbot konnte das Zertifikat nicht löschen.');
+                $handled++;
+                continue;
+            }
+            jobRemove($config['status_dir'] . '/' . $domain . '.json');
+        }
+        jobRemove($base . '.running');
+        jobMark($base . '.done');
         $handled++;
         continue;
     }

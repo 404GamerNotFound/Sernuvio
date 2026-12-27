@@ -266,6 +266,8 @@ install_file "$work/manifest" "$previous" 0600
 trap - ERR INT TERM
 . "$work/release/deploy/wireguard-port.sh"
 wireguard_nachziehen || true
+. "$work/release/deploy/fpm-sandbox.sh"
+fpm_freigeben "${php_units[@]}" || printf '%s\n' 'Hinweis: Der PHP-Dienst ließ sich nicht umstellen, siehe Systemprüfung.' >&2
 . "$work/release/deploy/panel-ipv6.sh"
 for vhost in /etc/nginx/sites-available/sernuvio.conf /etc/nginx/conf.d/sernuvio.conf; do
     if panel_ipv6_tls "$vhost"; then

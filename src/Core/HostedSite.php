@@ -106,8 +106,17 @@ final class HostedSite
         return $root;
     }
 
-    public static function retire(array $site): void
+    /**
+     * Webseite auf diesem Server stilllegen. Mit $purge verschwindet alles (WebsiteRemoval); ohne bleiben Dateien liegen, und
+     * vorhandene Datenbanken brechen ab. So fragt ein Hauptserver, der älter ist als dieser Knoten.
+     *
+     * @return list<string> Was übrig blieb
+     */
+    public static function retire(array $site, bool $purge = false): array
     {
+        if ($purge) {
+            return WebsiteRemoval::run($site);
+        }
         $id = (int) $site['id'];
         if (CmsInstaller::busy($id) && $site['status'] === 'active') {
             throw new RuntimeException(t('cms.working'));
@@ -140,5 +149,7 @@ final class HostedSite
         }
         (new WebsiteRepository())->delete($id);
         CmsInstaller::forget($id);
+
+        return [];
     }
 }

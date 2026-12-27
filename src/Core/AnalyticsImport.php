@@ -274,6 +274,13 @@ final class AnalyticsImport
         return is_array($zeile) ? ['inode' => (int) $zeile['inode'], 'position' => (int) $zeile['position']] : null;
     }
 
+    /** Webseite gelöscht: Lesemarken ihrer Protokolle entfernen. */
+    public static function forget(string $domain): void
+    {
+        $ordner = LogManager::dir($domain) . '/';
+        Database::connection()->prepare('DELETE FROM analytics_offsets WHERE substr(path, 1, ?) = ?')->execute([strlen($ordner), $ordner]);
+    }
+
     private function saveOffset(string $pfad, int $inode, int $position): void
     {
         Database::connection()->prepare(

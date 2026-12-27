@@ -39,6 +39,7 @@ use Sernuvio\Core\LogManager;
 use Sernuvio\Core\Migrator;
 use Sernuvio\Core\PasswordReset;
 use Sernuvio\Core\SafeFiles;
+use Sernuvio\Core\WebsiteRemoval;
 use Sernuvio\Payments\PaymentEvent;
 use Sernuvio\Repositories\ApiTokenRepository;
 use Sernuvio\Repositories\CronRepository;
@@ -341,6 +342,98 @@ pruefe('sernuvio-apply: Protokollordner, Leeren, Dokumentenverzeichnis', static 
     wahr(is_file($hier . '/vhosts/neu.test/httpdocs/index.html'), 'Verzeichnis samt Startseite: ' . $aus);
     wahr(!file_exists(dirname($geheim) . '/x'), 'durch die Verknüpfung angelegt: ' . $aus);
     gleich('GEHEIM', file_get_contents($geheim), 'Protokoll-Verknüpfung geleert');
+});
+
+pruefe('Webseite löschen: alles weg, Fremdes bleibt', static function () use ($vhosts, $panel, $tmp): void {
+    $repo = new WebsiteRepository();
+    $db = Database::connection();
+    $abgelegt = $panel . '/storage/vhosts';
+    $ziel = $tmp . '/sites-enabled';
+    @mkdir($abgelegt, 0755, true);
+    mkdir($ziel);
+    // Der echte Helfer, nur mit Testpfaden und ohne root
+    $helfer = $tmp . '/apply.php';
+    file_put_contents($helfer, '<?php define("SERNUVIO_APPLY_TEST", 1); require ' . var_export($panel . '/../helfer', true) . ';
+        $c = ["staging_dir" => ' . var_export($abgelegt, true) . ', "target_dir" => ' . var_export($ziel, true) . ', "document_root_base" => ' . var_export($vhosts, true) . '];
+        $p = purgeSites($c, ' . var_export($tmp . '/log', true) . ', [' . var_export($tmp . '/homes', true) . ']);
+        if ($p !== null) { echo implode("\n", $p); exit($p === [] ? 0 : 1); }
+        foreach (glob($c["target_dir"] . "/*.conf") as $f) { if (basename($f) !== "andere.conf" && !is_file($c["staging_dir"] . "/" . basename($f))) { unlink($f); } }');
+    copy(dirname(__DIR__) . '/deploy/sernuvio-apply', $tmp . '/helfer');
+    // Anführungszeichen: Der Pfad zu PHP kann Leerzeichen enthalten
+    $befehl = '"' . PHP_BINARY . '" ' . $helfer;
+    $einstellungen = $panel . '/config/app.php';
+    $alt = (string) file_get_contents($einstellungen);
+    file_put_contents($einstellungen, str_replace(["is_executable('/usr/local/sbin/sernuvio-apply')", 'sudo -n /usr/local/sbin/sernuvio-apply', 'sudo -n /usr/local/sbin/sernuvio-cert'], ['true', $befehl, ''], $alt));
+    App::init($panel);
+    if ((string) App::config('hosting.apply_command') !== $befehl) {
+        throw new RuntimeException('apply_command lässt sich nicht setzen');
+    }
+
+    $neu = static function (string $domain) use ($repo, $vhosts, $tmp, $abgelegt, $ziel): array {
+        $root = "$vhosts/$domain/httpdocs";
+        mkdir($root, 0755, true);
+        file_put_contents($root . '/index.php', 'x');
+        mkdir("$tmp/log/$domain", 0755, true);
+        file_put_contents("$tmp/log/$domain/access.log", 'x');
+        foreach ([$abgelegt, $ziel] as $dir) {
+            file_put_contents("$dir/$domain.conf", "root $root;");
+        }
+        $id = $repo->create($domain, $domain, $root, vhostManaged: true);
+
+        return (array) $repo->find($id);
+    };
+
+    $weg = $neu('weg.example');
+    $id = (int) $weg['id'];
+    symlink($panel . '/storage', $weg['document_root'] . '/raus');
+    file_put_contents($panel . '/storage/bleibt.txt', 'x');
+    $home = $tmp . '/homes/' . substr(hash('sha256', (string) realpath($weg['document_root'])), 0, 20);
+    mkdir($home, 0755, true);
+    $db->prepare("INSERT INTO website_traffic (website_id, day, requests, updated_at) VALUES (?, '2026-12-27', 300, 'x')")->execute([$id]);
+    $db->prepare("INSERT INTO analytics_offsets (path, inode, position, updated_at) VALUES (?, 1, 5, 'x')")->execute(['/var/log/sernuvio/weg.example/access.log']);
+    $db->prepare("INSERT INTO analytics_offsets (path, inode, position, updated_at) VALUES (?, 1, 5, 'x')")->execute(['/var/log/sernuvio/weg.example.org/access.log']);
+    mkdir($panel . '/storage/wordpress-jobs');
+    file_put_contents($panel . "/storage/wordpress-jobs/$id.scan.json", '{}');
+    file_put_contents($panel . "/storage/wordpress-jobs/{$id}1.scan.json", '{}');
+    $rest = WebsiteRemoval::run($weg);
+    gleich(false, is_dir("$vhosts/weg.example"), 'Ordner ' . implode(' | ', $rest));
+    gleich(false, is_dir("$tmp/log/weg.example"), 'Protokolle');
+    gleich(false, is_dir($home), 'Stände der Werkzeuge');
+    gleich(false, is_file("$ziel/weg.example.conf"), 'Webserver-Konfiguration');
+    gleich(null, $repo->find($id), 'Eintrag');
+    gleich('0', (string) $db->query('SELECT COUNT(*) FROM website_traffic WHERE website_id = ' . $id)->fetchColumn(), 'Statistik');
+    gleich(['/var/log/sernuvio/weg.example.org/access.log'], $db->query('SELECT path FROM analytics_offsets')->fetchAll(PDO::FETCH_COLUMN), 'Lesemarken');
+    gleich([false, true], [is_file($panel . "/storage/wordpress-jobs/$id.scan.json"), is_file($panel . "/storage/wordpress-jobs/{$id}1.scan.json")], 'Aufträge');
+    wahr(is_file($panel . '/storage/bleibt.txt'), 'Ziel einer Verknüpfung gelöscht');
+
+    // Liegt eine andere Webseite im Ordner, bleibt er
+    $oben = $neu('oben.example');
+    $repo->create('innen', 'innen.example', "$vhosts/oben.example/innen", vhostManaged: true);
+    gleich(false, WebsiteRemoval::ownsFolder($oben, $repo->all()), 'geteilter Ordner');
+    $rest = WebsiteRemoval::run($oben);
+    wahr(is_file($oben['document_root'] . '/index.php') && !is_dir("$tmp/log/oben.example"), 'geteilter Ordner gelöscht');
+    wahr(str_contains(implode(' ', $rest), $oben['document_root']), 'Hinweis fehlt');
+
+    // Zeigt eine fremde Konfiguration auf den Ordner, bleibt er ebenfalls
+    $fremd = $neu('fremd.example');
+    file_put_contents("$ziel/andere.conf", "root $vhosts/fremd.example/httpdocs;");
+    $rest = WebsiteRemoval::run($fremd);
+    wahr(is_file($fremd['document_root'] . '/index.php') && str_contains(implode(' ', $rest), 'andere.conf'), 'fremde Konfiguration: ' . implode(' ', $rest));
+
+    // Der Ordner der Webseite ist eine Verknüpfung: weg ist nur sie
+    $link = $neu('link.example');
+    exec('rm -rf ' . escapeshellarg("$vhosts/link.example"));
+    symlink($panel . '/storage', "$vhosts/link.example");
+    WebsiteRemoval::run($link);
+    wahr(!is_link("$vhosts/link.example") && is_file($panel . '/storage/bleibt.txt'), 'Verknüpfung verfolgt');
+
+    // Klappt das Anwenden nicht, ist nichts passiert
+    $steht = $neu('steht.example');
+    file_put_contents($helfer, '<?php fwrite(STDERR, "Read-only file system"); exit(1);');
+    wirft(static fn () => WebsiteRemoval::run($steht), 'Fehler beim Anwenden übergangen');
+    wahr(is_file("$abgelegt/steht.example.conf") && $repo->find((int) $steht['id']) !== null && is_file($steht['document_root'] . '/index.php'), 'halb gelöscht');
+    file_put_contents($einstellungen, $alt);
+    App::init($panel);
 });
 
 foreach ($fehler as $zeile) {

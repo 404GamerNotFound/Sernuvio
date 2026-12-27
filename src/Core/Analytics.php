@@ -319,6 +319,13 @@ final class Analytics
         return $id;
     }
 
+    /** Die Seite in Matomo löschen. Ihre Rohdaten räumt Matomo danach selbst ab. */
+    public function deleteSite(int $idSite): void
+    {
+        $this->api('SitesManager.deleteSite', ['idSite' => $idSite]);
+        array_map('unlink', glob(App::root() . '/storage/cache/analytics/' . $idSite . '-*.json') ?: []);
+    }
+
     /**
      * Alle Webseiten abgleichen, die hier oder auf einem Knoten liegen. Nur auf dem Hauptserver.
      *

@@ -1032,7 +1032,7 @@ pruefe('Auffang-Server: im Installer, ohne Verwaltungsmarke, beide Webserver', s
 
 pruefe('ACME-Prüfung: Prüfdatei notfalls über den Helfer, mit denselben Pfadregeln wie certbot', static function (): void {
     $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-cert');
-    wahr(str_contains($helfer, "['issue', 'renew', 'wildcard', 'probe', 'unprobe', 'upload', 'remove']"), 'Helfer kennt probe und unprobe');
+    wahr(str_contains($helfer, "['issue', 'renew', 'wildcard', 'probe', 'unprobe', 'upload', 'remove', 'forget']"), 'Helfer kennt probe und unprobe');
     wahr(str_contains($helfer, 'function webrootErlaubt('), 'gemeinsame Pfadprüfung');
     wahr(str_contains($helfer, "preg_match('/^sernuvio-[a-f0-9]{36}$/D', \$token)"), 'Name der Prüfdatei streng');
     $check = (string) file_get_contents(__DIR__ . '/../src/Core/AcmeCheck.php');

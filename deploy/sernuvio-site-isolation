@@ -186,6 +186,43 @@ function pruneSqliteArchives(): void
     }
 }
 
+/** Alles einer gelöschten Webseite entfernen: Ordner, Dienst, SQLite-Dateien samt Archiven, Systemkonto. */
+function purgeSite(string $user, int $id, string $domain): void
+{
+    $identity = AUTH . '/' . $user . '/site.json';
+    if (trusted($identity)) {
+        $current = json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR);
+        if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id) {
+            throw new RuntimeException('Unexpected website identity.');
+        }
+    }
+    $unit = 'sernuvio-site-' . $user . '.service';
+    if (is_file('/etc/systemd/system/' . $unit)) {
+        checked(['/usr/bin/systemctl', 'disable', '--now', $unit]);
+        unlink('/etc/systemd/system/' . $unit);
+        command(['/usr/bin/systemctl', 'daemon-reload']);
+    }
+    is_file('/etc/sernuvio/php-fpm-' . $user . '.conf') && unlink('/etc/sernuvio/php-fpm-' . $user . '.conf');
+    $account = posix_getpwnam($user) !== false;
+    if ($account) {
+        // Eine offene SFTP-Sitzung hielte das Konto fest und schriebe weiter
+        command(['/usr/bin/pkill', '-KILL', '-u', $user]);
+    }
+    $paths = glob(SQLITE_ARCHIVES . '/' . $user . '-*') ?: [];
+    foreach ([JAILS, RUNTIME, ACME, CMS, MANAGED_SQLITE, BASE . '/node-home', BASE . '/phpapp-home', AUTH] as $base) {
+        $paths[] = $base . '/' . $user;
+    }
+    $paths[] = BASE . '/python-envs/' . substr(hash('sha256', $user), 0, 20);
+    foreach ($paths as $path) {
+        // Die Ordner darüber gehören root; rm folgt innen keiner Verknüpfung
+        if (@lstat($path) !== false && trusted(dirname($path), true)) {
+            checked(['/usr/bin/rm', '-rf', '--one-file-system', '--', $path]);
+        }
+    }
+    $account && checked(['/usr/sbin/userdel', '--', $user]);
+    posix_getgrnam($user) !== false && command(['/usr/sbin/groupdel', '--', $user]);
+}
+
 function installPool(string $user, string $version, string $web, string $panel, string $jail, string $private): void
 {
     $fpm = '/usr/sbin/php-fpm' . $version;
@@ -397,7 +434,7 @@ try {
     $action = $request['action'] ?? '';
     if (!is_int($id) || $id < 1 || !is_string($domain) || strlen($domain) > 253
         || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)
-        || !in_array($action, ['prepare', 'prepare-files', 'grant', 'revoke', 'retire', 'sqlite-prepare', 'sqlite-archive'], true)) {
+        || !in_array($action, ['prepare', 'prepare-files', 'grant', 'revoke', 'retire', 'purge', 'sqlite-prepare', 'sqlite-archive'], true)) {
         throw new RuntimeException('Invalid website request.');
     }
     if (!trusted(BASE, true)) {
@@ -407,6 +444,11 @@ try {
     $user = 'svs_' . substr(hash('sha256', $id . ':' . $domain), 0, 20);
     $jail = JAILS . '/' . $user;
     $state = AUTH . '/' . $user;
+    if ($action === 'purge') {
+        purgeSite($user, $id, $domain);
+        echo "OK\n";
+        exit(0);
+    }
     if ($action === 'sqlite-archive') {
         // Webseiten im gemeinsamen PHP-Pool haben keine site.json; ihr Verzeichnis prüft archiveSqlite
         $identity = $state . '/site.json';

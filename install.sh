@@ -2245,6 +2245,13 @@ POOL
     fi
 fi
 
+if [ -d /run/systemd/system ]; then
+    # shellcheck source=deploy/fpm-sandbox.sh
+    . "$PROJEKT/deploy/fpm-sandbox.sh"
+    mapfile -t FPM_LAUFEND < <(systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | awk '$1 ~ /^php([0-9.]+)?-fpm\.service$/ {print $1}')
+    fpm_freigeben ${FPM_LAUFEND[@]+"${FPM_LAUFEND[@]}"} || hinweis "Der PHP-Dienst ließ sich nicht umstellen, siehe Systemprüfung im Panel."
+fi
+
 PANEL_URL=""
 
 if [ "$OHNE_PANEL" -eq 1 ]; then
