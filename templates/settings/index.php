@@ -7,6 +7,7 @@
 $bereiche = [
     'settings.hub_panel' => [
         ['/settings/license', 'ok', 'license.title', 'license.hub'],
+        ['/settings/licenses', 'file', 'licenses.title', 'licenses.intro'],
         ['/settings/options', 'settings', 'options.title', 'settings.hub_options'],
         ['/settings/system/security', 'security', 'security.title', 'settings.hub_security'],
         ['/settings/system/notifications', 'info', 'notifications.title', 'notifications.subtitle'],
@@ -29,6 +30,7 @@ $bereiche = [
         ['/settings/system/docker', 'stack', 'docker.title', 'docker.server_intro'],
         ['/settings/system/sync', 'copy', 'website_sync.server_setup', 'settings.hub_sync'],
         ['/settings/system/cluster', 'stack', 'cluster_setup.title', 'settings.hub_cluster'],
+        ['/vms', 'server', 'nav.vms', 'vms.hub'],
         ['/games', 'stack', 'nav.games', 'settings.hub_games'],
         ['/import/plesk', 'upload', 'plesk.title', 'plesk.subtitle'],
     ],

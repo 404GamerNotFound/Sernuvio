@@ -67,7 +67,7 @@ deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           sernuvio-sync-bridge.socket, sernuvio-sync-bridge@.service,
                           sernuvio-sync-catalog.service samt .timer; sernuvio-node und
                           node.ini.example (Node.js-Anwendungen), sernuvio-firewall,
-                          sernuvio-sitetool und sitetool.ini.example (WordPress,
+                          sernuvio-vm (virtuelle Maschinen mit Incus), sernuvio-sitetool und sitetool.ini.example (WordPress,
                           Schadcode-Suche), sernuvio-phpapp und phpapp.ini.example
                           (Laravel), sernuvio-docker und docker.ini.example (Container)
 docs/api.md               REST-API und MCP-Server, für Nutzer
@@ -257,6 +257,8 @@ bash tests/protect.sh                                # Helfer für Fail2ban und 
 php bin/settings.php [--set k=v|--reset k|--reset-all]   # Betriebseinstellungen, auch auf Knoten
 php tests/firewall-ports.php                         # Port-Übersicht des Firewall-Helfers prüfen
 sudo php bin/plugin.php install|remove|off|on …; php bin/plugin.php list|check|new|run   # Plugins, siehe docs/plugins.md
+bash tests/vm.sh                                     # Helfer für virtuelle Maschinen prüfen (ändert nichts)
+sudo sernuvio-vm --setup [--size=GB]|--net           # virtuelle Maschinen einrichten, Netzregeln neu setzen (auf dem Server)
 bash tests/docker.sh [--real [app …]]                # Docker-Helfer prüfen; --real startet die Apps wirklich
 sudo sernuvio-docker --setup|--list|--allow IMAGE|--deny IMAGE   # Docker einrichten, Images freigeben (auf dem Server)
 php bin/doctor.php [--quiet|--json]                        # ist der Server eingerichtet?
@@ -397,6 +399,9 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
 - **Namensnennung:** Urheber ist Tony Brüser-Moore. Datei `NOTICE` (Zusatzbedingung nach Abschnitt 7 b und c der AGPL) und `License::COPYRIGHT` in Seitenleiste, Seiten ohne
   Anmeldung und `/settings/license`. Nicht entfernen; `LICENSE` bleibt der unveränderte Wortlaut. Bei Änderungen auch `sernuvio.de/lizenz` und die App anpassen.
 - Neue mitgelieferte Teile brauchen eine Lizenz, die zur AGPL-3.0 passt, und gehören in den Abschnitt „Lizenz“ der `README.md`.
+- **Fremde Software** (`/settings/licenses`, `Core\Licenses`): Neue mitgelieferte Teile in `BUNDLED`, neue Programme des Installers in `SERVER`; Docker-Apps und CMS
+  nennen `license` und `url` in ihrem Katalog (ein Test verlangt es). Themes und Plugins erscheinen von selbst, ohne Angabe erkannt an der Datei `LICENSE`
+  (Themes beim Hinzufügen und Aktualisieren, die Seite selbst fragt nie im Netz). n8n ist nicht Open Source; die Seite weist darauf hin.
 - **Dieses Repository ist zur Veröffentlichung bestimmt:** keine Hostnamen, IP-Adressen, Namen oder Zugänge echter Server. Betriebsnotizen
   gehören nach `AGENTS.local.md` (nicht im Git).
 
@@ -4517,6 +4522,29 @@ Administratoren). Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.in
 - Geprüft: `bash tests/docker.sh` (nachgebautes Docker). **Nicht geprüft:** die Apps mit einem echten Docker (`--real`), die Startskripte der Images
   nur gelesen; ein echter Lauf mit systemd und apt.
 
+## Virtuelle Maschinen
+
+`/vms` (`VmController`, `Core\VmManager`, `VmSupport`, `VmCatalog`, `VmQuota`, `VmRepository`, Migration 069, `templates/vms/`), Funktion **`vms`** (für kein Paket
+voreingestellt), Kontingent am Paket und am Konto. Dahinter steht **Incus**, bedient nur vom root-Helfer `deploy/sernuvio-vm` (Variable `SERNUVIO_VM`, Vorgaben
+`/etc/sernuvio/vm.ini`, Stand `/var/lib/sernuvio/vms`). Der Panel-Benutzer darf nie in die Gruppe `incus-admin`: Wer mit Incus sprechen darf, ist root.
+
+- **Unterstützung** prüft `VmSupport` sofort und ohne root; der Hinweis steht oben auf der Seite, auch vor der Einrichtung. Ohne KVM bleiben Container, im
+  Container oder auf altem System nichts. Incus gibt es erst ab Debian 13 und Ubuntu 24.04.
+- **Einrichten:** Knopf (Auftrag `vms` an `sernuvio-update`, startet `install.sh --vms-only`), `--with-vms`, Web-Einrichtung (Vorgabe aus). Wie bei den Spieleservern
+  steht `ACTION_VMS` mit Absicht nicht in `UpdateManager::ACTIONS`; abschaltbar mit `allow_vms = 0` in `update.conf`.
+- **Wem was gehört, steht im Panel; Adresse, Ports und Zustand beim Helfer.** Er fasst nur an, was er angelegt hat (Name `sv<id>` und Kennzeichen `user.sernuvio`). Eine Nummer
+  wird nie zweimal vergeben. Eine Zeile verschwindet erst, wenn `status()` die Maschine nicht mehr sieht (`deleting`).
+- **Aufträge** laufen als eigene systemd-Einheit weiter (`sernuvio-vm-job-sv<id>`), je Maschine einer. Kennwort-Hash und Schlüssel gehen über die Eingabe an Incus, nie über Argumente,
+  und stehen nach dem Lauf nicht mehr im Stand.
+- **Speicher:** eigener LVM-Pool in einer Datei. Kein `dir` (keine Grenzen) und kein btrfs (Incus rät für VMs ab). Arbeitsspeicher und Platte werden nie mehr vergeben als da sind; ab 85 %
+  Belegung keine Snapshots mehr und ein Eintrag in `Alerts`.
+- **Netz:** eigene Brücke `svbr0`, feste Adresse je Maschine, kein IPv6. `netRules()` sperrt Maschinen untereinander, private Netze (Verbund, Metadaten des Anbieters) und alle Dienste
+  auf privaten Adressen. Weiterleitungen nur aus `port_min`–`port_max`: DNAT greift vor den Diensten des Servers, Port 443 wäre sonst zu kapern. Diese Ports gehen an ufw vorbei.
+- **Konsole** über das Web-Terminal (Modus `vm`), geprüft bei jedem Abruf mit `VmManager::find()`. Anmeldung mit dem root-Kennwort; SSH nur mit Schlüssel.
+- Neues Betriebssystem: `IMAGES` im Helfer und `VmCatalog` (ein Test vergleicht). Nur Varianten `/cloud`, sonst fehlt cloud-init.
+- **Grenzen:** nur der Server mit dem Panel, nur Linux aus der Liste, keine grafische Konsole, keine Aufnahme in die Sicherungen. In der App ohne Konsole.
+- Geprüft: `bash tests/vm.sh` und die Seiten mit nachgebautem Incus. **Nicht geprüft:** ein echter Lauf mit Incus, LVM, iptables neben Docker und ufw, die Konsole.
+
 ## Themes
 
 `/settings/themes` (nur Administratoren): Farben, Schrift und Formen des Panels über GitHub-Links, dazu „Anpassen“ im Panel. `Core\Themes`, `ThemeController`, `templates/settings/themes.php`.
@@ -5226,10 +5254,12 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   DNS-Zone, Kunden und Paketen, WordPress/Schadcode-Suche auf Knoten, Schwachstellen-Feed (Wordfence),
   Quarantäne endgültig löschen und Fehlalarme, Laravel (Webstamm, Veröffentlichen, Worker, Planer),
   Docker-Container je Webseite (siehe die gleichnamigen Abschnitte).
+- Virtuelle Maschinen und Container mit Incus, mit Konsole, Snapshots und Kontingenten (siehe „Virtuelle Maschinen“).
 - Teile einer Sicherung zurückholen, Erreichbarkeits-Wächter, Sicherheits-Header je Webseite,
   Junk-Lernen über IMAPSieve, Redis mit Kennwort (siehe die gleichnamigen Abschnitte).
 
 **Offen:**
+- Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
 - App: Protokollsuche auf Hosting-Knoten.
 - Node.js: Version je Webseite (nvm/fnm oder mehrere Pakete), Ablaufmeldung bei Absturz,
   Teilpfad statt ganzer Domain (`/api` an die Anwendung, Rest PHP). Python-Anwendungen

@@ -555,6 +555,61 @@ pruefe('vpn: Helfer, Konfiguration und verwaiste Geräte', static function (): v
     gleich(['b', 'd'], array_column($weg, 'id'), 'kein Administrator mehr');
 });
 
+pruefe('vms: Helfer, Unterstützung, Eingaben und Stand', static function (): void {
+    $v = \Sernuvio\Core\VmManager::class;
+    $helfer = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-vm');
+    preg_match_all("/fail\('([a-z_]+)'/", $helfer, $m);
+    preg_match_all('/number\(\$\w+, \'([a-z]+)\'/', $helfer, $n);
+    gleich([], array_values(array_diff([...$m[1], ...array_diff($n[1], ['id', 'columns', 'rows', 'days', 'gb'])], $v::ERRORS)), 'Fehlerkennungen');
+    $texte = require __DIR__ . '/../lang/de.php';
+    foreach ([...$v::ERRORS] as $kennung) {
+        wahr(isset($texte['vms.error.' . $kennung]), 'Text ' . $kennung);
+    }
+    preg_match_all("/^    '([a-z0-9.-]+)' => \['source'/m", $helfer, $images);
+    gleich(array_keys(\Sernuvio\Core\VmCatalog::IMAGES), $images[1], 'dieselben Betriebssysteme');
+    preg_match("/const JOBS = \[(.*?)\]/", $helfer, $jobs);
+    preg_match_all("/'([a-z-]+)'/", $jobs[1], $jobs);
+    foreach ($jobs[1] as $aktion) {
+        wahr(isset($texte['vms.status_job_' . str_replace('-', '_', $aktion)]), 'Zustand ' . $aktion);
+    }
+    $sudo = (string) file_get_contents(__DIR__ . '/../deploy/sernuvio.sudoers');
+    wahr(str_contains($sudo, '/usr/local/sbin/sernuvio-vm ""') && str_contains($sudo, 'env_keep += "SERNUVIO_VM"'), 'sudoers');
+    foreach (['release-paths.sh', 'apply-release.sh', '../install.sh'] as $datei) {
+        wahr(preg_match('/sernuvio-vm\b/', (string) file_get_contents(__DIR__ . '/../deploy/' . $datei)) === 1, $datei);
+    }
+
+    $da = ['linux' => true, 'container' => false, 'arch' => 'x86_64', 'os' => 'debian', 'version' => '13', 'kvm' => true, 'cpu' => true, 'rented' => false];
+    foreach ([[[], 'full', ''], [['container' => true], 'none', 'inside'], [['version' => '12'], 'none', 'os'], [['os' => 'ubuntu', 'version' => '22.04'], 'none', 'os'],
+        [['os' => 'rocky', 'version' => '9'], 'none', 'os'], [['arch' => 'i686'], 'none', 'arch'], [['kvm' => false], 'container', 'module'],
+        [['kvm' => false, 'cpu' => false, 'rented' => true], 'container', 'nested'], [['kvm' => false, 'cpu' => false], 'container', 'bios'],
+        // Debian testing nennt keine Nummer
+        [['version' => ''], 'full', '']] as [$anders, $stufe, $grund]) {
+        gleich(['level' => $stufe, 'reason' => $grund], \Sernuvio\Core\VmSupport::decide($anders + $da), json_encode($anders));
+        wahr($grund === '' || isset($texte['vms.support_' . $grund]), 'Text ' . $grund);
+    }
+
+    $gut = ['name' => 'Web1 ', 'type' => 'x', 'image' => 'debian-13', 'cpu' => 1, 'memory_mb' => 512, 'disk_gb' => 5];
+    gleich(['name' => 'web1', 'type' => 'vm'], array_slice($v::input($gut), 0, 2));
+    foreach ([['name' => '-x'], ['name' => 'a b'], ['name' => "a\n"  . 'b'], ['image' => 'images:x'], ['cpu' => 0], ['memory_mb' => 100], ['disk_gb' => 1]] as $falsch) {
+        $abgelehnt = false;
+        try {
+            $v::input($falsch + $gut);
+        } catch (RuntimeException) {
+            $abgelehnt = true;
+        }
+        wahr($abgelehnt, json_encode($falsch));
+    }
+
+    $stand = $v::normalize(['machines' => ['sv7' => ['status' => 'komisch', 'job' => ['action' => 'stop', 'state' => 'running']], 'fremd' => [], 'sv8' => 'x']]);
+    gleich([7], array_keys($stand['machines']));
+    gleich([true, 'stopped', []], [$stand['machines'][7]['busy'], $stand['machines'][7]['status'], $stand['machines'][7]['ports']]);
+
+    wahr($v::allowed(['id' => 1, 'role' => 'cluster_admin'], ['owner_id' => null]), 'Administrator');
+    wahr($v::allowed(['id' => 2, 'role' => 'user'], ['owner_id' => 2]), 'Besitzer');
+    wahr(!$v::allowed(['id' => 2, 'role' => 'user'], ['owner_id' => 3]) && !$v::allowed(['id' => 0, 'role' => 'user'], ['owner_id' => null]), 'fremd');
+    gleich(['max_vms' => 3, 'max_vm_cpu' => 0, 'max_vm_memory_mb' => 1024, 'max_vm_disk_gb' => 20], \Sernuvio\Core\VmQuota::limit(['max_vms' => 3], ['max_vms' => 1, 'max_vm_cpu' => 0]), 'Konto vor Paket vor Vorgabe');
+});
+
 pruefe('qr: Aufbau und Größen', static function (): void {
     $qr = \Sernuvio\Core\QrCode::class;
     foreach ([[17, 21], [18, 25], [230, 53], [231, 57], [858, 97]] as [$laenge, $breite]) {
@@ -2571,6 +2626,9 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
     $fertig = ['job' => ['state' => 'done', 'action' => 'install']];
     $modul = static fn (string $n, string $stand, bool $neu): array => ['name' => $n, 'title' => $n, 'status' => $stand, 'version' => '1.0',
         'update' => $neu, 'update_version' => '1.1'];
+    $vm = ['id' => 7, 'name' => 'web1', 'type' => 'vm', 'image' => 'debian-13', 'cpu' => 1, 'memory_mb' => 1024, 'disk_gb' => 10, 'owner_id' => 1];
+    $vmStand = \Sernuvio\Core\VmManager::normalize(['address' => '192.0.2.1', 'machines' => ['sv7' => ['status' => 'running', 'created' => true, 'job' => ['action' => 'start', 'state' => 'failed', 'error' => 'x'],
+        'ports' => [['protocol' => 'tcp', 'listen' => 20000, 'target' => 22]], 'snapshots' => [['name' => 's-1', 'created_at' => '2026-12-27T10:00:00Z']]]]]);
     $alle = [
         ['composer', '/websites/3/composer', ['info' => ['has_json' => true, 'packages' => [['name' => 'a/b', 'version' => '1', 'direct' => true]]]] + $fertig],
         ['python', '/websites/3/python', ['info' => ['has_requirements' => false, 'packages' => [['name' => 'x', 'version' => '1']]]] + $fertig],
@@ -2602,6 +2660,12 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
         ['billing', '/billing', ['subscription' => ['status' => 'active', 'current_period_end' => '2026-12-31 00:00:00', 'cancel_at_period_end' => 1], 'methods' => [['id' => 'stripe', 'label' => 'Karte']],
             'invoices' => [['id' => 1, 'number' => 'R1', 'status' => 'open', 'gross_cents' => 1190, 'currency' => 'EUR', 'due_at' => '2026-12-31'],
                 ['id' => 2, 'number' => null, 'status' => 'draft', 'gross_cents' => 1, 'currency' => 'EUR']]]],
+        ['vms', '/vms', ['admin' => true, 'support' => ['level' => 'container', 'reason' => 'nested'], 'error' => null, 'ready' => true, 'state' => $vmStand, 'quota' => [],
+            'vms' => [$vm], 'mayCreate' => true, 'users' => [['id' => 1, 'email' => 'a@example.test']], 'setupProblem' => '', 'job' => null, 'freeGb' => 50]],
+        ['vms', '/vms', ['admin' => true, 'support' => ['level' => 'none', 'reason' => 'inside'], 'error' => null, 'ready' => false, 'state' => null, 'quota' => [],
+            'vms' => [], 'mayCreate' => false, 'users' => [], 'setupProblem' => '', 'job' => null, 'freeGb' => 50]],
+        ['vm', '/vms/7', ['admin' => true, 'vm' => $vm, 'm' => $vmStand['machines'][7], 'state' => $vmStand, 'error' => null]],
+        ['vm', '/vms/7', ['admin' => false, 'vm' => $vm, 'm' => null, 'state' => null, 'error' => null]],
         ['games', '/games', ['admin' => true, 'canCreate' => true, 'inventory' => [['identifier' => 'abc', 'internal_id' => 1, 'name' => 'S', 'node' => 'n']], 'servers' => [],
             'eggs' => [['id' => 1, 'name' => 'Spiel']], 'nodes' => [['id' => 2, 'name' => 'Host', 'maintenance' => true]]]],
         ['php', '/settings/php', ['overview' => [['version' => '8.3', 'installed' => true, 'extensions' => ['gd']]], 'offeredVersions' => ['8.4'], 'offeredExtensions' => ['gd', 'intl'],
@@ -3350,6 +3414,41 @@ pruefe('Themes: nur Links zu GitHub, nur geprüfte Werte', static function (): v
     $t::parse((string) json_encode(['name' => 'x'] + $t::COLORS));
     wahr(!str_contains((string) file_get_contents(__DIR__ . '/../src/Core/Themes.php'), 'FOLLOWLOCATION => true'), 'keine Umleitung auf fremde Ziele');
 });
+pruefe('licenses: jede Gruppe mit Angaben, Erkennung am Text, Themes und Plugins', static function (): void {
+    $l = \Sernuvio\Core\Licenses::class;
+    foreach ($l::catalog() as $gruppe => $eintraege) {
+        foreach ($eintraege as $e) {
+            wahr($e['name'] !== '' && $e['license'] !== '' && preg_match('#^https?://#', $e['url']) === 1, $gruppe . ': ' . $e['name']);
+            foreach ($l::links($e['license']) as [$name, $adresse]) {
+                wahr($adresse !== '' || in_array($name, ['Public Domain', 'Sustainable Use License'], true), 'Lizenztext zu ' . $name);
+            }
+            wahr($e['text'] === '' || is_file(dirname(__DIR__) . '/public' . $e['text']), 'Datei ' . $e['text']);
+        }
+    }
+    $wurzel = dirname(__DIR__);
+    gleich('AGPL-3.0', $l::detect((string) file_get_contents($wurzel . '/LICENSE')));
+    gleich('MIT', $l::detect((string) file_get_contents($wurzel . '/public/assets/vendor/bootstrap-LICENSE.txt')));
+    gleich('GPL-3.0', $l::detect("GNU GENERAL PUBLIC LICENSE\n   Version 3, 29 June 2007"));
+    gleich('BSD-2-Clause', $l::detect('Redistribution and use in source and binary forms, with or without modification'));
+    gleich('', $l::detect('Alle Rechte vorbehalten'));
+    gleich([['MIT', 'https://spdx.org/licenses/MIT.html'], ['Eigene', '']], $l::links('MIT / Eigene'));
+
+    $dir = sys_get_temp_dir() . '/sv-lizenz-' . bin2hex(random_bytes(4)) . '/probe';
+    mkdir($dir, 0700, true);
+    file_put_contents($dir . '/plugin.php', '<?php');
+    file_put_contents($dir . '/LICENSE', (string) file_get_contents($wurzel . '/public/assets/vendor/bootstrap-LICENSE.txt'));
+    file_put_contents($dir . '/plugin.json', json_encode(['key' => 'probe', 'name' => 'Probe', 'version' => '1.0.0', 'api' => 1,
+        'includes' => [['name' => 'Teil', 'license' => 'ISC', 'url' => 'javascript:alert(1)'], 'Unsinn'],
+        'docker' => ['kiste' => ['name' => 'Kiste', 'image' => 'beispiel/kiste:1', 'port' => 8080, 'license' => 'Apache-2.0', 'url' => 'https://example.test']]]));
+    $teile = $l::plugin((array) \Sernuvio\Core\Plugins::manifest($dir));
+    array_map('unlink', glob($dir . '/*') ?: []);
+    rmdir($dir);
+    rmdir(dirname($dir));
+    gleich([['Probe', 'MIT', ''], ['Teil', 'ISC', ''], ['Kiste', 'Apache-2.0', 'https://example.test']],
+        array_map(static fn (array $e): array => [$e['name'], $e['license'], $e['url']], $teile));
+    gleich('MIT', \Sernuvio\Core\Themes::parse((string) file_get_contents($wurzel . '/resources/themes/example.json'))['license']);
+});
+
 pruefe('lang: Platzhalter stimmen in allen Sprachen überein', static function (): void {
     $platzhalter = static function (string $text): array {
         preg_match_all('/(?<![\w:\/.\[]):[a-z_]+\d?|%[sd]/', $text, $m);

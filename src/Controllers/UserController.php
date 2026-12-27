@@ -21,6 +21,7 @@ use Sernuvio\Core\QuotaManager;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\Role;
 use Sernuvio\Core\View;
+use Sernuvio\Core\VmQuota;
 use Sernuvio\Repositories\AccessRepository;
 use Sernuvio\Repositories\CredentialRepository;
 use Sernuvio\Repositories\FeatureRepository;
@@ -29,6 +30,7 @@ use Sernuvio\Repositories\InvoiceRepository;
 use Sernuvio\Repositories\PlanRepository;
 use Sernuvio\Repositories\SubscriptionRepository;
 use Sernuvio\Repositories\UserRepository;
+use Sernuvio\Repositories\VmRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 
 final class UserController
@@ -84,6 +86,7 @@ final class UserController
             'plans' => (new PlanRepository())->all(),
             'planState' => $pakete->state($user, $plan),
             'gameState' => Role::isAdmin((string) $user['role']) ? [] : GameQuota::state($user, $plan),
+            'vmState' => Role::isAdmin((string) $user['role']) ? [] : VmQuota::state($user, $plan),
             'mailState' => MailQuota::state($user, $plan),
             'ownedSites' => (new WebsiteRepository())->ownedBy((int) $user['id']),
             'title' => (string) $user['name'],
@@ -201,6 +204,9 @@ final class UserController
             GameServerManager::withProvisionLock(static function () use ($id, $repository, $user): void {
                 if ((new GameServerRepository())->pending($id) !== null) {
                     throw new \RuntimeException(t('games.user_pending_delete'));
+                }
+                if ((new VmRepository())->hasOwned($id)) {
+                    throw new \RuntimeException(t('vms.user_delete'));
                 }
                 $repository->delete($id);
                 AuditLog::record('user_deleted', (string) $user['email']);
@@ -353,50 +359,46 @@ final class UserController
 
     public function assignGameLimits(array $params = []): void
     {
+        $this->saveLimits($params, GameQuota::LIMITS, 'games', 'game', (new UserRepository())->setGameLimits(...));
+    }
+
+    public function assignMailLimits(array $params = []): void
+    {
+        $this->saveLimits($params, MailQuota::LIMITS, 'mail', 'mail', (new UserRepository())->setMailLimits(...));
+    }
+
+    public function assignVmLimits(array $params = []): void
+    {
+        $this->saveLimits($params, VmQuota::LIMITS, 'vms', 'vm', (new UserRepository())->setVmLimits(...));
+    }
+
+    /**
+     * Kontingent am Benutzer. Ein leeres Feld übernimmt den Wert aus dem Paket.
+     *
+     * @param list<string> $fields
+     * @param callable(int, array<string, ?int>): void $save
+     */
+    private function saveLimits(array $params, array $fields, string $texts, string $kind, callable $save): void
+    {
         $id = (int) ($params['id'] ?? 0);
-        $users = new UserRepository();
-        $user = $users->find($id);
+        $user = (new UserRepository())->find($id);
         if ($user === null || $user['role'] !== Role::USER) {
             $this->notFound();
             return;
         }
         $limits = [];
-        foreach (GameQuota::LIMITS as $field) {
+        foreach ($fields as $field) {
             $raw = $_POST[$field] ?? '';
             if (!is_string($raw) || ($raw !== '' && (!ctype_digit($raw) || (int) $raw !== QuotaManager::clampLimit((int) $raw)))) {
                 Flash::set('error', t('games.quota_invalid'));
-                Response::redirect('/users/' . $id . '#game-limits');
+                Response::redirect('/users/' . $id . '#' . $kind . '-limits');
             }
             $limits[$field] = $raw === '' ? null : (int) $raw;
         }
-        $users->setGameLimits($id, $limits);
-        Flash::set('success', t('games.quota_saved'));
-        Response::redirect('/users/' . $id . '#game-limits');
-    }
-
-    /** Mail-Kontingent am Benutzer. Ein leeres Feld übernimmt den Wert aus dem Paket. */
-    public function assignMailLimits(array $params = []): void
-    {
-        $id = (int) ($params['id'] ?? 0);
-        $users = new UserRepository();
-        $user = $users->find($id);
-        if ($user === null || $user['role'] !== Role::USER) {
-            $this->notFound();
-            return;
-        }
-        $limits = [];
-        foreach (MailQuota::LIMITS as $field) {
-            $raw = $_POST[$field] ?? '';
-            if (!is_string($raw) || ($raw !== '' && (!ctype_digit($raw) || (int) $raw !== QuotaManager::clampLimit((int) $raw)))) {
-                Flash::set('error', t('mail.quota_invalid'));
-                Response::redirect('/users/' . $id . '#mail-limits');
-            }
-            $limits[$field] = $raw === '' ? null : (int) $raw;
-        }
-        $users->setMailLimits($id, $limits);
-        AuditLog::record('mail_limits_changed', (string) $user['email']);
-        Flash::set('success', t('mail.quota_saved'));
-        Response::redirect('/users/' . $id . '#mail-limits');
+        $save($id, $limits);
+        AuditLog::record($kind . '_limits_changed', (string) $user['email']);
+        Flash::set('success', t($texts . '.quota_saved'));
+        Response::redirect('/users/' . $id . '#' . $kind . '-limits');
     }
 
     public function revokeAccess(array $params = []): void

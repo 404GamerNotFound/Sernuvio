@@ -27,6 +27,7 @@ trait AppServerScreens
             self::section(t('settings.hub_server'), [
                 self::link(t('nav.servers'), '/servers', 'server'),
                 self::link(t('update.title'), '/settings/update', 'download'),
+                self::link(t('nav.vms'), '/vms', 'server'),
                 self::link(t('docker.title'), '/settings/system/docker', 'box'),
                 self::link(t('settings.system_title'), '/settings/system', 'ok'),
                 self::link(t('settings.php_title'), '/settings/php', 'code'),

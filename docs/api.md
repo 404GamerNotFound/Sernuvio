@@ -90,6 +90,8 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | GET | `/websites/{id}/git` | | Git-Anbindung und veröffentlichter Stand |
 | POST | `/websites/{id}/git/pull` | ja | Holen und veröffentlichen |
 | GET | `/websites/{id}/logs/{access\|error}?lines=100` | | Letzte Zeilen eines Protokolls |
+| GET | `/vms`, `/vms/{id}` | | Virtuelle Maschinen: Größe, Zustand, Ports, Snapshots, laufender Auftrag |
+| POST | `/vms/{id}/{start\|stop\|restart}` | ja | Virtuelle Maschine schalten |
 | GET | `/websites/{id}/nodejs` | | Node.js-Anwendung: Einstellungen, Port, Zustand (Umgebung nur mit Namen) |
 | POST | `/websites/{id}/nodejs/{start\|restart\|stop}` | ja | Node.js-Anwendung schalten |
 | GET | `/websites/{id}/robots` | | robots.txt: Art, Inhalt, noindex, Prüfung |
@@ -197,7 +199,7 @@ auf dem Server unter `/etc/sernuvio/panel/cert.pem`), oder — nur im eigenen Ne
 
 Werkzeuge: `whoami`, `list_websites`, `get_website`, `list_databases`, `list_files`, `read_file`, `write_file`, `change_files`, `get_page_cache`, `set_page_cache`, `purge_page_cache`, `list_backups`,
 `create_backup`, `restore_backup`, `get_certificate`, `renew_certificate`, `request_certificate`, `activate_https`, `get_website_stats`, `set_uptime_monitoring`, `server_history`, `list_events`, `search_logs`, `list_alerts`, `list_cron_tasks`, `run_cron_task`, `toggle_cron_task`, `get_git_status`,
-`git_pull`, `get_nodejs_app`, `control_nodejs_app`, `get_robots_txt`, `set_robots_txt`, `get_maintenance_mode`, `set_maintenance_mode`, `list_wordpress`, `get_wordpress`, `run_wordpress_task`,
+`git_pull`, `list_vms`, `control_vm`, `get_nodejs_app`, `control_nodejs_app`, `get_robots_txt`, `set_robots_txt`, `get_maintenance_mode`, `set_maintenance_mode`, `list_wordpress`, `get_wordpress`, `run_wordpress_task`,
 `get_malware_scan`, `start_malware_scan`, `security_audit`, `read_log`, `list_dns_zones`, `get_dns_zone`, `diagnose_dns`, `add_dns_record`, `update_dns_record`, `delete_dns_record`, `list_mail_domains`, `add_mail_alias`, `delete_mail_alias`, `delete_mailbox`, `set_vacation_reply`, `server_status`, `list_servers`, `get_server_updates`, `run_server_update`, `get_server_protection`, `unban_address`, `list_open_ports`.
 Postfächer legt der MCP-Server nicht an, damit kein Passwort durch den Assistenten läuft.
 Schreibende Werkzeuge sind als solche gekennzeichnet (`readOnlyHint: false`); mit einem Schlüssel

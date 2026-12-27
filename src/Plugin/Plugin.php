@@ -408,7 +408,7 @@ final class Plugin
         $this->add('cms', ['key' => $key, 'name' => (string) ($cms['name'] ?? $key), 'login' => $cms['login'], 'release' => $cms['release'],
             'install' => $this->path($cms['install']), 'configure' => $cms['configure'] ?? null, 'database' => (bool) ($cms['database'] ?? true),
             'php' => (string) ($cms['php'] ?? ''), 'detect' => (string) ($cms['detect'] ?? ''), 'deny' => (array) ($cms['deny'] ?? []),
-            'deny_in' => (array) ($cms['deny_in'] ?? []), 'deny_ext' => (array) ($cms['deny_ext'] ?? [])]);
+            'deny_in' => (array) ($cms['deny_in'] ?? []), 'deny_ext' => (array) ($cms['deny_ext'] ?? [])] + Plugins::licence($cms));
     }
 
     /**

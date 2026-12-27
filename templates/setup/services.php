@@ -40,6 +40,7 @@ $schalter = static fn (string $name, string $parent = ''): string => View::parti
     <fieldset class="mb-4">
         <legend class="h6"><?= e(t('setup.services_apps')) ?></legend>
         <?= $schalter('docker') ?>
+        <?= $schalter('vms') ?>
     </fieldset>
 
     <fieldset>

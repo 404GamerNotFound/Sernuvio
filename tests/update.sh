@@ -87,6 +87,9 @@ done
 printf "GP_HOST='alt.example.de'\nGP_ADMIN_MAIL='b@example.de'\n" > "$T/etc/sernuvio/game-panel.env"; spiel "$GUT"; hat 'vorhandenes Pterodactyl behält seinen Namen' '--game-panel-host=alt.example.de' "$A"
 touch "$T/kaputt"; spiel "$GUT"; hat 'Fehler von install.sh zählt' "$J.failed" "$A"; rm "$T/kaputt"
 chmod 777 "$T/projekt/deploy"; spiel "$GUT"; hat 'fremd beschreibbarer Code wird nicht ausgeführt' 'Muss root gehören' "$A"; hat_nicht 'wirklich nicht' --games-only "$A"; chmod 755 "$T/projekt/deploy"
+echo 'Virtuelle Maschinen einrichten'
+VMS='{"action":"vms","size":"80"}'; spiel "$VMS"; hat 'Maschinen einrichten' --vms-only "$A"; hat 'mit Speicherplatz' --vm-size=80 "$A"; hat 'Maschinen fertig' "$J.done" "$A"
+spiel '{"action":"vms","size":"80; id"}'; hat 'Platz nur als Zahl' "$J.failed" "$A"; hat_nicht 'dann läuft nichts' --vms-only "$A"
 echo 'allow_games = 0' >> "$T/etc/sernuvio/update.conf"; spiel "$GUT"; hat 'abschaltbar' "$J.failed" "$A"; hat_nicht 'dann läuft nichts' --games-only "$A"
 
 echo "$ZAHL Prüfungen, $FEHLER fehlgeschlagen"

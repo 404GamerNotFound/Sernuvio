@@ -11,7 +11,7 @@ use Sernuvio\Core\Role;
 final class UserRepository extends Repository
 {
     private const PUBLIC_COLUMNS = 'id, email, name, role, created_at, session_version, plan_id, hosting_server_id,
-        max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent,
+        max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent, max_vms, max_vm_cpu, max_vm_memory_mb, max_vm_disk_gb,
         max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb';
 
     /** @param array<string, ?int> $limits NULL übernimmt den Wert aus dem Paket */
@@ -31,6 +31,13 @@ final class UserRepository extends Repository
             $limits['max_games'], $limits['max_game_memory_mb'], $limits['max_game_disk_mb'],
             $limits['max_game_cpu_percent'], $id,
         ]);
+    }
+
+    /** @param array<string, ?int> $limits NULL übernimmt den Wert aus dem Paket */
+    public function setVmLimits(int $id, array $limits): void
+    {
+        $this->execute("UPDATE users SET max_vms = ?, max_vm_cpu = ?, max_vm_memory_mb = ?, max_vm_disk_gb = ? WHERE id = ? AND role = 'user'",
+            [$limits['max_vms'], $limits['max_vm_cpu'], $limits['max_vm_memory_mb'], $limits['max_vm_disk_gb'], $id]);
     }
 
     public function setHostingServer(int $id, ?int $server): void

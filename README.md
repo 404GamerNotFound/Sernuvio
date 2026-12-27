@@ -73,6 +73,7 @@ Die wichtigsten Schalter:
 ```bash
 sudo ./install.sh --web                      # im Browser zum Durchklicken, mit Mail, Spieleservern usw.
 sudo ./install.sh --yes                      # ohne Rückfragen
+sudo ./install.sh --with-vms                 # dazu virtuelle Maschinen mit Incus (Debian ab 13, Ubuntu ab 24.04)
 sudo ./install.sh --no-packages              # fehlende Pakete nur benennen
 sudo ./install.sh --panel-host=panel.meine.de  # Oberfläche über einen Hostnamen statt über einen Port
 sudo ./install.sh --panel-port=8443          # Port der Oberfläche (Vorgabe)
@@ -155,6 +156,8 @@ Der Quellcode jeder veröffentlichten Version liegt unter [sernuvio.de/quellcode
 Es fragt nach neuen Versionen und meldet einmal in der Stunde, dass es läuft: zufällige Kennung, Version, Betriebssystem, PHP-Version, Webserver und Zahl der Server im Verbund. Keine
 Domains, keine Kundendaten. Abschalten geht bei der Einrichtung (`--without-usage-report`), unter **Einstellungen → Betrieb → Allgemein** oder mit
 `php bin/settings.php --set usage_report.enabled=0`. Der Eintrag auf sernuvio.de wird dann gelöscht.
+
+Alle verwendeten Programme samt Lizenzen, Themes und Plugins stehen im Panel unter **Einstellungen → Verwendete Software und Lizenzen**.
 
 Mitgeliefert werden Bootstrap, Bootstrap Icons und xterm.js, alle unter der MIT-Lizenz. Das Matomo-Plugin in `deploy/matomo-plugin/` steht unter
 der GPL ab Version 3.

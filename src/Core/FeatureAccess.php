@@ -86,6 +86,7 @@ final class FeatureAccess
         'wordpress',    // WordPress-Verwaltung — Ausführung über WP-CLI als Konto der Webseite
         'malware',      // Schadcode-Suche auf Abruf — liest als Konto der Webseite
         'games',        // eigene Spieleserver anlegen, mit Kontingenten je Konto
+        'vms',          // eigene virtuelle Maschinen — root in der Maschine, begrenzt durch VmQuota; für kein Paket voreingestellt
         'dns',          // DNS-Zonen der eigenen Webseiten, eigene Zonen nur mit Freischaltung
         'mail',         // Postfächer und Aliase der eigenen Domains
     ];

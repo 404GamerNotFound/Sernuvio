@@ -66,6 +66,7 @@ $isAdminUser = \Sernuvio\Core\Role::isAdmin((string) $user['role']);
         'effective' => $features,
     ]) ?>
     <?= \Sernuvio\Core\View::partial('games/quota-fields', ['user' => $user, 'plan' => $plan, 'state' => $gameState]) ?>
+    <?= \Sernuvio\Core\View::partial('games/quota-fields', ['user' => $user, 'plan' => $plan, 'state' => $vmState, 'class' => \Sernuvio\Core\VmQuota::class, 'text' => 'vms', 'kind' => 'vm']) ?>
     <?= \Sernuvio\Core\View::partial('mail/quota-fields', ['user' => $user, 'plan' => $plan, 'state' => $mailState]) ?>
 
     <?php if ($billingEnabled): ?>

@@ -155,7 +155,7 @@ final class Plugins
             'url' => str_starts_with($url, 'https://') ? $url : '', 'api' => (int) ($d['api'] ?? 0),
             'php' => (string) ($braucht['php'] ?? ''), 'sernuvio' => (string) ($braucht['sernuvio'] ?? ''),
             'extensions' => array_values(array_filter((array) ($braucht['extensions'] ?? []), 'is_string')),
-            'docker' => [], 'error' => '',
+            'docker' => [], 'includes' => [], 'error' => '',
         ];
         $fehler = match (true) {
             $d === [] => 'plugin.json is not valid JSON',
@@ -175,7 +175,20 @@ final class Plugins
             $aus['docker'][$name] = $sauber;
         }
 
+        foreach (array_slice((array) ($d['includes'] ?? []), 0, 50) as $teil) {
+            if (is_array($teil) && is_string($teil['name'] ?? null)) {
+                $aus['includes'][] = ['name' => mb_substr($teil['name'], 0, 60)] + self::licence($teil);
+            }
+        }
+
         return ['error' => $fehler] + $aus;
+    }
+
+    /** Lizenz und Projektseite eines mitgebrachten Teils. @param array<string, mixed> $d @return array{license: string, url: string} */
+    public static function licence(array $d): array
+    {
+        return ['license' => is_string($d['license'] ?? null) ? mb_substr(trim($d['license']), 0, 60) : '',
+            'url' => is_string($d['url'] ?? null) && str_starts_with($d['url'], 'https://') ? $d['url'] : ''];
     }
 
     /** @param array<string, mixed> $app @return array<string, mixed>|null */
@@ -191,7 +204,7 @@ final class Plugins
             'name' => mb_substr((string) ($app['name'] ?? $name), 0, 60), 'image' => $app['image'], 'port' => (int) $app['port'],
             'memory' => max(64, min(1024, (int) ($app['memory'] ?? 256))), 'https' => (bool) ($app['https'] ?? false),
             'env' => array_map('strval', $env), 'description' => (string) ($app['description'] ?? ''), 'after' => (string) ($app['after'] ?? ''),
-        ];
+        ] + self::licence($app);
     }
 
     /** Warum ein Plugin hier nicht laufen kann, leer wenn alles passt. @param array<string, mixed> $m */

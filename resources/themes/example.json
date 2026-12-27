@@ -3,6 +3,7 @@
     "description": "Ruhiges Petrol mit heller Seitenleiste, dunkel wie tiefes Wasser.",
     "author": "Sernuvio",
     "version": "2.0.0",
+    "license": "MIT",
     "radius": 6,
     "font": "humanist",
     "heading_font": "serif",

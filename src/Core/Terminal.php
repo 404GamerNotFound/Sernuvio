@@ -186,6 +186,12 @@ final class Terminal
         return self::open($user, $website, $columns, $rows);
     }
 
+    /** Konsole einer virtuellen Maschine; wer sie öffnen darf, hat der Aufrufer über VmManager::find() geprüft. @param array<string, mixed> $vm */
+    public static function beginVm(array $user, array $vm, int $columns, int $rows): string
+    {
+        return self::open($user, null, $columns, $rows, vm: $vm);
+    }
+
     /**
      * Sitzung bei jedem Abruf neu prüfen: Gehört sie dem Konto, und darf es noch?
      * Wurde die Freischaltung inzwischen entzogen, endet sie hier.
@@ -205,6 +211,8 @@ final class Terminal
         if (in_array((string) $meta['mode'], ['site', 'remote'], true)) {
             $website = (new WebsiteRepository())->find((int) $meta['website_id']);
             $darf = $website !== null && self::allowedOnWebsite($website);
+        } elseif ((string) $meta['mode'] === 'vm') {
+            $darf = VmManager::find((int) ($meta['vm_id'] ?? 0), $user) !== null;
         } else {
             $darf = Role::isAdmin((string) ($user['role'] ?? ''));
         }
@@ -224,7 +232,7 @@ final class Terminal
      * @param array<string, mixed>|null $website null für die Adminshell
      */
     public static function open(array $user, ?array $website, int $columns, int $rows,
-        bool $perUserLimit = true): string
+        bool $perUserLimit = true, ?array $vm = null): string
     {
         $columns = max(20, min(500, $columns));
         $rows = max(5, min(200, $rows));
@@ -253,8 +261,9 @@ final class Terminal
         $meta = [
             'user_id' => (int) $user['id'],
             'website_id' => $website === null ? 0 : (int) $website['id'],
-            'domain' => $website === null ? '' : (string) $website['domain'],
-            'mode' => $website === null ? 'admin' : 'site',
+            'domain' => $vm !== null ? 'VM ' . $vm['name'] : ($website === null ? '' : (string) $website['domain']),
+            'mode' => $vm !== null ? 'vm' : ($website === null ? 'admin' : 'site'),
+            'vm_id' => (int) ($vm['id'] ?? 0),
             'columns' => $columns,
             'rows' => $rows,
             'started' => time(),
@@ -711,6 +720,9 @@ final class Terminal
      */
     public static function shellCommand(array $meta): array
     {
+        if ((string) $meta['mode'] === 'vm') {
+            return ['sudo', '-n', VmManager::HELPER];
+        }
         if ((string) $meta['mode'] === 'site' || self::adminAccount() !== '') {
             return ['sudo', '-n', self::HELPER];
         }
@@ -740,6 +752,9 @@ final class Terminal
      */
     public static function shellDirectory(array $meta): ?string
     {
+        if ((string) $meta['mode'] === 'vm') {
+            return null;
+        }
         if ((string) $meta['mode'] === 'site' || self::adminAccount() !== '') {
             return null;
         }
@@ -769,7 +784,10 @@ final class Terminal
             $umgebung['LOGNAME'] = (string) $konto['name'];
         }
 
-        if ((string) $meta['mode'] === 'site' || self::adminAccount() !== '') {
+        if ((string) $meta['mode'] === 'vm') {
+            $umgebung['SERNUVIO_VM'] = json_encode(['action' => 'console', 'id' => (int) $meta['vm_id'], 'columns' => (int) $meta['columns'],
+                'rows' => (int) $meta['rows']], JSON_THROW_ON_ERROR);
+        } elseif ((string) $meta['mode'] === 'site' || self::adminAccount() !== '') {
             $umgebung['SERNUVIO_TERMINAL'] = json_encode([
                 'action' => (string) $meta['mode'] === 'site' ? 'open' : 'admin',
                 'id' => (int) $meta['website_id'],

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Repositories;
 
 use Sernuvio\Core\GameQuota;
+use Sernuvio\Core\VmQuota;
 use Sernuvio\Core\MailQuota;
 use Sernuvio\Core\Repository;
 
@@ -24,6 +25,7 @@ final class PlanRepository extends Repository
         'site_disk_mb', 'site_db_mb', 'site_traffic_mb',
         'site_databases', 'site_credentials', 'site_tasks',
         ...GameQuota::LIMITS,
+        ...VmQuota::LIMITS,
         ...MailQuota::LIMITS,
     ];
 
@@ -185,7 +187,7 @@ final class PlanRepository extends Repository
     private function werteInReihenfolge(array $limits): array
     {
         return array_map(
-            static fn (string $feld): int => max(0, (int) ($limits[$feld] ?? GameQuota::DEFAULTS[$feld] ?? 0)),
+            static fn (string $feld): int => max(0, (int) ($limits[$feld] ?? GameQuota::DEFAULTS[$feld] ?? VmQuota::DEFAULTS[$feld] ?? 0)),
             self::LIMITS
         );
     }

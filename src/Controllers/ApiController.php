@@ -45,6 +45,7 @@ use Sernuvio\Core\ServerProtect;
 use Sernuvio\Core\SiteFiles;
 use Sernuvio\Core\Themes;
 use Sernuvio\Core\UpdateManager;
+use Sernuvio\Core\VmManager;
 use Sernuvio\Core\RobotsTxt;
 use Sernuvio\Core\DnsLookup;
 use Sernuvio\Core\DnsDiagnosis;
@@ -75,6 +76,7 @@ use Sernuvio\Repositories\DatabaseRepository;
 use Sernuvio\Repositories\GitRepository;
 use Sernuvio\Repositories\MailRepository;
 use Sernuvio\Repositories\PushDeviceRepository;
+use Sernuvio\Repositories\VmRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 use Throwable;
 
@@ -116,6 +118,9 @@ final class ApiController
         ['DELETE', '/auth/token', 'logout', false],
         ['GET', '/me', 'me', false],
         ['GET', '/alerts', 'alerts', false],
+        ['GET', '/vms', 'vms', false],
+        ['GET', '/vms/(?<id>\d+)', 'vm', false],
+        ['POST', '/vms/(?<id>\d+)/(?<action>start|stop|restart)', 'vmPower', true],
         ['GET', '/websites', 'websites', false],
         ['GET', '/websites/(?<id>\d+)', 'website', false],
         ['GET', '/websites/(?<id>\d+)/screenshot', 'screenshot', false],
@@ -422,7 +427,7 @@ final class ApiController
             'token' => ['name' => (string) $this->token['name'], 'scope' => (string) $this->token['scope'],
                 'kind' => (string) ($this->token['kind'] ?? 'manual'), 'expires_at' => $this->token['expires_at']],
             'version' => (string) App::config('version', ''),
-            'features' => ['terminal' => $this->terminalAllowed(), 'push' => PushSender::isEnabled(), 'log_search' => LogManager::isEnabled(),
+            'features' => ['vms' => VmManager::ready() && (VmManager::mayCreate($user) || (new VmRepository())->hasOwned((int) $user['id'])), 'terminal' => $this->terminalAllowed(), 'push' => PushSender::isEnabled(), 'log_search' => LogManager::isEnabled(),
                 'panel_update' => Auth::isAdmin() && UpdateManager::isEnabled()],
             // Farbe des Themes, damit die App dazu passt; null ohne Theme
             'accent' => Themes::accent(),
@@ -436,6 +441,44 @@ final class ApiController
         $id = (int) Auth::id();
 
         return Alerts::collect(Auth::isAdmin() ? $repository->all() : $repository->allForUser($id), Auth::isAdmin(), $id);
+    }
+
+    /** Virtuelle Maschinen, die dieses Konto sieht. */
+    private function vms(): array
+    {
+        $stand = VmManager::ready() ? VmManager::status() : null;
+
+        return array_map(static fn (array $vm): array => self::vmData($vm, $stand), (new VmRepository())->all(Auth::isAdmin() ? null : (int) Auth::id()));
+    }
+
+    private function vm(array $params): array
+    {
+        return self::vmData(self::ownVm($params), VmManager::ready() ? VmManager::status() : null);
+    }
+
+    private function vmPower(array $params): array
+    {
+        $vm = self::ownVm($params);
+        VmManager::power($vm, (string) $params['action']);
+
+        return self::vmData($vm, VmManager::status());
+    }
+
+    /** @return array<string, mixed> */
+    private static function ownVm(array $params): array
+    {
+        return VmManager::find((int) $params['id'], Auth::user() ?? []) ?? throw new ApiError(404, 'not_found', t('vms.error.unknown'));
+    }
+
+    /** @param ?array<string, mixed> $stand siehe VmManager::normalize() @return array<string, mixed> */
+    private static function vmData(array $vm, ?array $stand): array
+    {
+        $m = $stand['machines'][(int) $vm['id']] ?? null;
+
+        return ['id' => (int) $vm['id'], 'name' => (string) $vm['name'], 'type' => (string) $vm['type'], 'image' => (string) $vm['image'],
+            'cpu' => (int) $vm['cpu'], 'memory_mb' => (int) $vm['memory_mb'], 'disk_gb' => (int) $vm['disk_gb'],
+            'status' => $m['status'] ?? 'unknown', 'job' => $m['job'] ?? null, 'address' => $m === null ? '' : ($m['address'] ?: $stand['address']),
+            'ports' => $m['ports'] ?? [], 'snapshots' => $m['snapshots'] ?? [], 'created_at' => (string) $vm['created_at']];
     }
 
     private function websites(): array

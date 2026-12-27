@@ -1,0 +1,928 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Virtuelle Maschinen und Container mit Incus.
+ *
+ * WARUM EIN HELFER: Wer mit Incus sprechen darf, ist root. Das Panel spricht deshalb nie
+ * selbst mit Incus. Dieser Helfer entscheidet alles Wichtige aus Dateien, die root gehören:
+ *
+ *   - Er fasst nur Maschinen an, die er selbst angelegt hat (Name sv<Nummer> und eine
+ *     Datei in STATE). Was sonst in Incus läuft, bleibt unberührt.
+ *   - Images nur aus IMAGES. Keine eigenen Adressen, keine Geräte, keine Ordner des Servers.
+ *   - Container laufen ohne Rechte am Server, jeder mit eigenem Bereich an Benutzernummern.
+ *   - Das Netz ist abgeschottet: keine Maschine sieht eine andere, das private Netz oder die
+ *     Dienste dieses Servers (netRules()). Nach außen offen sind nur Ports aus vm.ini.
+ *
+ * Aufträge als JSON in SERNUVIO_VM. Was dauert, läuft als eigene systemd-Einheit weiter
+ * (--job); das Panel fragt den Stand mit „status“ ab.
+ *
+ * Für den Administrator, als root (über sudo ist nur der Aufruf ohne Argumente erlaubt):
+ *   sernuvio-vm --setup [--size=GB]   Incus einrichten, wiederholbar
+ *   sernuvio-vm --net                 Regeln des Netzes neu setzen
+ */
+
+const REQUEST = 'SERNUVIO_VM';
+const POOL = 'sernuvio';
+const BRIDGE = 'svbr0';
+const CHAIN = 'SERNUVIO-VM';
+const MARK = 'user.sernuvio';
+const SUBNETS = ['10.214.77', '10.88.214', '172.30.214', '192.168.214'];
+/** VMs dürfen nicht dorthin: Server im Verbund, Router, Metadaten des Anbieters. */
+const PRIVATE_NETS = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10', '169.254.0.0/16'];
+
+/** Dieselben Kennungen hat VmCatalog im Panel; ein Test vergleicht. agent: braucht die Agent-CD, plain: kein Secure Boot */
+const IMAGES = [
+    'debian-13' => ['source' => 'debian/13/cloud'],
+    'debian-12' => ['source' => 'debian/12/cloud'],
+    'ubuntu-26.04' => ['source' => 'ubuntu/26.04/cloud'],
+    'ubuntu-24.04' => ['source' => 'ubuntu/24.04/cloud'],
+    'almalinux-10' => ['source' => 'almalinux/10/cloud', 'agent' => true],
+    'almalinux-9' => ['source' => 'almalinux/9/cloud', 'agent' => true],
+    'rockylinux-10' => ['source' => 'rockylinux/10/cloud', 'agent' => true],
+    'rockylinux-9' => ['source' => 'rockylinux/9/cloud', 'agent' => true],
+];
+
+/** Läuft im Hintergrund weiter. */
+const JOBS = ['create', 'rebuild', 'start', 'stop', 'kill', 'restart', 'delete', 'resize', 'snapshot', 'restore', 'snapshot-delete'];
+const JOB_SECONDS = 3600;
+
+$basis = getenv('SERNUVIO_VM_TEST') ?: '';
+define('ROOT', function_exists('posix_geteuid') && posix_geteuid() === 0 ? '' : $basis);
+define('STATE', ROOT . '/var/lib/sernuvio/vms');
+define('SETTINGS', ROOT . '/etc/sernuvio/vm.ini');
+const UNIT = '/etc/systemd/system/sernuvio-vm-net.service';
+
+/** Fehler als Kennung; das Panel übersetzt sie (vms.error.*). */
+function fail(string $key, string $detail = ''): never
+{
+    fwrite(STDOUT, json_encode(['error' => $key, 'detail' => $detail], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+    exit(1);
+}
+
+/** @param list<string> $args @return list<string> */
+function command(array $args): array
+{
+    foreach (ROOT !== '' ? [ROOT . '/bin/'] : ['/usr/sbin/', '/usr/bin/', '/sbin/', '/bin/', '/opt/incus/bin/'] as $ordner) {
+        if (is_executable($ordner . $args[0])) {
+            $args[0] = $ordner . $args[0];
+
+            return $args;
+        }
+    }
+
+    return [];
+}
+
+/** @return array<string, string> */
+function environment(): array
+{
+    return ['PATH' => (ROOT !== '' ? ROOT . '/bin:' : '') . '/usr/sbin:/usr/bin:/sbin:/bin:/opt/incus/bin', 'LC_ALL' => 'C', 'HOME' => '/root',
+        // Eigene Einstellungen: Eine geänderte Adresse für „images“ bei root soll hier nicht gelten
+        'INCUS_CONF' => STATE . '/client', 'DEBIAN_FRONTEND' => 'noninteractive', 'NEEDRESTART_MODE' => 'l'];
+}
+
+/** @param list<string> $args @return array{0: int, 1: string} Rückgabewert und Ausgabe, bei einem Fehler samt Fehlertext */
+function run(array $args, string $stdin = ''): array
+{
+    $args = command($args);
+    if ($args === []) {
+        return [127, ''];
+    }
+    $fehler = tmpfile();
+    $prozess = @proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $fehler], $pipes, null, environment());
+    if (!is_resource($prozess)) {
+        return [127, ''];
+    }
+    @fwrite($pipes[0], $stdin);
+    fclose($pipes[0]);
+    $ausgabe = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    $code = proc_close($prozess);
+    rewind($fehler);
+
+    return [$code, $code === 0 ? $ausgabe : trim($ausgabe . "\n" . stream_get_contents($fehler))];
+}
+
+function ok(string ...$args): bool
+{
+    return run(array_values($args))[0] === 0;
+}
+
+/** Bricht einen Auftrag mit dem ab, was Incus sagt. */
+function must(string ...$args): string
+{
+    [$code, $text] = run(array_values($args));
+    if ($code !== 0) {
+        throw new RuntimeException($text !== '' ? $text : 'incus: ' . $code);
+    }
+
+    return $text;
+}
+
+function trusted(string $path, bool $directory = false): bool
+{
+    $stat = @lstat($path);
+
+    return $stat !== false && ($directory ? is_dir($path) : is_file($path)) && !is_link($path)
+        && (ROOT !== '' || ($stat['uid'] === 0 && ($stat['mode'] & 0022) === 0));
+}
+
+function put(string $file, string $content, int $mode): void
+{
+    $neu = $file . '.neu-' . bin2hex(random_bytes(4));
+    if (!@touch($neu) || !chmod($neu, $mode) || file_put_contents($neu, $content) !== strlen($content) || !rename($neu, $file)) {
+        @unlink($neu);
+        fail('write');
+    }
+}
+
+/** @return array<string, string> */
+function settings(): array
+{
+    $werte = trusted(SETTINGS) ? parse_ini_file(SETTINGS, false, INI_SCANNER_RAW) : false;
+
+    return is_array($werte) ? $werte : [];
+}
+
+/** @return array<string, mixed>|null */
+function state(string $name): ?array
+{
+    $datei = STATE . '/' . $name . '.json';
+    $daten = trusted($datei) ? json_decode((string) file_get_contents($datei), true) : null;
+
+    return is_array($daten) ? $daten : null;
+}
+
+/** @param array<string, mixed> $daten Nur root: Ein laufender Auftrag enthält den Hash des Kennworts */
+function saveState(string $name, array $daten): void
+{
+    put(STATE . '/' . $name . '.json', json_encode($daten, JSON_THROW_ON_ERROR), 0600);
+}
+
+/** @return array<string, array<string, mixed>> */
+function states(): array
+{
+    $aus = [];
+    foreach (glob(STATE . '/sv*.json') ?: [] as $datei) {
+        $name = basename($datei, '.json');
+        $daten = preg_match('/^sv\d{1,9}$/D', $name) === 1 ? state($name) : null;
+        if ($daten !== null) {
+            $aus[$name] = $daten;
+        }
+    }
+
+    return $aus;
+}
+
+/** @return resource */
+function lock()
+{
+    $datei = fopen(ROOT . '/run/sernuvio-vm.lock', 'c');
+    if ($datei === false || !flock($datei, LOCK_EX)) {
+        fail('busy');
+    }
+
+    return $datei;
+}
+
+// --- Netz ------------------------------------------------------------------
+
+/** Adresse, unter der dieser Server hinausgeht. */
+function primaryAddress(): string
+{
+    return preg_match('/\bsrc (\d+\.\d+\.\d+\.\d+)/', run(['ip', '-4', '-o', 'route', 'get', '1.1.1.1'])[1], $m) === 1 ? $m[1] : '';
+}
+
+/** @return list<string> weitere öffentliche IPv4-Adressen des Servers, die eine Maschine für sich bekommen kann */
+function extraAddresses(): array
+{
+    preg_match_all('/^\d+:\s+(\S+)\s+inet (\d+\.\d+\.\d+\.\d+)\//m', run(['ip', '-4', '-o', 'addr', 'show'])[1], $m, PREG_SET_ORDER);
+    $aus = [];
+    foreach ($m as [, $dev, $ip]) {
+        if ($ip !== primaryAddress() && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false
+            && preg_match('/^(lo|docker|br-|sv|wg|veth|tap|pterodactyl)/', $dev) !== 1) {
+            $aus[] = $ip;
+        }
+    }
+
+    return $aus;
+}
+
+/**
+ * Die Regeln der eigenen Kette. Rein, für Tests.
+ *
+ * @return array{INPUT: list<list<string>>, FORWARD: list<list<string>>}
+ */
+function netRules(bool $allowPrivate): array
+{
+    $ein = ['-i', BRIDGE];
+    $rein = [
+        [...$ein, '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED', '-j', 'ACCEPT'],
+        [...$ein, '-p', 'udp', '--dport', '67', '-j', 'ACCEPT'],
+        [...$ein, '-p', 'udp', '--dport', '53', '-j', 'ACCEPT'],
+        [...$ein, '-p', 'tcp', '--dport', '53', '-j', 'ACCEPT'],
+    ];
+    $durch = [];
+    foreach (PRIVATE_NETS as $netz) {
+        // Dienste dieses Servers auf privaten Adressen bleiben immer zu, auch wenn das übrige Netz erlaubt ist
+        $rein[] = [...$ein, '-d', $netz, '-j', 'REJECT'];
+        if (!$allowPrivate) {
+            $durch[] = [...$ein, '-d', $netz, '-m', 'conntrack', '--ctstate', 'NEW', '-j', 'REJECT'];
+        }
+    }
+    $durch[] = [...$ein, '-j', 'ACCEPT'];
+    $durch[] = ['-o', BRIDGE, '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED,DNAT', '-j', 'ACCEPT'];
+    $durch[] = ['-o', BRIDGE, '-j', 'DROP'];
+
+    return ['INPUT' => $rein, 'FORWARD' => $durch];
+}
+
+function applyNet(): bool
+{
+    $gut = true;
+    $regeln = netRules((settings()['allow_private'] ?? '0') === '1');
+    foreach ($regeln as $kette => $liste) {
+        $eigene = CHAIN . '-' . substr($kette, 0, 3);
+        // Neu füllen, dann erst nach vorn hängen: Docker und ufw setzen sich beim Start gern davor
+        ok('iptables', '-w', '-N', $eigene);
+        $gut = ok('iptables', '-w', '-F', $eigene) && $gut;
+        foreach ($liste as $regel) {
+            $gut = ok('iptables', '-w', '-A', $eigene, ...$regel) && $gut;
+        }
+        while (ok('iptables', '-w', '-D', $kette, '-j', $eigene)) {
+        }
+        $gut = ok('iptables', '-w', '-I', $kette, '1', '-j', $eigene) && $gut;
+        // IPv6 haben die Maschinen nicht; über link-lokale Adressen kämen sie sonst an Dienste des Servers
+        if (!ok('ip6tables', '-w', '-C', $kette, '-i', BRIDGE, '-j', 'DROP')) {
+            ok('ip6tables', '-w', '-I', $kette, '1', '-i', BRIDGE, '-j', 'DROP');
+        }
+    }
+
+    return $gut;
+}
+
+/**
+ * Alle Weiterleitungen aus dem Bestand neu aufbauen: gemeinsame Adresse mit einzelnen Ports,
+ * eigene Adressen im Ganzen. So bleibt nichts Altes stehen, auch wenn sich die Adresse des Servers ändert.
+ */
+function syncForwards(): void
+{
+    $haupt = primaryAddress();
+    $soll = [$haupt => ['ports' => [], 'target' => '']];
+    foreach (states() as $s) {
+        foreach ($s['ports'] ?? [] as $p) {
+            $soll[$haupt]['ports'][] = ['listen_port' => (string) $p['listen'], 'target_port' => (string) $p['target'], 'protocol' => $p['protocol'], 'target_address' => $s['ip'], 'description' => ''];
+        }
+        if (($s['address'] ?? '') !== '') {
+            $soll[$s['address']] = ['ports' => [], 'target' => $s['ip']];
+        }
+    }
+    unset($soll['']);
+    $da = array_column((array) json_decode(run(['incus', 'network', 'forward', 'list', BRIDGE, '--format', 'json'])[1], true), 'listen_address');
+    foreach (array_diff($da, array_keys($soll)) as $weg) {
+        ok('incus', 'network', 'forward', 'delete', BRIDGE, (string) $weg);
+    }
+    foreach ($soll as $adresse => $f) {
+        if (!in_array($adresse, $da, true)) {
+            must('incus', 'network', 'forward', 'create', BRIDGE, (string) $adresse);
+        }
+        $config = $f['target'] === '' ? new stdClass() : ['target_address' => $f['target']];
+        [$code, $text] = run(['incus', 'network', 'forward', 'edit', BRIDGE, (string) $adresse],
+            json_encode(['description' => 'Sernuvio', 'config' => $config, 'ports' => $f['ports']], JSON_THROW_ON_ERROR));
+        if ($code !== 0) {
+            throw new RuntimeException($text);
+        }
+    }
+}
+
+/** @return list<int> Ports, auf denen dieser Server selbst lauscht */
+function listening(): array
+{
+    preg_match_all('/^\S+\s+\S+\s+\S+\s+\S+\s+\S+:(\d+)\s/m', run(['ss', '-Hlntu'])[1] . "\n", $m);
+
+    return array_values(array_unique(array_map('intval', $m[1])));
+}
+
+/** @return list<array{protocol: string, listen: int, target: int}> erster freier Port auf 22, leer wenn alle vergeben sind */
+function freePort(): array
+{
+    $belegt = listening();
+    foreach (states() as $s) {
+        array_push($belegt, ...array_column($s['ports'] ?? [], 'listen'));
+    }
+    for ($p = max(1024, (int) (settings()['port_min'] ?? 0)); $p <= (int) (settings()['port_max'] ?? 0); $p++) {
+        if (!in_array($p, $belegt, true)) {
+            return [['protocol' => 'tcp', 'listen' => $p, 'target' => 22]];
+        }
+    }
+
+    return [];
+}
+
+// --- Prüfen ----------------------------------------------------------------
+
+/** @param array<string, mixed> $r */
+function number(array $r, string $feld, int $min, int $max): int
+{
+    $wert = $r[$feld] ?? null;
+    if (!is_int($wert) || $wert < $min || $wert > $max) {
+        fail($feld);
+    }
+
+    return $wert;
+}
+
+function freeGb(): int
+{
+    $frei = ROOT !== '' ? (float) @file_get_contents(ROOT . '/frei') : (float) @disk_free_space('/var/lib');
+
+    return (int) floor($frei / 1024 ** 3);
+}
+
+function memoryTotal(): int
+{
+    return preg_match('/^MemTotal:\s+(\d+) kB/m', (string) @file_get_contents(ROOT . '/proc/meminfo'), $m) === 1 ? intdiv((int) $m[1], 1024) : 0;
+}
+
+/** Passen Arbeitsspeicher und Platte noch auf den Server? $ohne: diese Maschine zählt nicht mit. */
+function fits(int $memory, int $disk, string $ohne): void
+{
+    $summe = ['memory' => $memory, 'disk' => $disk];
+    foreach (states() as $name => $s) {
+        if ($name !== $ohne) {
+            $summe['memory'] += (int) ($s['memory'] ?? 0);
+            $summe['disk'] += (int) ($s['disk'] ?? 0);
+        }
+    }
+    $reserve = max(0, (int) (settings()['memory_reserve'] ?? 1024));
+    if (memoryTotal() > 0 && $summe['memory'] > memoryTotal() - $reserve) {
+        fail('memory_full', (string) max(0, memoryTotal() - $reserve - $summe['memory'] + $memory));
+    }
+    // Ist der Speicher voll, bleiben alle Maschinen stehen. Deshalb wird nie mehr vergeben, als da ist
+    $pool = (int) (settings()['pool_gb'] ?? 0);
+    if ($pool > 0 && $summe['disk'] > (int) floor($pool * .95)) {
+        fail('disk_full', (string) max(0, (int) floor($pool * .95) - $summe['disk'] + $disk));
+    }
+}
+
+/** @return array{used: int, total: int} in Byte */
+function poolUsage(): array
+{
+    $r = json_decode(run(['incus', 'query', '/1.0/storage-pools/' . POOL . '/resources'])[1], true)['space'] ?? [];
+
+    return ['used' => (int) ($r['used'] ?? 0), 'total' => (int) ($r['total'] ?? 0)];
+}
+
+/** @param array<string, mixed> $r @return array<string, mixed> geprüfte Angaben für eine neue Maschine */
+function newMachine(array $r): array
+{
+    $typ = $r['type'] ?? '';
+    $image = $r['image'] ?? '';
+    $host = $r['hostname'] ?? '';
+    $hash = $r['password'] ?? '';
+    $keys = $r['ssh_keys'] ?? [];
+    if (!in_array($typ, ['vm', 'container'], true) || ($typ === 'vm' && !file_exists(ROOT . '/dev/kvm'))) {
+        fail('no_kvm');
+    }
+    if (!is_string($image) || !isset(IMAGES[$image])) {
+        fail('image');
+    }
+    if (!is_string($host) || preg_match('/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/D', $host) !== 1) {
+        fail('hostname');
+    }
+    if (!is_string($hash) || !validHash($hash) || !is_array($keys) || count($keys) > 10) {
+        fail('password');
+    }
+    foreach ($keys as $key) {
+        if (!is_string($key) || strlen($key) > 1200 || preg_match('/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+\/=]+( [^\r\n\x00-\x1f]{0,100})?$/D', $key) !== 1) {
+            fail('ssh_key');
+        }
+    }
+
+    return ['type' => $typ, 'image' => $image, 'hostname' => $host, 'password' => $hash, 'ssh_keys' => array_values($keys),
+        'cpu' => number($r, 'cpu', 1, 128), 'memory' => number($r, 'memory', 256, 1048576), 'disk' => number($r, 'disk', 5, 65536)];
+}
+
+function validHash(string $hash): bool
+{
+    return preg_match('#^\$6\$[./A-Za-z0-9]{8,16}\$[./A-Za-z0-9]{86}$#D', $hash) === 1;
+}
+
+/** Erste freie Adresse im eigenen Netz. */
+function freeAddress(): string
+{
+    $netz = (string) (settings()['subnet'] ?? '');
+    $belegt = array_column(states(), 'ip');
+    for ($i = 10; $i < 250; $i++) {
+        if (!in_array($netz . '.' . $i, $belegt, true)) {
+            return $netz . '.' . $i;
+        }
+    }
+    fail('addresses_full');
+}
+
+/**
+ * Was „incus init“ über die Eingabe bekommt. Rein, für Tests.
+ *
+ * @param array<string, mixed> $m
+ * @return array{config: array<string, string>, devices: array<string, array<string, string>>}
+ */
+function definition(array $m, string $ip): array
+{
+    $cloud = ['hostname' => $m['hostname'], 'ssh_pwauth' => false, 'disable_root' => false, 'ssh_authorized_keys' => $m['ssh_keys'],
+        'chpasswd' => ['expire' => false, 'users' => [['name' => 'root', 'password' => $m['password'], 'type' => 'hash']]],
+        'package_update' => true, 'packages' => ['openssh-server'],
+        'runcmd' => [['sh', '-c', 'systemctl enable --now ssh 2>/dev/null || systemctl enable --now sshd']]];
+    $config = [MARK => '1', 'limits.cpu' => (string) $m['cpu'], 'limits.memory' => $m['memory'] . 'MiB',
+        'cloud-init.user-data' => "#cloud-config\n" . json_encode($cloud, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
+    $devices = [
+        'root' => ['type' => 'disk', 'path' => '/', 'pool' => POOL, 'size' => $m['disk'] . 'GiB'],
+        'eth0' => ['type' => 'nic', 'network' => BRIDGE, 'name' => 'eth0', 'ipv4.address' => $ip,
+            'security.mac_filtering' => 'true', 'security.ipv4_filtering' => 'true', 'security.port_isolation' => 'true'],
+    ];
+    if ($m['type'] === 'container') {
+        $config += ['security.privileged' => 'false', 'security.nesting' => 'false', 'security.idmap.isolated' => 'true', 'limits.processes' => '4096'];
+    } else {
+        $config += ['security.nesting' => 'false'];
+        if (IMAGES[$m['image']]['agent'] ?? false) {
+            $devices['agent'] = ['type' => 'disk', 'source' => 'agent:config'];
+        }
+        if (IMAGES[$m['image']]['plain'] ?? false) {
+            $config['security.secureboot'] = 'false';
+        }
+    }
+
+    return ['config' => $config, 'devices' => $devices];
+}
+
+// --- Aufträge --------------------------------------------------------------
+
+/** @param array<string, mixed> $m */
+function create(string $name, array $m, string $ip): void
+{
+    // Reste eines gescheiterten Versuchs weg, aber nie etwas Fremdes
+    if (ok('incus', 'info', $name)) {
+        own($name) || throw new RuntimeException('Not a machine of this panel.');
+        must('incus', 'delete', '--force', $name);
+    }
+    $args = ['incus', 'init', 'images:' . IMAGES[$m['image']]['source'], $name, '--no-profiles', ...($m['type'] === 'vm' ? ['--vm'] : [])];
+    [$code, $text] = run($args, json_encode(definition($m, $ip), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    if ($code !== 0) {
+        throw new RuntimeException($text);
+    }
+    must('incus', 'start', $name);
+}
+
+/** Nichts anfassen, was nicht von hier stammt. */
+function own(string $name): bool
+{
+    return trim(run(['incus', 'config', 'get', $name, MARK])[1]) === '1';
+}
+
+/** Läuft als eigene Einheit, nicht im PHP-Dienst des Panels. */
+function job(string $name): void
+{
+    $s = state($name);
+    $job = $s['job'] ?? null;
+    if (!is_array($job) || $job['state'] !== 'running') {
+        return;
+    }
+    $r = $job['request'];
+    $aktion = $job['action'];
+    $fehler = '';
+    $weg = false;
+    try {
+        // Nur wenn sie fehlen: Beim Neusetzen wären die Maschinen kurz ungeschützt
+        if (!ok('iptables', '-w', '-C', 'FORWARD', '-j', CHAIN . '-FOR') || !ok('iptables', '-w', '-C', 'INPUT', '-j', CHAIN . '-INP')) {
+            applyNet();
+        }
+        if ($aktion !== 'create' && $aktion !== 'delete' && $aktion !== 'rebuild' && !own($name)) {
+            throw new RuntimeException('Not a machine of this panel.');
+        }
+        switch ($aktion) {
+            case 'create':
+                create($name, $r, $s['ip']);
+                syncForwards();
+                break;
+            case 'rebuild':
+                create($name, $r, $s['ip']);
+                break;
+            case 'start':
+            case 'restart':
+                must('incus', $aktion, $name, ...($aktion === 'restart' ? ['--timeout=60'] : []));
+                break;
+            case 'stop':
+                must('incus', 'stop', $name, '--timeout=90');
+                break;
+            case 'kill':
+                must('incus', 'stop', $name, '--force');
+                break;
+            case 'delete':
+                if (own($name)) {
+                    must('incus', 'delete', '--force', $name);
+                } elseif (ok('incus', 'info', $name)) {
+                    throw new RuntimeException('Not a machine of this panel.');
+                }
+                $weg = true;
+                break;
+            case 'resize':
+                must('incus', 'config', 'set', $name, 'limits.cpu=' . $r['cpu'], 'limits.memory=' . $r['memory'] . 'MiB');
+                must('incus', 'config', 'device', 'set', $name, 'root', 'size=' . $r['disk'] . 'GiB');
+                break;
+            case 'snapshot':
+                must('incus', 'snapshot', 'create', $name, $r['snapshot']);
+                break;
+            case 'restore':
+                must('incus', 'snapshot', 'restore', $name, $r['snapshot']);
+                break;
+            case 'snapshot-delete':
+                must('incus', 'snapshot', 'delete', $name, $r['snapshot']);
+                break;
+        }
+    } catch (Throwable $e) {
+        $fehler = mb_substr(trim((string) preg_replace('/^Error:\s*/', '', $e->getMessage())), 0, 600) ?: 'error';
+    }
+    $sperre = lock();
+    if ($weg) {
+        @unlink(STATE . '/' . $name . '.json');
+        try {
+            syncForwards();
+        } catch (RuntimeException) {
+            // Die Maschine ist weg; die Weiterleitung räumt der nächste Lauf ab
+        }
+
+        return;
+    }
+    $neu = state($name) ?? $s;
+    if ($fehler === '' && in_array($aktion, ['create', 'rebuild', 'resize'], true)) {
+        $neu = array_replace($neu, array_intersect_key($r, ['type' => 1, 'image' => 1, 'cpu' => 1, 'memory' => 1, 'disk' => 1]));
+        $neu['created'] = true;
+    }
+    $neu['job'] = ['action' => $aktion, 'state' => $fehler === '' ? 'done' : 'failed', 'error' => $fehler, 'at' => $job['at']];
+    saveState($name, $neu);
+    flock($sperre, LOCK_UN);
+}
+
+function unit(string $name): string
+{
+    return 'sernuvio-vm-job-' . $name . '.service';
+}
+
+/** Ein Auftrag, dessen Einheit nicht mehr läuft, ist gescheitert, sonst stünde er für immer da. */
+function running(string $name, array $s): bool
+{
+    return ($s['job']['state'] ?? '') === 'running' && (time() - (int) $s['job']['at'] < 10 || ok('systemctl', 'is-active', '--quiet', unit($name)));
+}
+
+/** @param array<string, mixed> $request @param array<string, mixed> $s */
+function enqueue(string $name, string $action, array $request, array $s): void
+{
+    saveState($name, ['job' => ['action' => $action, 'state' => 'running', 'error' => '', 'at' => time(), 'request' => $request]] + $s);
+    $start = ROOT !== '' ? [PHP_BINARY, __FILE__, '--job', $name]
+        : ['systemd-run', '--quiet', '--collect', '--no-block', '--unit=' . unit($name), '--property=RuntimeMaxSec=' . JOB_SECONDS, __FILE__, '--job', $name];
+    if (ROOT !== '') {
+        // Im Test läuft der Auftrag sofort und braucht die Sperre selbst
+        flock($GLOBALS['sperre'], LOCK_UN);
+        exec(implode(' ', array_map('escapeshellarg', $start)));
+
+        return;
+    }
+    [$code, $text] = run($start);
+    if ($code !== 0) {
+        saveState($name, ['job' => ['action' => $action, 'state' => 'failed', 'error' => $text, 'at' => time()]] + $s);
+        fail('start', $text);
+    }
+}
+
+// --- Stand -----------------------------------------------------------------
+
+/** @return array<string, mixed> */
+function overview(): array
+{
+    $ini = settings();
+    $aus = ['installed' => $ini !== [] && command(['incus']) !== [], 'kvm' => file_exists(ROOT . '/dev/kvm'), 'version' => '', 'machines' => [],
+        'pool' => ['used' => 0, 'total' => 0, 'gb' => (int) ($ini['pool_gb'] ?? 0)], 'memory' => ['total' => memoryTotal(), 'reserve' => (int) ($ini['memory_reserve'] ?? 1024)],
+        'address' => primaryAddress(), 'extra' => extraAddresses(), 'ports' => [(int) ($ini['port_min'] ?? 0), (int) ($ini['port_max'] ?? 0)], 'responding' => false];
+    if (!$aus['installed']) {
+        return $aus;
+    }
+    [$code, $text] = run(['incus', 'list', '--format', 'json']);
+    $liste = $code === 0 ? json_decode($text, true) : null;
+    $aus['responding'] = is_array($liste);
+    $aus['version'] = trim(run(['incus', '--version'])[1]);
+    $aus['pool'] = poolUsage() + $aus['pool'];
+    $incus = array_column(is_array($liste) ? $liste : [], null, 'name');
+    foreach (states() as $name => $s) {
+        $i = $incus[$name] ?? null;
+        $job = $s['job'] ?? null;
+        if (($job['state'] ?? '') === 'running' && !running($name, $s)) {
+            $job['state'] = 'failed';
+            $job['error'] = 'interrupted';
+        }
+        unset($job['request']);
+        $schnappschuesse = [];
+        foreach ($i['snapshots'] ?? [] as $snap) {
+            $schnappschuesse[] = ['name' => (string) $snap['name'], 'created_at' => (string) ($snap['created_at'] ?? ''), 'size' => (int) ($snap['size'] ?? 0)];
+        }
+        $st = $i['state'] ?? [];
+        $aus['machines'][$name] = [
+            'status' => $i === null ? 'missing' : strtolower((string) $i['status']), 'job' => $job, 'ip' => $s['ip'] ?? '', 'address' => $s['address'] ?? '',
+            'ports' => $s['ports'] ?? [], 'created' => $s['created'] ?? false,
+            'size' => [(int) ($s['cpu'] ?? 0), (int) ($s['memory'] ?? 0), (int) ($s['disk'] ?? 0)],
+            'memory_used' => (int) ($st['memory']['usage'] ?? 0), 'disk_used' => (int) ($st['disk']['root']['usage'] ?? 0),
+            'received' => array_sum(array_map(static fn (array $n): int => ($n['type'] ?? '') === 'loopback' ? 0 : (int) ($n['counters']['bytes_received'] ?? 0), $st['network'] ?? [])),
+            'sent' => array_sum(array_map(static fn (array $n): int => ($n['type'] ?? '') === 'loopback' ? 0 : (int) ($n['counters']['bytes_sent'] ?? 0), $st['network'] ?? [])),
+            'cpu_ns' => (int) ($st['cpu']['usage'] ?? 0), 'snapshots' => $schnappschuesse, 'auto' => ($i['config']['snapshots.schedule'] ?? '') !== '',
+        ];
+    }
+
+    return $aus;
+}
+
+// --- Einrichten ------------------------------------------------------------
+
+function say(string $text): void
+{
+    fwrite(STDOUT, $text . "\n");
+}
+
+function setup(int $size): never
+{
+    $stopp = static function (string $text): never {
+        fwrite(STDERR, $text . "\n");
+        exit(1);
+    };
+    if (command(['apt-get']) === []) {
+        $stopp('Das geht nur unter Debian ab 13 und Ubuntu ab 24.04.');
+    }
+    if (file_exists(ROOT . '/run/systemd/container')) {
+        $stopp('Dieser Server ist selbst ein Container. Darin lassen sich keine Maschinen betreiben.');
+    }
+    if (command(['incus']) === []) {
+        run(['apt-get', 'update', '-q']);
+        if (preg_match('/Candidate: \d/', run(['apt-cache', 'policy', 'incus'])[1]) !== 1) {
+            $stopp('Die Paketquellen dieses Servers kennen Incus nicht. Nötig ist Debian ab 13 oder Ubuntu ab 24.04.');
+        }
+    }
+    $qemu = php_uname('m') === 'aarch64' ? 'qemu-system-arm' : 'qemu-system-x86';
+    say('Pakete werden installiert.');
+    [$code, $text] = run(['apt-get', 'install', '-y', '-q', 'incus', $qemu, 'qemu-utils', 'lvm2', 'thin-provisioning-tools', 'iptables', 'dnsmasq-base']);
+    if ($code !== 0) {
+        $stopp(substr($text, -2000));
+    }
+    foreach ([ROOT . '/var/lib/sernuvio' => 0755, STATE => 0700, STATE . '/client' => 0700] as $ordner => $rechte) {
+        if (!is_dir($ordner) && !mkdir($ordner, $rechte, true)) {
+            $stopp('Ordner fehlt: ' . $ordner);
+        }
+    }
+    ok('systemctl', 'enable', '--now', 'incus.socket');
+    ok('systemctl', 'enable', '--now', 'incus.service');
+    [$code, $text] = run(['incus', 'admin', 'waitready', '--timeout=120']);
+    if ($code !== 0) {
+        $stopp("Incus antwortet nicht. Näheres: journalctl -u incus\n" . $text);
+    }
+    if (!file_exists(ROOT . '/dev/kvm')) {
+        ok('modprobe', 'kvm_intel') || ok('modprobe', 'kvm_amd');
+        say(file_exists(ROOT . '/dev/kvm') ? 'KVM ist eingeschaltet.' : 'Dieser Server unterstützt keine virtuellen Maschinen (/dev/kvm fehlt). Container funktionieren trotzdem.');
+    }
+
+    $ini = settings();
+    if (!ok('incus', 'storage', 'show', POOL)) {
+        $frei = freeGb();
+        $size = $size > 0 ? $size : (int) floor($frei * .6);
+        if ($size < 10 || $size > $frei - 5) {
+            $stopp('Zu wenig Platz: ' . $frei . ' GB sind frei. Nötig sind mindestens 10 GB für die Maschinen, und 5 GB müssen übrig bleiben.');
+        }
+        say('Speicher wird angelegt: ' . $size . ' GB.');
+        [$code, $text] = run(['incus', 'storage', 'create', POOL, 'lvm', 'size=' . $size . 'GiB']);
+        if ($code !== 0) {
+            $stopp("Der Speicher ließ sich nicht anlegen.\n" . $text);
+        }
+        $ini['pool_gb'] = (string) $size;
+    }
+    if (!ok('incus', 'network', 'show', BRIDGE)) {
+        $routen = run(['ip', '-4', 'route', 'show', 'table', 'all'])[1] . run(['ip', '-4', '-o', 'addr', 'show'])[1];
+        $frei = array_values(array_filter(SUBNETS, static fn (string $n): bool => !str_contains($routen, $n . '.')
+            && !str_contains($routen, explode('.', $n)[0] . '.' . explode('.', $n)[1] . '.0.0/16')));
+        if ($frei === []) {
+            $stopp('Kein freies Netz für die Maschinen gefunden.');
+        }
+        [$code, $text] = run(['incus', 'network', 'create', BRIDGE, '--type=bridge', 'ipv4.address=' . $frei[0] . '.1/24', 'ipv4.nat=true', 'ipv6.address=none',
+            'ipv4.dhcp.ranges=' . $frei[0] . '.250-' . $frei[0] . '.254']);
+        if ($code !== 0) {
+            $stopp("Das Netz ließ sich nicht anlegen.\n" . $text);
+        }
+        $ini['subnet'] = $frei[0];
+    }
+    $ini += ['pool_gb' => '0', 'subnet' => '', 'port_min' => '20000', 'port_max' => '24999', 'memory_reserve' => '1024', 'allow_private' => '0'];
+    if ($ini['subnet'] === '' && preg_match('/^(\d+\.\d+\.\d+)\.\d+\//', trim(run(['incus', 'network', 'get', BRIDGE, 'ipv4.address'])[1]), $m) === 1) {
+        $ini['subnet'] = $m[1];
+    }
+    if ((int) $ini['pool_gb'] === 0) {
+        $ini['pool_gb'] = (string) (int) round(poolUsage()['total'] / 1024 ** 3);
+    }
+    $text = "; Virtuelle Maschinen. Gehört root; das Panel kann hier nichts ändern.\n; port_min/port_max: Ports, die sich an Maschinen weiterleiten lassen\n"
+        . "; memory_reserve: MB, die dem Server selbst bleiben\n; allow_private = 1 erlaubt Maschinen das private Netz dieses Servers\n";
+    foreach ($ini as $k => $v) {
+        $text .= $k . ' = ' . $v . "\n";
+    }
+    put(SETTINGS, $text, 0644);
+    put(ROOT . UNIT, "[Unit]\nDescription=Sernuvio: Netz der virtuellen Maschinen\nAfter=incus.service docker.service ufw.service network-online.target\nWants=network-online.target\n\n"
+        . "[Service]\nType=oneshot\nExecStart=/usr/local/sbin/sernuvio-vm --net\n\n[Install]\nWantedBy=multi-user.target\n", 0644);
+    ok('systemctl', 'daemon-reload');
+    ok('systemctl', 'enable', 'sernuvio-vm-net.service');
+    if (!applyNet()) {
+        $stopp('Die Regeln für das Netz ließen sich nicht setzen.');
+    }
+    syncForwards();
+    say('Fertig. Maschinen legst du im Panel unter „Virtuelle Maschinen“ an.');
+    exit(0);
+}
+
+// --- Lauf ------------------------------------------------------------------
+
+if (ROOT === '' && (posix_geteuid() !== 0 || !trusted(__FILE__))) {
+    fail('root');
+}
+umask(0077);
+// Für Tests: nur die Funktionen laden
+if (ROOT !== '' && getenv('SERNUVIO_VM_LIB') === '1') {
+    return;
+}
+
+if ($argc > 1) {
+    if ($argv[1] === '--setup' && ($argc === 2 || preg_match('/^--size=(\d{1,5})$/D', $argv[2], $m) === 1)) {
+        // Sonst legen Pakete ihre Dateien so an, dass niemand sie lesen kann
+        umask(0022);
+        try {
+            setup((int) ($m[1] ?? 0));
+        } catch (RuntimeException $e) {
+            fwrite(STDERR, $e->getMessage() . "\n");
+            exit(1);
+        }
+    }
+    if ($argc === 2 && $argv[1] === '--net') {
+        $gut = applyNet();
+        try {
+            syncForwards();
+        } catch (RuntimeException $e) {
+            fwrite(STDERR, $e->getMessage() . "\n");
+            $gut = false;
+        }
+        exit($gut ? 0 : 1);
+    }
+    if ($argc === 3 && $argv[1] === '--job' && preg_match('/^sv\d{1,9}$/D', $argv[2]) === 1) {
+        job($argv[2]);
+        exit(0);
+    }
+    fwrite(STDERR, "sernuvio-vm --setup [--size=GB] | --net\n");
+    exit(1);
+}
+
+$roh = (string) getenv(REQUEST);
+putenv(REQUEST);
+$r = $roh !== '' && strlen($roh) <= 32768 ? json_decode($roh, true, 8) : null;
+if (!is_array($r) || !is_string($r['action'] ?? null)) {
+    fail('request');
+}
+$aktion = $r['action'];
+if ($aktion === 'status') {
+    fwrite(STDOUT, json_encode(overview(), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) . "\n");
+    exit(0);
+}
+if (settings() === []) {
+    fail('not_installed');
+}
+if ($aktion === 'grow') {
+    $gb = number($r, 'gb', 10, 65536);
+    $alt = (int) (settings()['pool_gb'] ?? 0);
+    $frei = freeGb();
+    if ($gb <= $alt || $gb - $alt > $frei - 5) {
+        fail('grow', (string) max(0, $frei - 5));
+    }
+    [$code, $text] = run(['incus', 'storage', 'set', POOL, 'size', $gb . 'GiB']);
+    if ($code !== 0) {
+        fail('incus', $text);
+    }
+    put(SETTINGS, (string) preg_replace('/^pool_gb = .*$/m', 'pool_gb = ' . $gb, (string) file_get_contents(SETTINGS)), 0644);
+    fwrite(STDOUT, "{\"ok\":true}\n");
+    exit(0);
+}
+
+$name = 'sv' . number($r, 'id', 1, 999999999);
+
+if ($aktion === 'console') {
+    $spalten = number($r, 'columns', 20, 500);
+    $zeilen = number($r, 'rows', 5, 200);
+    if (state($name) === null || !own($name)) {
+        fail('unknown');
+    }
+    $p = proc_open(command(['stty', 'rows', (string) $zeilen, 'columns', (string) $spalten]), [0 => STDIN, 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $x);
+    is_resource($p) && proc_close($p);
+    // setsid -c gibt der Konsole ein Steuerterminal, --force löst eine vergessene Sitzung ab
+    pcntl_exec(command(['setsid'])[0], ['-c', command(['incus'])[0], 'console', $name, '--force'], ['TERM' => 'xterm-256color'] + environment());
+    fail('start');
+}
+
+$sperre = lock();
+$s = state($name);
+if ($s === null && $aktion !== 'create' && $aktion !== 'delete') {
+    fail('unknown');
+}
+if ($s !== null && running($name, $s)) {
+    fail('busy');
+}
+
+if (in_array($aktion, JOBS, true)) {
+    $auftrag = [];
+    if ($aktion === 'create' || $aktion === 'rebuild') {
+        if ($aktion === 'create' && ($s['created'] ?? false)) {
+            fail('exists');
+        }
+        $auftrag = newMachine($r);
+        fits($auftrag['memory'], $auftrag['disk'], $name);
+        // Jede Maschine ist gleich über SSH erreichbar
+        $s ??= ['ip' => freeAddress(), 'ports' => freePort(), 'address' => ''];
+        // Schon beim Einreihen zählen: Zwei gleichzeitige Anlagen dürfen nicht denselben Platz verplanen
+        $s = array_replace($s, array_intersect_key($auftrag, ['type' => 1, 'image' => 1, 'cpu' => 1, 'memory' => 1, 'disk' => 1]));
+    } elseif ($aktion === 'resize') {
+        $auftrag = ['cpu' => number($r, 'cpu', 1, 128), 'memory' => number($r, 'memory', 256, 1048576), 'disk' => number($r, 'disk', (int) ($s['disk'] ?? 5), 65536)];
+        fits($auftrag['memory'], $auftrag['disk'], $name);
+        if (($s['type'] ?? '') === 'vm' && trim(run(['incus', 'list', '^' . $name . '$', '--format', 'csv', '--columns', 's'])[1]) !== 'STOPPED') {
+            fail('must_stop');
+        }
+    } elseif (in_array($aktion, ['snapshot', 'restore', 'snapshot-delete'], true)) {
+        if (!is_string($r['snapshot'] ?? null) || preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$/D', $r['snapshot']) !== 1) {
+            fail('snapshot');
+        }
+        $platz = poolUsage();
+        if ($aktion === 'snapshot' && $platz['total'] > 0 && $platz['used'] > $platz['total'] * .85) {
+            fail('pool_low');
+        }
+        $auftrag = ['snapshot' => $r['snapshot']];
+    }
+    enqueue($name, $aktion, $auftrag, $s ?? ['ip' => '', 'ports' => [], 'address' => '']);
+    fwrite(STDOUT, "{\"ok\":true}\n");
+    exit(0);
+}
+
+if ($aktion === 'network') {
+    $ini = settings();
+    $ports = [];
+    $belegt = [];
+    foreach (states() as $anderer => $a) {
+        foreach ($anderer === $name ? [] : ($a['ports'] ?? []) as $p) {
+            $belegt[$p['protocol'] . $p['listen']] = true;
+        }
+        if ($anderer !== $name && ($a['address'] ?? '') !== '' && $a['address'] === ($r['address'] ?? '')) {
+            fail('address');
+        }
+    }
+    $eigene = array_column($s['ports'] ?? [], 'listen');
+    $lauscht = listening();
+    foreach (is_array($r['ports'] ?? null) && count($r['ports']) <= 50 ? $r['ports'] : fail('ports') as $p) {
+        $p = is_array($p) ? $p : [];
+        $von = number($p, 'listen', max(1024, (int) $ini['port_min']), (int) $ini['port_max']);
+        $nach = number($p, 'target', 1, 65535);
+        if (!in_array($p['protocol'] ?? '', ['tcp', 'udp'], true) || isset($belegt[$p['protocol'] . $von]) || (in_array($von, $lauscht, true) && !in_array($von, $eigene, true))) {
+            fail('port_used', (string) $von);
+        }
+        $belegt[$p['protocol'] . $von] = true;
+        $ports[] = ['protocol' => $p['protocol'], 'listen' => $von, 'target' => $nach];
+    }
+    $adresse = $r['address'] ?? '';
+    if ($adresse !== '' && !in_array($adresse, extraAddresses(), true)) {
+        fail('address');
+    }
+    $vorher = $s;
+    saveState($name, ['ports' => $ports, 'address' => $adresse] + $s);
+    try {
+        syncForwards();
+    } catch (RuntimeException $e) {
+        saveState($name, $vorher);
+        fail('incus', $e->getMessage());
+    }
+    fwrite(STDOUT, "{\"ok\":true}\n");
+    exit(0);
+}
+
+if (!own($name)) {
+    fail('unknown');
+}
+if ($aktion === 'password') {
+    if (!is_string($r['password'] ?? null) || !validHash($r['password'])) {
+        fail('password');
+    }
+    [$code, $text] = run(['incus', 'exec', $name, '--', 'chpasswd', '-e'], 'root:' . $r['password'] . "\n");
+    $code === 0 || fail('password_failed', $text);
+} elseif ($aktion === 'auto') {
+    [$code, $text] = run(($r['enabled'] ?? null) === true
+        ? ['incus', 'config', 'set', $name, 'snapshots.schedule=@daily', 'snapshots.expiry=' . number($r, 'days', 1, 30) . 'd', 'snapshots.pattern=auto-%d']
+        : ['incus', 'config', 'set', $name, 'snapshots.schedule=', 'snapshots.expiry=', 'snapshots.pattern=']);
+    $code === 0 || fail('incus', $text);
+} else {
+    fail('request');
+}
+fwrite(STDOUT, "{\"ok\":true}\n");

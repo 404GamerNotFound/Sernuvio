@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Core;
 
 use Sernuvio\Repositories\GameServerRepository;
+use Sernuvio\Repositories\VmRepository;
 
 /**
  * Hauptnavigation: wenige Bereiche in der Seitenleiste, zusammengehörige Seiten als Reiter oben auf der Seite.
@@ -20,6 +21,7 @@ final class MainNav
         'dns' => ['hosting', 'link', 'nav.dns'],
         'mail' => ['hosting', 'key', 'nav.mail'],
         'games' => ['hosting', 'stack', 'nav.games'],
+        'vms' => ['hosting', 'server', 'nav.vms'],
         'billing' => ['hosting', 'billing', 'nav.billing'],
         'servers' => ['admin', 'database', 'nav.servers'],
         'security' => ['admin', 'shield', 'nav.security'],
@@ -130,6 +132,10 @@ final class MainNav
             : ($konto !== null && ($darf('games') || (new GameServerRepository())->hasOwned((int) $konto['id'])))) {
             $seiten[] = $seite('games', '/games', 'nav.games', 'stack');
         }
+        $maschinen = $admin && VmManager::ready();
+        if ($maschinen || (!$admin && $konto !== null && VmManager::ready() && ($darf('vms') || (new VmRepository())->hasOwned((int) $konto['id'])))) {
+            $seiten[] = $seite('vms', '/vms', 'nav.vms', 'server');
+        }
         if (!$admin) {
             // Rechnungen sieht nur ein Kunde: Ein Administrator hat keinen Vertrag mit sich selbst
             if (App::config('billing.enabled', false) === true) {
@@ -150,7 +156,7 @@ final class MainNav
         $seiten[] = $seite('security', '/ereignisse', 'nav.audit', 'clock');
         $seiten[] = $seite('users', '/users', 'nav.users', 'users');
         $seiten[] = $seite('users', '/plans', 'nav.plans', 'package');
-        $seiten[] = $seite('settings', '/settings', 'nav.settings', 'settings', ['also' => $spiele ? ['/import/plesk'] : ['/import/plesk', '/games']]);
+        $seiten[] = $seite('settings', '/settings', 'nav.settings', 'settings', ['also' => ['/import/plesk', ...($spiele ? [] : ['/games']), ...($maschinen ? [] : ['/vms'])]]);
 
         return $seiten;
     }

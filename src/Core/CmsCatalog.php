@@ -10,8 +10,8 @@ use ZipArchive;
 final class CmsCatalog
 {
     public const ENTRIES = [
-        'wordpress' => ['name' => 'WordPress', 'login' => '/wp-login.php'],
-        'drupal' => ['name' => 'Drupal', 'login' => '/user/login'],
+        'wordpress' => ['name' => 'WordPress', 'login' => '/wp-login.php', 'license' => 'GPL-2.0-or-later', 'url' => 'https://wordpress.org'],
+        'drupal' => ['name' => 'Drupal', 'login' => '/user/login', 'license' => 'GPL-2.0-or-later', 'url' => 'https://www.drupal.org'],
     ];
 
     /** Die eigenen und die der Plugins. @return array<string, array<string, mixed>> */

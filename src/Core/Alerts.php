@@ -86,6 +86,12 @@ final class Alerts
             }
         }
 
+        // Ist der Speicher der Maschinen voll, bleiben alle gleichzeitig stehen
+        $voll = VmManager::ready() ? VmManager::poolPercent() : 0;
+        if ($voll >= 85) {
+            $aus[] = self::alert('vm-pool', $voll >= 95 ? 'high' : 'medium', t('alerts.vm_pool', ['percent' => $voll]), '', '/vms');
+        }
+
         return $aus;
     }
 

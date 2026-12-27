@@ -233,7 +233,7 @@ final class Themes
             throw new RuntimeException(t('themes.broken'));
         }
         $theme = ['name' => self::text($d, 'name', 60), 'description' => self::text($d, 'description', 200), 'author' => self::text($d, 'author', 60),
-            'version' => self::text($d, 'version', 20)];
+            'version' => self::text($d, 'version', 20), 'license' => self::text($d, 'license', 60)];
         foreach (self::NUMBERS as $name => [$vorgabe, $min, $max]) {
             $theme[$name] = $d[$name] ?? $vorgabe;
             if (!is_int($theme[$name]) || $theme[$name] < $min || $theme[$name] > $max) {
@@ -412,11 +412,31 @@ final class Themes
     private static function store(string $key, array $quelle): array
     {
         $theme = self::parse(self::fetch($quelle['raw']));
+        $theme['license'] = $theme['license'] ?: self::license($quelle['raw']);
         $liste = (array) json_decode(SecuritySettings::get('themes', '[]'), true);
         $liste[$key] = ['link' => $quelle['link'], 'fetched_at' => date('Y-m-d H:i'), 'theme' => $theme];
         SecuritySettings::save(['themes' => json_encode($liste, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
 
         return $theme;
+    }
+
+    /** Nennt theme.json keine Lizenz: Datei LICENSE neben ihr oder ganz oben im Repository. Fehlt auch die, bleibt es leer. */
+    private static function license(string $raw): string
+    {
+        $ordner = dirname($raw);
+        // https://raw.githubusercontent.com/konto/repository/zweig
+        $oben = implode('/', array_slice(explode('/', $ordner), 0, 6));
+        foreach (array_unique([$ordner, $oben]) as $wo) {
+            foreach (['LICENSE', 'LICENSE.md', 'LICENSE.txt'] as $name) {
+                try {
+                    return Licenses::detect(self::fetch($wo . '/' . $name));
+                } catch (RuntimeException) {
+                    continue;
+                }
+            }
+        }
+
+        return '';
     }
 
     /** Die Adresse kommt immer aus source(), also nie von einem anderen Rechner als GitHub. */

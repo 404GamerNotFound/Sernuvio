@@ -6,6 +6,8 @@ use Sernuvio\Plugin\Plugin;
 return static function (Plugin $plugin): void {
     $plugin->cms('grav', [
         'name' => 'Grav',
+        'license' => 'MIT',
+        'url' => 'https://getgrav.org',
         'login' => '/admin',
         'php' => '8.3',
         'database' => false,

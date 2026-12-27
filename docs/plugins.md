@@ -48,9 +48,13 @@ mein-plugin/
     "version": "1.0.0",
     "api": 1,
     "description": "Was es tut",
+    "license": "MIT",
+    "includes": [{ "name": "Chart.js", "license": "MIT", "url": "https://www.chartjs.org" }],
     "requires": { "sernuvio": "0.19.0", "php": "8.2", "extensions": ["curl"] }
 }
 ```
+
+`license` (SPDX-Kennung) und `includes` (mitgebrachte fremde Teile) erscheinen unter **Einstellungen → Verwendete Software und Lizenzen**. Ohne `license` erkennt das Panel verbreitete Lizenzen an der Datei `LICENSE`. Auch `cms()` und Docker-Apps nehmen `license` und `url` an.
 
 ```php
 <?php

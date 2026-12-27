@@ -86,6 +86,11 @@ function tools(): array
         ], ['website_id', 'task_id'], 'POST', '/websites/{website_id}/cron/{task_id}/toggle', true],
         'get_git_status' => ['Show the Git connection of a website: repository, branch, deployed commit, commits behind.', $site, ['website_id'], 'GET', '/websites/{website_id}/git', false],
         'git_pull' => ['Pull the Git repository of a website and deploy it (clones on first use).', $site, ['website_id'], 'POST', '/websites/{website_id}/git/pull', true],
+        'list_vms' => ['List the virtual machines and containers the account manages: size, status, ports, snapshots, running task.', [], [], 'GET', '/vms', false],
+        'control_vm' => ['Start, shut down or restart a virtual machine. Runs in the background; check with list_vms.', [
+            'vm_id' => ['type' => 'integer', 'description' => 'ID from list_vms'],
+            'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart'], 'description' => 'What to do'],
+        ], ['vm_id', 'action'], 'POST', '/vms/{vm_id}/{action}', true],
         'get_nodejs_app' => ['Show the Node.js application of a website: settings, port and whether it runs (environment variable names only, never their values).', $site, ['website_id'], 'GET', '/websites/{website_id}/nodejs', false],
         'control_nodejs_app' => ['Start, restart or stop the Node.js application of a website. While it runs, the web server passes all requests to it.', $site + [
             'action' => ['type' => 'string', 'enum' => ['start', 'restart', 'stop'], 'description' => 'What to do'],

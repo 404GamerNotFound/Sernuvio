@@ -250,6 +250,15 @@ if (!$dryRun) {
     }
 }
 
+// Virtuelle Maschinen: Füllstand des Speichers für die Hinweise, gelöschte Einträge aufräumen
+if (!$dryRun && (int) $now->format('i') % 5 === 0 && \Sernuvio\Core\VmManager::ready()) {
+    try {
+        \Sernuvio\Core\VmManager::status();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Virtuelle Maschinen: ' . $fehler->getMessage() . "\n");
+    }
+}
+
 // Sicherheitsmeldungen: neue Administratoren, gehäufte Fehlversuche. Alle fünf Minuten.
 if (!$dryRun) {
     \Sernuvio\Core\License::refreshIfDue(time());

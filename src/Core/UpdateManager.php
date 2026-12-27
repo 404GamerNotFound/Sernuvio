@@ -26,6 +26,8 @@ final class UpdateManager
     public const ACTION_PANEL = 'panel';
     /** Spieleserver einrichten (GameSetup). Nicht in ACTIONS: Was dort steht, nimmt ein Hosting-Server auch vom Hauptserver an. */
     public const ACTION_GAMES = 'games';
+    /** Virtuelle Maschinen einrichten (VmManager), aus demselben Grund nicht in ACTIONS. */
+    public const ACTION_VMS = 'vms';
     public const ACTIONS = [self::ACTION_CHECK, self::ACTION_UPGRADE, self::ACTION_PANEL];
 
     /** Kein Auftrag, sondern die Bitte an einen Hosting-Server, seinen Durchgang abzubrechen. */
@@ -274,11 +276,11 @@ final class UpdateManager
     /**
      * Legt einen Auftrag an und liefert seine Kennung.
      *
-     * @param array<string, string> $data nur für ACTION_GAMES
+     * @param array<string, string> $data nur für ACTION_GAMES und ACTION_VMS
      */
     public function createJob(string $action, array $data = []): string
     {
-        if (!in_array($action, self::ACTIONS, true) && !($action === self::ACTION_GAMES && $data !== [])) {
+        if (!in_array($action, self::ACTIONS, true) && !(in_array($action, [self::ACTION_GAMES, self::ACTION_VMS], true) && $data !== [])) {
             throw new RuntimeException(t('msg.unbekannte_aktion', ['v1' => $action]));
         }
 

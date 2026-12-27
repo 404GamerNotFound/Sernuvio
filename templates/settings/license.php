@@ -24,6 +24,7 @@ if ($typ === 'opensource'): ?>
         <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-primary" href="<?= e($source) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a>
             <a class="btn sv-chip" href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener"><?= e(t('license.os_text')) ?></a>
+            <a class="btn sv-chip" href="/settings/licenses"><?= e(t('licenses.title')) ?></a>
         </div>
     </div>
 </div>

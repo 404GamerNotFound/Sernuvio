@@ -172,6 +172,7 @@ trait AppAccountScreens
                 self::button(self::act(t('app.features'), $path . '/features', [], $funktionen, icon: 'settings')),
                 self::button(self::act(t('mail.quota_heading'), $path . '/mail-limits', [], self::limitFields(MailQuota::LIMITS, 'mail.quota_', $u), icon: 'mail')),
                 self::button(self::act(t('games.quota_heading'), $path . '/game-limits', [], self::limitFields(GameQuota::LIMITS, 'games.quota_', $u), icon: 'game')),
+                self::button(self::act(t('vms.quota_heading'), $path . '/vm-limits', [], self::limitFields(VmQuota::LIMITS, 'vms.quota_', $u), icon: 'server')),
             ], t('mail.quota_override_hint')),
             $ende, $weg,
         ]);
@@ -228,6 +229,7 @@ trait AppAccountScreens
             // Beschriftung aus dem Bereich, zu dem die Spalte gehört
             $name = match (true) {
                 in_array($f, GameQuota::LIMITS, true) => t('games.quota_heading') . ': ' . t('games.quota_' . $f),
+                in_array($f, VmQuota::LIMITS, true) => t('nav.vms') . ': ' . t('vms.quota_' . $f),
                 in_array($f, MailQuota::LIMITS, true) => t('nav.mail') . ': ' . t('mail.quota_' . $f),
                 default => (str_starts_with($f, 'site_') ? t('app.per_website') . ': ' : '') . t(self::PLAN_FIELDS[$f] ?? 'plans.single')
                     . (str_ends_with($f, '_mb') ? ' (MB)' : ''),

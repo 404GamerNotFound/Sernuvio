@@ -148,6 +148,17 @@ trait AppPanelScreens
         return self::screen($p->name(), [self::section('', [], '', self::act(t('common.save'), '/settings/system/plugins/' . $p->key(), [], $felder))]);
     }
 
+    public static function licenses(array $d, string $path): array
+    {
+        $aus = [];
+        foreach ($d['groups'] as $gruppe => $eintraege) {
+            $aus[] = $eintraege === [] ? null : self::section(t('licenses.' . $gruppe),
+                array_map(static fn (array $l): array => self::fact($l['name'], $l['license'] ?: t('licenses.unknown')), $eintraege), t('licenses.' . $gruppe . '_text'));
+        }
+
+        return self::screen(t('licenses.title'), $aus);
+    }
+
     public static function license(array $d, string $path): array
     {
         $r = $d['report'] ?? null;
@@ -161,7 +172,7 @@ trait AppPanelScreens
                 self::fact(t('usage_report.webserver'), (string) $r['webserver']),
                 self::fact(t('usage_report.servers'), (string) $r['servers']),
             ], t($r === null ? 'usage_report.off' : 'usage_report.on')),
-            self::section('', [self::link(t('usage_report.change'), '/settings/options?group=general', 'settings')]),
+            self::section('', [self::link(t('licenses.title'), '/settings/licenses', 'info'), self::link(t('usage_report.change'), '/settings/options?group=general', 'settings')]),
         ]);
     }
 }

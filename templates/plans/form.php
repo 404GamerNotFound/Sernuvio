@@ -187,6 +187,7 @@ $webseite = [
     </section>
 
     <?= \Sernuvio\Core\View::partial('games/quota-fields', ['plan' => $plan]) ?>
+    <?= \Sernuvio\Core\View::partial('games/quota-fields', ['plan' => $plan, 'class' => \Sernuvio\Core\VmQuota::class, 'text' => 'vms', 'kind' => 'vm']) ?>
     <?= \Sernuvio\Core\View::partial('mail/quota-fields', ['plan' => $plan]) ?>
 
     <section class="card mb-4">

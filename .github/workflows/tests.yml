@@ -29,4 +29,4 @@ jobs:
           php bin/check-translations.php | tail -n 1
           php tests/run.php
           php tests/security.php
-          for t in update php-versions protect ssh vpn; do echo "== $t"; bash "tests/$t.sh"; done
+          for t in update php-versions protect ssh vpn vm; do echo "== $t"; bash "tests/$t.sh"; done

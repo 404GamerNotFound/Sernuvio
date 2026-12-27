@@ -77,6 +77,7 @@ use Sernuvio\Controllers\SshController;
 use Sernuvio\Controllers\SiteIsolationController;
 use Sernuvio\Controllers\UpdateController;
 use Sernuvio\Controllers\UserController;
+use Sernuvio\Controllers\VmController;
 use Sernuvio\Controllers\WebsiteController;
 use Sernuvio\Controllers\WebsiteCopyController;
 use Sernuvio\Controllers\WebsiteLoginController;
@@ -364,6 +365,7 @@ $router->get('/settings/protection', [ProtectController::class, 'show'], admin: 
 $router->post('/settings/protection/fail2ban', [ProtectController::class, 'saveBans'], admin: true);
 $router->post('/settings/protection/unban', [ProtectController::class, 'unban'], admin: true);
 $router->get('/settings/license', [LicenseController::class, 'show'], admin: true);
+$router->get('/settings/licenses', [LicenseController::class, 'all'], admin: true);
 $router->post('/settings/license', [LicenseController::class, 'activate'], admin: true);
 $router->post('/settings/license/check', [LicenseController::class, 'check'], admin: true);
 $router->post('/settings/protection/updates', [ProtectController::class, 'updates'], admin: true);
@@ -371,6 +373,23 @@ $router->get('/settings/system', [SettingsController::class, 'system'], admin: t
 $router->get('/settings/system/cluster', [ClusterSetupController::class, 'show'], admin: true);
 $router->post('/settings/system/cluster', [ClusterSetupController::class, 'save'], admin: true);
 $router->get('/settings/system/sync', [WebsiteSyncController::class, 'show'], admin: true);
+$router->get('/vms', [VmController::class, 'index']);
+$router->post('/vms', [VmController::class, 'store']);
+$router->post('/vms/setup', [VmController::class, 'setup'], admin: true);
+$router->post('/vms/pool', [VmController::class, 'grow'], admin: true);
+$router->get('/vms/{id}', [VmController::class, 'show']);
+$router->post('/vms/{id}/power', [VmController::class, 'power']);
+$router->post('/vms/{id}/size', [VmController::class, 'resize']);
+$router->post('/vms/{id}/rebuild', [VmController::class, 'rebuild']);
+$router->post('/vms/{id}/password', [VmController::class, 'password']);
+$router->post('/vms/{id}/assign', [VmController::class, 'assign'], admin: true);
+$router->post('/vms/{id}/snapshots', [VmController::class, 'snapshot']);
+$router->post('/vms/{id}/snapshots/auto', [VmController::class, 'auto']);
+$router->post('/vms/{id}/ports', [VmController::class, 'addPort']);
+$router->post('/vms/{id}/ports/delete', [VmController::class, 'removePort']);
+$router->post('/vms/{id}/address', [VmController::class, 'address'], admin: true);
+$router->post('/vms/{id}/delete', [VmController::class, 'destroy']);
+$router->post('/vms/{id}/console/open', [VmController::class, 'openConsole']);
 $router->get('/games', [GameServerController::class, 'index']);
 $router->post('/games/settings', [GameServerController::class, 'saveSettings'], admin: true);
 $router->post('/games/setup', [GameServerController::class, 'setup'], admin: true);
@@ -477,6 +496,7 @@ $router->post('/users/{id}/delete', [UserController::class, 'destroy'], admin: t
 $router->post('/users/{id}/plan', [UserController::class, 'assignPlan'], admin: true);
 $router->post('/users/{id}/features', [UserController::class, 'assignFeatures'], admin: true);
 $router->post('/users/{id}/game-limits', [UserController::class, 'assignGameLimits'], admin: true);
+$router->post('/users/{id}/vm-limits', [UserController::class, 'assignVmLimits'], admin: true);
 $router->post('/users/{id}/mail-limits', [UserController::class, 'assignMailLimits'], admin: true);
 
 // --- Verträge und Rechnungen ------------------------------------------------
