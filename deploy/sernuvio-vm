@@ -549,7 +549,7 @@ function definition(array $m, string $ip): array
     if ($m['type'] === 'container') {
         $config += ['security.privileged' => 'false', 'security.nesting' => 'false', 'security.idmap.isolated' => 'true', 'limits.processes' => '4096'];
     } else {
-        $config += ['security.nesting' => 'false'];
+        $config += ['security.nesting' => 'false'] + memoryConfig();
         if (IMAGES[$m['image']]['agent'] ?? false) {
             $devices['agent'] = ['type' => 'disk', 'source' => 'agent:config'];
         }
@@ -1023,7 +1023,7 @@ function windowsDefinition(array $m, string $name, string $ip): array
     $cd = static fn (string $datei, string $start): array => ['type' => 'disk', 'source' => $datei, 'readonly' => 'true', 'boot.priority' => $start];
 
     return [
-        'config' => [MARK => '1', 'limits.cpu' => (string) $m['cpu'], 'limits.memory' => $m['memory'] . 'MiB', 'image.os' => 'Windows', 'security.secureboot' => 'false', 'security.nesting' => 'false',
+        'config' => memoryConfig() + [MARK => '1', 'limits.cpu' => (string) $m['cpu'], 'limits.memory' => $m['memory'] . 'MiB', 'image.os' => 'Windows', 'security.secureboot' => 'false', 'security.nesting' => 'false',
             // Eigener Anschluss für Bild und Tastatur (screen()); den von Incus belegt Incus
             'raw.qemu' => '-qmp unix:/run/incus/' . $name . '/sernuvio.qmp,server=on,wait=off'],
         'devices' => [
@@ -1283,6 +1283,20 @@ function reason(string $name, string $text): string
     }
 
     return (mb_strlen($text) > 600 ? '… ' . mb_substr($text, -598) : $text) ?: 'error';
+}
+
+/**
+ * Kein Nachstecken von Arbeitsspeicher. Neuere Incus-Versionen reservieren dafür Adressen für den ganzen Speicher des Servers. Auf
+ * Prozessoren mit 36 Bit (64 GB) passt das nicht, und QEMU startet nicht: „phys-bits too low“. Gebraucht wird es hier nie, denn die
+ * Größe ändert sich nur bei ausgeschalteter Maschine. Ältere Versionen kennen die Einstellung nicht und lehnten sie ab.
+ *
+ * @return array<string, string>
+ */
+function memoryConfig(): array
+{
+    $kann = json_decode(run(['incus', 'query', '/1.0'])[1], true)['api_extensions'] ?? [];
+
+    return is_array($kann) && in_array('limits_memory_hotplug', $kann, true) ? ['limits.memory.hotplug' => 'false'] : [];
 }
 
 /** @param array<string, mixed> $m */

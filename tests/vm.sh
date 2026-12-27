@@ -25,6 +25,7 @@ case "$*" in
     'stop '*) echo Stopped > "$m/$2" ;;
     'delete '*) rm -f "$m/$3" ;;
     'exec '*) cat > "$r/exec" ;;
+    'query /1.0') echo "{\"api_extensions\":[\"cpu_hotplug\"$(cat "$r/erweiterung" 2>/dev/null)]}" ;;
     'query '*) cat "$r/pool" 2>/dev/null || echo '{"space":{"used":1073741824,"total":107374182400}}' ;;
     'storage show '*|'network show '*) [ -e "$r/eingerichtet" ] ;;
     'network create '*) touch "$r/eingerichtet" ;;
@@ -108,6 +109,7 @@ ist 'IPv6 zu' "$a" 'ip6tables -w -I INPUT 1 -i svbr0 -j DROP'
 
 ist 'anlegen' "$(h "$(neu 1 vm debian-13 web "$HASH" '"ssh-ed25519 AAAAC3Nza a@b"')")" '"ok":true'
 i="$(cat "$r/init-sv1")"
+nicht 'altes Incus kennt die Einstellung nicht' "$i" 'memory.hotplug'
 ist 'Grenze für RAM' "$i" '"limits.memory":"2048MiB"'
 ist 'Platte im eigenen Speicher' "$i" '"pool":"sernuvio","size":"20GiB"'
 ist 'keine fremde Adresse' "$i" '"security.ipv4_filtering":"true","security.port_isolation":"true"'
@@ -135,9 +137,11 @@ ist 'RAM reicht nicht' "$(h "$(neu 3 vm debian-13 web "$HASH" '' 12000)")" '"err
 ist 'Platte reicht nicht' "$(h "$(neu 3 vm debian-13 web "$HASH" '' 512 create 60)")" '"error":"disk_full","detail":"55"'
 touch "$r/ladefehler"; h "$(neu 4)" >/dev/null; rm "$r/ladefehler"
 ist 'Grund steht da' "$(h '{"action":"status"}')" '"state":"failed","error":"image not found"'
+printf ',"limits_memory_hotplug"' > "$r/erweiterung"
 mkdir -p "$r/var/log/incus/sv4"; printf 'qemu-system-x86_64: warning: egal\nqemu-system-x86_64: -spice unix=on: invalid option\n' > "$r/var/log/incus/sv4/qemu.log"
 touch "$r/qemufehler"; echo 'ovmf qemu-system-modules-spice' > "$r/fehlende"; : > "$r/aufrufe"; h "$(neu 4)" >/dev/null; rm "$r/qemufehler" "$r/fehlende"
 qemu="$(h '{"action":"status"}')"; ist 'Grund aus dem Protokoll von QEMU' "$qemu" '-spice unix=on: invalid option'; ist 'Ende der Meldung' "$qemu" 'exit status 1'; nicht 'ohne Warnungen' "$qemu" 'warning: egal'
+ist 'ohne Speicherreserve, sonst zu wenig Adressen auf 36-Bit-Prozessoren' "$(cat "$r/init-sv4")" '"limits.memory.hotplug":"false"'
 ist 'fehlende Pakete nachgeholt' "$(cat "$r/aufrufe")" 'apt-get install -y -q ovmf qemu-system-modules-spice'
 : > "$r/aufrufe"
 ist 'noch einmal versuchen' "$(h "$(neu 4)")" '"ok":true'
@@ -209,6 +213,7 @@ ist 'Remotedesktop von selbst' "$s" '"target":3389}]'
 ist 'nur für eine Adresse' "$(cat "$r/desktop")" '--dport 3389 -s 198.51.100.7 -j ACCEPT'
 ist 'für alle anderen zu' "$(cat "$r/desktop")" '-p tcp --dport 3389 -j DROP'
 i="$(cat "$r/init-sv20")"
+ist 'Windows ohne Speicherreserve' "$i" '"limits.memory.hotplug":"false"'
 ist 'erst die Platte, dann die CD' "$i" '"boot.priority":"10"'
 ist 'eigener Anschluss' "$i" 'unix:/run/incus/sv20/sernuvio.qmp,server=on,wait=off'
 ist 'CDs wieder weg' "$(cat "$r/aufrufe")" 'incus config device remove sv20 svconfig'

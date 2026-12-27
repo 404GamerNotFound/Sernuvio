@@ -4544,7 +4544,9 @@ voreingestellt), Kontingent am Paket und am Konto. Dahinter steht **Incus**, bed
   auf privaten Adressen. Weiterleitungen nur aus `port_min`–`port_max`: DNAT greift vor den Diensten des Servers, Port 443 wäre sonst zu kapern. Diese Ports gehen an ufw vorbei.
 - **Konsole** über das Web-Terminal (Modus `vm`), geprüft bei jedem Abruf mit `VmManager::find()`. Anmeldung mit dem root-Kennwort; SSH nur mit Schlüssel.
 - **Falle:** SPICE-Modul, UEFI-Firmware und Incus-Agent sind bei Debian und Ubuntu nur „empfohlen“. Ohne sie gelingt das Anlegen, erst der Start scheitert mit „Failed to run: forklimits …“
-  (27.12.2026 auf einem Server, die Ursache dort ist noch nicht bestätigt). `vmPackages()` nennt sie ausdrücklich, `completeVmPackages()` holt sie vor jedem Start nach. `reason()` zeigt den Grund aus `qemu.log`.
+  (nach den Paketlisten, noch auf keinem Server beobachtet). `vmPackages()` nennt sie ausdrücklich, `completeVmPackages()` holt sie vor jedem Start nach. `reason()` zeigt den Grund aus `qemu.log`.
+- **Falle:** Neuere Incus-Versionen reservieren Adressen für das Nachstecken von Arbeitsspeicher. Auf Prozessoren mit 36 Bit (64 GB) startet dann keine VM: „phys-bits too low“ (27.12.2026 auf einem
+  Server). `memoryConfig()` schaltet das ab; die Größe ändert sich ohnehin nur bei ausgeschalteter Maschine.
 - Neues Betriebssystem: `IMAGES` im Helfer und `VmCatalog` (ein Test vergleicht). Nur Varianten `/cloud`, sonst fehlt cloud-init.
 - **Grenzen:** nur der Server mit dem Panel, keine Aufnahme in die Sicherungen. In der App ohne Konsole und ohne Anlegen von Windows.
 - Geprüft: `bash tests/vm.sh` und die Seiten mit nachgebautem Incus. **Nicht geprüft:** ein echter Lauf mit Incus, LVM, iptables neben Docker und ufw, die Konsole.
