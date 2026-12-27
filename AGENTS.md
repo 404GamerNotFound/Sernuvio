@@ -4518,6 +4518,7 @@ Administratoren). Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.in
   (`DockerApps::state()`). Aktualisieren läuft als `sernuvio-docker-pull-<konto>` und startet danach neu. Alte Images räumt niemand auf.
 - **Sicherungen** (`BackupManager::create()` ruft `freeze()`/`thaw()`): Der Container steht, solange das Archiv entsteht, und seine Dateien werden für das
   Panel lesbar gemacht. Sonst scheiterte `tar` an Dateien mit 0600 und damit die ganze Sicherung. Ein Timer weckt ihn spätestens nach 15 Minuten.
+- **API:** `GET /containers` (`DockerApps::inventory()`, rein), `POST /websites/{id}/docker/{start|stop|restart}`; benutzt von der Home-Assistant-Integration (eigenes, öffentliches Repository `ha-sernuvio`).
 - **Weitergabe** wie Node.js: `VhostManager` nimmt `NodeApps::proxyPort() ?: DockerApps::proxyPort()`; gemeinsamer Portbereich (node.ini), je
   Webseite nur eins von beiden. Umgebung verschlüsselt (`Crypto`).
 - Geprüft: `bash tests/docker.sh` (nachgebautes Docker). **Nicht geprüft:** die Apps mit einem echten Docker (`--real`), die Startskripte der Images
@@ -4542,6 +4543,8 @@ voreingestellt), Kontingent am Paket und am Konto. Dahinter steht **Incus**, bed
 - **Netz:** eigene Brücke `svbr0`, feste Adresse je Maschine, kein IPv6. `netRules()` sperrt Maschinen untereinander, private Netze (Verbund, Metadaten des Anbieters) und alle Dienste
   auf privaten Adressen. Weiterleitungen nur aus `port_min`–`port_max`: DNAT greift vor den Diensten des Servers, Port 443 wäre sonst zu kapern. Diese Ports gehen an ufw vorbei.
 - **Konsole** über das Web-Terminal (Modus `vm`), geprüft bei jedem Abruf mit `VmManager::find()`. Anmeldung mit dem root-Kennwort; SSH nur mit Schlüssel.
+- **Falle:** SPICE-Modul, UEFI-Firmware und Incus-Agent sind bei Debian und Ubuntu nur „empfohlen“. Ohne sie gelingt das Anlegen, erst der Start scheitert mit „Failed to run: forklimits …“
+  (27.12.2026 auf einem Server, die Ursache dort ist noch nicht bestätigt). `vmPackages()` nennt sie ausdrücklich, `completeVmPackages()` holt sie vor jedem Start nach. `reason()` zeigt den Grund aus `qemu.log`.
 - Neues Betriebssystem: `IMAGES` im Helfer und `VmCatalog` (ein Test vergleicht). Nur Varianten `/cloud`, sonst fehlt cloud-init.
 - **Grenzen:** nur der Server mit dem Panel, keine Aufnahme in die Sicherungen. In der App ohne Konsole und ohne Anlegen von Windows.
 - Geprüft: `bash tests/vm.sh` und die Seiten mit nachgebautem Incus. **Nicht geprüft:** ein echter Lauf mit Incus, LVM, iptables neben Docker und ufw, die Konsole.

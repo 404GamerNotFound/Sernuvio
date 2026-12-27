@@ -1614,7 +1614,7 @@ pruefe('API: Routen, Methoden und Schreibrechte', static function (): void {
         '/websites/3/maintenance', '/websites/3/files', '/websites/3/files/content', '/websites/3/cache',
         '/websites/3/cache/purge', '/dns/zones/example.com./records', '/dns/zones/example.com./records/delete',
         '/mail/domains/1/mailboxes', '/mail/domains/1/aliases', '/mail/mailboxes/1/delete', '/mail/mailboxes/1/vacation',
-        '/mail/aliases/1/delete', '/server/updates/check', '/server/updates/upgrade', '/server/protection/unban'] as $neu) {
+        '/mail/aliases/1/delete', '/websites/3/docker/restart', '/server/updates/check', '/server/updates/upgrade', '/server/protection/unban'] as $neu) {
         [$route] = $api::match('POST', '/api/v1' . $neu);
         wahr($route !== null && $route[3] === true, 'schreibende App-Route ' . $neu);
     }
@@ -1625,7 +1625,7 @@ pruefe('API: Routen, Methoden und Schreibrechte', static function (): void {
         'get_maintenance_mode', 'set_maintenance_mode', 'list_files', 'read_file', 'write_file', 'change_files',
         'set_page_cache', 'purge_page_cache', 'add_dns_record', 'delete_dns_record', 'add_mail_alias', 'delete_mail_alias',
         'delete_mailbox', 'set_vacation_reply', 'get_server_updates', 'run_server_update', 'get_server_protection',
-        'unban_address', 'list_open_ports'] as $werkzeug) {
+        'unban_address', 'list_open_ports', 'list_containers', 'control_container'] as $werkzeug) {
         wahr(str_contains($mcp, "'" . $werkzeug . "'"), 'MCP-Werkzeug ' . $werkzeug);
     }
 });
@@ -2414,6 +2414,17 @@ pruefe('Laravel und Docker: Helfer, Listen und Einrichtung passen zusammen', sta
     }
     gleich('https://app.example.de', $env = \Sernuvio\Core\DockerCatalog::env('vaultwarden', ['domain' => 'app.example.de', 'ssl_enabled' => 1])['DOMAIN']);
     $d = \Sernuvio\Core\DockerApps::class;
+    // Bestand für die API: eigene Container, fremde nur für Administratoren, noch nicht geladene
+    gleich([47395635, 1500, 0, null], [$d::bytes('45.2MiB'), $d::bytes('1.5kB'), $d::bytes('0B'), $d::bytes('--')]);
+    $roh = [['name' => 'sernuvio-svs_a', 'image' => 'neosmemo/memos:stable', 'state' => 'running', 'cpu' => '1.5%', 'memory' => '10MiB / 256MiB', 'website' => 3],
+        ['name' => 'fremd', 'image' => 'x', 'state' => 'exited', 'cpu' => '', 'memory' => '', 'website' => 0]];
+    $zeilen = [3 => ['image' => 'neosmemo/memos:stable', 'enabled' => 1, 'memory' => 256], 4 => ['image' => 'eigen/bild', 'enabled' => 1, 'memory' => 64], 9 => ['image' => 'geheim', 'enabled' => 1, 'memory' => 64]];
+    $meine = [3 => ['id' => 3, 'domain' => 'a.test'], 4 => ['id' => 4, 'domain' => 'b.test'], 5 => ['id' => 5, 'domain' => 'c.test']];
+    $bestand = $d::inventory($roh, $zeilen, $meine, false);
+    gleich(['website-3', 'website-4'], array_column($bestand, 'id'), 'Kunde sieht nur eigene');
+    gleich(['Memos', 'running', 1.5, 10485760, 268435456], [$bestand[0]['name'], $bestand[0]['state'], $bestand[0]['cpu_percent'], $bestand[0]['memory_used'], $bestand[0]['memory_limit']]);
+    gleich(['eigen/bild', 'loading', null], [$bestand[1]['name'], $bestand[1]['state'], $bestand[1]['cpu_percent']]);
+    gleich(['website-3', 'fremd', 'website-4'], array_column($d::inventory($roh, $zeilen, $meine, true), 'id'));
     gleich([], $d::allowed(['images' => '']), 'ohne Eintrag nichts');
     gleich(count($katalog) + 1, count($d::allowed(['apps' => '*', 'images' => 'nginx:alpine, --privileged'])));
     gleich(['n8nio/n8n:stable'], $d::allowed(['apps' => 'n8n, gibt-es-nicht']));

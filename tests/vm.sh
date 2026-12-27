@@ -19,7 +19,7 @@ case "$*" in
     'config get '*) [ -e "$m/$3" ] && [ "$3" != sv99 ] && echo 1 || exit 1 ;;
     'init '*' --empty '*) cat > "$r/init-$2"; echo Stopped > "$m/$2" ;;
     'init '*) [ -e "$r/ladefehler" ] && { echo 'Error: image not found' >&2; exit 1; }; cat > "$r/init-$3"; echo Stopped > "$m/$3" ;;
-    'start '*) if grep -q svboot "$r/init-$2" && [ ! -e "$r/cd-weg-$2" ]; then echo Stopped > "$m/$2"; else echo Running > "$m/$2"; fi ;;
+    'start '*) [ -e "$r/qemufehler" ] && { echo "Error: Failed to run: forklimits limit=memlock:unlimited -- /usr/bin/qemu-system-x86_64 $(printf 'x%.0s' {1..900}) : : exit status 1" >&2; exit 1; }; if grep -q svboot "$r/init-$2" && [ ! -e "$r/cd-weg-$2" ]; then echo Stopped > "$m/$2"; else echo Running > "$m/$2"; fi ;;
     'config device remove '*) touch "$r/cd-weg-$4" ;;
     'restart '*) echo Running > "$m/$2" ;;
     'stop '*) echo Stopped > "$m/$2" ;;
@@ -77,6 +77,7 @@ stub curl <<'STUB'
 while [ $# -gt 1 ]; do [ "$1" = -o ] && echo treiber > "$2"; shift; done
 STUB
 for b in apt-get systemctl modprobe; do stub "$b" <<< 'exit 0'; done
+stub dpkg-query <<< 'case " $(cat "$r/fehlende" 2>/dev/null) " in *" ${@: -1} "*) exit 1 ;; esac; printf installed'
 n=0; schlecht=0
 h() { SERNUVIO_VM_TEST="$r" SERNUVIO_VM="$1" php "$hier/deploy/sernuvio-vm" "${@:2}" 2>&1; }
 ist() { n=$((n + 1)); case "$2" in *"$3"*) ;; *) schlecht=$((schlecht + 1)); printf 'FEHLER %s\n  erwartet: %s\n  bekommen: %s\n' "$1" "$3" "$(printf '%s' "$2" | tail -c 400)" ;; esac; }
@@ -134,6 +135,11 @@ ist 'RAM reicht nicht' "$(h "$(neu 3 vm debian-13 web "$HASH" '' 12000)")" '"err
 ist 'Platte reicht nicht' "$(h "$(neu 3 vm debian-13 web "$HASH" '' 512 create 60)")" '"error":"disk_full","detail":"55"'
 touch "$r/ladefehler"; h "$(neu 4)" >/dev/null; rm "$r/ladefehler"
 ist 'Grund steht da' "$(h '{"action":"status"}')" '"state":"failed","error":"image not found"'
+mkdir -p "$r/var/log/incus/sv4"; printf 'qemu-system-x86_64: warning: egal\nqemu-system-x86_64: -spice unix=on: invalid option\n' > "$r/var/log/incus/sv4/qemu.log"
+touch "$r/qemufehler"; echo 'ovmf qemu-system-modules-spice' > "$r/fehlende"; : > "$r/aufrufe"; h "$(neu 4)" >/dev/null; rm "$r/qemufehler" "$r/fehlende"
+qemu="$(h '{"action":"status"}')"; ist 'Grund aus dem Protokoll von QEMU' "$qemu" '-spice unix=on: invalid option'; ist 'Ende der Meldung' "$qemu" 'exit status 1'; nicht 'ohne Warnungen' "$qemu" 'warning: egal'
+ist 'fehlende Pakete nachgeholt' "$(cat "$r/aufrufe")" 'apt-get install -y -q ovmf qemu-system-modules-spice'
+: > "$r/aufrufe"
 ist 'noch einmal versuchen' "$(h "$(neu 4)")" '"ok":true'
 
 ist 'laufende VM nicht ändern' "$(h '{"action":"resize","id":1,"cpu":4,"memory":4096,"disk":30}')" '"error":"must_stop"'

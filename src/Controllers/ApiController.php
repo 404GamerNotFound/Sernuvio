@@ -58,6 +58,7 @@ use Sernuvio\Core\LogManager;
 use Sernuvio\Core\MonitorManager;
 use Sernuvio\Core\AcmeCheck;
 use Sernuvio\Core\CertActions;
+use Sernuvio\Core\DockerApps;
 use Sernuvio\Core\UptimeMonitor;
 use Sernuvio\Core\PowerDns;
 use Sernuvio\Core\ScreenshotManager;
@@ -73,6 +74,7 @@ use Sernuvio\Repositories\BackupRepository;
 use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Repositories\CronRepository;
 use Sernuvio\Repositories\DatabaseRepository;
+use Sernuvio\Repositories\DockerAppRepository;
 use Sernuvio\Repositories\GitRepository;
 use Sernuvio\Repositories\MailRepository;
 use Sernuvio\Repositories\PushDeviceRepository;
@@ -121,6 +123,8 @@ final class ApiController
         ['GET', '/vms', 'vms', false],
         ['GET', '/vms/(?<id>\d+)', 'vm', false],
         ['POST', '/vms/(?<id>\d+)/(?<action>start|stop|restart)', 'vmPower', true],
+        ['GET', '/containers', 'containers', false],
+        ['POST', '/websites/(?<id>\d+)/docker/(?<action>start|stop|restart)', 'dockerService', true],
         ['GET', '/websites', 'websites', false],
         ['GET', '/websites/(?<id>\d+)', 'website', false],
         ['GET', '/websites/(?<id>\d+)/screenshot', 'screenshot', false],
@@ -427,6 +431,8 @@ final class ApiController
             'token' => ['name' => (string) $this->token['name'], 'scope' => (string) $this->token['scope'],
                 'kind' => (string) ($this->token['kind'] ?? 'manual'), 'expires_at' => $this->token['expires_at']],
             'version' => (string) App::config('version', ''),
+            // Zeiten ohne Zone, etwa von Sicherungen, sind Ortszeit des Servers
+            'timezone' => CronManager::timezone(),
             'features' => ['vms' => VmManager::ready() && (VmManager::mayCreate($user) || (new VmRepository())->hasOwned((int) $user['id'])), 'terminal' => $this->terminalAllowed(), 'push' => PushSender::isEnabled(), 'log_search' => LogManager::isEnabled(),
                 'panel_update' => Auth::isAdmin() && UpdateManager::isEnabled()],
             // Farbe des Themes, damit die App dazu passt; null ohne Theme
@@ -464,6 +470,39 @@ final class ApiController
         return self::vmData($vm, VmManager::status());
     }
 
+    /** Container der eigenen Webseiten, für Administratoren alle des Servers. @return list<array<string, mixed>> */
+    private function containers(): array
+    {
+        $admin = Auth::isAdmin();
+        if (!DockerApps::available()) {
+            return [];
+        }
+        $repository = new WebsiteRepository();
+        $seiten = array_filter(array_column($admin ? $repository->all() : $repository->allForUser((int) Auth::id()), null, 'id'), DockerApps::allowedOnWebsite(...));
+        $apps = array_intersect_key((new DockerAppRepository())->all(), $seiten);
+        if ($apps === [] && !$admin) {
+            return [];
+        }
+
+        return DockerApps::inventory(DockerApps::overview()['containers'], $apps, $seiten, $admin);
+    }
+
+    /** @return array<string, mixed> */
+    private function dockerService(array $params): array
+    {
+        $site = $this->site($params);
+        if (!DockerApps::allowedOnWebsite($site)) {
+            throw new ApiError(403, 'forbidden', DockerApps::unavailableReason($site));
+        }
+        $ergebnis = DockerApps::service($site, (string) $params['action']);
+        $warnung = $ergebnis['vhost'] ? $this->applyVhost($site) : '';
+        if (!$ergebnis['ok']) {
+            throw new ApiError(409, 'service_failed', $ergebnis['output'] !== '' ? $ergebnis['output'] : t('docker.service_failed'));
+        }
+
+        return ['ok' => true, 'warning' => $warnung];
+    }
+
     /** @return array<string, mixed> */
     private static function ownVm(array $params): array
     {
@@ -478,6 +517,7 @@ final class ApiController
         return ['id' => (int) $vm['id'], 'name' => (string) $vm['name'], 'type' => (string) $vm['type'], 'image' => (string) $vm['image'],
             'cpu' => (int) $vm['cpu'], 'memory_mb' => (int) $vm['memory_mb'], 'disk_gb' => (int) $vm['disk_gb'],
             'status' => $m['status'] ?? 'unknown', 'job' => $m['job'] ?? null, 'address' => $m === null ? '' : ($m['address'] ?: $stand['address']),
+            'memory_used' => $m['memory_used'] ?? null, 'disk_used' => $m['disk_used'] ?? null,
             'ports' => $m['ports'] ?? [], 'snapshots' => $m['snapshots'] ?? [], 'created_at' => (string) $vm['created_at']];
     }
 

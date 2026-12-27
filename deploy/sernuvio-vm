@@ -1236,6 +1236,55 @@ function screen(string $name, array $eingaben, string $bisher): never
 
 // --- Aufträge --------------------------------------------------------------
 
+/**
+ * Was QEMU für eine virtuelle Maschine braucht. Bei Debian und Ubuntu ist das meiste davon nur „empfohlen“ und fehlt auf Servern,
+ * die empfohlene Pakete weglassen. Incus merkt es erst beim Start: „-spice: invalid option“, keine UEFI-Firmware, kein Agent.
+ *
+ * @return list<string>
+ */
+function vmPackages(): array
+{
+    return [...(php_uname('m') === 'aarch64' ? ['qemu-system-arm', 'qemu-efi-aarch64'] : ['qemu-system-x86', 'ovmf']),
+        'qemu-utils', 'qemu-system-modules-spice', 'qemu-system-modules-opengl', 'incus-agent'];
+}
+
+/** Holt fehlende Pakete nach, auch auf Servern, die vor dieser Prüfung eingerichtet wurden. */
+function completeVmPackages(): void
+{
+    // Incus aus einer anderen Quelle bringt sein eigenes QEMU mit
+    if (is_dir(ROOT . '/opt/incus/bin') || command(['dpkg-query']) === []) {
+        return;
+    }
+    $fehlt = static fn (): array => array_values(array_filter(vmPackages(),
+        static fn (string $p): bool => trim(run(['dpkg-query', '-W', '-f=${db:Status-Status}', $p])[1]) !== 'installed'));
+    if (($pakete = $fehlt()) === []) {
+        return;
+    }
+    $maske = umask(0022);
+    run(['apt-get', 'update', '-q']);
+    [$code, $text] = run(['apt-get', 'install', '-y', '-q', ...$pakete]);
+    umask($maske);
+    if ($code !== 0) {
+        throw new RuntimeException('apt-get install ' . implode(' ', $pakete) . "\n" . $text);
+    }
+}
+
+/**
+ * Warum etwas scheiterte, in höchstens 600 Zeichen. Scheitert QEMU, steht vorn sein ganzer Aufruf und der Grund erst am Ende
+ * oder nur in seinem Protokoll.
+ */
+function reason(string $name, string $text): string
+{
+    $text = trim((string) preg_replace('/^Error:\s*/', '', $text));
+    if (str_contains($text, 'qemu-system-')) {
+        $log = trim((string) @file_get_contents(ROOT . '/var/log/incus/' . $name . '/qemu.log', false, null, 0, 65536));
+        $grund = array_filter(explode("\n", $log), static fn (string $z): bool => trim($z) !== '' && !str_contains($z, 'warning:'));
+        $text = 'QEMU: ' . ($grund !== [] ? implode("\n", array_slice($grund, -4)) . "\n" : '') . '… ' . mb_substr($text, -250);
+    }
+
+    return (mb_strlen($text) > 600 ? '… ' . mb_substr($text, -598) : $text) ?: 'error';
+}
+
 /** @param array<string, mixed> $m */
 function create(string $name, array $m, string $ip): void
 {
@@ -1281,6 +1330,9 @@ function job(string $name): void
         if ($aktion !== 'create' && $aktion !== 'delete' && $aktion !== 'rebuild' && !own($name)) {
             throw new RuntimeException('Not a machine of this panel.');
         }
+        if (($r['type'] ?? $s['type'] ?? '') === 'vm' && in_array($aktion, ['create', 'rebuild', 'start', 'restart'], true)) {
+            completeVmPackages();
+        }
         switch ($aktion) {
             case 'create':
             case 'rebuild':
@@ -1320,7 +1372,7 @@ function job(string $name): void
                 break;
         }
     } catch (Throwable $e) {
-        $fehler = mb_substr(trim((string) preg_replace('/^Error:\s*/', '', $e->getMessage())), 0, 600) ?: 'error';
+        $fehler = reason($name, $e->getMessage());
     }
     $sperre = lock();
     if ($weg) {
@@ -1445,9 +1497,8 @@ function setup(int $size): never
             $stopp('Die Paketquellen dieses Servers kennen Incus nicht. Nötig ist Debian ab 13 oder Ubuntu ab 24.04.');
         }
     }
-    $qemu = php_uname('m') === 'aarch64' ? 'qemu-system-arm' : 'qemu-system-x86';
     say('Pakete werden installiert.');
-    [$code, $text] = run(['apt-get', 'install', '-y', '-q', 'incus', $qemu, 'qemu-utils', 'lvm2', 'thin-provisioning-tools', 'iptables', 'dnsmasq-base']);
+    [$code, $text] = run(['apt-get', 'install', '-y', '-q', 'incus', ...vmPackages(), 'lvm2', 'thin-provisioning-tools', 'iptables', 'dnsmasq-base']);
     if ($code !== 0) {
         $stopp(substr($text, -2000));
     }

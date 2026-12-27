@@ -13,6 +13,12 @@ final class DockerAppRepository extends Repository
         return $this->fetchOne('SELECT * FROM docker_apps WHERE website_id = ?', [$websiteId]);
     }
 
+    /** @return array<int, array<string, mixed>> Nummer der Webseite → Zeile */
+    public function all(): array
+    {
+        return array_column($this->fetchAll('SELECT * FROM docker_apps ORDER BY website_id'), null, 'website_id');
+    }
+
     /** @param array{image: string, internal_port: int, memory: int, cpus: float, env: string} $daten */
     public function save(int $websiteId, array $daten, int $port): void
     {

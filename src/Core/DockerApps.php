@@ -79,6 +79,59 @@ final class DockerApps
         return $daten;
     }
 
+    /**
+     * Für die REST-API: eine Zeile je Container, auch für eingerichtete, die gerade nicht laufen. Rein, für Tests.
+     *
+     * @param list<array<string, mixed>> $container aus overview()
+     * @param array<int, array<string, mixed>> $apps Zeilen aus docker_apps, Schlüssel ist die Webseite
+     * @param array<int, array<string, mixed>> $websites Webseiten, die das Konto sehen darf, Schlüssel ist die Nummer
+     * @return list<array<string, mixed>>
+     */
+    public static function inventory(array $container, array $apps, array $websites, bool $admin): array
+    {
+        $aus = [];
+        $offen = array_intersect_key($apps, $websites);
+        foreach ($container as $c) {
+            $id = (int) ($c['website'] ?? 0);
+            $eigen = isset($offen[$id]);
+            if (!$eigen && !$admin) {
+                continue;
+            }
+            unset($offen[$id]);
+            $aus[] = self::inventoryRow($eigen ? 'website-' . $id : (string) $c['name'], $eigen ? $websites[$id] : null,
+                (string) $c['name'], (string) $c['image'], (string) $c['state'])
+                + ['cpu_percent' => is_numeric($cpu = rtrim((string) $c['cpu'], '%')) ? (float) $cpu : null,
+                    'memory_used' => self::bytes(explode('/', (string) $c['memory'])[0]), 'memory_limit' => self::bytes(explode('/', (string) $c['memory'])[1] ?? '')];
+        }
+        foreach ($offen as $id => $app) {
+            // Eingeschaltet, aber noch kein Container da: Docker lädt das Image
+            $aus[] = self::inventoryRow('website-' . $id, $websites[$id], '', (string) $app['image'], (bool) $app['enabled'] ? 'loading' : 'exited')
+                + ['cpu_percent' => null, 'memory_used' => null, 'memory_limit' => (int) $app['memory'] * 1048576];
+        }
+
+        return $aus;
+    }
+
+    /** @param array<string, mixed>|null $website @return array<string, mixed> */
+    private static function inventoryRow(string $id, ?array $website, string $container, string $image, string $state): array
+    {
+        $app = $website === null ? null : DockerCatalog::keyOf($image);
+
+        return ['id' => $id, 'name' => $app !== null ? DockerCatalog::apps()[$app]['name'] : ($website === null ? $container : $image), 'container' => $container,
+            'image' => $image, 'state' => $state, 'website_id' => $website === null ? null : (int) $website['id'],
+            'domain' => $website === null ? null : (string) $website['domain'], 'game_server' => self::isGameServer($container)];
+    }
+
+    /** „45.2MiB“ aus docker stats in Bytes. */
+    public static function bytes(string $text): ?int
+    {
+        if (preg_match('/^([\d.]+)\s*([kKMGT]?)(i?)B$/D', trim($text), $t) !== 1) {
+            return null;
+        }
+
+        return (int) round((float) $t[1] * ($t[3] === 'i' ? 1024 : 1000) ** (int) strpos(' KMGT', strtoupper($t[2]) ?: ' '));
+    }
+
     public static function validImage(string $bild): bool
     {
         return strlen($bild) <= 200 && !str_starts_with($bild, '-')

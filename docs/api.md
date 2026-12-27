@@ -63,7 +63,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | GET | `/info` | | Ohne Schlüssel: Name und API-Stand, ob Apps sich anmelden dürfen |
 | POST | `/auth/login` | | Ohne Schlüssel: Anmeldung einer App (siehe oben) |
 | DELETE | `/auth/token` | | Den eigenen Schlüssel löschen (auch mit „Nur lesen“) |
-| GET | `/me` | | Konto, Rolle, Rechte des Schlüssels, `features`, `accent` (Farbe des Themes, sonst null) |
+| GET | `/me` | | Konto, Rolle, Rechte des Schlüssels, `timezone` (Zeiten ohne Zone sind Ortszeit des Servers), `features`, `accent` (Farbe des Themes, sonst null) |
 | GET | `/websites` | | Webseiten des Kontos |
 | GET | `/websites/{id}` | | Eine Webseite; `screenshot` ist die Aufnahmezeit des Vorschaubilds (Unixzeit) oder `null` |
 | GET | `/websites/{id}/screenshot` | `size=klein` für die kleine Fassung | Das Vorschaubild als PNG, kein JSON. Kein MCP-Werkzeug |
@@ -92,6 +92,8 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | GET | `/websites/{id}/logs/{access\|error}?lines=100` | | Letzte Zeilen eines Protokolls |
 | GET | `/vms`, `/vms/{id}` | | Virtuelle Maschinen: Größe, Zustand, Ports, Snapshots, laufender Auftrag |
 | POST | `/vms/{id}/{start\|stop\|restart}` | ja | Virtuelle Maschine schalten |
+| GET | `/containers` | | Docker-Container der eigenen Webseiten, für Administratoren alle des Servers: Zustand (`running`, `exited`, `loading` …), CPU, Arbeitsspeicher, `website_id` (`null` bei fremden wie Spieleservern) |
+| POST | `/websites/{id}/docker/{start\|stop\|restart}` | ja | Container der Webseite schalten |
 | GET | `/websites/{id}/nodejs` | | Node.js-Anwendung: Einstellungen, Port, Zustand (Umgebung nur mit Namen) |
 | POST | `/websites/{id}/nodejs/{start\|restart\|stop}` | ja | Node.js-Anwendung schalten |
 | GET | `/websites/{id}/robots` | | robots.txt: Art, Inhalt, noindex, Prüfung |
@@ -169,6 +171,11 @@ Diese Routen nehmen nur Schlüssel einer angemeldeten App an und haben kein MCP-
 - `GET /push` sagt, ob ein Versanddienst eingetragen ist. `POST /push/register` meldet das Gerät an (`device`, `secret`,
   `sandbox`, `label`), `POST /push/remove` ab. Jede Mitteilung ist mit `secret` verschlüsselt (AES-256-GCM).
 
+## Home Assistant
+
+Die Integration [ha-sernuvio](https://github.com/404GamerNotFound/ha-sernuvio) zeigt Webseiten, Container, virtuelle Maschinen und Server in Home Assistant. Sie
+benutzt nur diese API und einen von Hand angelegten Schlüssel.
+
 ## MCP-Server (Claude und andere KI-Assistenten)
 
 `bin/sernuvio-mcp.php` ist ein MCP-Server mit Transport *stdio*. Er läuft auf dem Rechner des
@@ -199,7 +206,7 @@ auf dem Server unter `/etc/sernuvio/panel/cert.pem`), oder — nur im eigenen Ne
 
 Werkzeuge: `whoami`, `list_websites`, `get_website`, `list_databases`, `list_files`, `read_file`, `write_file`, `change_files`, `get_page_cache`, `set_page_cache`, `purge_page_cache`, `list_backups`,
 `create_backup`, `restore_backup`, `get_certificate`, `renew_certificate`, `request_certificate`, `activate_https`, `get_website_stats`, `set_uptime_monitoring`, `server_history`, `list_events`, `search_logs`, `list_alerts`, `list_cron_tasks`, `run_cron_task`, `toggle_cron_task`, `get_git_status`,
-`git_pull`, `list_vms`, `control_vm`, `get_nodejs_app`, `control_nodejs_app`, `get_robots_txt`, `set_robots_txt`, `get_maintenance_mode`, `set_maintenance_mode`, `list_wordpress`, `get_wordpress`, `run_wordpress_task`,
+`git_pull`, `list_vms`, `control_vm`, `list_containers`, `control_container`, `get_nodejs_app`, `control_nodejs_app`, `get_robots_txt`, `set_robots_txt`, `get_maintenance_mode`, `set_maintenance_mode`, `list_wordpress`, `get_wordpress`, `run_wordpress_task`,
 `get_malware_scan`, `start_malware_scan`, `security_audit`, `read_log`, `list_dns_zones`, `get_dns_zone`, `diagnose_dns`, `add_dns_record`, `update_dns_record`, `delete_dns_record`, `list_mail_domains`, `add_mail_alias`, `delete_mail_alias`, `delete_mailbox`, `set_vacation_reply`, `server_status`, `list_servers`, `get_server_updates`, `run_server_update`, `get_server_protection`, `unban_address`, `list_open_ports`.
 Postfächer legt der MCP-Server nicht an, damit kein Passwort durch den Assistenten läuft.
 Schreibende Werkzeuge sind als solche gekennzeichnet (`readOnlyHint: false`); mit einem Schlüssel
