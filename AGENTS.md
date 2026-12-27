@@ -1906,6 +1906,10 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
   Der API-Schlüssel benötigt für die Auswahl Leserechte auf Knoten und Portzuweisungen. Die lokale
   Sperre `storage/game-create.lock` lässt jeweils nur einen Anlageauftrag aus Sernuvio zu. Die
   Anfrage baut `GameServerManager::payload()`, eine reine Funktion ohne Netzzugriff.
+- **Anlegen in zwei Schritten:** `/games` wählt das Spiel, `/games/new?egg=…` fragt Name, Größe und die Variablen des Eggs ab. Ohne das scheitert jedes Egg mit leerem
+  Pflichtfeld (BeamMP, 27.12.2026: „The Authentication Key variable field is required“). `variables()` liest die Regeln (`required`, `in:`), `environment()` prüft Pflichtfelder;
+  alles Weitere prüft Pterodactyl. Kunden sehen und setzen nur Variablen, die das Egg freigibt. Ein offener Auftrag (`game_provisions.payload`) liegt verschlüsselt, weil
+  Schlüssel darin stehen. In der App dieselben Bildschirme (`gameNew`).
 - Unter **Pakete → Paket → Funktionen** schaltet `games` die Anlage für Konten mit diesem Paket
   frei. Unter **Benutzer → Konto → Funktionen** kann ein Administrator die Anlage ausdrücklich
   erlauben, sperren oder vom Paket erben lassen. `GameQuota` summiert die zugeteilte Anzahl, den

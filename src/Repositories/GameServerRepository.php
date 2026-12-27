@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Sernuvio\Repositories;
 
+use Sernuvio\Core\Crypto;
 use Sernuvio\Core\Repository;
 
 /** Verbindungseinstellungen für Pterodactyl und die angelegten Spieleserver. */
@@ -70,10 +71,19 @@ final class GameServerRepository extends Repository
         return $this->fetchOne('SELECT * FROM game_provisions WHERE owner_id = ?', [$owner]);
     }
 
+    /** Der Auftrag liegt verschlüsselt: In den Variablen stehen Schlüssel und Kennwörter. @return array<string, mixed> */
+    public static function payload(array $pending): array
+    {
+        $text = (string) $pending['payload'];
+
+        // Aufträge aus der Zeit vor 0.29.1 liegen im Klartext
+        return json_decode(str_starts_with($text, '{') ? $text : Crypto::decrypt($text), true, 32, JSON_THROW_ON_ERROR);
+    }
+
     public function reserve(int $owner, string $externalId, string $panel, array $payload, array $record): void
     {
         $this->execute('INSERT INTO game_provisions (owner_id, external_id, panel_url, payload, record) VALUES (?, ?, ?, ?, ?)', [
-            $owner, $externalId, $panel, json_encode($payload, JSON_THROW_ON_ERROR), json_encode($record, JSON_THROW_ON_ERROR),
+            $owner, $externalId, $panel, Crypto::encrypt(json_encode($payload, JSON_THROW_ON_ERROR)), json_encode($record, JSON_THROW_ON_ERROR),
         ]);
     }
 

@@ -5624,4 +5624,9 @@ return [
     'alerts.steam' => 'Game server :name has crashed',
     'steam.auto_update' => 'Update automatically at night',
     'steam.auto_update_hint' => 'Between 5 and 6 a.m., only while the server is running. It is briefly unavailable, even if there is no new version.',
+    'games.next' => 'Continue',
+    'games.variables_hint' => 'These settings configure the game. Fields marked * are required. Later you change them in the server under “Startup variables”.',
+    'games.error_variable' => '“:name” is required and must not be empty.',
+    'games.error_variable_long' => '“:name” is too long.',
+    'eggs.variables_hint' => 'These are the defaults of the template. You enter the values when creating a server and change them later in the server under “Startup variables”.',
 ];

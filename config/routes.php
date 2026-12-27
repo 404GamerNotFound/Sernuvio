@@ -411,6 +411,8 @@ $router->get('/games', [GameServerController::class, 'index']);
 $router->post('/games/settings', [GameServerController::class, 'saveSettings'], admin: true);
 $router->post('/games/setup', [GameServerController::class, 'setup'], admin: true);
 $router->post('/games/test', [GameServerController::class, 'test'], admin: true);
+// Vor /games/{id}
+$router->get('/games/new', [GameServerController::class, 'create']);
 $router->post('/games/create', [GameServerController::class, 'store']);
 $router->post('/games/retry', [GameServerController::class, 'retry']);
 // Vor /games/{id}: „eggs“ ist keine Kennung eines Servers

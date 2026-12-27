@@ -5436,4 +5436,9 @@ return [
     'alerts.steam' => 'Le serveur de jeux :name a planté',
     'steam.auto_update' => 'Mettre à jour automatiquement la nuit',
     'steam.auto_update_hint' => 'Entre 5 h et 6 h, seulement si le serveur est en marche. Il est brièvement indisponible, même sans nouvelle version.',
+    'games.next' => 'Continuer',
+    'games.variables_hint' => 'Ces valeurs règlent le jeu. Les champs marqués * sont obligatoires. Plus tard, tu les modifies dans le serveur, sous « Variables de démarrage ».',
+    'games.error_variable' => '« :name » est obligatoire et ne peut pas être vide.',
+    'games.error_variable_long' => '« :name » est trop long.',
+    'eggs.variables_hint' => 'Ce sont les valeurs par défaut du modèle. Tu les saisis en créant un serveur et tu les modifies ensuite dans le serveur, sous « Variables de démarrage ».',
 ];

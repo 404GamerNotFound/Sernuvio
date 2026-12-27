@@ -383,14 +383,7 @@ trait AppServerScreens
         foreach ($d['quota'] ?? [] as $dim => $zeile) {
             $grenzen[] = self::quota(t('games.quota_' . $dim), $zeile);
         }
-        $spiele = [];
-        foreach ($d['eggs'] ?? [] as $egg) {
-            $spiele[(string) (int) $egg['id']] = (string) $egg['name'];
-        }
-        $hosts = ['0' => t('games.node_auto')];
-        foreach ($d['nodes'] ?? [] as $n) {
-            $hosts[(string) (int) $n['id']] = (string) $n['name'] . ($n['maintenance'] ? ' · ' . t('games.node_maintenance') : '');
-        }
+        $spiele = $d['eggs'] ?? [];
 
         return self::screen(t('games.title'), [
             self::section('', [self::text((string) ($d['error'] ?? ''), 'bad'), self::text((string) ($d['opsError'] ?? ''), 'warn')]),
@@ -398,17 +391,42 @@ trait AppServerScreens
             self::section(t('games.servers_heading'), $zeilen === [] ? [self::text(t('games.no_servers'))] : $zeilen),
             ($d['pending'] ?? false) ? self::section('', [self::text(t('games.provision_pending'), 'warn'),
                 self::button(self::act(t('games.provision_retry'), '/games/retry'))]) : null,
-            ($d['canCreate'] ?? false) && !($d['pending'] ?? false) && $spiele !== [] ? self::section(t('games.create_heading'), [], '',
-                self::act(t('games.install'), '/games/create', [], [
-                    self::field('egg', t('games.egg'), 'select', (string) array_key_first($spiele), options: $spiele),
-                    self::field('name', t('games.server_name'), required: true),
-                    $admin && count($hosts) > 1 ? self::field('node', t('games.node'), 'select', '0', options: $hosts) : null,
-                    self::field('memory', t('games.memory'), 'number', 1024, required: true),
-                    self::field('disk', t('games.disk'), 'number', 3072, required: true),
-                    self::field('cpu', t('games.cpu'), 'number', 100, required: true),
-                ])) : null,
+            ($d['canCreate'] ?? false) && !($d['pending'] ?? false) && $spiele !== [] ? self::section('', [self::link(t('games.create_heading'), '/games/new', 'add')]) : null,
             $admin && $spiele !== [] ? self::section('', [self::link(t('nav.eggs'), '/games/eggs', 'package', t('eggs.count', ['count' => (string) count($spiele)]))]) : null,
         ]);
+    }
+
+    /** Erst das Spiel wählen, dann das Formular mit den Variablen genau dieses Spiels. */
+    public static function gameNew(array $d, string $path): array
+    {
+        $egg = $d['egg'];
+        if ($egg === null) {
+            $nests = [];
+            foreach ($d['eggs'] as $e) {
+                $nests[$e['nest']][] = self::link((string) $e['name'], '/games/new?egg=' . (int) $e['id'], 'game');
+            }
+
+            return self::screen(t('games.egg'), array_map(static fn (string|int $n, array $z): array => self::section((string) $n, $z), array_keys($nests), $nests));
+        }
+        $f = $d['form'];
+        if (!$f['fits']) {
+            return self::screen((string) $egg['name'], [self::section('', [self::text(t('games.capacity_exhausted'), 'warn')])]);
+        }
+        $hosts = ['0' => t('games.node_auto')];
+        foreach ($d['nodes'] as $n) {
+            $hosts[(string) (int) $n['id']] = (string) $n['name'] . ($n['maintenance'] ? ' · ' . t('games.node_maintenance') : '');
+        }
+
+        return self::screen((string) $egg['name'], [self::section('', [], '', self::act(t('games.install'), '/games/create', ['egg' => (string) (int) $egg['id']], [
+            self::field('name', t('games.server_name'), required: true),
+            count($hosts) > 1 ? self::field('node', t('games.node'), 'select', '0', options: $hosts) : null,
+            self::field('memory', t('games.memory'), 'number', $f['memory'], required: true),
+            self::field('disk', t('games.disk'), 'number', $f['disk'], required: true),
+            self::field('cpu', t('games.cpu'), 'number', $f['cpu'], required: true),
+            ...array_map(static fn (array $v): array => self::field('env[' . $v['env'] . ']', (string) $v['name'], $v['options'] !== [] ? 'select' : 'code',
+                $v['options'] !== [] && !in_array($v['default'], $v['options'], true) ? $v['options'][0] : $v['default'], (string) $v['description'], required: $v['required'],
+                options: array_combine($v['options'], array_map(static fn (string $o): string => $o === '' ? '–' : $o, $v['options']))), $egg['variables']),
+        ]))]);
     }
 
     /** Eggs ansehen. Hochladen und importieren geht im Browser. */

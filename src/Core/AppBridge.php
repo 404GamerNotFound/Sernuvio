@@ -59,6 +59,7 @@ final class AppBridge
         '/plans' => 'plans',
         '/plans/{id}' => 'plan',
         '/games' => 'games',
+        '/games/new' => 'gameNew',
         '/games/eggs' => 'gameEggs',
         '/games/eggs/{nest}/{egg}' => 'gameEgg',
         '/games/{id}' => 'game',

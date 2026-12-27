@@ -5624,4 +5624,9 @@ return [
     'alerts.steam' => 'El servidor de juegos :name ha fallado',
     'steam.auto_update' => 'Actualizar automáticamente por la noche',
     'steam.auto_update_hint' => 'Entre las 5 y las 6, solo si el servidor está en marcha. Deja de estar disponible un momento, aunque no haya una versión nueva.',
+    'games.next' => 'Continuar',
+    'games.variables_hint' => 'Con esto configuras el juego. Los campos con * son obligatorios. Más tarde los cambias en el servidor, en «Variables de inicio».',
+    'games.error_variable' => '«:name» es obligatorio y no puede estar vacío.',
+    'games.error_variable_long' => '«:name» es demasiado largo.',
+    'eggs.variables_hint' => 'Estos son los valores predeterminados de la plantilla. Los introduces al crear un servidor y después los cambias en el servidor, en «Variables de inicio».',
 ];

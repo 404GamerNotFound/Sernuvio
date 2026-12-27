@@ -5634,4 +5634,9 @@ return [
     'alerts.steam' => 'Spieleserver :name ist abgestürzt',
     'steam.auto_update' => 'Nachts automatisch aktualisieren',
     'steam.auto_update_hint' => 'Zwischen 5 und 6 Uhr, nur wenn der Server läuft. Er ist dabei kurz nicht erreichbar, auch wenn es keine neue Fassung gibt.',
+    'games.next' => 'Weiter',
+    'games.variables_hint' => 'Damit stellst du das Spiel ein. Felder mit * sind Pflicht. Später änderst du die Werte beim Server unter „Startparameter“.',
+    'games.error_variable' => '„:name“ ist Pflicht und darf nicht leer sein.',
+    'games.error_variable_long' => '„:name“ ist zu lang.',
+    'eggs.variables_hint' => 'Das sind die Vorgaben der Spielvorlage. Die Werte trägst du beim Anlegen eines Servers ein und änderst sie danach beim Server unter „Startparameter“.',
 ];

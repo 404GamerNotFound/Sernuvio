@@ -3,7 +3,6 @@
  * @var array{enabled: bool, base_url: string, owner_user_id: int, location_id: int, port_range: string, key_set: bool, client_key_set: bool} $settings
  * @var list<array{id: int, short: string}> $locations
  * @var list<array{id: int, name: string, nest_id: int, nest: string}> $eggs
- * @var list<array{id: int, name: string, memory: ?int, disk: ?int, maintenance: bool}> $nodes
  * @var list<array<string, mixed>> $servers
  * @var ?array $inventory
  * @var ?string $opsError
@@ -17,12 +16,7 @@ $nests = [];
 foreach ($eggs as $egg) {
     $nests[$egg['nest']][] = $egg;
 }
-$remaining = static fn (string $field, int $fallback): int => empty($quota[$field]['limit'])
-    ? $fallback : max(0, $quota[$field]['limit'] - $quota[$field]['used']);
-$memoryDefault = $admin ? 2048 : min(1024, $remaining('max_game_memory_mb', PHP_INT_MAX));
-$diskDefault = $admin ? 10240 : min(3072, $remaining('max_game_disk_mb', PHP_INT_MAX));
-$cpuMax = min(10000, $remaining('max_game_cpu_percent', 10000));
-$fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $diskDefault >= 512 && $cpuMax > 0);
+$fits = \Sernuvio\Core\GameQuota::form($quota, $admin)['fits'];
 ?>
 <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
     <div>
@@ -70,8 +64,7 @@ $fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $d
         <?php elseif ($eggs === []): ?>
             <p class="text-secondary mb-0"><?= e(t('games.no_eggs')) ?><?php if ($admin): ?> <a href="/games/eggs"><?= e(t('eggs.manage')) ?></a><?php endif; ?></p>
         <?php else: ?>
-            <form method="post" action="/games/create" class="row g-3">
-                <?= csrf_field() ?>
+            <form method="get" action="/games/new" class="row g-3 align-items-end">
                 <div class="col-md-6">
                     <label class="form-label" for="egg"><?= e(t('games.egg')) ?></label>
                     <select class="form-select" id="egg" name="egg" required>
@@ -84,44 +77,8 @@ $fits = $admin || ($remaining('max_games', 1) > 0 && $memoryDefault >= 256 && $d
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-md-6">
-                    <label class="form-label" for="name"><?= e(t('games.server_name')) ?></label>
-                    <input class="form-control" id="name" name="name" maxlength="60" required>
-                </div>
-                <?php if ($admin): ?>
-                <div class="col-12">
-                    <label class="form-label" for="node"><?= e(t('games.node')) ?></label>
-                    <select class="form-select" id="node" name="node" aria-describedby="game-node-help">
-                        <option value="0"><?= e(t('games.node_auto')) ?></option>
-                        <?php foreach ($nodes as $node): ?>
-                            <option value="<?= $node['id'] ?>" <?= $node['maintenance'] ? 'disabled' : '' ?>>
-                                <?= e($node['name']) ?> · <?= e($node['maintenance'] ? t('games.node_maintenance') : t('games.node_capacity', [
-                                    'memory' => $node['memory'] === null ? t('games.node_unlimited') : (string) $node['memory'] . ' MB',
-                                    'disk' => $node['disk'] === null ? t('games.node_unlimited') : (string) $node['disk'] . ' MB',
-                                ])) ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                    <div class="form-text" id="game-node-help"><?= e(t($nodes === [] ? 'games.node_empty' : 'games.node_hint')) ?></div>
-                </div>
-                <?php endif; ?>
-                <div class="col-md-4">
-                    <label class="form-label" for="memory"><?= e(t('games.memory')) ?></label>
-                    <input class="form-control" id="memory" name="memory" type="number" min="256" value="<?= $memoryDefault ?>"
-                           <?= empty($quota['max_game_memory_mb']['limit']) ? '' : 'max="' . $remaining('max_game_memory_mb', 0) . '"' ?> required>
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label" for="disk"><?= e(t('games.disk')) ?></label>
-                    <input class="form-control" id="disk" name="disk" type="number" min="512" value="<?= $diskDefault ?>"
-                           <?= empty($quota['max_game_disk_mb']['limit']) ? '' : 'max="' . $remaining('max_game_disk_mb', 0) . '"' ?> required>
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label" for="cpu"><?= e(t('games.cpu')) ?></label>
-                    <input class="form-control" id="cpu" name="cpu" type="number" min="<?= $admin ? 0 : 1 ?>" max="<?= $cpuMax ?>" value="<?= min(100, $cpuMax) ?>" required>
-                    <?php if ($admin): ?><div class="form-text"><?= e(t('games.cpu_hint')) ?></div><?php endif; ?>
-                </div>
-                <div class="col-12">
-                    <button class="btn btn-primary" type="submit"><?= e(t('games.install')) ?></button>
+                <div class="col-auto">
+                    <button class="btn btn-primary" type="submit"><?= e(t('games.next')) ?></button>
                 </div>
             </form>
         <?php endif; ?>

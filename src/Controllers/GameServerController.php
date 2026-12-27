@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use RuntimeException;
+use Sernuvio\Core\AppBridge;
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\FeatureAccess;
@@ -39,7 +40,6 @@ final class GameServerController
         $settings = $manager->settings();
         $locations = [];
         $eggs = [];
-        $nodes = [];
         $error = null;
 
         // Standorte und Eggs nur laden, wenn die Verbindung eingerichtet ist.
@@ -48,9 +48,6 @@ final class GameServerController
             try {
                 $locations = $admin ? $manager->locations() : [];
                 $eggs = $manager->eggs();
-                if ($admin && $eggs !== [] && $settings['location_id'] > 0) {
-                    $nodes = $manager->nodes($settings['location_id']);
-                }
             } catch (RuntimeException $fehler) {
                 $error = $fehler->getMessage();
             }
@@ -73,7 +70,6 @@ final class GameServerController
             'settings' => $settings,
             'locations' => $locations,
             'eggs' => $eggs,
-            'nodes' => $nodes,
             'servers' => $servers,
             'inventory' => $inventory,
             'opsError' => $opsError,
@@ -196,21 +192,70 @@ final class GameServerController
         Response::redirect(self::PATH);
     }
 
+    /** Zweiter Schritt der Anlage: Name, Größe und die Variablen des gewählten Spiels. Ohne Auswahl wählt die App hier das Spiel. */
+    public function create(array $params = []): void
+    {
+        $user = Auth::user();
+        $admin = Auth::isAdmin();
+        $manager = new GameServerManager();
+        $settings = $manager->settings();
+        $eggId = (int) Input::query('egg');
+        $bereit = ($admin || FeatureAccess::allows($user, 'games')) && $settings['enabled'] && $settings['key_set']
+            && ($admin || (new GameServerRepository())->pending((int) $user['id']) === null);
+        if (!$bereit || ($eggId < 1 && !AppBridge::active())) {
+            Response::redirect(self::PATH);
+        }
+        $egg = null;
+        $eggs = [];
+        $nodes = [];
+        try {
+            if ($eggId < 1) {
+                $eggs = $manager->eggs();
+            } else {
+                $egg = $manager->eggForm($eggId, $admin) ?? throw new RuntimeException(t('games.error_egg'));
+                $nodes = $admin && $settings['location_id'] > 0 ? $manager->nodes($settings['location_id']) : [];
+            }
+        } catch (RuntimeException $fehler) {
+            Flash::set('danger', $admin ? $fehler->getMessage() : t('games.customer_unavailable'));
+            Response::redirect(self::PATH);
+        }
+        // Nach einem Fehler steht alles noch da, auch der lange Schlüssel
+        $alt = $_SESSION['game_create'] ?? null;
+        unset($_SESSION['game_create']);
+
+        View::render('games/new', [
+            'title' => t('games.create_heading'),
+            'breadcrumb' => [['label' => t('games.title'), 'url' => self::PATH], ['label' => t('games.create_heading')]],
+            'egg' => $egg,
+            'eggs' => $eggs,
+            'nodes' => $nodes,
+            'admin' => $admin,
+            'form' => GameQuota::form($admin ? [] : GameQuota::state($user), $admin),
+            'old' => is_array($alt) && ($alt['egg'] ?? 0) === $eggId ? $alt : [],
+        ]);
+    }
+
     public function store(array $params = []): void
     {
+        $eingabe = [
+            'name' => Input::text('name'),
+            'egg' => Input::int('egg'),
+            'memory' => Input::int('memory'),
+            'disk' => Input::int('disk'),
+            'cpu' => Input::int('cpu'),
+            'node' => $_POST['node'] ?? 0,
+            'env' => is_array($_POST['env'] ?? null) ? $_POST['env'] : [],
+        ];
         try {
-            $ergebnis = (new GameServerManager())->create([
-                'name' => Input::text('name'),
-                'egg' => Input::int('egg'),
-                'memory' => Input::int('memory'),
-                'disk' => Input::int('disk'),
-                'cpu' => Input::int('cpu'),
-                'node' => $_POST['node'] ?? 0,
-            ], Auth::user());
+            $ergebnis = (new GameServerManager())->create($eingabe, Auth::user());
 
             Flash::set('success', t('games.created', ['identifier' => $ergebnis['identifier']]));
         } catch (RuntimeException $fehler) {
             Flash::set('danger', $fehler->getMessage());
+            if (!AppBridge::active() && $eingabe['egg'] > 0) {
+                $_SESSION['game_create'] = $eingabe;
+                Response::redirect(self::PATH . '/new?egg=' . $eingabe['egg']);
+            }
         }
 
         Response::redirect(self::PATH);

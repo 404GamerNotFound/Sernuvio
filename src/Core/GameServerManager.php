@@ -172,7 +172,7 @@ final class GameServerManager
     /**
      * Legt einen Spieleserver an.
      *
-     * @param array<string, mixed> $input name, egg, memory, disk, cpu, node (optional)
+     * @param array<string, mixed> $input name, egg, memory, disk, cpu, node (optional), env (Variablen, optional)
      * @return array{id: int, identifier: string}
      */
     public function create(array $input, array $actor): array
@@ -224,7 +224,7 @@ final class GameServerManager
             'egg' => $eggId,
             'image' => $details['image'],
             'startup' => $details['startup'],
-            'environment' => $details['environment'],
+            'environment' => self::environment($details['variables'], (array) ($input['env'] ?? []), $admin),
             'memory' => $memory,
             'disk' => $disk,
             'cpu' => $cpu,
@@ -281,7 +281,7 @@ final class GameServerManager
                     throw $failure;
                 }
                 GameQuota::assertFits($customer, $record);
-                $payload = json_decode($pending['payload'], true, 32, JSON_THROW_ON_ERROR);
+                $payload = GameServerRepository::payload($pending);
                 if ((int) $payload['user'] !== $settings['owner_user_id']
                     || $payload['deploy']['locations'] !== [$settings['location_id']]
                     || $payload['deploy']['port_range'] !== [$settings['port_range']]) {
@@ -419,24 +419,102 @@ final class GameServerManager
         return new PterodactylClient($url, Crypto::decrypt($schluessel));
     }
 
-    /** @return array{image: string, startup: string, environment: array<string, string>} */
+    /**
+     * Die Variablen eines Eggs für das Formular. `rules` sind die Regeln von Laravel („required|string|in:a,b“).
+     *
+     * @param array<string, mixed> $egg attributes aus der API
+     * @return list<array{env: string, name: string, description: string, default: string, required: bool, options: list<string>, visible: bool, editable: bool}>
+     */
+    public static function variables(array $egg): array
+    {
+        $aus = [];
+        foreach ($egg['relationships']['variables']['data'] ?? [] as $eintrag) {
+            $v = $eintrag['attributes'] ?? [];
+            $env = (string) ($v['env_variable'] ?? '');
+            if (preg_match('/^\w{1,191}$/D', $env) !== 1) {
+                continue;
+            }
+            $regeln = (string) ($v['rules'] ?? '');
+            $teile = explode('|', $regeln);
+            $vorgabe = (string) ($v['default_value'] ?? '');
+            $pflicht = in_array('required', $teile, true);
+            $wahl = [];
+            foreach (str_contains($regeln, 'regex:') ? [] : $teile as $teil) {
+                if (str_starts_with($teil, 'in:')) {
+                    $wahl = array_map(static fn (?string $w): string => (string) $w, str_getcsv(substr($teil, 3), ',', '"', ''));
+                }
+            }
+            // Was nicht zur Auswahl steht, muss trotzdem erkennbar vorgewählt sein
+            if ($wahl !== [] && !in_array($vorgabe, $wahl, true) && ($vorgabe !== '' || !$pflicht)) {
+                array_unshift($wahl, $vorgabe);
+            }
+            $aus[] = ['env' => $env, 'name' => (string) ($v['name'] ?? '') ?: $env, 'description' => (string) ($v['description'] ?? ''), 'default' => $vorgabe,
+                'required' => $pflicht, 'options' => $wahl, 'visible' => (bool) ($v['user_viewable'] ?? false), 'editable' => (bool) ($v['user_editable'] ?? false)];
+        }
+
+        return $aus;
+    }
+
+    /** Kunden füllen nur aus, was das Egg ihnen freigibt. @param list<array<string, mixed>> $variables @return list<array<string, mixed>> */
+    public static function askable(array $variables, bool $admin): array
+    {
+        return $admin ? $variables : array_values(array_filter($variables, static fn (array $v): bool => $v['visible'] && $v['editable']));
+    }
+
+    /**
+     * Umgebung für die Anlage: Vorgaben des Eggs, darüber die Eingaben. Die übrigen Regeln prüft Pterodactyl.
+     *
+     * @param list<array<string, mixed>> $variables aus variables()
+     * @param array<mixed> $input
+     * @return array<string, string>
+     */
+    public static function environment(array $variables, array $input, bool $admin): array
+    {
+        $aus = array_column($variables, 'default', 'env');
+        foreach (self::askable($variables, $admin) as $v) {
+            $wert = $input[$v['env']] ?? null;
+            if (is_scalar($wert)) {
+                $aus[$v['env']] = str_replace("\0", '', trim((string) $wert));
+            }
+        }
+        foreach ($variables as $v) {
+            if (strlen($aus[$v['env']]) > 10000) {
+                throw new RuntimeException(t('games.error_variable_long', ['name' => $v['name']]));
+            }
+            if ($v['required'] && $aus[$v['env']] === '') {
+                throw new RuntimeException(t('games.error_variable', ['name' => $v['name']]));
+            }
+        }
+
+        return $aus;
+    }
+
+    /**
+     * Ein Egg für das Formular zum Anlegen.
+     *
+     * @return ?array{id: int, name: string, nest_id: int, nest: string, variables: list<array<string, mixed>>}
+     */
+    public function eggForm(int $eggId, bool $admin): ?array
+    {
+        foreach ($this->eggs() as $egg) {
+            if ($egg['id'] === $eggId) {
+                return $egg + ['variables' => self::askable($this->eggDetails($egg['nest_id'], $eggId)['variables'], $admin)];
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array{image: string, startup: string, variables: list<array<string, mixed>>} */
     private function eggDetails(int $nestId, int $eggId): array
     {
         $daten = $this->client()->get('/api/application/nests/' . $nestId . '/eggs/' . $eggId, ['include' => 'variables']);
         $a = $daten['attributes'] ?? [];
 
-        $umgebung = [];
-        foreach (($a['relationships']['variables']['data'] ?? []) as $variable) {
-            $v = $variable['attributes'] ?? [];
-            if (isset($v['env_variable'])) {
-                $umgebung[(string) $v['env_variable']] = (string) ($v['default_value'] ?? '');
-            }
-        }
-
         return [
             'image' => (string) ($a['docker_image'] ?? ''),
             'startup' => (string) ($a['startup'] ?? ''),
-            'environment' => $umgebung,
+            'variables' => self::variables($a),
         ];
     }
 }

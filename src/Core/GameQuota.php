@@ -28,6 +28,23 @@ final class GameQuota
         return QuotaTable::build(self::LIMITS, $used, self::limit($user, $plan ?? (new PlanManager())->planOf($user)));
     }
 
+    /**
+     * Vorgaben und Obergrenzen für das Formular zum Anlegen.
+     *
+     * @param array<string, array<string, mixed>> $quota aus state(), leer für Administratoren
+     * @return array{memory: int, disk: int, cpu: int, memory_max: ?int, disk_max: ?int, cpu_max: int, fits: bool}
+     */
+    public static function form(array $quota, bool $admin): array
+    {
+        $frei = static fn (string $feld): ?int => empty($quota[$feld]['limit']) ? null : max(0, $quota[$feld]['limit'] - $quota[$feld]['used']);
+        $memory = $admin ? 2048 : min(1024, $frei('max_game_memory_mb') ?? PHP_INT_MAX);
+        $disk = $admin ? 10240 : min(3072, $frei('max_game_disk_mb') ?? PHP_INT_MAX);
+        $cpu = min(10000, $frei('max_game_cpu_percent') ?? 10000);
+
+        return ['memory' => $memory, 'disk' => $disk, 'cpu' => min(100, $cpu), 'memory_max' => $frei('max_game_memory_mb'), 'disk_max' => $frei('max_game_disk_mb'),
+            'cpu_max' => $cpu, 'fits' => $admin || (($frei('max_games') ?? 1) > 0 && $memory >= 256 && $disk >= 512 && $cpu > 0)];
+    }
+
     public static function assertFits(array $user, array $record, int $exclude = 0): void
     {
         $plan = (new PlanManager())->planOf($user);

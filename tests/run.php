@@ -2727,6 +2727,29 @@ pruefe('App-Brücke: nur vorhandene Adressen, nichts aus den gesperrten Bereiche
         [...glob(__DIR__ . '/../src/*/*.php') ?: [], __DIR__ . '/../public/index.php'])), $m);
     gleich(1, count($m[0]), 'CSRF-Ausnahme');
 });
+pruefe('Spieleserver anlegen: Variablen des Eggs werden abgefragt', static function (): void {
+    $m = \Sernuvio\Core\GameServerManager::class;
+    $v = static fn (string $env, string $rules, string $vorgabe = '', bool $offen = true): array => ['attributes' => ['env_variable' => $env, 'name' => $env, 'rules' => $rules,
+        'default_value' => $vorgabe, 'user_viewable' => $offen, 'user_editable' => $offen]];
+    $alle = $m::variables(['relationships' => ['variables' => ['data' => [$v('AUTHKEY', 'required|string|max:36'), $v('PRIVATE', 'required|in:true,false', 'false'), $v('MAP', 'nullable|in:a,b'),
+        $v('MUSTER', 'required|regex:/^(x|in:a)$/', 'x'), $v('INTERN', 'required|string', 'fest', false), $v('BÖSE[]', 'required')]]]]);
+    gleich(['AUTHKEY', 'PRIVATE', 'MAP', 'MUSTER', 'INTERN'], array_column($alle, 'env'));
+    gleich([[], ['true', 'false'], ['', 'a', 'b'], [], []], array_column($alle, 'options'));
+    gleich([true, true, false, true, true], array_column($alle, 'required'));
+    gleich(4, count($m::askable($alle, false)), 'Kunden sehen nur Freigegebenes');
+    $soll = ['AUTHKEY' => 'k', 'PRIVATE' => 'true', 'MAP' => '', 'MUSTER' => 'x'];
+    gleich($soll + ['INTERN' => 'fest'], $m::environment($alle, ['AUTHKEY' => ' k ', 'PRIVATE' => 'true', 'INTERN' => 'anders', 'FREMD' => 'x', 'MAP' => ['x']], false));
+    gleich('anders', $m::environment($alle, ['AUTHKEY' => 'k', 'INTERN' => 'anders'], true)['INTERN']);
+    $fehler = '';
+    try {
+        $m::environment($alle, [], false);
+    } catch (RuntimeException $e) {
+        $fehler = $e->getMessage();
+    }
+    wahr(str_contains($fehler, 'AUTHKEY'), 'Pflichtfeld wird vor dem Aufruf bemängelt');
+    $f = \Sernuvio\Core\GameQuota::form(['max_games' => ['limit' => 1, 'used' => 1]], false);
+    gleich([false, 1024, null], [$f['fits'], $f['memory'], $f['memory_max']]);
+});
 pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne tote Aktionen', static function (): void {
     $s = \Sernuvio\Core\AppScreens::class;
     $web = ['id' => 3, 'domain' => 'example.test', 'name' => 'A', 'status' => 'active', 'ssl_enabled' => 1];
@@ -2737,6 +2760,8 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
     $vm = ['id' => 7, 'name' => 'web1', 'type' => 'vm', 'image' => 'debian-13', 'cpu' => 1, 'memory_mb' => 1024, 'disk_gb' => 10, 'owner_id' => 1];
     $vmStand = \Sernuvio\Core\VmManager::normalize(['address' => '192.0.2.1', 'machines' => ['sv7' => ['status' => 'running', 'created' => true, 'job' => ['action' => 'start', 'state' => 'failed', 'error' => 'x'],
         'ports' => [['protocol' => 'tcp', 'listen' => 20000, 'target' => 22]], 'snapshots' => [['name' => 's-1', 'created_at' => '2026-12-27T10:00:00Z']]]]]);
+    $eggVariablen = [['env' => 'AUTHKEY', 'name' => 'Schlüssel', 'description' => '', 'default' => '', 'required' => true, 'options' => [], 'visible' => true, 'editable' => true],
+        ['env' => 'MODUS', 'name' => 'Modus', 'description' => '', 'default' => '1', 'required' => false, 'options' => ['0', '1'], 'visible' => true, 'editable' => true]];
     $steam = ['id' => 3, 'name' => 'Welt', 'game' => 'valheim', 'memory_mb' => 4096, 'cpu' => 0, 'deleting' => 0, 'values' => ['password' => 'geheim1', 'world' => 'W', 'extra' => '', 'beta' => '']];
     $steamStand = \Sernuvio\Core\SteamManager::normalize(['address' => '192.0.2.1', 'memory' => 8000, 'free' => 50, 'servers' => [3 => ['status' => 'active', 'installed' => true, 'port' => 2456, 'memory_used' => 5000000,
         'ports' => [['protocol' => 'udp', 'offset' => 0]], 'job' => ['action' => 'update', 'state' => 'failed', 'error' => 'login']]]]);
@@ -2787,7 +2812,10 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
         ['steamServer', '/steam/3', ['server' => $steam, 'm' => $steamStand['servers'][3], 'state' => $steamStand, 'error' => null, 'tab' => 'files', 'log' => '', 'path' => 'game', 'file' => ['entries' => [['name' => 'a.ini', 'dir' => false, 'size' => 3, 'time' => 0]]]]],
         ['steamServer', '/steam/3', ['server' => $steam, 'm' => $steamStand['servers'][3], 'state' => $steamStand, 'error' => null, 'tab' => 'files', 'log' => '', 'path' => 'game/a.ini', 'file' => ['content' => 'a=1']]],
         ['games', '/games', ['admin' => true, 'canCreate' => true, 'inventory' => [['identifier' => 'abc', 'internal_id' => 1, 'name' => 'S', 'node' => 'n']], 'servers' => [],
-            'eggs' => [['id' => 1, 'name' => 'Spiel']], 'nodes' => [['id' => 2, 'name' => 'Host', 'maintenance' => true]]]],
+            'eggs' => [['id' => 1, 'name' => 'Spiel']]]],
+        ['gameNew', '/games/new', ['egg' => null, 'eggs' => [['id' => 1, 'name' => 'Spiel', 'nest' => 'N', 'nest_id' => 1]]]],
+        ['gameNew', '/games/new', ['egg' => ['id' => 1, 'name' => 'Spiel', 'variables' => $eggVariablen], 'eggs' => [], 'nodes' => [['id' => 2, 'name' => 'Host', 'maintenance' => true]],
+            'form' => \Sernuvio\Core\GameQuota::form([], true)]],
         ['php', '/settings/php', ['overview' => [['version' => '8.3', 'installed' => true, 'extensions' => ['gd']]], 'offeredVersions' => ['8.4'], 'offeredExtensions' => ['gd', 'intl'],
             'selectedVersion' => '8.4', 'support' => [], 'jobs' => [['version' => '8.4', 'status' => 'failed', 'log' => 'E', 'created_at' => 'x', 'fpm' => true]]]],
         ['update', '/settings/update', ['panel' => ['current' => '1.0.0', 'latest' => '1.1.0', 'available' => true, 'error' => '', 'notes' => 'Neu'], 'auto' => ['enabled' => true, 'at' => 0, 'failed' => false],
