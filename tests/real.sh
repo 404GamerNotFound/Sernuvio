@@ -3,13 +3,15 @@
 # Es richtet alles ein und ändert das ganze System. Zwei Server, damit die Wiederherstellung wirklich umzieht:
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster  /mnt/uebergabe
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh zweiter /mnt/uebergabe    (Ordner vom ersten)
-# .github/workflows/real.yml macht das auf zwei Maschinen von GitHub.
+#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh update  <ordner>   (darin alt/ = letzte Version, neu.run = Updatepaket)
+# .github/workflows/real.yml macht das auf Maschinen von GitHub.
 set -u
 [ "${SERNUVIO_REAL_TEST:-}" = wegwerfserver ] && [ "$(id -u)" = 0 ] || { echo "Nur auf einem Wegwerfserver, siehe Kopf der Datei."; exit 1; }
 rolle="${1:-}"; ueber="${2:-}"
-case "$rolle" in erster|zweiter) ;; *) echo "erster oder zweiter"; exit 1 ;; esac
+case "$rolle" in erster|zweiter|update) ;; *) echo "erster, zweiter oder update"; exit 1 ;; esac
 [ -n "$ueber" ] || { echo "Ordner für die Übergabe fehlt"; exit 1; }
 hier="$(cd "$(dirname "$0")/.." && pwd)"; p=/opt/sernuvio
+quelle="$hier"; [ "$rolle" = update ] && quelle="$ueber/alt"
 gut=0; schlecht=0
 ok() { gut=$((gut+1)); echo "ok      $1"; }
 nein() { schlecht=$((schlecht+1)); echo "FEHLER  $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | tail -n 25 | sed 's/^/        /'; }
@@ -23,7 +25,7 @@ warte() { local i; for ((i = 0; i < $1; i++)); do eval "$2" >/dev/null 2>&1 && r
 kw="$(openssl rand -hex 12)"
 
 echo "== Einrichten"
-mkdir -p "$p"; cp -a "$hier/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
+mkdir -p "$p"; cp -a "$quelle/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
 (composer dump-autoload --quiet || true) 2>/dev/null
 SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --server-name=server.sernuvio.test --mysql-local --with-ftp \
     --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics --without-webmail --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
@@ -55,7 +57,31 @@ inhalt() { # Domain, Datenbank
     mysql "sv_$2" -e "CREATE TABLE t (w VARCHAR(50)); INSERT INTO t VALUES ('Größe $2')" || nein "$1: Datenbank" "$(meldung /websites)"
 }
 
-if [ "$rolle" = erster ]; then
+if [ "$rolle" = update ]; then
+    anmelden "$kw"
+    alte="$(php -r 'require "vendor/autoload.php"; echo Sernuvio\Core\Version::NUMBER;')"
+    form /websites name=a.test domain=a.test starter=empty > /dev/null
+    hat "Webseite in $alte" "a.test" "$(seite a.test)"
+    # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ
+    install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
+    echo "== Update"
+    u="$(bash "$ueber/neu.run" --migrate 2>&1)"; code=$?
+    [ $code = 0 ] && ok "Updatepaket eingespielt" || nein "Update ($code)" "$u"
+    install -d -o root "$p/tests"; cp "$hier/tests/real.php" "$p/tests/"
+    gleich "Keine offene Migration" 0 "$(cd "$p" && runuser -u sernuvio -- php bin/migrate.php --status 2>&1 | grep -c '\.sql')"
+    rm -f "$k"; anmelden "$kw"
+    hat "Alte Webseite läuft weiter" "a.test" "$(seite a.test)"
+    [ -x /usr/local/bin/sernuvio-sendmail ] && [ -x /usr/local/sbin/sernuvio-mail-guard ] && ok "Neue Helfer da" || nein "Neue Helfer fehlen"
+    gleich "OpenDKIM darf den Schlüssel lesen" opendkim "$(stat -c %U /etc/opendkim/keys/a.test/sernuvio.private)"
+    for s in / /websites "/websites/$(panel site a.test id)" /mail /mail/queue /mail/log /users /import/plesk /settings/options /settings/system; do
+        gleich "Seite $s" 200 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' "https://127.0.0.1:8443$s")"
+    done
+    m="$(panel mail a.test post "Kennwort-$kw")"; case "$m" in *Fatal*|*Exception*) nein "Postfach" "$m" ;; *) ok "Postfach" ;; esac
+    sleep 65
+    r="$(panel site a.test document_root)"; echo '<?php echo mail("post@a.test", "Nach dem Update", "x") ? "weg" : "nein";' > "$r/m.php"; chown www-data "$r/m.php"
+    gleich "Webseite verschickt nach dem Update" weg "$(seite a.test /m.php)"
+    warte 20 "grep -rqs 'Nach dem Update' /var/vmail/a.test/post" && ok "Mail kommt an" || nein "Mail kam nicht an" "$(journalctl -t postfix/smtpd -t postfix/cleanup -t opendkim -n 15 --no-pager)"
+elif [ "$rolle" = erster ]; then
     install -d -m 0777 "$ueber"; install -d -m 0700 "$ueber/ablage"; install -d -o sernuvio -g sernuvio -m 0700 "$ueber/paket"
     anmelden "$kw"
     echo "== Webseiten"

@@ -17,18 +17,25 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
-        rolle: [erster, zweiter]
+        rolle: [erster, zweiter, update]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       # Die Maschinen von GitHub bringen vieles schon mit; ein frischer Server nicht
       - name: Vorinstalliertes entfernen
         run: |
           composer dump-autoload --quiet
+          if [ ${{ matrix.rolle }} = update ]; then
+            sudo install -d -o "$USER" /mnt/uebergabe
+            git worktree add -q /mnt/uebergabe/alt "$(git describe --tags --abbrev=0 --match 'v*' HEAD)"
+            (cd /mnt/uebergabe/alt && composer dump-autoload --quiet)
+            ./rollout.sh build /mnt/uebergabe/neu.run
+          fi
           sudo systemctl stop docker mysql apache2 nginx 2>/dev/null || true
           sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y -q 'mysql*' 'apache2*' 'nginx*' 'php*' > /dev/null
-          sudo rm -rf /var/lib/mysql /etc/mysql /etc/php /etc/nginx /etc/apache2 /var/www/html
+          sudo rm -rf /var/lib/mysql /etc/mysql /etc/php /etc/nginx /etc/apache2 /var/www/html /run/php
           sudo rm -f /usr/bin/composer /usr/local/bin/composer
           sudo apt-get update -q > /dev/null
       - if: matrix.rolle == 'zweiter'
