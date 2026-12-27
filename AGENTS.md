@@ -259,6 +259,7 @@ php tests/firewall-ports.php                         # Port-Übersicht des Firew
 sudo php bin/plugin.php install|remove|off|on …; php bin/plugin.php list|check|new|run   # Plugins, siehe docs/plugins.md
 bash tests/vm.sh                                     # Helfer für virtuelle Maschinen prüfen (ändert nichts)
 sudo sernuvio-vm --setup [--size=GB]|--net           # virtuelle Maschinen einrichten, Netzregeln neu setzen (auf dem Server)
+sudo sernuvio-vm --iso=/pfad/zur.iso                 # ISO von Windows Server aufnehmen (auf dem Server)
 bash tests/docker.sh [--real [app …]]                # Docker-Helfer prüfen; --real startet die Apps wirklich
 sudo sernuvio-docker --setup|--list|--allow IMAGE|--deny IMAGE   # Docker einrichten, Images freigeben (auf dem Server)
 php bin/doctor.php [--quiet|--json]                        # ist der Server eingerichtet?
@@ -4542,8 +4543,24 @@ voreingestellt), Kontingent am Paket und am Konto. Dahinter steht **Incus**, bed
   auf privaten Adressen. Weiterleitungen nur aus `port_min`–`port_max`: DNAT greift vor den Diensten des Servers, Port 443 wäre sonst zu kapern. Diese Ports gehen an ufw vorbei.
 - **Konsole** über das Web-Terminal (Modus `vm`), geprüft bei jedem Abruf mit `VmManager::find()`. Anmeldung mit dem root-Kennwort; SSH nur mit Schlüssel.
 - Neues Betriebssystem: `IMAGES` im Helfer und `VmCatalog` (ein Test vergleicht). Nur Varianten `/cloud`, sonst fehlt cloud-init.
-- **Grenzen:** nur der Server mit dem Panel, nur Linux aus der Liste, keine grafische Konsole, keine Aufnahme in die Sicherungen. In der App ohne Konsole.
+- **Grenzen:** nur der Server mit dem Panel, keine Aufnahme in die Sicherungen. In der App ohne Konsole und ohne Anlegen von Windows.
 - Geprüft: `bash tests/vm.sh` und die Seiten mit nachgebautem Incus. **Nicht geprüft:** ein echter Lauf mit Incus, LVM, iptables neben Docker und ufw, die Konsole.
+
+### Windows Server
+
+Nur mit einer ISO-Datei, die ein Administrator selbst hochlädt (`VmWindows`, in Stücken zu 16 MB, setzt fort) oder mit `--iso` aufnimmt. **Nie mitliefern oder von selbst laden:**
+Microsoft erlaubt die Weitergabe nicht. Anlegen und neu aufsetzen dürfen nur Administratoren, weil das Vermieten an Kunden einen eigenen Vertrag braucht; der Besitzer darf bedienen.
+
+- **Aufnahme** (`prepareWindows()`, eigene Einheit): Version, Sprache und Editionen stehen am Ende des Abbilds und werden mitgelesen (`wimDescription()`). Daraus entsteht je Version eine kleine
+  Start-CD: Windows PE aus der ISO, Treiber, `install.cmd`. Die ISO bleibt unverändert. Fremde Dateien zerlegt nur `nobody` (`low()`), nie root.
+- **Treiber:** virtio-win von Fedora, Version und SHA-256 fest im Helfer (Quelle der Summe: nixpkgs), weil Fedora nicht unterschreibt. Neue Windows-Version: `WINDOWS` im Helfer, `VmCatalog::WINDOWS`, neuere Treiber.
+- **Installation** ohne das Setup von Microsoft (`diskpart`, `dism /Apply-Image`, `bcdboot`, `unattend.xml`): läuft in jeder Version gleich und fragt nie. Am Ende schaltet Windows sich aus; bleibt es 25 Sekunden aus,
+  ist es fertig. Die CD mit dem Kennwort wird danach gelöscht. Platte vor CD in der Startreihenfolge, sonst begänne die Installation nach jedem Neustart von vorn.
+- **Remotedesktop** ist nur für eingetragene IPv4-Adressen offen (`rdp_from`, Kette `SERNUVIO-VM-RDP`, ersetzt in einem Schritt mit `iptables-restore`).
+- **Bildschirm** (`screen()`): eigener QMP-Anschluss über `raw.qemu`, je Abruf ein Bild und die Eingaben seitdem. QEMU schreibt in eine übergebene offene Datei, weil es selbst keine Rechte hat. Tasten nach Lage
+  (`KeyboardEvent.code`), also unabhängig von der Sprache.
+- Nur x86_64. Secure Boot ist aus.
+- Geprüft: `tests/vm.sh` samt nachgebautem QEMU, Upload und Bildschirm im Browser. **Nicht geprüft:** eine echte ISO-Datei, also Start-CD, `install.cmd`, `unattend.xml` und die Ausgabe von QEMU.
 
 ## Themes
 

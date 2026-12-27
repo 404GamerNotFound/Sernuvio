@@ -360,7 +360,8 @@
         var poll = document.querySelector('[data-sv-poll]');
         if (poll) {
             var seconds = parseInt(poll.getAttribute('data-sv-poll'), 10) || 5;
-            window.setTimeout(function () { window.location.reload(); }, seconds * 1000);
+            // Ein laufender Upload (vms.js) soll dabei nicht abreißen
+            window.setInterval(function () { if (!window.svBusy) { window.location.reload(); } }, seconds * 1000);
         }
 
         // Umbenennen-Dialog mit dem angeklickten Eintrag füllen

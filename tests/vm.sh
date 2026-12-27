@@ -17,8 +17,11 @@ case "$*" in
     'info '*) [ -e "$m/$2" ] ;;
     '--version') echo 6.0.4 ;;
     'config get '*) [ -e "$m/$3" ] && [ "$3" != sv99 ] && echo 1 || exit 1 ;;
+    'init '*' --empty '*) cat > "$r/init-$2"; echo Stopped > "$m/$2" ;;
     'init '*) [ -e "$r/ladefehler" ] && { echo 'Error: image not found' >&2; exit 1; }; cat > "$r/init-$3"; echo Stopped > "$m/$3" ;;
-    'start '*|'restart '*) echo Running > "$m/$2" ;;
+    'start '*) if grep -q svboot "$r/init-$2" && [ ! -e "$r/cd-weg-$2" ]; then echo Stopped > "$m/$2"; else echo Running > "$m/$2"; fi ;;
+    'config device remove '*) touch "$r/cd-weg-$4" ;;
+    'restart '*) echo Running > "$m/$2" ;;
     'stop '*) echo Stopped > "$m/$2" ;;
     'delete '*) rm -f "$m/$3" ;;
     'exec '*) cat > "$r/exec" ;;
@@ -49,10 +52,34 @@ STUB
 stub ip6tables <<'STUB'
 case "$*" in *' -C '*) exit 1 ;; esac
 STUB
+for b in rm cp chmod; do ln -s "$(command -v "$b")" "$r/bin/$b"; done
+stub iptables-restore <<'STUB'
+cat > "$r/desktop"
+STUB
+stub 7z <<'STUB'
+ziel=''; for a in "$@"; do case "$a" in -o*) ziel="${a#-o}" ;; esac; done
+case "$*" in
+    'e -so'*install.wim) cat "$r/wim" ;;
+    'e -so'*) exit 1 ;;
+    *virtio.iso*) for v in 2k16 2k19 2k22 2k25; do for d in vioscsi NetKVM Balloon vioserial viorng vioinput; do mkdir -p "$ziel/$d/$v/amd64"; echo x > "$ziel/$d/$v/amd64/$d.inf"; done; done ;;
+    *) mkdir -p "$ziel/boot" "$ziel/EFI/Microsoft/Boot" "$ziel/sources"; head -c 300 /dev/zero > "$ziel/sources/boot.wim"; touch "$ziel/boot/etfsboot.com" "$ziel/EFI/Microsoft/Boot/efisys_noprompt.bin" ;;
+esac
+STUB
+stub wimlib-imagex <<'STUB'
+case "$4" in *' /sernuvio') q="${4#--command=add }"; cp -R "${q% /sernuvio}" "$r/dazu" ;; esac
+STUB
+stub genisoimage <<'STUB'
+aus=''; while [ $# -gt 1 ]; do [ "$1" = -o ] && aus="$2"; shift; done
+[ -e "$1/sernuvio/unattend.xml" ] && { rm -rf "$r/antworten"; cp -R "$1/sernuvio" "$r/antworten"; }
+echo iso > "$aus"
+STUB
+stub curl <<'STUB'
+while [ $# -gt 1 ]; do [ "$1" = -o ] && echo treiber > "$2"; shift; done
+STUB
 for b in apt-get systemctl modprobe; do stub "$b" <<< 'exit 0'; done
 n=0; schlecht=0
 h() { SERNUVIO_VM_TEST="$r" SERNUVIO_VM="$1" php "$hier/deploy/sernuvio-vm" "${@:2}" 2>&1; }
-ist() { n=$((n + 1)); case "$2" in *"$3"*) ;; *) schlecht=$((schlecht + 1)); printf 'FEHLER %s\n  erwartet: %s\n  bekommen: %s\n' "$1" "$3" "${2: -400}" ;; esac; }
+ist() { n=$((n + 1)); case "$2" in *"$3"*) ;; *) schlecht=$((schlecht + 1)); printf 'FEHLER %s\n  erwartet: %s\n  bekommen: %s\n' "$1" "$3" "$(printf '%s' "$2" | tail -c 400)" ;; esac; }
 nicht() { n=$((n + 1)); case "$2" in *"$3"*) schlecht=$((schlecht + 1)); printf 'FEHLER %s\n  darf nicht vorkommen: %s\n' "$1" "$3" ;; esac; }
 HASH="\$6\$abcdefgh\$$(printf 'x%.0s' {1..86})"
 neu() { printf '{"action":"%s","id":%s,"type":"%s","image":"%s","hostname":"%s","password":"%s","ssh_keys":[%s],"cpu":2,"memory":%s,"disk":%s}' "${8:-create}" "$1" "${2:-vm}" "${3:-debian-13}" "${4:-web}" "${5:-$HASH}" "${6:-}" "${7:-2048}" "${9:-20}"; }
@@ -139,5 +166,87 @@ h '{"action":"delete","id":99}' >/dev/null
 h '{"action":"delete","id":2}' >/dev/null
 [ -e "$r/maschinen/sv2" ] || [ -e "$r/var/lib/sernuvio/vms/sv2.json" ]; ist 'gelöscht' "$?" 1
 ist 'unbekannter Auftrag' "$(h '{"action":"sh"}')" '"error"'
+# --- Windows
+export SERNUVIO_VM_SHA; SERNUVIO_VM_SHA="$(echo treiber | shasum -a 256 | cut -d' ' -f1)"
+printf 'Projekt: %s/panel\n' "$r" > "$r/etc/sernuvio/installed"; mkdir -p "$r/panel/storage/vm-iso"
+wim() { php -r '$x = mb_convert_encoding("<WIM><IMAGE INDEX=\"1\"><WINDOWS><ARCH>$argv[2]</ARCH><EDITIONID>ServerStandardEval</EDITIONID><INSTALLATIONTYPE>Server Core</INSTALLATIONTYPE><LANGUAGES><LANGUAGE>de-DE</LANGUAGE><DEFAULT>de-DE</DEFAULT></LANGUAGES><VERSION><BUILD>$argv[3]</BUILD></VERSION></WINDOWS><NAME>Standard</NAME></IMAGE><IMAGE INDEX=\"2\"><WINDOWS><ARCH>$argv[2]</ARCH><INSTALLATIONTYPE>$argv[4]</INSTALLATIONTYPE></WINDOWS><DISPLAYNAME>Standard &amp; Desktop</DISPLAYNAME></IMAGE></WIM>", "UTF-16LE", "UTF-8");
+    file_put_contents($argv[1], "MSWIM\0\0\0" . str_repeat("\0", 64) . substr(pack("P", strlen($x)), 0, 7) . "\0" . pack("P", 3000000) . str_repeat("\0", 120) . str_repeat("a", 3000000 - 208) . $x);' "$r/wim" "$@"; }
+hoch() { echo iso > "$r/panel/storage/vm-iso/00112233aabbccdd.iso"; h '{"action":"windows-import","upload":"00112233aabbccdd"}'; }
+win() { printf '{"action":"%s","id":%s,"type":"vm","image":"windows-2025","edition":%s,"hostname":"buero-server-nord","password":"%s","product_key":"%s","cpu":2,"memory":4096,"disk":32%s}' "${5:-create}" "$1" "${2:-2}" "${3:-Geheim<&1234}" "${4:-}" "${6:-,\"rdp_from\":[\"198.51.100.7\"]}"; }
+ist 'Windows ohne ISO' "$(h "$(win 20)")" '"error":"windows_missing"'
+ist 'fremder Pfad' "$(h '{"action":"windows-import","upload":"../../etc/passwd"}')" '"error":"request"'
+ln -s "$r/pool" "$r/panel/storage/vm-iso/00112233aabbccdd.iso"
+ist 'Verknüpfung' "$(h '{"action":"windows-import","upload":"00112233aabbccdd"}')" '"error":"upload"'; rm -f "$r/panel/storage/vm-iso/00112233aabbccdd.iso"
+wim 9 26100 Client; hoch >/dev/null
+ist 'kein Server' "$(h '{"action":"status"}')" '"state":"failed","step":"read","error":"not_windows"'
+wim 12 26100 Server; hoch >/dev/null
+ist 'falscher Prozessor' "$(h '{"action":"status"}')" '"error":"not_x64"'
+wim 9 26100 Server; SERNUVIO_VM_SHA=x hoch >/dev/null
+ist 'Treiber verändert' "$(h '{"action":"status"}')" '"step":"drivers","error":"Die Pr'
+ist 'angenommen' "$(hoch)" '"ok":true'
+s="$(h '{"action":"status"}')"
+ist 'steht zur Auswahl' "$s" '"windows-2025":{"language":"de-DE","eval":true'
+ist 'Editionen' "$s" '{"index":2,"name":"Standard & Desktop","core":false'
+ist 'Vorbereitung fertig' "$s" '"job":{"state":"done"'
+ist 'nichts bleibt liegen' "$(ls "$r/var/lib/sernuvio/vm-windows" | tr '\n' ' ')" 'drivers job.json windows-2025-boot.iso windows-2025.iso windows-2025.json '
+ist 'Treiber in der Start-CD' "$(find "$r/dazu" -name '*.inf' | wc -l)" '6'
+ist 'Windows-Zeilenenden' "$(od -c "$r/dazu/install.cmd" | head -1)" '\r  \n'
+nicht 'nur ASCII' "$(LC_ALL=C grep -c '[^ -~[:space:]]' "$r/dazu/install.cmd" | sed 's/^0$//')" '1'
+ist 'schwaches Kennwort' "$(h "$(win 20 2 nurkleinbuchstaben)")" '"error":"password_windows"'
+ist 'Edition' "$(h "$(win 20 7)")" '"error":"edition"'
+ist 'Produktschlüssel' "$(h "$(win 20 2 'Geheim<&1234' 'AAAAA')")" '"error":"product_key"'
+ist 'fremde Quelle' "$(h "$(win 20 2 'Geheim<&1234' '' create ',"rdp_from":["1.2.3.4 -j ACCEPT"]')")" '"error":"rdp_from"'
+ist 'Windows anlegen' "$(h "$(win 20)")" '"ok":true'
+s="$(h '{"action":"status"}')"
+ist 'Windows läuft' "$s" '"sv20":{"status":"running","job":{"action":"create","state":"done"'
+ist 'Remotedesktop von selbst' "$s" '"target":3389}]'
+ist 'nur für eine Adresse' "$(cat "$r/desktop")" '--dport 3389 -s 198.51.100.7 -j ACCEPT'
+ist 'für alle anderen zu' "$(cat "$r/desktop")" '-p tcp --dport 3389 -j DROP'
+i="$(cat "$r/init-sv20")"
+ist 'erst die Platte, dann die CD' "$i" '"boot.priority":"10"'
+ist 'eigener Anschluss' "$i" 'unix:/run/incus/sv20/sernuvio.qmp,server=on,wait=off'
+ist 'CDs wieder weg' "$(cat "$r/aufrufe")" 'incus config device remove sv20 svconfig'
+ist 'Kennwort-CD gelöscht' "$(ls "$r/var/lib/sernuvio/vms" | grep -c config || true)" '0'
+nicht 'kein Kennwort im Stand' "$(cat "$r/var/lib/sernuvio/vms/sv20.json")" 'Geheim'
+nicht 'kein Kennwort in Befehlen' "$(cat "$r/aufrufe")" 'Geheim'
+ist 'Rechnername gekürzt' "$(cat "$r/antworten/unattend.xml")" '<ComputerName>buero-server-no</ComputerName>'
+ist 'Edition gewählt' "$(cat "$r/antworten/settings.cmd")" 'set EDITION=2'
+ist 'Antworten sind gültiges XML' "$(php -r 'echo simplexml_load_file($argv[1]) ? "ja" : "nein";' "$r/antworten/unattend.xml")" 'ja'
+ist 'Kennwort lesbar für Windows' "$(php -r 'preg_match("#<AdministratorPassword><Value>([^<]+)#", file_get_contents($argv[1]), $m); echo mb_convert_encoding(base64_decode($m[1]), "UTF-8", "UTF-16LE");' "$r/antworten/unattend.xml")" 'Geheim<&1234AdministratorPassword'
+ist 'Adressen ändern' "$(h '{"action":"desktop","id":20,"rdp_from":["203.0.113.0/24"]}')" '"ok":true'
+ist 'neue Adresse gilt' "$(cat "$r/desktop")" '-s 203.0.113.0/24 -j ACCEPT'
+ist 'nicht für Linux' "$(h '{"action":"desktop","id":1,"rdp_from":[]}')" '"error":"request"'
+ist 'Kennwort nur in Windows' "$(h "{\"action\":\"password\",\"id\":20,\"password\":\"$HASH\"}")" '"error":"request"'
+ist 'Bildschirm nur bei Windows' "$(h '{"action":"screen","id":1}')" '"error":"unknown"'
+
+# Bildschirm gegen ein nachgebautes QEMU: nimmt die offene Datei entgegen und schreibt ein Bild hinein
+mkdir -p "/tmp/sv$$"; mkdir -p "$r/run/incus"; ln -s "/tmp/sv$$" "$r/run/incus/sv20"
+cat > "$r/qemu.php" <<'QEMU'
+<?php
+$l = socket_create(AF_UNIX, SOCK_STREAM, 0); socket_bind($l, $argv[1]); socket_listen($l);
+$s = socket_accept($l); socket_write($s, "{\"QMP\":{}}\n"); $datei = null;
+while (true) {
+    $m = ['controllen' => socket_cmsg_space(SOL_SOCKET, SCM_RIGHTS, 1), 'buffer_size' => 65536];
+    if (@socket_recvmsg($s, $m) < 1) { break; }
+    if (isset($m['control'][0]['data'][0])) { $datei = $m['control'][0]['data'][0]; }
+    $r = json_decode($m['iov'][0], true); file_put_contents($argv[2], $m['iov'][0], FILE_APPEND);
+    if ($r['execute'] === 'screendump') { $d = "P6\n2 1\n255\n\xff\x00\x00\x00\x00\xff"; is_resource($datei) ? fwrite($datei, $d) : socket_write($datei, $d); is_resource($datei) && fflush($datei); }
+    socket_write($s, "{\"event\":\"X\"}\n{\"return\":{}}\n");
+}
+QEMU
+php "$r/qemu.php" "/tmp/sv$$/sernuvio.qmp" "$r/qmp" & qemu=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "/tmp/sv$$/sernuvio.qmp" ] && break; sleep .2; done
+b="$(h '{"action":"screen","id":20,"events":[{"key":"KeyA","down":true},{"key":"$(id)","down":true},{"x":99999,"y":5,"button":0,"down":true}]}')"
+( sleep 5; kill "$qemu" 2>/dev/null ) & wait "$qemu" 2>/dev/null; rm -rf "/tmp/sv$$"
+ist 'Bild' "$b" '"width":2,"height":1,"png":"'
+ist 'gültiges PNG' "$(printf '%s' "$b" | php -r '$p = json_decode(stream_get_contents(STDIN), true); $i = getimagesizefromstring(base64_decode($p["png"])); echo $i[0], "x", $i[1], " ", $i["mime"];')" '2x1 image/png'
+ist 'Taste' "$(cat "$r/qmp")" '"qcode","data":"a"'
+nicht 'unbekannte Taste' "$(cat "$r/qmp")" 'id)'
+ist 'Maus bleibt im Bild' "$(cat "$r/qmp")" '"axis":"x","value":32767'
+ist 'auf Linux wechseln' "$(h "$(neu 20 vm debian-13 web "$HASH" '' 2048 rebuild 32)")" '"ok":true'
+ist 'dann wieder SSH' "$(h '{"action":"status"}' | grep -o '"sv20".*' | cut -c1-400)" '"target":22}]'
+nicht 'Regel ist weg' "$(cat "$r/desktop")" '3389'
+ist 'ISO löschen' "$(h '{"action":"windows-delete","image":"windows-2025"}')" '"ok":true'
+nicht 'nicht mehr zur Auswahl' "$(h '{"action":"status"}')" 'windows-2025'
 printf '%s Prüfungen, %s fehlgeschlagen\n' "$n" "$schlecht"
 [ "$schlecht" -eq 0 ]

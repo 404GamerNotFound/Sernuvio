@@ -607,6 +607,36 @@ pruefe('vms: Helfer, Unterstützung, Eingaben und Stand', static function (): vo
     wahr($v::allowed(['id' => 1, 'role' => 'cluster_admin'], ['owner_id' => null]), 'Administrator');
     wahr($v::allowed(['id' => 2, 'role' => 'user'], ['owner_id' => 2]), 'Besitzer');
     wahr(!$v::allowed(['id' => 2, 'role' => 'user'], ['owner_id' => 3]) && !$v::allowed(['id' => 0, 'role' => 'user'], ['owner_id' => null]), 'fremd');
+    $paket = (string) file_get_contents(__DIR__ . '/../deploy/release-paths.sh');
+    foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $js) {
+        wahr(str_contains($paket, 'public/assets/' . basename($js) . '|'), basename($js) . ' fehlt im Updatepaket');
+    }
+    // Windows: nur mit eigener ISO, nur Administratoren
+    preg_match("/^const WINDOWS = \[(.*)\];$/m", $helfer, $w);
+    preg_match_all("/'(windows-\d+)'/", $w[1], $w);
+    $katalog = \Sernuvio\Core\VmCatalog::class;
+    gleich([], array_diff($w[1], array_keys($katalog::WINDOWS)), 'dieselben Windows-Versionen');
+    gleich('container', $v::input(['type' => 'container'] + $gut)['type']);
+    gleich('vm', $v::input(['type' => 'container', 'image' => 'windows-2025', 'memory_mb' => 4096, 'disk_gb' => 40] + $gut)['type'], 'Windows nie als Container');
+    $abgelehnt = false;
+    try {
+        $v::input(['image' => 'windows-2025'] + $gut);
+    } catch (RuntimeException) {
+        $abgelehnt = true;
+    }
+    wahr($abgelehnt, 'Windows braucht mehr Speicher');
+    $win = $v::normalize(['kvm' => true, 'windows' => ['supported' => true, 'job' => ['state' => 'failed', 'step' => 'read', 'error' => 'not_x64'], 'isos' => ['windows-2025' => ['language' => 'de-DE', 'eval' => true, 'size' => 5,
+        'editions' => [['index' => 1, 'name' => 'Core', 'core' => true], ['index' => 2, 'name' => 'Desktop', 'core' => false]]], 'fremd' => ['editions' => [['index' => 1, 'name' => 'x']]]]]]);
+    gleich(['windows-2025'], array_keys($win['windows']['isos']));
+    gleich([2, [1 => 'Core', 2 => 'Desktop'], 'not_x64'], [$win['windows']['isos']['windows-2025']['default'], $win['windows']['isos']['windows-2025']['editions'], $win['windows']['error']], 'mit Oberfläche als Vorgabe');
+    wahr($v::mayUseWindows(['role' => 'cluster_admin'], $win) && !$v::mayUseWindows(['role' => 'user'], $win) && !$v::mayUseWindows(['role' => 'admin'], $stand), 'wer Windows darf');
+    foreach (['packages', 'read', 'drivers', 'build', 'prepare'] as $schritt) {
+        wahr(isset($texte['vms.windows_step_' . $schritt]) && ($schritt === 'prepare' || str_contains($helfer, "saveWindowsJob('running', '" . $schritt . "'")), 'Schritt ' . $schritt);
+    }
+    // Ein Stück muss durch die Grenzen von PHP und nginx passen
+    $install = (string) file_get_contents(__DIR__ . '/../install.sh');
+    wahr(preg_match('/client_max_body_size (\d+)m;/', $install, $nginx) === 1 && \Sernuvio\Core\VmWindows::CHUNK < (int) $nginx[1] * 1048576, 'Stückgröße');
+
     gleich(['max_vms' => 3, 'max_vm_cpu' => 0, 'max_vm_memory_mb' => 1024, 'max_vm_disk_gb' => 20], \Sernuvio\Core\VmQuota::limit(['max_vms' => 3], ['max_vms' => 1, 'max_vm_cpu' => 0]), 'Konto vor Paket vor Vorgabe');
 });
 
@@ -2665,6 +2695,7 @@ pruefe('App-Bildschirme: Werkzeuge mit Beispieldaten, ohne Schlüssel und ohne t
         ['vms', '/vms', ['admin' => true, 'support' => ['level' => 'none', 'reason' => 'inside'], 'error' => null, 'ready' => false, 'state' => null, 'quota' => [],
             'vms' => [], 'mayCreate' => false, 'users' => [], 'setupProblem' => '', 'job' => null, 'freeGb' => 50]],
         ['vm', '/vms/7', ['admin' => true, 'vm' => $vm, 'm' => $vmStand['machines'][7], 'state' => $vmStand, 'error' => null]],
+        ['vm', '/vms/7', ['admin' => true, 'vm' => ['image' => 'windows-2025'] + $vm, 'm' => $vmStand['machines'][7], 'state' => $vmStand, 'error' => null]],
         ['vm', '/vms/7', ['admin' => false, 'vm' => $vm, 'm' => null, 'state' => null, 'error' => null]],
         ['games', '/games', ['admin' => true, 'canCreate' => true, 'inventory' => [['identifier' => 'abc', 'internal_id' => 1, 'name' => 'S', 'node' => 'n']], 'servers' => [],
             'eggs' => [['id' => 1, 'name' => 'Spiel']], 'nodes' => [['id' => 2, 'name' => 'Host', 'maintenance' => true]]]],

@@ -74,6 +74,7 @@ Die wichtigsten Schalter:
 sudo ./install.sh --web                      # im Browser zum Durchklicken, mit Mail, Spieleservern usw.
 sudo ./install.sh --yes                      # ohne Rückfragen
 sudo ./install.sh --with-vms                 # dazu virtuelle Maschinen mit Incus (Debian ab 13, Ubuntu ab 24.04)
+sudo sernuvio-vm --iso=/pfad/windows.iso     # Windows Server aufnehmen, statt die ISO-Datei im Panel hochzuladen
 sudo ./install.sh --no-packages              # fehlende Pakete nur benennen
 sudo ./install.sh --panel-host=panel.meine.de  # Oberfläche über einen Hostnamen statt über einen Port
 sudo ./install.sh --panel-port=8443          # Port der Oberfläche (Vorgabe)

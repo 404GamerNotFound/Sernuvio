@@ -17,9 +17,9 @@ final class VmManager
 {
     public const HELPER = '/usr/local/sbin/sernuvio-vm';
     private const SETTINGS = '/etc/sernuvio/vm.ini';
-    public const ERRORS = ['address', 'addresses_full', 'busy', 'cpu', 'disk', 'disk_full', 'exists', 'grow', 'hostname', 'image', 'incus', 'listen', 'memory',
-        'memory_full', 'must_stop', 'no_kvm', 'not_installed', 'password', 'password_failed', 'pool_low', 'ports', 'port_used', 'request',
-        'root', 'snapshot', 'ssh_key', 'start', 'target', 'unknown', 'write'];
+    public const ERRORS = ['address', 'addresses_full', 'busy', 'cpu', 'disk', 'disk_full', 'edition', 'exists', 'grow', 'hostname', 'image', 'incus', 'listen', 'memory',
+        'memory_full', 'must_stop', 'no_kvm', 'not_installed', 'password', 'password_failed', 'password_windows', 'pool_low', 'ports', 'port_used', 'product_key', 'rdp_from', 'request',
+        'root', 'screen', 'snapshot', 'ssh_key', 'start', 'target', 'unknown', 'upload', 'windows_busy', 'windows_missing', 'windows_used', 'write'];
     /** Kunden: so viele Ports und Snapshots je Maschine */
     public const MAX_PORTS = 10;
     public const MAX_SNAPSHOTS = 5;
@@ -122,6 +122,7 @@ final class VmManager
                 'busy' => ($job['state'] ?? '') === 'running',
                 'ports' => array_values(array_map(static fn (array $p): array => ['protocol' => (string) $p['protocol'], 'listen' => (int) $p['listen'], 'target' => (int) $p['target']], (array) ($m['ports'] ?? []))),
                 'snapshots' => array_values(array_map(static fn (array $s): array => ['name' => (string) $s['name'], 'created' => (int) strtotime((string) $s['created_at'])], (array) ($m['snapshots'] ?? []))),
+                'rdp_from' => array_values(array_map('strval', (array) ($m['rdp_from'] ?? []))),
                 'auto' => ($m['auto'] ?? false) === true, 'size' => array_map('intval', array_values((array) ($m['size'] ?? [0, 0, 0]))),
                 'memory_used' => (int) ($m['memory_used'] ?? 0), 'disk_used' => (int) ($m['disk_used'] ?? 0), 'received' => (int) ($m['received'] ?? 0), 'sent' => (int) ($m['sent'] ?? 0),
             ];
@@ -133,8 +134,77 @@ final class VmManager
             'ports' => array_map('intval', array_values((array) ($r['ports'] ?? [0, 0]))),
             'pool' => array_map('intval', array_intersect_key((array) ($r['pool'] ?? []), ['used' => 1, 'total' => 1, 'gb' => 1])) + ['used' => 0, 'total' => 0, 'gb' => 0],
             'memory' => array_map('intval', array_intersect_key((array) ($r['memory'] ?? []), ['total' => 1, 'reserve' => 1])) + ['total' => 0, 'reserve' => 0],
-            'machines' => $maschinen,
+            'machines' => $maschinen, 'windows' => self::normalizeWindows((array) ($r['windows'] ?? [])),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $w
+     * @return array{supported: bool, isos: array<string, array{language: string, eval: bool, size: int, editions: array<int, string>, default: int}>, busy: bool, step: string, error: string}
+     */
+    private static function normalizeWindows(array $w): array
+    {
+        $isos = [];
+        foreach (array_keys(VmCatalog::WINDOWS) as $id) {
+            $i = $w['isos'][$id] ?? null;
+            $editionen = [];
+            $vorgabe = 0;
+            foreach (is_array($i) ? (array) ($i['editions'] ?? []) : [] as $e) {
+                $editionen[(int) $e['index']] = (string) $e['name'];
+                // Die erste mit Bedienoberfläche: Ohne sie zeigt Windows nur eine Eingabezeile
+                $vorgabe = $vorgabe ?: (($e['core'] ?? false) === true ? 0 : (int) $e['index']);
+            }
+            if ($editionen !== []) {
+                $isos[$id] = ['language' => (string) ($i['language'] ?? ''), 'eval' => ($i['eval'] ?? false) === true, 'size' => (int) ($i['size'] ?? 0), 'editions' => $editionen, 'default' => $vorgabe ?: array_key_first($editionen)];
+            }
+        }
+        $job = (array) ($w['job'] ?? []);
+
+        return ['supported' => ($w['supported'] ?? false) === true, 'isos' => $isos, 'busy' => ($job['state'] ?? '') === 'running', 'step' => (string) ($job['step'] ?? ''),
+            'error' => ($job['state'] ?? '') === 'failed' ? (string) ($job['error'] ?? '') : ''];
+    }
+
+    /** Windows gibt nur ein Administrator frei: Ob seine Lizenz das Vermieten an Kunden deckt, muss er wissen. */
+    public static function mayUseWindows(array $user, array $stand): bool
+    {
+        return Role::isAdmin((string) ($user['role'] ?? '')) && $stand['kvm'] && $stand['windows']['supported'];
+    }
+
+    public static function importWindows(string $upload): void
+    {
+        self::call(['action' => 'windows-import', 'upload' => $upload]);
+    }
+
+    public static function deleteWindows(string $image): void
+    {
+        self::call(['action' => 'windows-delete', 'image' => $image]);
+        AuditLog::record('vm_windows_deleted', VmCatalog::name($image));
+    }
+
+    /**
+     * Bild der Maschine, vorher die Eingaben aus dem Browser.
+     *
+     * @param list<mixed> $events
+     * @return array{id: string, width?: int, height?: int, png?: string}
+     */
+    public static function screen(array $vm, array $events, string $since): array
+    {
+        $r = self::call(['action' => 'screen', 'id' => (int) $vm['id'], 'events' => array_slice($events, 0, 100), 'since' => $since]);
+
+        return ['id' => (string) ($r['id'] ?? '')] + (isset($r['png']) ? ['width' => (int) $r['width'], 'height' => (int) $r['height'], 'png' => (string) $r['png']] : []);
+    }
+
+    /** Wer von außen auf den Remotedesktop darf. */
+    public static function desktop(array $vm, string $from): void
+    {
+        self::call(['action' => 'desktop', 'id' => (int) $vm['id'], 'rdp_from' => self::sources($from)]);
+        AuditLog::record('vm_desktop', (string) $vm['name'], mb_substr($from, 0, 200));
+    }
+
+    /** @return list<string> */
+    private static function sources(string $text): array
+    {
+        return array_values(array_filter(preg_split('/[\s,;]+/', $text) ?: [], static fn (string $z): bool => $z !== ''));
     }
 
     /**
@@ -186,7 +256,8 @@ final class VmManager
         if (!self::mayCreate($user)) {
             throw new RuntimeException(t('vms.not_allowed'));
         }
-        $vm = self::input($input) + self::access($input);
+        $vm = self::input($input);
+        $vm += self::access($input, $vm['image'], Role::isAdmin((string) $user['role']));
         $besitzer = Role::isAdmin((string) $user['role']) ? ($ownerId > 0 ? (new UserRepository())->find($ownerId) : null) : $user;
 
         return self::locked(static function () use ($vm, $besitzer): int {
@@ -210,9 +281,10 @@ final class VmManager
     }
 
     /** Neu aufsetzen: Alles in der Maschine ist weg, Adresse, Ports und Größe bleiben. Auch der Weg nach einer gescheiterten Anlage. */
-    public static function rebuild(array $vm, array $input): void
+    public static function rebuild(array $vm, array $input, bool $admin): void
     {
-        $neu = self::input(['name' => $vm['name'], 'type' => $vm['type'], 'cpu' => $vm['cpu'], 'memory_mb' => $vm['memory_mb'], 'disk_gb' => $vm['disk_gb'], 'image' => $input['image'] ?? $vm['image']]) + self::access($input);
+        $neu = self::input(['name' => $vm['name'], 'type' => $vm['type'], 'cpu' => $vm['cpu'], 'memory_mb' => $vm['memory_mb'], 'disk_gb' => $vm['disk_gb'], 'image' => $input['image'] ?? $vm['image']]);
+        $neu += self::access($input, $neu['image'], $admin);
         self::call(self::order('rebuild', (int) $vm['id'], $neu));
         (new VmRepository())->setImage((int) $vm['id'], $neu['type'], $neu['image']);
         AuditLog::record('vm_rebuilt', (string) $vm['name'], VmCatalog::name($neu['image']));
@@ -357,11 +429,12 @@ final class VmManager
      */
     public static function input(array $i): array
     {
-        $vm = ['name' => strtolower(trim((string) ($i['name'] ?? ''))), 'type' => ($i['type'] ?? '') === 'container' ? 'container' : 'vm', 'image' => (string) ($i['image'] ?? ''),
+        $vm = ['name' => strtolower(trim((string) ($i['name'] ?? ''))), 'type' => ($i['type'] ?? '') === 'container' && !VmCatalog::isWindows((string) ($i['image'] ?? '')) ? 'container' : 'vm', 'image' => (string) ($i['image'] ?? ''),
             'cpu' => (int) ($i['cpu'] ?? 0), 'memory_mb' => (int) ($i['memory_mb'] ?? 0), 'disk_gb' => (int) ($i['disk_gb'] ?? 0)];
         $fehler = match (true) {
             preg_match('/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/D', $vm['name']) !== 1 => 'hostname',
-            !isset(VmCatalog::IMAGES[$vm['image']]) => 'image',
+            !isset(VmCatalog::IMAGES[$vm['image']]) && !VmCatalog::isWindows($vm['image']) => 'image',
+            VmCatalog::isWindows($vm['image']) && ($vm['memory_mb'] < VmCatalog::WINDOWS_MIN_MEMORY || $vm['disk_gb'] < VmCatalog::WINDOWS_MIN_DISK) => 'windows_small',
             $vm['cpu'] < 1 || $vm['cpu'] > 128 => 'cpu',
             $vm['memory_mb'] < 256 || $vm['memory_mb'] > 1048576 => 'memory',
             $vm['disk_gb'] < 5 || $vm['disk_gb'] > 65536 => 'disk',
@@ -374,9 +447,18 @@ final class VmManager
         return $vm;
     }
 
-    /** @param array<string, mixed> $i @return array{password: string, ssh_keys: list<string>} */
-    private static function access(array $i): array
+    /** @param array<string, mixed> $i @return array<string, mixed> Angaben für order() */
+    private static function access(array $i, string $image, bool $admin): array
     {
+        if (VmCatalog::isWindows($image)) {
+            if (!$admin) {
+                throw new RuntimeException(t('vms.error.image'));
+            }
+
+            // Windows setzt das Kennwort selbst und braucht es im Klartext; der Helfer löscht es nach der Einrichtung
+            return ['password' => (string) ($i['password'] ?? ''), 'edition' => (int) ($i['edition'] ?? 0), 'product_key' => strtoupper(trim((string) ($i['product_key'] ?? '')))]
+                + (isset($i['rdp_from']) ? ['rdp_from' => self::sources((string) $i['rdp_from'])] : []);
+        }
         $keys = array_values(array_filter(array_map('trim', preg_split('/\R/', (string) ($i['ssh_keys'] ?? '')) ?: []), static fn (string $z): bool => $z !== ''));
 
         return ['password' => self::hash((string) ($i['password'] ?? '')), 'ssh_keys' => $keys];
@@ -395,7 +477,7 @@ final class VmManager
     private static function order(string $action, int $id, array $vm): array
     {
         return ['action' => $action, 'id' => $id, 'type' => $vm['type'], 'image' => $vm['image'], 'hostname' => $vm['name'], 'cpu' => $vm['cpu'],
-            'memory' => $vm['memory_mb'], 'disk' => $vm['disk_gb'], 'password' => $vm['password'], 'ssh_keys' => $vm['ssh_keys']];
+            'memory' => $vm['memory_mb'], 'disk' => $vm['disk_gb']] + array_intersect_key($vm, ['password' => 1, 'ssh_keys' => 1, 'edition' => 1, 'product_key' => 1, 'rdp_from' => 1]);
     }
 
     /** Prüfen und Reservieren gehören zusammen, sonst überziehen zwei gleichzeitige Anfragen das Kontingent. */
@@ -419,7 +501,7 @@ final class VmManager
             throw new RuntimeException(t('vms.error.not_installed'));
         }
         $r = ProcessRunner::run(['sudo', '-n', self::HELPER], null, ['PATH' => '/usr/sbin:/usr/bin:/sbin:/bin', 'SERNUVIO_VM' => json_encode($auftrag, JSON_THROW_ON_ERROR)],
-            60, 4194304, t('vms.error.start'));
+            60, 16777216, t('vms.error.start'));
         $daten = json_decode(trim($r['output']), true);
         if (!is_array($daten)) {
             throw new RuntimeException(t('vms.no_answer') . ' ' . mb_substr(trim($r['output']), 0, 300));

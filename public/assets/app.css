@@ -824,6 +824,23 @@ details[open] > .sv-row .sv-row-arrow {
     }
 }
 
+/* Bildschirm einer Maschine mit Windows (vms.js) */
+.sv-vm-screen {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+    background: #000;
+    border-radius: var(--bs-border-radius);
+    cursor: default;
+    user-select: none;
+}
+
+.sv-vm-screen:focus {
+    outline: 2px solid var(--sv-brand, var(--bs-primary));
+    outline-offset: 2px;
+}
+
 /* --- Composer ----------------------------------------------------------- */
 
 .sv-job-log {

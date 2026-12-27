@@ -105,8 +105,8 @@ trait AppVmScreens
                 $frei ? self::button(self::act(t('vms.resize'), $path . '/size', [], [
                     self::field('cpu', t('vms.cpu'), 'number', (int) $vm['cpu'], required: true), self::field('memory_mb', t('vms.memory'), 'number', (int) $vm['memory_mb'], required: true),
                     self::field('disk_gb', t('vms.disk'), 'number', (int) $vm['disk_gb'], t('vms.resize_intro_' . $vm['type']), required: true)], icon: 'settings')) : null,
-                $laeuft ? self::button(self::act(t('vms.password_heading'), $path . '/password', [], [self::field('password', t('vms.root_password'), 'secure', required: true)], icon: 'key')) : null,
-                $m === null || $m['busy'] ? null : self::button(self::act(t('vms.rebuild'), $path . '/rebuild', [], [self::field('image', t('vms.image'), 'select', (string) $vm['image'], t('vms.rebuild_intro'), VmCatalog::IMAGES), ...self::vmAccess(), $bestaetigen], destructive: true, icon: 'refresh')),
+                $laeuft && !VmCatalog::isWindows((string) $vm['image']) ? self::button(self::act(t('vms.password_heading'), $path . '/password', [], [self::field('password', t('vms.root_password'), 'secure', required: true)], icon: 'key')) : null,
+                $m === null || $m['busy'] || VmCatalog::isWindows((string) $vm['image']) ? null : self::button(self::act(t('vms.rebuild'), $path . '/rebuild', [], [self::field('image', t('vms.image'), 'select', (string) $vm['image'], t('vms.rebuild_intro'), VmCatalog::IMAGES), ...self::vmAccess(), $bestaetigen], destructive: true, icon: 'refresh')),
                 self::button(self::act(t('vms.delete'), $path . '/delete', [], [$bestaetigen], destructive: true, icon: 'delete')),
             ], t('vms.responsibility')),
         ]);

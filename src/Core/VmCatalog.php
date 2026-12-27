@@ -20,8 +20,23 @@ final class VmCatalog
         'rockylinux-9' => 'Rocky Linux 9',
     ];
 
+    /** Nur mit einer ISO-Datei des Betreibers (VmWindows). Kennungen wie WINDOWS im root-Helfer. */
+    public const WINDOWS = [
+        'windows-2025' => 'Windows Server 2025',
+        'windows-2022' => 'Windows Server 2022',
+        'windows-2019' => 'Windows Server 2019',
+        'windows-2016' => 'Windows Server 2016',
+    ];
+    public const WINDOWS_MIN_MEMORY = 2048;
+    public const WINDOWS_MIN_DISK = 32;
+
+    public static function isWindows(string $image): bool
+    {
+        return isset(self::WINDOWS[$image]);
+    }
+
     public static function name(string $image): string
     {
-        return self::IMAGES[$image] ?? $image;
+        return self::IMAGES[$image] ?? self::WINDOWS[$image] ?? $image;
     }
 }

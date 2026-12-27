@@ -13,16 +13,18 @@ use Sernuvio\Core\Response;
 use Sernuvio\Core\Terminal;
 use Sernuvio\Core\UpdateManager;
 use Sernuvio\Core\View;
+use Sernuvio\Core\VmCatalog;
 use Sernuvio\Core\VmManager;
 use Sernuvio\Core\VmQuota;
 use Sernuvio\Core\VmSupport;
+use Sernuvio\Core\VmWindows;
 use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Repositories\VmRepository;
 
 /** Virtuelle Maschinen: Kunden sehen und bedienen ihre eigenen, Administratoren alle. */
 final class VmController
 {
-    private const TABS = ['overview', 'console', 'network', 'snapshots', 'settings'];
+    private const TABS = ['overview', 'console', 'screen', 'network', 'snapshots', 'settings'];
 
     public function index(array $params = []): void
     {
@@ -59,7 +61,78 @@ final class VmController
             'job' => $job,
             'setupProblem' => !$admin || $bereit ? '' : self::setupProblem(),
             'freeGb' => $admin ? VmManager::freeGb() : 0,
+            'windows' => $stand !== null && VmManager::mayUseWindows($user, $stand),
+            'myAddress' => self::myAddress(),
+            'scripts' => ['/assets/vms.js'],
         ]);
+    }
+
+    /** Vorschlag für den Remotedesktop: die Adresse, von der man gerade kommt. */
+    private static function myAddress(): string
+    {
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+
+        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false ? $ip : '';
+    }
+
+    /** Ein Schritt des Uploads der ISO-Datei: start, chunk oder finish. */
+    public function windowsUpload(array $params = []): void
+    {
+        // Ein Stück braucht seine Zeit; andere Seiten derselben Sitzung sollen nicht warten
+        session_write_close();
+        try {
+            Response::json(match (Input::text('step')) {
+                'start' => VmWindows::start(Input::text('name'), Input::int('size')),
+                'chunk' => ['offset' => VmWindows::append(Input::text('id'), Input::int('offset'), self::uploaded())],
+                'finish' => (static function (): array {
+                    VmWindows::finish(Input::text('id'), Input::int('size'));
+
+                    return ['done' => true];
+                })(),
+                default => throw new RuntimeException(t('vms.error.request')),
+            });
+        } catch (RuntimeException $e) {
+            Response::json(['error' => $e->getMessage()], 409);
+        }
+    }
+
+    private static function uploaded(): string
+    {
+        $datei = $_FILES['data'] ?? null;
+        if (!is_array($datei) || ($datei['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($datei['tmp_name']) || !is_uploaded_file($datei['tmp_name'])) {
+            throw new RuntimeException(t('vms.windows_upload_failed'));
+        }
+
+        return $datei['tmp_name'];
+    }
+
+    public function windowsDelete(array $params = []): void
+    {
+        $this->run('/vms#vm-windows', static fn () => VmManager::deleteWindows(Input::text('image')), 'vms.windows_deleted');
+    }
+
+    public function screen(array $params = []): void
+    {
+        $user = Auth::user();
+        $vm = $user === null ? null : VmManager::find((int) ($params['id'] ?? 0), $user);
+        if ($vm === null || !VmCatalog::isWindows((string) $vm['image'])) {
+            Response::json(['error' => t('vms.error.unknown')], 404);
+
+            return;
+        }
+        session_write_close();
+        $eingaben = json_decode(Input::raw('events'), true, 4);
+        try {
+            Response::json(VmManager::screen($vm, is_array($eingaben) ? array_values($eingaben) : [], Input::text('since')));
+        } catch (RuntimeException $e) {
+            Response::json(['error' => $e->getMessage()], 409);
+        }
+    }
+
+    public function desktop(array $params = []): void
+    {
+        $vm = $this->vm($params);
+        $this->run($this->tab($vm, 'network'), static fn () => VmManager::desktop($vm, Input::raw('rdp_from')), 'vms.saved');
     }
 
     private static function setupProblem(): string
@@ -99,7 +172,7 @@ final class VmController
             $id = VmManager::create((array) Auth::user(), self::form(), Input::int('owner_id'));
         } catch (RuntimeException $e) {
             // Die Eingaben nicht verlieren; das Kennwort bleibt draußen
-            $_SESSION['vm_form'] = array_diff_key(self::form(), ['password' => 1]);
+            $_SESSION['vm_form'] = array_diff_key(self::form(), ['password' => 1, 'product_key' => 1]);
             Flash::set('error', $e->getMessage());
             Response::redirect('/vms#vm-create');
         }
@@ -119,12 +192,15 @@ final class VmController
             $fehler = $e->getMessage();
         }
         $m = $stand['machines'][(int) $vm['id']] ?? null;
+        // Linux hat eine Textkonsole, Windows einen Bildschirm
+        $windows = VmCatalog::isWindows((string) $vm['image']);
+        $tab = in_array($tab, ['console', 'screen'], true) ? ($windows ? 'screen' : 'console') : $tab;
         if ($stand !== null && (int) $vm['deleting'] === 1 && $m === null) {
             Flash::set('success', t('vms.deleted'));
             Response::redirect('/vms');
         }
         $terminal = $tab === 'console' ? ['styles' => ['/assets/vendor/xterm.css'],
-            'scripts' => ['/assets/vendor/xterm.js', '/assets/vendor/xterm-addon-fit.js', '/assets/terminal.js']] : [];
+            'scripts' => ['/assets/vendor/xterm.js', '/assets/vendor/xterm-addon-fit.js', '/assets/terminal.js']] : ['scripts' => ['/assets/vms.js']];
 
         View::render('vms/show', [
             'title' => (string) $vm['name'],
@@ -135,6 +211,8 @@ final class VmController
             'state' => $stand,
             'error' => $fehler,
             'tab' => $tab,
+            'windows' => $stand !== null && VmManager::mayUseWindows((array) Auth::user(), $stand),
+            'myAddress' => self::myAddress(),
             'users' => Auth::isAdmin() && $tab === 'settings' ? (new UserRepository())->all() : [],
         ] + $terminal);
     }
@@ -154,7 +232,7 @@ final class VmController
     public function rebuild(array $params = []): void
     {
         $vm = $this->confirmed($params);
-        $this->run('/vms/' . $vm['id'], static fn () => VmManager::rebuild($vm, self::form()), 'vms.creating');
+        $this->run('/vms/' . $vm['id'], static fn () => VmManager::rebuild($vm, self::form(), Auth::isAdmin()), 'vms.creating');
     }
 
     public function password(array $params = []): void
@@ -229,7 +307,7 @@ final class VmController
     {
         return ['name' => Input::text('name'), 'type' => Input::text('type'), 'image' => Input::text('image'), 'cpu' => Input::int('cpu'),
             'memory_mb' => Input::int('memory_mb'), 'disk_gb' => Input::int('disk_gb'), 'password' => Input::raw('password'), 'ssh_keys' => Input::raw('ssh_keys'),
-            'owner_id' => Input::int('owner_id')];
+            'owner_id' => Input::int('owner_id'), 'edition' => Input::int('edition'), 'product_key' => Input::text('product_key'), 'rdp_from' => Input::raw('rdp_from')];
     }
 
     /** Fremde und nicht vorhandene Maschinen sehen gleich aus. @return array<string, mixed> */

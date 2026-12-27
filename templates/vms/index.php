@@ -11,6 +11,7 @@
  * @var list<array<string, mixed>> $users
  * @var ?array<string, mixed> $job Einrichtung
  * @var string $setupProblem @var int $freeGb
+ * @var bool $windows darf Windows anlegen @var string $myAddress
  */
 use Sernuvio\Core\UpdateManager;
 use Sernuvio\Core\View;
@@ -19,11 +20,13 @@ use Sernuvio\Core\VmSupport;
 
 $a = $_SESSION['vm_form'] ?? [];
 unset($_SESSION['vm_form']);
-$a += ['name' => '', 'type' => 'vm', 'image' => 'debian-13', 'cpu' => 1, 'memory_mb' => 1024, 'disk_gb' => 10, 'ssh_keys' => '', 'owner_id' => 0];
+$a += ['name' => '', 'type' => 'vm', 'image' => 'debian-13', 'cpu' => 1, 'memory_mb' => 1024, 'disk_gb' => 10, 'ssh_keys' => '', 'owner_id' => 0, 'rdp_from' => $myAddress];
+$isos = $windows ? $state['windows']['isos'] : [];
+$vorbereitung = $windows && $state['windows']['busy'];
 $rest = static fn (string $feld): ?int => empty($quota[$feld]['limit']) ? null : max(0, $quota[$feld]['limit'] - $quota[$feld]['used']);
 $voll = !$admin && ($rest('max_vms') === 0 || $rest('max_vm_cpu') === 0 || ($rest('max_vm_memory_mb') ?? 256) < 256 || ($rest('max_vm_disk_gb') ?? 5) < 5);
 $laeuft = $job !== null && in_array($job['status'], [UpdateManager::JOB_PENDING, UpdateManager::JOB_RUNNING], true);
-$beschaeftigt = $laeuft || array_filter($vms, static fn (array $v): bool => $state['machines'][(int) $v['id']]['busy'] ?? false) !== [];
+$beschaeftigt = $laeuft || $vorbereitung || array_filter($vms, static fn (array $v): bool => $state['machines'][(int) $v['id']]['busy'] ?? false) !== [];
 $max = static fn (?int $wert): string => $wert === null ? '' : ' max="' . $wert . '"';
 ?>
 <div class="mb-4"<?= $beschaeftigt ? ' data-sv-poll="5"' : '' ?>>
@@ -86,7 +89,7 @@ $max = static fn (?int $wert): string => $wert === null ? '' : ' max="' . $wert 
     <?php if ($mayCreate && $voll): ?><div class="card-body border-bottom small text-secondary"><?= e(t('vms.quota_full')) ?></div><?php endif; ?>
     <?php if ($mayCreate && !$voll): ?>
     <div class="collapse<?= $a['name'] !== '' ? ' show' : '' ?>" id="vm-create">
-        <form method="post" action="/vms" class="card-body border-bottom">
+        <form method="post" action="/vms" class="card-body border-bottom" data-sv-vm-form>
             <?= csrf_field() ?>
             <div class="row g-3">
                 <div class="col-12 col-md-6">
@@ -98,10 +101,22 @@ $max = static fn (?int $wert): string => $wert === null ? '' : ' max="' . $wert 
                     <label class="form-label" for="vm-image"><?= e(t('vms.image')) ?></label>
                     <select class="form-select" id="vm-image" name="image">
                         <?php foreach (VmCatalog::IMAGES as $kennung => $name): ?><option value="<?= e($kennung) ?>"<?= $kennung === $a['image'] ? ' selected' : '' ?>><?= e($name) ?></option><?php endforeach; ?>
+                        <?php foreach ($isos as $kennung => $i): ?><option value="<?= e($kennung) ?>"<?= $kennung === $a['image'] ? ' selected' : '' ?>><?= e(VmCatalog::name($kennung) . ' (' . $i['language'] . ')') ?></option><?php endforeach; ?>
+                        <?php if ($windows && $isos === []): ?><option value="windows"><?= e(t('vms.windows_option')) ?></option><?php endif; ?>
                     </select>
                 </div>
+                <?php if ($windows && $isos === []): ?>
+                <div class="col-12 d-none" data-sv-os="missing"><div class="alert alert-info mb-0">
+                    <p class="fw-medium mb-1"><?= e(t('vms.windows_need_iso')) ?></p>
+                    <p><?= e(t('vms.windows_license')) ?></p>
+                    <p><a href="https://www.microsoft.com/evalcenter/evaluate-windows-server-2025" target="_blank" rel="noopener noreferrer"><?= e(t('vms.windows_download')) ?></a></p>
+                    <?php if ($vorbereitung): ?><p class="mb-0"><?= e(t('vms.windows_preparing')) ?></p><?php else: ?><?= View::partial('vms/windows-upload', ['busy' => false]) ?><?php endif; ?>
+                </div></div>
+                <?php elseif ($windows): ?>
+                <div class="col-12 d-none small text-secondary" data-sv-os="windows"><?= e(t('vms.windows_install_hint')) ?></div>
+                <?php endif; ?>
                 <?php if ($support['level'] === VmSupport::FULL): ?>
-                <fieldset class="col-12">
+                <fieldset class="col-12" data-sv-os="linux">
                     <legend class="form-label fs-6 mb-1"><?= e(t('vms.type')) ?></legend>
                     <?php foreach (['vm', 'container'] as $typ): ?>
                         <div class="form-check">
@@ -114,28 +129,29 @@ $max = static fn (?int $wert): string => $wert === null ? '' : ' max="' . $wert 
                     <input type="hidden" name="type" value="container">
                     <?php if (!$admin): ?><div class="col-12 small text-secondary"><?= e(t('vms.only_containers')) ?></div><?php endif; ?>
                 <?php endif; ?>
-                <div class="col-12 col-sm-4">
+                <div class="col-12 col-sm-4" data-sv-os="any">
                     <label class="form-label" for="vm-cpu"><?= e(t('vms.cpu')) ?></label>
                     <input class="form-control" type="number" id="vm-cpu" name="cpu" min="1"<?= $max($rest('max_vm_cpu') ?? 128) ?> value="<?= (int) $a['cpu'] ?>" required>
                 </div>
-                <div class="col-12 col-sm-4">
+                <div class="col-12 col-sm-4" data-sv-os="any">
                     <label class="form-label" for="vm-memory"><?= e(t('vms.memory')) ?></label>
                     <input class="form-control" type="number" id="vm-memory" name="memory_mb" min="256"<?= $max($rest('max_vm_memory_mb') ?? ($free['memory_mb'] ?? null)) ?> value="<?= (int) min($a['memory_mb'], $rest('max_vm_memory_mb') ?? $a['memory_mb']) ?>" required>
                     <?php if ($free !== null): ?><div class="form-text"><?= e(t('vms.free', ['value' => bytes_text($free['memory_mb'] * 1048576)])) ?></div><?php endif; ?>
                 </div>
-                <div class="col-12 col-sm-4">
+                <div class="col-12 col-sm-4" data-sv-os="any">
                     <label class="form-label" for="vm-disk"><?= e(t('vms.disk')) ?></label>
                     <input class="form-control" type="number" id="vm-disk" name="disk_gb" min="5"<?= $max($rest('max_vm_disk_gb') ?? ($free['disk_gb'] ?? null)) ?> value="<?= (int) min($a['disk_gb'], $rest('max_vm_disk_gb') ?? $a['disk_gb']) ?>" required>
                     <?php if ($free !== null): ?><div class="form-text"><?= e(t('vms.free', ['value' => $free['disk_gb'] . ' GB'])) ?></div><?php endif; ?>
                 </div>
                 <?= View::partial('vms/access', ['id' => 'vm', 'keys' => (string) $a['ssh_keys']]) ?>
+                <?php if ($isos !== []): ?><?= View::partial('vms/windows-fields', ['id' => 'vm', 'isos' => $isos, 'from' => (string) $a['rdp_from']]) ?><?php endif; ?>
                 <?php if ($admin): ?>
                 <div class="col-12 col-md-6">
                     <label class="form-label" for="vm-owner"><?= e(t('vms.owner')) ?></label>
                     <?= View::partial('vms/owner', ['id' => 'vm-owner', 'users' => $users, 'selected' => (int) $a['owner_id']]) ?>
                 </div>
                 <?php endif; ?>
-                <div class="col-12"><button class="btn btn-primary" type="submit"><?= e(t('vms.create')) ?></button></div>
+                <div class="col-12" data-sv-os="any"><button class="btn btn-primary" type="submit"><?= e(t('vms.create')) ?></button></div>
             </div>
         </form>
     </div>
@@ -168,6 +184,29 @@ $max = static fn (?int $wert): string => $wert === null ? '' : ' max="' . $wert 
             <div class="col-6 col-lg-3"><div class="small text-secondary"><?= e(t('vms.quota_' . $feld)) ?></div>
                 <div class="fw-medium"><?= e($wert['used'] . ($wert['limit'] > 0 ? ' / ' . $wert['limit'] : '')) ?></div></div>
         <?php endforeach; ?>
+    </div>
+</section>
+<?php endif; ?>
+
+<?php if ($windows && ($isos !== [] || $vorbereitung || $state['windows']['error'] !== '')): $w = $state['windows']; ?>
+<section class="card mb-4" id="vm-windows">
+    <div class="card-header bg-transparent"><h2 class="h5 mb-0"><?= e(t('vms.windows_heading')) ?></h2></div>
+    <div class="card-body">
+        <?php if ($vorbereitung): ?>
+            <p class="d-flex gap-2" role="status"><span class="spinner-border spinner-border-sm mt-1 flex-shrink-0" aria-hidden="true"></span><span><?= e(t('vms.windows_step_' . (in_array($w['step'], ['packages', 'read', 'drivers', 'build'], true) ? $w['step'] : 'prepare'))) ?> <span class="d-block small text-secondary"><?= e(t('vms.windows_preparing')) ?></span></span></p>
+        <?php elseif ($w['error'] !== ''): ?>
+            <div class="alert alert-danger" role="alert"><p class="fw-medium mb-1"><?= e(t('vms.windows_failed')) ?></p><p class="small mb-0 text-break"><?= e(in_array($w['error'], ['not_windows', 'not_x64', 'in_use', 'interrupted'], true) ? t('vms.windows_error_' . $w['error']) : $w['error']) ?></p></div>
+        <?php endif; ?>
+        <?php if ($isos !== []): ?>
+        <ul class="list-group mb-3">
+            <?php foreach ($isos as $kennung => $i): ?>
+                <li class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><span><span class="fw-medium"><?= e(VmCatalog::name($kennung)) ?></span> <span class="small text-secondary"><?= e($i['language'] . ' · ' . bytes_text($i['size']) . ($i['eval'] ? ' · ' . t('vms.windows_eval') : '')) ?></span></span>
+                    <form method="post" action="/vms/windows/delete" data-sv-confirm="<?= e(t('vms.windows_delete_confirm')) ?>"><?= csrf_field() ?><input type="hidden" name="image" value="<?= e($kennung) ?>"><button class="btn btn-sm btn-outline-danger" type="submit"><?= e(t('common.delete')) ?></button></form></li>
+            <?php endforeach; ?>
+        </ul>
+        <p class="small text-secondary"><?= e(t('vms.windows_license')) ?></p>
+        <?= View::partial('vms/windows-upload', ['busy' => $vorbereitung]) ?>
+        <?php endif; ?>
     </div>
 </section>
 <?php endif; ?>

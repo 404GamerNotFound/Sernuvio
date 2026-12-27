@@ -254,6 +254,7 @@ if (!$dryRun) {
 if (!$dryRun && (int) $now->format('i') % 5 === 0 && \Sernuvio\Core\VmManager::ready()) {
     try {
         \Sernuvio\Core\VmManager::status();
+        \Sernuvio\Core\VmWindows::prune();
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Virtuelle Maschinen: ' . $fehler->getMessage() . "\n");
     }
