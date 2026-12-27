@@ -42,4 +42,10 @@ final class SteamRepository extends Repository
     {
         $this->execute('DELETE FROM steam_servers WHERE id = ?', [$id]);
     }
+
+    /** Wie viele es sind, für die Meldung an sernuvio.de (UsageReport). */
+    public function total(): int
+    {
+        return (int) $this->fetchOne('SELECT COUNT(*) AS n FROM steam_servers WHERE deleting = 0')['n'];
+    }
 }

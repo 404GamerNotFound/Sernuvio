@@ -35,8 +35,9 @@ if ($typ === 'opensource'): ?>
         <?php if ($report !== null): ?>
             <dl class="row small">
                 <dt class="col-sm-4 fw-normal text-secondary"><?= e(t('usage_report.id')) ?></dt><dd class="col-sm-8"><?= e(t('usage_report.id_text')) ?></dd>
-                <?php foreach (['version' => 'Sernuvio', 'os' => t('usage_report.os'), 'php' => 'PHP', 'webserver' => t('usage_report.webserver'), 'servers' => t('usage_report.servers')] as $feld => $name): ?>
-                    <dt class="col-sm-4 fw-normal text-secondary"><?= e($name) ?></dt><dd class="col-sm-8 sv-mono"><?= e((string) $report[$feld]) ?></dd>
+                <?php foreach (['version' => 'Sernuvio', 'os' => t('usage_report.os'), 'php' => 'PHP', 'webserver' => t('usage_report.webserver'), 'servers' => t('usage_report.servers'),
+                    'websites' => t('usage_report.websites'), 'game_servers' => t('usage_report.game_servers'), 'vms' => t('usage_report.vms')] as $feld => $name): ?>
+                    <dt class="col-sm-4 fw-normal text-secondary"><?= e($name) ?></dt><dd class="col-sm-8 sv-mono"><?= e((string) ($report[$feld] ?? '–')) ?></dd>
                 <?php endforeach; ?>
             </dl>
         <?php endif; ?>

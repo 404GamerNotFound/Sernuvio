@@ -254,7 +254,7 @@ final class GameServerManager
             if ($nodeId > 0) {
                 $parameters['allocation'] = $this->selectAllocation($client, $nodeId, $einstellungen, $memory, $disk);
             }
-            $response = $client->post('/api/application/servers', self::payload($parameters));
+            $response = self::order($client, self::payload($parameters), true);
             $record = $this->serverRecord($response, $record);
             $this->repository->insertServer($record);
 
@@ -294,10 +294,35 @@ final class GameServerManager
         });
     }
 
+    /**
+     * Legt den Server bei Pterodactyl an. Findet es selbst keinen Platz, steht in seiner Antwort nur ein englischer Satz
+     * über „allocations“; daraus wird eine Meldung, die sagt, was zu tun ist. Der Code bleibt, daran hängt submit().
+     */
+    private static function order(PterodactylClient $client, array $payload, bool $admin): array
+    {
+        try {
+            return $client->post('/api/application/servers', $payload);
+        } catch (RuntimeException $failure) {
+            $text = self::deploymentProblem($failure->getMessage(), implode(', ', (array) ($payload['deploy']['port_range'] ?? [])), $admin);
+
+            throw $text === null ? $failure : new RuntimeException($text, $failure->getCode(), $failure);
+        }
+    }
+
+    /** Kunden können weder Ports noch Spielhosts ändern, sie erfahren nur, an wen sie sich wenden. */
+    public static function deploymentProblem(string $message, string $ports, bool $admin): ?string
+    {
+        return match (true) {
+            str_contains($message, 'No allocations satisfying') => t($admin ? 'games.error_no_ports' : 'games.error_full_customer', ['ports' => $ports]),
+            str_contains($message, 'No nodes satisfying') => t($admin ? 'games.error_no_nodes' : 'games.error_full_customer'),
+            default => null,
+        };
+    }
+
     private function submit(PterodactylClient $client, string $external, array $payload, array $record, bool $first): array
     {
         try {
-            $response = $client->post('/api/application/servers', $payload);
+            $response = self::order($client, $payload, false);
         } catch (RuntimeException $failure) {
             // Abgelehnte Neuaufträge haben keinen Server erzeugt. Bei einem
             // Verbindungsabbruch kann derselbe Auftrag beim Panel noch laufen.

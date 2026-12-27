@@ -71,4 +71,10 @@ final class VmRepository extends Repository
     {
         $this->execute('DELETE FROM vms WHERE id = ?', [$id]);
     }
+
+    /** Wie viele es sind, für die Meldung an sernuvio.de (UsageReport). */
+    public function total(): int
+    {
+        return (int) $this->fetchOne('SELECT COUNT(*) AS n FROM vms WHERE deleting = 0')['n'];
+    }
 }

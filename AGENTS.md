@@ -392,8 +392,8 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
   Aus dem root-Helfer `sernuvio-apply` ist sie entfernt.
 - Panels bis 0.15 fragen noch; sernuvio.de antwortet jedem mit einer unbegrenzten Lizenz und speichert nichts (`sales = false` dort).
 - **Stündliche Meldung** (`Core\UsageReport`, `usage_report.enabled`, Vorgabe an, auf Wunsch des Betreibers): zufällige Kennung, Version, System,
-  PHP, Webserver, Zahl der Server im Verbund an `POST /api/v1/report`. Zweck ist nur Sicherheit und Verträglichkeit; **keine weiteren Felder**, vor allem nichts über Webseiten
-  oder Kunden. Erst eine Stunde nach dem Start; die Frist beginnt von
+  PHP, Webserver, Zahl der Server im Verbund an `POST /api/v1/report`, seit 0.30 auf Wunsch des Betreibers auch die Anzahl der Webseiten, Spieleserver (Pterodactyl und Steam) und
+  virtuellen Maschinen, samt denen auf Knoten. **Keine weiteren Felder** ohne ihn zu fragen, nie Domains, Namen oder Kunden. Ein neues Feld gehört auch in die Datenschutzerklärung von sernuvio.de. Erst eine Stunde nach dem Start; die Frist beginnt von
   vorn, wenn `UsageReport::FIELDS` sich ändert; die schon bekannten Felder laufen solange weiter. Abschalten löscht den Eintrag dort (`off`). Knoten melden sich
   nicht. In der Web-Einrichtung nur beim ersten Mal wählbar (`--without-usage-report`).
 - **Quellcode anbieten** (AGPL, Abschnitt 13): Er liegt unter `sernuvio.de/quellcode`, weil das Repository privat ist; `rollout.sh package` baut dafür
@@ -1909,7 +1909,7 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
 - **Anlegen in zwei Schritten:** `/games` wählt das Spiel, `/games/new?egg=…` fragt Name, Größe und die Variablen des Eggs ab. Ohne das scheitert jedes Egg mit leerem
   Pflichtfeld (BeamMP, 27.12.2026: „The Authentication Key variable field is required“). `variables()` liest die Regeln (`required`, `in:`), `environment()` prüft Pflichtfelder;
   alles Weitere prüft Pterodactyl. Kunden sehen und setzen nur Variablen, die das Egg freigibt. Ein offener Auftrag (`game_provisions.payload`) liegt verschlüsselt, weil
-  Schlüssel darin stehen. In der App dieselben Bildschirme (`gameNew`).
+  Schlüssel darin stehen. „No allocations/nodes satisfying …“ übersetzt `deploymentProblem()`. In der App dieselben Bildschirme (`gameNew`).
 - Unter **Pakete → Paket → Funktionen** schaltet `games` die Anlage für Konten mit diesem Paket
   frei. Unter **Benutzer → Konto → Funktionen** kann ein Administrator die Anlage ausdrücklich
   erlauben, sperren oder vom Paket erben lassen. `GameQuota` summiert die zugeteilte Anzahl, den

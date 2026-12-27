@@ -26,7 +26,7 @@ final class NotificationController
         $eingabe = $this->read();
 
         if ($eingabe['error'] !== null) {
-            Flash::set('danger', t($eingabe['error']));
+            Flash::set('error', t($eingabe['error']));
             Response::redirect(self::PATH);
         }
 
@@ -42,7 +42,7 @@ final class NotificationController
             (new NotificationManager())->sendTest();
             Flash::set('success', t('notifications.test_sent'));
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', t('notifications.test_failed', ['error' => $fehler->getMessage()]));
+            Flash::set('error', t('notifications.test_failed', ['error' => $fehler->getMessage()]));
         }
 
         Response::redirect(self::PATH);

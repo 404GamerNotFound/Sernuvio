@@ -3,13 +3,16 @@ declare(strict_types=1);
 
 namespace Sernuvio\Core;
 
+use Sernuvio\Repositories\{GameServerRepository, SteamRepository, VmRepository, WebsiteRepository};
+
 /**
  * Meldung an sernuvio.de, dass dieses Panel läuft: einmal in der Stunde, abschaltbar mit `usage_report.enabled`.
  *
  * Übertragen wird genau das, was payload() liefert, und dasselbe zeigt Einstellungen → Lizenz. Es dient
  * dazu, benutzte Versionen und Systeme mit Sicherheitsupdates zu versorgen. Dazu gehört, wie viele Server
- * zusammenarbeiten: Ihre Fassungen müssen zueinander passen. Keine Domains, Namen,
- * Adressen, Zahlen über Webseiten oder Kunden: Mehr Felder brauchen eine ausdrückliche Entscheidung
+ * zusammenarbeiten: Ihre Fassungen müssen zueinander passen. Seit 0.30 kommt dazu, wie viele Webseiten,
+ * Spieleserver und virtuelle Maschinen das Panel verwaltet, nur als Anzahl. Keine Domains, Namen,
+ * Adressen oder Angaben über Kunden: Mehr Felder brauchen eine ausdrückliche Entscheidung
  * des Betreibers von sernuvio.de (AGENTS.md, „Lizenz“).
  *
  * Nach dem Abschalten schickt das Panel einmal `off` mit seiner Kennung, damit der Eintrag dort
@@ -22,19 +25,33 @@ final class UsageReport
     private const EVERY = 3600;
     private const RETRY = 900;
     /** Namen aus payload(); ein Test vergleicht. */
-    public const FIELDS = ['version', 'php', 'os', 'webserver', 'servers'];
+    public const FIELDS = ['version', 'php', 'os', 'webserver', 'servers', 'websites', 'game_servers', 'vms'];
 
     public static function enabled(): bool
     {
         return App::config('usage_report.enabled', true) === true && !ClusterHosting::isWorker();
     }
 
-    /** @return array{version: string, php: string, os: string, webserver: string, servers: int} */
+    /** @return array{version: string, php: string, os: string, webserver: string, servers: int, websites: ?int, game_servers: ?int, vms: ?int} */
     public static function payload(): array
     {
         return ['version' => Version::NUMBER, 'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
             'os' => self::os((string) @file_get_contents('/etc/os-release')), 'webserver' => Hosting::webserver(),
-            'servers' => self::servers()];
+            'servers' => self::servers(), 'websites' => self::total(static fn (): int => (new WebsiteRepository())->total()),
+            'game_servers' => self::total(static fn (): int => (new GameServerRepository())->total() + (new SteamRepository())->total()),
+            'vms' => self::total(static fn (): int => (new VmRepository())->total())];
+    }
+
+    /** null, wenn sich nicht zählen lässt: Eine 0 wäre eine falsche Angabe. */
+    private static function total(callable $count): ?int
+    {
+        try {
+            return min(999999, $count());
+        } catch (\Throwable $fehler) {
+            error_log('Meldung: ' . $fehler->getMessage());
+
+            return null;
+        }
     }
 
     /** Server, die zusammenarbeiten, dieser eingeschlossen. Einzeln ist es 1. */

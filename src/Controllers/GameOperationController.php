@@ -144,7 +144,7 @@ final class GameOperationController
             }
             Flash::set('success', t('games.operation_ok'));
         } catch (RuntimeException $failure) {
-            Flash::set('danger', $failure->getMessage());
+            Flash::set('error', $failure->getMessage());
         }
 
         Response::redirect($this->url($params['id'], 'files', ['dir' => $directory]));
@@ -204,7 +204,7 @@ final class GameOperationController
             Flash::set('success', t('games.deleted'));
             Response::redirect('/games');
         } catch (RuntimeException $failure) {
-            Flash::set('danger', $failure->getMessage());
+            Flash::set('error', $failure->getMessage());
             Response::redirect($this->url($params['id'], 'settings'));
         }
     }
@@ -221,7 +221,7 @@ final class GameOperationController
             header('Referrer-Policy: no-referrer');
             header('Location: ' . $url, true, 303);
         } catch (RuntimeException $failure) {
-            Flash::set('danger', $failure->getMessage());
+            Flash::set('error', $failure->getMessage());
             Response::redirect($this->url($id, $backup === '' ? 'files' : 'backups'));
         }
     }
@@ -234,7 +234,7 @@ final class GameOperationController
             $operation(new GameOperations(), $id);
             Flash::set('success', t('games.operation_ok'));
         } catch (RuntimeException $failure) {
-            Flash::set('danger', $failure->getMessage());
+            Flash::set('error', $failure->getMessage());
         }
 
         Response::redirect($this->url($id, $tab));

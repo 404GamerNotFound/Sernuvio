@@ -126,4 +126,10 @@ final class GameServerRepository extends Repository
     {
         $this->execute('DELETE FROM game_servers WHERE ptero_server_id = ? AND identifier = ?', [$panelId, $identifier]);
     }
+
+    /** Wie viele es sind, für die Meldung an sernuvio.de (UsageReport). */
+    public function total(): int
+    {
+        return (int) $this->fetchOne('SELECT COUNT(*) AS n FROM game_servers')['n'];
+    }
 }

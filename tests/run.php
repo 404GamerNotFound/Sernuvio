@@ -3055,12 +3055,32 @@ pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static funct
     gleich(['steps' => [['title' => 'Pakete', 'errors' => 0], ['title' => 'Mail', 'errors' => 1]], 'errors' => ['Postfix startet nicht'], 'notes' => ['Hinweis']],
         \Sernuvio\Core\WebSetup::progress($log));
 });
+pruefe('Paket: jede Datei aus deploy/ kommt mit', static function (): void {
+    // Bis 0.29.1 fehlte sernuvio-sync-bridge@.service wegen des @ in jedem Paket, auch im Quellarchiv
+    $wurzel = dirname(__DIR__);
+    $dateien = array_values(array_filter(glob($wurzel . '/deploy/*'), is_file(...)));
+    exec('bash -c ' . escapeshellarg('. "$0"; for f in "$@"; do release_path "$f" || echo "$f"; done') . ' ' . escapeshellarg($wurzel . '/deploy/release-paths.sh') . ' '
+        . implode(' ', array_map(static fn (string $d): string => escapeshellarg('deploy/' . basename($d)), $dateien)), $fehlt);
+    gleich([], $fehlt);
+});
+pruefe('Spieleserver: kein Platz bei Pterodactyl wird erklärt, Fehler sind rot', static function (): void {
+    $f = \Sernuvio\Core\GameServerManager::deploymentProblem(...);
+    $port = 'Das Panel hat abgelehnt: No allocations satisfying the requirements for automatic deployment were found.';
+    wahr(str_contains((string) $f($port, '25565-25665', true), '25565-25665'), 'nennt den Bereich');
+    gleich([t('games.error_full_customer'), t('games.error_no_nodes'), null], [$f($port, '1-2', false),
+        $f('No nodes satisfying the requirements specified for automatic deployment could be found.', '', true), $f('The name field is required.', '', true)]);
+    // „danger“ kennt partials/flash.php nicht und zeigte es als blauen Hinweis
+    foreach (glob(__DIR__ . '/../src/{Controllers,Core}/*.php', GLOB_BRACE) as $datei) {
+        preg_match_all("/Flash::set\\('([a-z]+)'/", (string) file_get_contents($datei), $m);
+        gleich([], array_values(array_diff($m[1], ['success', 'error', 'info', 'output'])), basename($datei));
+    }
+});
 pruefe('Stündliche Meldung: was, wann und wie sie aufhört', static function (): void {
     $r = \Sernuvio\Core\UsageReport::class;
     gleich('ubuntu 26.04', $r::os("NAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\nID=ubuntu\nID_LIKE=debian\n"));
     gleich(['debian 13', 'unknown', 'unknown'], [$r::os("ID=debian\nVERSION_ID=\"13\""), $r::os(''), $r::os('ID="$(id)"')]);
     // Kein weiteres Feld ohne Entscheidung: AGENTS.md, „Lizenz“
-    gleich([['version', 'php', 'os', 'webserver', 'servers'], $r::FIELDS], [$r::FIELDS, array_keys($r::payload())]);
+    gleich([['version', 'php', 'os', 'webserver', 'servers', 'websites', 'game_servers', 'vms'], $r::FIELDS], [$r::FIELDS, array_keys($r::payload())]);
     $a = \Sernuvio\Core\WebSetup::defaults([]);
     wahr($a['usage_report'], 'ab Werk an');
     $schritt = static fn (array $ein, array $fakten): array => \Sernuvio\Core\WebSetup::apply('services', $a, $ein + ['database' => 'none'], $fakten, static fn (): array => [])[0];

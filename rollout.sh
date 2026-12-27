@@ -116,7 +116,7 @@ if [ "$mode" = package ]; then
     # Der ganze Quellcode samt Tests und Bauskripten, für sernuvio.de/quellcode (AGPL-3.0)
     mkdir -p "$work/quelle/sernuvio-$version"
     while IFS= read -r file; do
-        [[ "$file" =~ ^[a-zA-Z0-9._/-]+$ && "$file" != .claude/* && "$file" != *.tmp && "$file" != *.local.* && -f "$root/$file" && ! -L "$root/$file" ]] || continue
+        [[ "$file" =~ ^[a-zA-Z0-9._/@-]+$ && "$file" != .claude/* && "$file" != *.tmp && "$file" != *.local.* && -f "$root/$file" && ! -L "$root/$file" ]] || continue
         mkdir -p "$work/quelle/sernuvio-$version/$(dirname "$file")"
         cp -p "$root/$file" "$work/quelle/sernuvio-$version/$file"
     done < <(git -C "$root" ls-files)

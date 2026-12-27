@@ -123,7 +123,7 @@ final class GameServerController
             AuditLog::record('games_setup', (string) ($mode === GameSetup::NODE ? $antworten['node_host'] : $antworten['game_host']));
             Flash::set('success', t('games.setup_started'));
         } catch (RuntimeException $failure) {
-            Flash::set('danger', $failure->getMessage());
+            Flash::set('error', $failure->getMessage());
         }
         Response::redirect(self::PATH . '#game-setup');
     }
@@ -153,7 +153,7 @@ final class GameServerController
         }
 
         if ($fehler !== null) {
-            Flash::set('danger', t($fehler));
+            Flash::set('error', t($fehler));
             Response::redirect(self::PATH);
         }
 
@@ -169,7 +169,7 @@ final class GameServerController
             ]);
             Flash::set('success', t('games.saved'));
         } catch (RuntimeException $failure) {
-            Flash::set('danger', $failure->getMessage());
+            Flash::set('error', $failure->getMessage());
         }
         Response::redirect(self::PATH);
     }
@@ -186,7 +186,7 @@ final class GameServerController
                 Flash::set('success', t('games.test_ok', ['count' => (string) $anzahl]));
             }
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', t('games.test_failed', ['error' => $fehler->getMessage()]));
+            Flash::set('error', t('games.test_failed', ['error' => $fehler->getMessage()]));
         }
 
         Response::redirect(self::PATH);
@@ -216,7 +216,7 @@ final class GameServerController
                 $nodes = $admin && $settings['location_id'] > 0 ? $manager->nodes($settings['location_id']) : [];
             }
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', $admin ? $fehler->getMessage() : t('games.customer_unavailable'));
+            Flash::set('error', $admin ? $fehler->getMessage() : t('games.customer_unavailable'));
             Response::redirect(self::PATH);
         }
         // Nach einem Fehler steht alles noch da, auch der lange Schlüssel
@@ -251,7 +251,7 @@ final class GameServerController
 
             Flash::set('success', t('games.created', ['identifier' => $ergebnis['identifier']]));
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', $fehler->getMessage());
+            Flash::set('error', $fehler->getMessage());
             if (!AppBridge::active() && $eingabe['egg'] > 0) {
                 $_SESSION['game_create'] = $eingabe;
                 Response::redirect(self::PATH . '/new?egg=' . $eingabe['egg']);
@@ -267,7 +267,7 @@ final class GameServerController
             $result = (new GameServerManager())->retry(Auth::id() ?? 0);
             Flash::set('success', t('games.created', ['identifier' => $result['identifier']]));
         } catch (RuntimeException $failure) {
-            Flash::set('danger', $failure->getMessage());
+            Flash::set('error', $failure->getMessage());
         }
         Response::redirect(self::PATH);
     }

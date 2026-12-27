@@ -253,4 +253,10 @@ final class WebsiteRepository extends Repository
     {
         return $this->execute('DELETE FROM websites WHERE id = ?', [$id]) > 0;
     }
+
+    /** Wie viele es sind, für die Meldung an sernuvio.de (UsageReport). */
+    public function total(): int
+    {
+        return (int) $this->fetchOne('SELECT COUNT(*) AS n FROM websites')['n'];
+    }
 }

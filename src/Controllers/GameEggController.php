@@ -54,7 +54,7 @@ final class GameEggController
         try {
             $egg = GameEggs::egg((int) ($params['nest'] ?? 0), (int) ($params['egg'] ?? 0));
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', $fehler->getMessage());
+            Flash::set('error', $fehler->getMessage());
             Response::redirect(self::PATH);
         }
         View::render('games/egg', [
@@ -82,7 +82,7 @@ final class GameEggController
             }
             GameEggs::remember($user, $plan);
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', $fehler->getMessage());
+            Flash::set('error', $fehler->getMessage());
             Response::redirect(self::PATH . '#egg-import');
         }
         Response::redirect(self::PATH . '#egg-preview');
@@ -108,7 +108,7 @@ final class GameEggController
             AuditLog::record('eggs_imported', (string) $anzahl);
             Flash::set('success', t('eggs.import_started', ['count' => (string) $anzahl]));
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', $fehler->getMessage());
+            Flash::set('error', $fehler->getMessage());
         }
         Response::redirect(self::PATH);
     }
@@ -121,7 +121,7 @@ final class GameEggController
             AuditLog::record('eggs_deleted', implode(', ', array_slice($ids, 0, 20)) . (count($ids) > 20 ? ' …' : ''));
             Flash::set('success', t('eggs.delete_started'));
         } catch (RuntimeException $fehler) {
-            Flash::set('danger', $fehler->getMessage());
+            Flash::set('error', $fehler->getMessage());
         }
         Response::redirect(self::PATH);
     }

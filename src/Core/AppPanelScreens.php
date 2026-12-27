@@ -171,6 +171,9 @@ trait AppPanelScreens
                 self::fact('PHP', (string) $r['php']),
                 self::fact(t('usage_report.webserver'), (string) $r['webserver']),
                 self::fact(t('usage_report.servers'), (string) $r['servers']),
+                self::fact(t('usage_report.websites'), (string) ($r['websites'] ?? '–')),
+                self::fact(t('usage_report.game_servers'), (string) ($r['game_servers'] ?? '–')),
+                self::fact(t('usage_report.vms'), (string) ($r['vms'] ?? '–')),
             ], t($r === null ? 'usage_report.off' : 'usage_report.on')),
             self::section('', [self::link(t('licenses.title'), '/settings/licenses', 'info'), self::link(t('usage_report.change'), '/settings/options?group=general', 'settings')]),
         ]);
