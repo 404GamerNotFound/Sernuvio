@@ -43,6 +43,7 @@
                     <button type="submit" class="btn btn-primary"><?= e(t('dns.create_zone')) ?></button>
                 </div>
             </form>
+            <?php require __DIR__ . '/secondary.php'; ?>
         </div>
 
         <div class="col-12 col-lg-8">
@@ -102,6 +103,8 @@
                         </table>
                     </div>
                 </div>
+
+                <?php require __DIR__ . '/dnssec.php'; ?>
 
                 <form method="post" action="/dns/records" class="card card-body">
                     <?= csrf_field() ?>

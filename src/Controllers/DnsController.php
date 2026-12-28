@@ -10,7 +10,10 @@ use Sernuvio\Core\Auth;
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\CustomerAccess;
 use Sernuvio\Core\DnsActions;
+use Sernuvio\Core\DnsLookup;
 use Sernuvio\Core\DnsRecords;
+use Sernuvio\Core\DnsSecondary;
+use Sernuvio\Core\Dnssec;
 use Sernuvio\Core\DnsTemplates;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
@@ -35,6 +38,8 @@ final class DnsController
         $eintraege = [];
         $aktiv = '';
         $fehler = null;
+        $dnssec = null;
+        $weitere = DnsSecondary::all();
 
         if ($api !== null) {
             try {
@@ -43,6 +48,10 @@ final class DnsController
                 if ($gewaehlt !== null && in_array($gewaehlt, $zonen, true)) {
                     $aktiv = $gewaehlt;
                     $eintraege = DnsRecords::flatten($api->zone($aktiv));
+                    $dns = DnsLookup::fromConfig();
+                    $dnssec = Dnssec::status($api, $aktiv);
+                    $dnssec['state'] = Dnssec::state($dns->canAskServers() ? ($dns->query($aktiv, 'DS')['records'] ?? null) : null, $dnssec['ds']);
+                    $weitere = $weitere === [] ? [] : DnsSecondary::check($aktiv, $dns);
                 }
             } catch (RuntimeException $e) {
                 $fehler = $e->getMessage();
@@ -59,6 +68,10 @@ final class DnsController
             'typen' => DnsRecords::TYPES,
             'standardTtl' => DnsRecords::TTL_DEFAULT,
             'fehler' => $fehler,
+            'dnssec' => $dnssec,
+            'weitere' => $weitere,
+            'weitergabe' => $api === null || !Auth::isAdmin() || DnsSecondary::ready($api),
+            'ipv4' => $this->vorgaben()['ipv4'],
         ]);
     }
 
@@ -104,6 +117,47 @@ final class DnsController
             (new OwnershipRepository())->deleteZoneOwner($zone);
             AuditLog::record('dns_zone_deleted', $zone);
             Flash::set('success', t('dns.zone_deleted'));
+        } catch (RuntimeException $e) {
+            Flash::set('error', $e->getMessage());
+        }
+        Response::redirect('/dns');
+    }
+
+    public function dnssec(array $params = []): void
+    {
+        $zone = DnsRecords::zone(Input::text('zone'));
+        $this->erlaubt($zone);
+        $api = $this->api();
+        if ($zone === null) {
+            Flash::set('error', t('dns.invalid_zone'));
+            Response::redirect('/dns');
+        }
+        $an = Input::text('enable') === '1';
+        try {
+            if (!$an) {
+                // Solange oben ein DS steht, machte das Ausschalten die Domain unerreichbar
+                $oben = DnsLookup::fromConfig()->query($zone, 'DS')['records'] ?? [];
+                if ($oben !== [] && !Input::bool('force')) {
+                    throw new RuntimeException(t('dnssec.ds_still_there'));
+                }
+            }
+            $api->setDnssec($zone, $an);
+            AuditLog::record('dns_record_changed', $zone . ' DNSSEC ' . ($an ? 'an' : 'aus'));
+            Flash::set('success', t($an ? 'dnssec.enabled' : 'dnssec.disabled'));
+        } catch (RuntimeException $e) {
+            Flash::set('error', $e->getMessage());
+        }
+        Response::redirect($this->zurueck($zone));
+    }
+
+    /** Weitere Nameserver eintragen oder entfernen. Gilt für alle Zonen, deshalb nur Administratoren (Route). */
+    public function secondary(array $params = []): void
+    {
+        $api = $this->api();
+        try {
+            $zahl = Input::text('remove') !== '' ? DnsSecondary::remove($api, Input::text('remove')) : DnsSecondary::add($api, Input::text('name'), Input::text('ip'));
+            AuditLog::record('dns_record_changed', 'Nameserver ' . (Input::text('remove') ?: Input::text('name')));
+            Flash::set('success', t('dns2.saved', ['count' => $zahl]));
         } catch (RuntimeException $e) {
             Flash::set('error', $e->getMessage());
         }

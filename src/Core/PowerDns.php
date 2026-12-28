@@ -69,6 +69,52 @@ final class PowerDns
             'kind' => 'Native',
             'nameservers' => array_values($nameservers),
         ]);
+        DnsSecondary::apply($this, $name);
+    }
+
+    public function setKind(string $zone, string $kind): void
+    {
+        $this->request('PUT', '/zones/' . rawurlencode($zone), ['kind' => $kind]);
+    }
+
+    /** @param list<string> $werte leer = entfernen */
+    public function setMetadata(string $zone, string $art, array $werte): void
+    {
+        $pfad = '/zones/' . rawurlencode($zone) . '/metadata/' . $art;
+        $werte === [] ? $this->request('DELETE', $pfad) : $this->request('PUT', $pfad, ['kind' => $art, 'metadata' => $werte]);
+    }
+
+    /** Den weiteren Nameservern Bescheid geben. Scheitert es, holen sie die Zone eine Minute später von selbst. */
+    public function notify(string $zone): void
+    {
+        try {
+            $this->request('PUT', '/zones/' . rawurlencode($zone) . '/notify');
+        } catch (RuntimeException) {
+        }
+    }
+
+    /** Erneuert die Unterschriften jede Woche samt Seriennummer, sonst blieben sie auf den weiteren Nameservern stehen. */
+    public function setDnssec(string $zone, bool $an): void
+    {
+        $this->request('PUT', '/zones/' . rawurlencode($zone), $an ? ['dnssec' => true, 'soa_edit' => 'INCEPTION-INCREMENT', 'api_rectify' => true] : ['dnssec' => false]);
+        $this->notify($zone);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function cryptoKeys(string $zone): array
+    {
+        return array_values(array_filter($this->request('GET', '/zones/' . rawurlencode($zone) . '/cryptokeys'), 'is_array'));
+    }
+
+    /** @return array<string, string> */
+    public function config(): array
+    {
+        $aus = [];
+        foreach ($this->request('GET', '/config') as $e) {
+            $aus[(string) ($e['name'] ?? '')] = (string) ($e['value'] ?? '');
+        }
+
+        return $aus;
     }
 
     public function deleteZone(string $name): void

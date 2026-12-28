@@ -1699,6 +1699,20 @@ pruefe('API: Routen, Methoden und Schreibrechte', static function (): void {
         wahr(str_contains($mcp, "'" . $werkzeug . "'"), 'MCP-Werkzeug ' . $werkzeug);
     }
 });
+pruefe('Weitere Nameserver und DNSSEC', static function (): void {
+    $z = static fn (string $name, string $typ, string ...$werte): array => ['name' => $name, 'type' => $typ, 'ttl' => 3600, 'records' => array_map(static fn (string $w): array => ['content' => $w, 'disabled' => false], $werte)];
+    $zone = [$z('example.com.', 'NS', 'ns1.example.com.')];
+    $zwei = [['name' => 'ns2.example.com', 'ip' => '203.0.113.7'], ['name' => 'ns3.example.net', 'ip' => '2001:db8::7']];
+    $inhalt = static fn (array $aus): array => array_map(static fn (array $r): array => [$r['name'], $r['type'], array_column($r['records'], 'content')], $aus);
+    $f = Sernuvio\Core\DnsSecondary::records(...);
+    gleich([['example.com.', 'NS', ['ns1.example.com.', 'ns2.example.com.', 'ns3.example.net.']], ['ns2.example.com.', 'A', ['203.0.113.7']]], $inhalt($f('example.com.', $zone, $zwei)));
+    $fertig = [$z('example.com.', 'NS', 'ns1.example.com.', 'ns2.example.com.'), $z('ns2.example.com.', 'A', '203.0.113.99')];
+    gleich([], $f('example.com.', $fertig, [$zwei[0]]), 'vorhandene Adresse bleibt');
+    gleich([['example.com.', 'NS', ['ns1.example.com.']]], $inhalt($f('example.com.', $fertig, [], 'ns2.example.com.')));
+    gleich([], $f('example.com.', [$z('example.com.', 'NS', 'ns2.example.com.')], [], 'ns2.example.com.'), 'nie ohne Nameserver');
+    $s = Sernuvio\Core\Dnssec::state(...);
+    gleich(['off', 'unknown', 'off', 'pending', 'ok', 'broken', 'broken'], [$s(null, []), $s(null, ['1 13 2 ab']), $s([], []), $s([], ['1 13 2 ab']), $s(['1 13 2 AB CD'], ['9 13 2 ff', '1 13 2 abcd']), $s(['1 13 2 aa'], ['1 13 2 bb']), $s(['1 13 2 aa'], [])]);
+});
 pruefe('Grenzen je Webseite: Paket, Abweichung, Mindestwerte', static function (): void {
     $g = Sernuvio\Core\SiteLimits::class;
     $paket = ['site_cpu_percent' => 50, 'site_memory_mb' => 512, 'max_disk_mb' => 1000];
@@ -1971,7 +1985,7 @@ pruefe('DNS-Diagnose: gesunde Domain hier und typische Fehler', static function 
     $d = new \Sernuvio\Core\DnsDiagnosis(dnsFake($gut));
     $r = $d->run('Kunde.Example.', $kontext);
     $stand = array_column($r['checks'], 'status', 'id');
-    gleich(['ns' => 'ok', 'ns_answer' => 'ok', 'a' => 'ok', 'aaaa' => 'ok', 'www' => 'ok', 'mx' => 'info', 'spf' => 'ok', 'dmarc' => 'ok', 'caa' => 'ok'], $stand);
+    gleich(['ns' => 'ok', 'ns_answer' => 'ok', 'a' => 'ok', 'aaaa' => 'ok', 'www' => 'ok', 'mx' => 'info', 'spf' => 'ok', 'dmarc' => 'ok', 'caa' => 'ok', 'dnssec' => 'info'], $stand);
     gleich(0, $r['counts']['error'] + $r['counts']['warn']);
     $r = (new \Sernuvio\Core\DnsDiagnosis(dnsFake(array_merge($gut, ['kunde.example|MX' => ['10 mail.host.example.']]))))->run('kunde.example', $kontext);
     gleich('warn', array_column($r['checks'], 'status', 'id')['mx'], 'MX zeigt hierher, Mail-Domain fehlt');
@@ -2000,7 +2014,7 @@ pruefe('DNS-Diagnose: gesunde Domain hier und typische Fehler', static function 
     $r = (new \Sernuvio\Core\DnsDiagnosis(dnsFake(['shop.kunde.example|NS' => [], 'kunde.example|CAA' => ['0 issue "letsencrypt.org"'],
         'shop.kunde.example|A' => ['203.0.113.5']])))->run('shop.kunde.example', ['website' => false, 'mail' => null] + $kontext);
     $stand = array_column($r['checks'], 'status', 'id');
-    gleich(['ns' => 'info', 'a' => 'ok', 'mx' => 'info', 'spf' => 'info', 'dmarc' => 'info', 'caa' => 'ok'], $stand, 'Unterdomain erbt NS und CAA');
+    gleich(['ns' => 'info', 'a' => 'ok', 'mx' => 'info', 'spf' => 'info', 'dmarc' => 'info', 'caa' => 'ok', 'dnssec' => 'info'], $stand, 'Unterdomain erbt NS und CAA');
     wahr(str_contains($r['checks'][count($r['checks']) - 1]['message'], 'kunde.example'), 'CAA nennt die Elternzone');
 
     $mail = $kontext + [];

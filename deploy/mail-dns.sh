@@ -170,7 +170,8 @@ CONF
     local datei
     for datei in "$PDNS_DIR"/*; do
         [ -e "$datei" ] || continue
-        [ "$(basename "$datei")" = sernuvio.conf ] && continue
+        # sernuvio-secondary.conf: Dieser Server ist zugleich zweiter Nameserver eines anderen (dns-secondary.sh)
+        case "$(basename "$datei")" in sernuvio.conf|sernuvio-secondary.conf) continue ;; esac
         mkdir -p "$PDNS_ABGELEGT"
         mv "$datei" "$PDNS_ABGELEGT/" && hinweis "Beiseitegelegt: $datei (in $PDNS_ABGELEGT)"
     done
@@ -234,6 +235,9 @@ CONF
         echo "# Von Sernuvio geschrieben (install.sh). Wird bei jedem Lauf neu geschrieben."
         echo "launch=gsqlite3"
         echo "gsqlite3-database=$DNS_DB"
+        echo "gsqlite3-dnssec=yes"
+        # Gibt Zonen an weitere Nameserver ab; wer sie holen darf, steht an jeder Zone
+        echo "primary=yes"
         echo "local-address=$lokal"
         # Eine Adresse, die (noch) nicht bindbar ist, überspringen statt abzubrechen
         echo "local-address-nonexist-fail=no"

@@ -66,6 +66,9 @@ final class DnsDiagnosis
             $kontext['dns_server'] = $api !== null;
             $kontext['zone_local'] = $api !== null && in_array($domain, array_map(
                 static fn (string $z): string => rtrim($z, '.'), $api->zones()), true);
+            if ($kontext['zone_local']) {
+                $kontext['ds'] = Dnssec::status($api, $domain . '.')['ds'];
+            }
         } catch (Throwable) {
             $kontext['zone_local'] = false;
         }
@@ -90,6 +93,7 @@ final class DnsDiagnosis
             $this->dkim($domain, $context, $pruefungen);
             $this->dmarc($domain, $context, $pruefungen);
             $this->caa($domain, $context, $pruefungen);
+            $this->dnssec($domain, $context, $pruefungen);
         }
         $zaehler = array_fill_keys(self::STATES, 0);
         foreach ($pruefungen as $p) {
@@ -451,6 +455,24 @@ final class DnsDiagnosis
     }
 
     /** @param array<string, mixed> $k @param list<array<string, mixed>> $p */
+    /** Steht oben ein DS, muss die Zone passend unterschrieben sein; sonst ist sie für viele Menschen weg. */
+    private function dnssec(string $domain, array $k, array &$p): void
+    {
+        $oben = $this->lookup->canAskServers() ? $this->records($domain, 'DS') : null;
+        if ($oben === null) {
+            return;
+        }
+        $hier = $k['ds'] ?? null;
+        if ($hier === null) {
+            // Die Zone liegt woanders: nur beschreiben
+            self::add($p, 'dnssec', $oben === [] ? 'info' : 'ok', $oben === [] ? 'dnssec_off' : 'dnssec_ds', [], $oben);
+
+            return;
+        }
+        $stand = Dnssec::state($oben, $hier);
+        self::add($p, 'dnssec', ['off' => 'info', 'pending' => 'warn', 'ok' => 'ok', 'broken' => 'error'][$stand] ?? 'info', 'dnssec_' . $stand, [], $stand === 'pending' ? $hier : $oben);
+    }
+
     private function caa(string $domain, array $k, array &$p): void
     {
         // CAA gilt auch von oben: ohne eigenen Eintrag zählt der der Elternzone

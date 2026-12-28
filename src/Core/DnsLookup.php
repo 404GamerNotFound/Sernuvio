@@ -19,7 +19,7 @@ namespace Sernuvio\Core;
  */
 class DnsLookup
 {
-    public const TYPES = ['A', 'AAAA', 'NS', 'MX', 'TXT', 'CAA', 'SOA', 'CNAME'];
+    public const TYPES = ['A', 'AAAA', 'NS', 'MX', 'TXT', 'CAA', 'SOA', 'CNAME', 'DS'];
 
     private ?string $dig;
 
@@ -131,7 +131,10 @@ class DnsLookup
     private static function nativeQuery(string $name, string $type): ?array
     {
         $konstante = ['A' => DNS_A, 'AAAA' => DNS_AAAA, 'NS' => DNS_NS, 'MX' => DNS_MX, 'TXT' => DNS_TXT,
-            'CAA' => DNS_CAA, 'SOA' => DNS_SOA, 'CNAME' => DNS_CNAME][$type];
+            'CAA' => DNS_CAA, 'SOA' => DNS_SOA, 'CNAME' => DNS_CNAME][$type] ?? null;
+        if ($konstante === null) {
+            return null;
+        }
         $antwort = @dns_get_record(rtrim($name, '.'), $konstante);
         if ($antwort === false) {
             return null;

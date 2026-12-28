@@ -48,7 +48,8 @@ anlegen() {
     form /websites "name=$1" "domain=$1" starter=empty isolation=1 > /dev/null
     gleich "$1 angelegt und getrennt" ja "$(panel isoliert "$1")"
     [ "$(panel isoliert "$1")" = ja ] || { meldung "/websites/$(panel site "$1" id)"; journalctl -n 40 --no-pager | grep -v 'systemd\|pam_unix'; }
-    gleich "$1 aktiv" active "$(panel aktiv "$1" | tail -n 1)"
+    gleich "$1 aktiv" active "$(panel site "$1" status)"
+    warte 10 "seite $1 | grep -q $1" || { nein "$1 wird nicht ausgeliefert" "$(ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled; journalctl -t sudo -n 5 --no-pager)"; panel aktiv "$1"; }
 }
 anmelden() { von=/login form /login email=admin@sernuvio.test "password=$1" > /dev/null; hat "Anmeldung" 302 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"; }
 inhalt() { # Domain, Datenbank
@@ -64,6 +65,7 @@ if [ "$rolle" = update ]; then
     form /websites name=a.test domain=a.test starter=empty > /dev/null
     warte 10 "seite a.test | grep -q a.test"
     hat "Webseite in $alte" "a.test" "$(seite a.test)"
+    echo "Status: $(panel site a.test status)"; ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/nginx/conf.d
     # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ
     install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
     echo "== Update"
@@ -93,6 +95,27 @@ elif [ "$rolle" = erster ]; then
     gleich "PHP läuft als eigenes Konto" "$(id -u "$ka")" "$(seite a.test /wer.php | awk '{print $NF}')"
     runuser -u "$ka" -- cat "$rb/index.html" >/dev/null 2>&1 && nein "a.test darf b.test lesen" || ok "a.test kommt nicht an b.test"
     runuser -u "$ka" -- cat /etc/sernuvio/secret "$p/storage/sernuvio.sqlite" >/dev/null 2>&1 && nein "a.test liest das Panel" || ok "a.test kommt nicht ans Panel"
+
+    echo "== DNS: zweiter Nameserver und DNSSEC"
+    form /dns/zones zone=zone.test >/dev/null
+    hat "Zone angelegt" 'zone.test' "$(dig +short NS zone.test @127.0.0.1; dig +noall +answer SOA zone.test @127.0.0.1)"
+    sek=/tmp/sek; mkdir -p $sek; SVDS_TEST_DIR=$sek bash "$hier/deploy/dns-secondary.sh" --primary=127.0.0.1 --name=ns2.zone.test && ok "dns-secondary.sh" || nein "dns-secondary.sh"
+    chmod -R a+rwX $sek
+    printf '%s\n' launch=gsqlite3 gsqlite3-database=$sek/pdns.sqlite3 gsqlite3-dnssec=yes local-address=127.0.0.2 socket-dir=$sek "include-dir=" > $sek/pdns.conf; cat $sek/sernuvio-secondary.conf >> $sek/pdns.conf
+    (pdns_server --config-dir=$sek --daemon=no --guardian=no > $sek/log 2>&1 &)
+    form /dns/secondary name=ns2.zone.test ip=127.0.0.2 >/dev/null
+    warte 90 "dig +short NS zone.test @127.0.0.2 | grep -q ns2.zone.test" && ok "Zone kommt beim zweiten Nameserver an" || nein "Zone fehlt beim zweiten" "$(meldung /dns; tail -n 25 $sek/log; journalctl -u pdns -n 15 --no-pager)"
+    gleich "Adresse des zweiten eingetragen" 127.0.0.2 "$(dig +short A ns2.zone.test @127.0.0.1)"
+    form /dns/records zone=zone.test. type=TXT name=neu content=hallo ttl=60 >/dev/null
+    warte 90 "dig +short TXT neu.zone.test @127.0.0.2 | grep -q hallo" && ok "Änderungen folgen" || nein "Änderung fehlt beim zweiten" "$(tail -n 25 $sek/log)"
+    form /dns/dnssec zone=zone.test. enable=1 >/dev/null
+    warte 5 "dig +dnssec A ns2.zone.test @127.0.0.1 | grep -q RRSIG" && ok "DNSSEC unterschreibt" || nein "DNSSEC" "$(meldung /dns; journalctl -u pdns -n 15 --no-pager)"
+    warte 90 "dig +dnssec A ns2.zone.test @127.0.0.2 | grep -q RRSIG" && ok "auch beim zweiten" || nein "Unterschriften fehlen beim zweiten" "$(tail -n 25 $sek/log)"
+    hat "DS für den Registrar" 'DS ' "$(curl -ks -b "$k" 'https://127.0.0.1:8443/dns?zone=zone.test.')"
+    form /dns/dnssec zone=zone.test. enable=0 >/dev/null; case "$(dig +dnssec A ns2.zone.test @127.0.0.1)" in *RRSIG*) nein "DNSSEC bleibt an" "$(meldung /dns)" ;; *) ok "DNSSEC wieder aus" ;; esac
+    form /dns/zones/delete zone=zone.test. >/dev/null; for i in 1 2; do SVDS_TEST_DIR=$sek bash "$hier/deploy/dns-secondary.sh" --clean; done
+    gleich "Gelöschte Zone räumt der zweite ab" 0 "$(sqlite3 $sek/pdns.sqlite3 "SELECT COUNT(*) FROM domains WHERE name = 'zone.test'")"
+    pkill -f "config-dir=$sek" || true; form /dns/secondary remove=ns2.zone.test >/dev/null
 
     echo "== Kunden über die API"
     tok="$(panel token)"

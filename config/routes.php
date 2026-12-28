@@ -525,6 +525,8 @@ $router->post('/dns/zones', [DnsController::class, 'createZone']);
 $router->post('/dns/zones/delete', [DnsController::class, 'deleteZone']);
 $router->post('/dns/records', [DnsController::class, 'addRecord']);
 $router->post('/dns/records/delete', [DnsController::class, 'deleteRecord']);
+$router->post('/dns/dnssec', [DnsController::class, 'dnssec']);
+$router->post('/dns/secondary', [DnsController::class, 'secondary'], admin: true);
 $router->post('/dns/vorlagen', [DnsController::class, 'applyTemplates']);
 
 $router->get('/mail', [MailController::class, 'index']);
