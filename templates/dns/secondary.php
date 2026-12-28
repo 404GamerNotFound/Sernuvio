@@ -16,7 +16,7 @@ $farbe = ['ok' => 'success', 'behind' => 'warning', 'missing' => 'danger', 'unkn
                 <?php if (isset($w['state'])): ?><span class="badge text-bg-<?= e($farbe[$w['state']]) ?>"><?= e(t('dns2.state_' . $w['state'])) ?></span><?php endif; ?>
                 <?php if (Auth::isAdmin()): ?>
                     <form method="post" action="/dns/secondary" data-sv-confirm="<?= e(t('dns2.remove_confirm', ['name' => $w['name']])) ?>"><?= csrf_field() ?>
-                        <input type="hidden" name="remove" value="<?= e($w['name']) ?>"><button type="submit" class="btn btn-sm btn-outline-danger" aria-label="<?= e(t('common.delete')) ?>"><?= icon('trash') ?></button></form>
+                        <input type="hidden" name="remove" value="<?= e($w['name']) ?>"><button type="submit" class="btn btn-sm btn-outline-danger" aria-label="<?= e(t('common.delete')) ?>"><?= icon('delete') ?></button></form>
                 <?php endif; ?>
             </li>
         <?php endforeach; ?>

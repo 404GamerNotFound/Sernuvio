@@ -303,6 +303,43 @@ Die Webserver-Konfiguration wird beim Anlegen nur **erzeugt**, nicht angewendet.
 bewusste Schritte unter **Webseite → Webserver**: „Ablegen" und „Anwenden". So wird eine neue
 Webseite nie versehentlich sofort live geschaltet.
 
+### PostgreSQL
+
+`sudo ./install.sh --with-postgres` richtet PostgreSQL ein (auch in der Einrichtung im Browser wählbar). Danach steht unter **Webseite → Datenbanken** eine zweite Karte. Jede
+Datenbank bekommt einen eigenen Benutzer, der nur dort hineindarf. Exportieren und Einspielen gehen mit einfachen SQL-Dateien aus `pg_dump`.
+
+## E-Mail
+
+- **Umziehen:** Unter **Mail → Postfach → Alte Mails übernehmen** holt Sernuvio alle Ordner vom bisherigen Anbieter. Erst Postfach anlegen und übernehmen, dann den MX-Eintrag umstellen, dann noch
+  einmal übernehmen: Es kommt nur dazu, was in der Zwischenzeit dort ankam.
+- **Kalender und Kontakte** gehören zu jedem Postfach, sobald die Webseite der Domain HTTPS hat. Auf dem iPhone reicht das Einrichtungsprofil; in Thunderbird, DAVx⁵ und anderen gibt man die Domain,
+  die Adresse und das Kennwort an.
+- **Mailinglisten:** Eine Adresse, viele Empfänger. Wer schreiben darf, stellt man je Liste ein. Abmelden kann sich jeder selbst.
+
+## Zweiter Nameserver und DNSSEC
+
+Fällt der einzige Nameserver aus, sind alle Domains weg. Ein zweiter braucht nur einen kleinen Server mit Debian oder Ubuntu:
+
+```bash
+scp deploy/dns-secondary.sh root@ZWEITER-SERVER:
+```
+
+```bash
+sudo bash dns-secondary.sh --primary=ADRESSE-DIESES-SERVERS --name=ns2.example.com
+```
+
+Danach im Panel unter **DNS → Weitere Nameserver** eintragen und beim Registrar zu den Nameservern der Domain hinzufügen. **DNSSEC** schaltet man je Zone ein und gibt den angezeigten DS-Eintrag beim
+Registrar an. Vor dem Ausschalten muss er dort wieder weg.
+
+## Feste Grenzen je Webseite
+
+Pakete und einzelne Webseiten können Prozessor, Arbeitsspeicher und Speicherplatz begrenzen. Das gilt für getrennte Webseiten. Den Speicherplatz setzt das Dateisystem durch, auf vorhandenen Servern
+nach `sudo ./install.sh --with-disk-quota` (nur ext4).
+
+## Kunden über die API und WHMCS
+
+Konten anlegen, sperren und löschen geht über die REST-API ([docs/api.md](docs/api.md)). Für WHMCS liegt ein fertiges Modul bei: [docs/whmcs.md](docs/whmcs.md).
+
 ## Dateimanager
 
 Unter **Webseite → Dateien** blätterst du durch das Dokumentenverzeichnis, lädst hoch, legst
