@@ -269,7 +269,7 @@ except Exception: print('offen')"; }
     echo '<?php echo mail("team@dav.test", $_GET["t"], "Hallo alle", "From: " . $_GET["von"], "-f" . $_GET["von"]) ? "weg" : "nein";' > "$rb/liste.php"; chown "$(panel site b.test konto)" "$rb/liste.php"
     gleich "Mail an die Liste" weg "$(seite b.test '/liste.php?t=AnAlle&von=zwei@dav.test')"
     warte 30 "grep -rqs AnAlle /var/vmail/dav.test/zwei && grep -rqs AnAlle /var/vmail/dav.test/kal" && ok "Beide Mitglieder haben sie" || nein "Liste verteilt nicht" "$(postqueue -p; journalctl -t postfix/pipe -t postfix/lmtp -t postfix/smtpd -n 20 --no-pager)"
-    m="$(grep -rlis AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m" || echo keine)"
+    m="$(grep -rlis AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m" || { sed '/^$/q' "$m"; journalctl -t opendkim -t postfix/cleanup -t postfix/pickup -n 14 --no-pager; postconf non_smtpd_milters; } | sed 's/d=dav/D=dav/g')"
     seite b.test '/liste.php?t=Fremd&von=fremd@b.test' >/dev/null; sleep 5
     grep -rqs 'Hallo alle' /var/vmail/dav.test/kal && ! grep -rlis '^Subject: Fremd' /var/vmail/dav.test/zwei | grep -q . && ok "Fremde kommen nicht durch" || nein "Fremde schreiben an die Liste"
 
