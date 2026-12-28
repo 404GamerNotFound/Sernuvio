@@ -96,6 +96,15 @@ $ueberschritten = array_keys(array_filter($state, static fn (array $e): bool => 
                 <?= $balken($state['db_count'], t('quota.db_count'), false) ?>
                 <?= $balken($state['credentials'], t('quota.credentials'), false) ?>
                 <?= $balken($state['tasks'], t('quota.tasks'), false) ?>
+                <?php $jetzt = \Sernuvio\Core\SiteLimits::usage($website); if ($jetzt !== null): ?>
+                    <div class="mb-3">
+                        <div class="d-flex flex-wrap justify-content-between gap-2">
+                            <span class="fw-medium"><?= e(t('limits.memory_now')) ?></span><span class="small text-secondary"><?= e(bytes_text($jetzt['memory'])) ?></span>
+                        </div>
+                        <?php if ($jetzt['killed'] > 0): ?><div class="small text-warning-emphasis"><?= e(t('limits.killed', ['count' => $jetzt['killed']])) ?></div><?php endif; ?>
+                        <?php if ($jetzt['throttled'] >= 10): ?><div class="small text-warning-emphasis"><?= e(t('limits.throttled', ['percent' => (string) (int) round($jetzt['throttled'])])) ?></div><?php endif; ?>
+                    </div>
+                <?php endif; ?>
                 <?php if ((int) $usage['backups'] > 0): ?>
                     <div class="small text-secondary">
                         <?= e(t('quota.backups_note', ['size' => bytes_text((int) $usage['backups'])])) ?>
@@ -173,6 +182,18 @@ $ueberschritten = array_keys(array_filter($state, static fn (array $e): bool => 
                         </div>
                     <?php endforeach; ?>
                 </div>
+                <?php $getrennt = $website['hosting_server_id'] !== null || \Sernuvio\Core\SiteIsolation::enabled($website); if ($getrennt): ?>
+                    <div class="row g-3 mt-0">
+                        <?php foreach (['quota_cpu_percent' => 'limits.cpu', 'quota_memory_mb' => 'limits.memory'] as $feld => $label): ?>
+                            <div class="col-6 col-lg-4">
+                                <label class="form-label" for="sv-<?= e($feld) ?>"><?= e(t($label)) ?></label>
+                                <input type="number" class="form-control" id="sv-<?= e($feld) ?>" name="<?= e($feld) ?>" min="0" step="1"
+                                       value="<?= e((string) ($website[$feld] ?? '')) ?>" placeholder="<?= e(t('app.from_plan')) ?>">
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="form-text"><?= e(t('limits.hint')) ?> <?= e(t(\Sernuvio\Core\SiteLimits::diskEnforced() ? 'limits.disk_enforced' : 'limits.disk_not_enforced')) ?></div>
+                <?php endif; ?>
                 <div class="mt-3">
                     <label class="form-label" for="sv-traffic-action"><?= e(t('quota.traffic_action')) ?></label>
                     <?php $aktion = (string) ($website['traffic_action'] ?? 'none'); ?>

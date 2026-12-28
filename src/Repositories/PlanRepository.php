@@ -24,6 +24,7 @@ final class PlanRepository extends Repository
         'max_disk_mb', 'max_traffic_mb',
         'site_disk_mb', 'site_db_mb', 'site_traffic_mb',
         'site_databases', 'site_credentials', 'site_tasks',
+        'site_cpu_percent', 'site_memory_mb',
         ...GameQuota::LIMITS,
         ...VmQuota::LIMITS,
         ...MailQuota::LIMITS,

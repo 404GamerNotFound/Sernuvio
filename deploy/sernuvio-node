@@ -531,6 +531,7 @@ try {
         'After=network.target',
         '',
         '[Service]',
+        'Slice=sernuvio-' . $user . '.slice',
         'Type=simple',
         'User=' . $user,
         'Group=' . (string) (posix_getgrgid($gid)['name'] ?? GROUP),

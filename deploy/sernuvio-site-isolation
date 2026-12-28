@@ -220,6 +220,9 @@ function purgeSite(string $user, int $id, string $domain): void
             checked(['/usr/bin/rm', '-rf', '--one-file-system', '--', $path]);
         }
     }
+    // Von set-property angelegt
+    command(['/usr/bin/systemctl', 'stop', 'sernuvio-' . $user . '.slice']);
+    command(['/usr/bin/systemctl', 'revert', 'sernuvio-' . $user . '.slice']);
     $account && checked(['/usr/sbin/userdel', '--', $user]);
     posix_getgrnam($user) !== false && command(['/usr/sbin/groupdel', '--', $user]);
 }
@@ -284,6 +287,7 @@ PrivateDevices=yes
 NoNewPrivileges=yes
 TasksMax=256
 MemoryMax=60%
+Slice=sernuvio-$user.slice
 ReadWritePaths=$jail/site $private $sqlite
 Restart=on-failure
 
@@ -397,6 +401,51 @@ function prepare(array $request, array $settings, string $user, string $jail, st
     installPool($user, $version, $web, $panel, $jail, $private);
 }
 
+/** Alle Dienste einer Webseite, die gemeinsam unter ihre Grenzen fallen. */
+function siteUnits(string $user): array
+{
+    return ['sernuvio-site-' . $user . '.service', 'sernuvio-node-' . $user . '.service', 'sernuvio-phpapp-' . $user . '.service', 'sernuvio-phpapp-' . $user . '-schedule.service'];
+}
+
+/**
+ * Prozessor, Arbeitsspeicher und Speicherplatz einer Webseite. systemd setzt die ersten beiden an der Slice sofort und
+ * merkt sie sich; die Dienste müssen einmal dorthin umziehen und starten dabei neu.
+ */
+function limits(array $request, string $user): void
+{
+    foreach (['cpu' => [5, 6400], 'memory' => [64, 1048576], 'disk' => [1, 1073741824]] as $field => [$min, $max]) {
+        $value = $request[$field] ?? null;
+        if (!is_int($value) || ($value !== 0 && ($value < $min || $value > $max))) {
+            throw new RuntimeException('Invalid limits.');
+        }
+    }
+    $slice = 'sernuvio-' . $user . '.slice';
+    checked(['/usr/bin/systemctl', 'set-property', $slice, 'CPUQuota=' . ($request['cpu'] === 0 ? '' : $request['cpu'] . '%'),
+        'MemoryMax=' . ($request['memory'] === 0 ? 'infinity' : $request['memory'] . 'M'), 'TasksMax=512']);
+    $move = [];
+    foreach (siteUnits($user) as $unit) {
+        $path = '/etc/systemd/system/' . $unit;
+        if (!trusted($path)) {
+            continue;
+        }
+        $content = (string) file_get_contents($path);
+        if (!str_contains($content, "\nSlice=")) {
+            replaceFile($path, preg_replace('/^\[Service\]$/m', "[Service]\nSlice=" . $slice, $content, 1));
+            $move[] = $unit;
+        }
+    }
+    if ($move !== []) {
+        checked(['/usr/bin/systemctl', 'daemon-reload']);
+        checked(['/usr/bin/systemctl', 'try-restart', ...$move]);
+    }
+    // Nur wo der Server die Quote eingerichtet hat (deploy/disk-quota.sh)
+    $marker = dirname(SETTINGS) . '/disk-quota';
+    if (trusted($marker)) {
+        $mount = trim((string) file_get_contents($marker));
+        checked(['/usr/sbin/setquota', '-g', $user, '0', (string) ($request['disk'] * 1024), '0', '0', $mount]);
+    }
+}
+
 function keyBlob(mixed $value): string
 {
     $raw = is_string($value) ? base64_decode($value, true) : false;
@@ -435,7 +484,7 @@ try {
     $action = $request['action'] ?? '';
     if (!is_int($id) || $id < 1 || !is_string($domain) || strlen($domain) > 253
         || !preg_match('/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/D', $domain)
-        || !in_array($action, ['prepare', 'prepare-files', 'grant', 'revoke', 'retire', 'purge', 'sqlite-prepare', 'sqlite-archive'], true)) {
+        || !in_array($action, ['prepare', 'prepare-files', 'grant', 'revoke', 'retire', 'purge', 'sqlite-prepare', 'sqlite-archive', 'limits'], true)) {
         throw new RuntimeException('Invalid website request.');
     }
     if (!trusted(BASE, true)) {
@@ -509,6 +558,16 @@ try {
         } else {
             sqliteDirectory($user, $panel, $web);
         }
+        echo "OK\n";
+        exit(0);
+    }
+    if ($action === 'limits') {
+        $identity = $state . '/site.json';
+        $current = trusted($identity) ? json_decode((string) file_get_contents($identity), true, flags: JSON_THROW_ON_ERROR) : [];
+        if (($current['domain'] ?? '') !== $domain || ($current['id'] ?? 0) !== $id || ($current['retired'] ?? false) || posix_getgrnam($user) === false) {
+            throw new RuntimeException('Unexpected website identity.');
+        }
+        limits($request, $user);
         echo "OK\n";
         exit(0);
     }

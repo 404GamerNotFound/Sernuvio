@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Speichergrenzen vom Dateisystem durchsetzen (Gruppen-Quote). Von install.sh geladen: dq_einrichten.
+# Jede getrennte Webseite hat eine eigene Gruppe, und ihre Ordner geben sie an jede neue Datei weiter. Deshalb zählt die
+# Gruppe, nicht der Benutzer: Dateien legt auch das Panel an. Die Grenzen selbst setzt sernuvio-site-isolation (limits).
+#
+# Nur ext4, denn dort geht es ohne Neustart. XFS kennt Quoten nur ab dem Einhängen; sind sie dort schon an, reicht das auch.
+
+DQ_ORDNER=/var/lib/sernuvio
+DQ_MARKE=/etc/sernuvio/disk-quota
+
+dq_an() { quotaon -pg "$1" 2>/dev/null | grep -q 'group quota on .* is on'; }
+
+dq_einrichten() {
+    local ziel typ optionen sicherung zeile
+    read -r ziel typ <<<"$(findmnt -n -o TARGET,FSTYPE -T "$DQ_ORDNER" 2>/dev/null)"
+    optionen="$(findmnt -n -o OPTIONS -T "$DQ_ORDNER" 2>/dev/null)"
+    if [ -z "$ziel" ]; then echo "Dateisystem von $DQ_ORDNER nicht erkannt"; return 1; fi
+    if [ "$typ" = xfs ] && [[ ",$optionen," =~ ,(grpquota|gquota), ]]; then dq_merken "$ziel"; return 0; fi
+    if [ "$typ" != ext4 ]; then echo "$ziel ist $typ. Speichergrenzen setzt nur ext4 durch (XFS, wenn es mit gquota eingehängt ist)"; return 2; fi
+    if ! command -v quotacheck >/dev/null 2>&1; then
+        if command -v apt-get >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get install -y -q quota >/dev/null 2>&1
+        else dnf install -y -q quota >/dev/null 2>&1; fi
+        command -v quotacheck >/dev/null 2>&1 || { echo "Das Paket quota ließ sich nicht installieren"; return 1; }
+    fi
+    # Manche Mietserver haben einen Kernel ohne dieses Modul
+    if ! grep -q quota_v2 /lib/modules/"$(uname -r)"/modules.builtin 2>/dev/null && ! modprobe quota_v2 2>/dev/null; then
+        echo "Der Kernel kann keine Quoten (Modul quota_v2 fehlt)"; return 2
+    fi
+    if ! dq_an "$ziel"; then
+        if [[ ! ",$optionen," =~ ,(grpquota|grpjquota=[^,]*), ]]; then
+            mount -o remount,grpquota "$ziel" 2>/dev/null || { echo "$ziel nimmt die Option grpquota nicht an"; return 1; }
+        fi
+        # -m: im laufenden Betrieb zählen. Was sich währenddessen ändert, fehlt höchstens um ein paar Dateien
+        quotacheck -cgm "$ziel" >/dev/null 2>&1 || quotacheck -gm "$ziel" >/dev/null 2>&1
+        quotaon -g "$ziel" >/dev/null 2>&1
+        dq_an "$ziel" || { echo "Die Quote auf $ziel ließ sich nicht einschalten"; return 1; }
+    fi
+    # Damit es einen Neustart übersteht. Erst hier: Eine fstab, die nicht stimmt, hielte den Server beim Start auf
+    zeile="$(awk -v z="$ziel" '$1 !~ /^#/ && $2 == z {print NR; exit}' /etc/fstab)"
+    if [ -n "$zeile" ] && ! sed -n "${zeile}p" /etc/fstab | grep -qE 'grpj?quota'; then
+        sicherung="/etc/fstab.vor-sernuvio"
+        [ -e "$sicherung" ] || cp -p /etc/fstab "$sicherung"
+        cp -p /etc/fstab /etc/fstab.neu
+        awk -v n="$zeile" 'NR == n {$4 = $4 ",grpquota"} {print}' /etc/fstab > /etc/fstab.neu
+        if findmnt --verify --tab-file /etc/fstab.neu 2>&1 | grep -qiE '[1-9][0-9]* (parse )?errors?'; then
+            rm -f /etc/fstab.neu; echo "Die geänderte fstab besteht die Prüfung nicht; nach einem Neustart ist die Quote aus"
+        else
+            mv /etc/fstab.neu /etc/fstab; systemctl daemon-reload 2>/dev/null || true
+        fi
+    elif [ -z "$zeile" ]; then
+        echo "$ziel steht nicht in /etc/fstab; nach einem Neustart ist die Quote aus"
+    fi
+    dq_merken "$ziel"
+    return 0
+}
+
+dq_merken() { printf '%s\n' "$1" > "$DQ_MARKE"; chmod 0644 "$DQ_MARKE"; }

@@ -94,6 +94,44 @@ elif [ "$rolle" = erster ]; then
     runuser -u "$ka" -- cat "$rb/index.html" >/dev/null 2>&1 && nein "a.test darf b.test lesen" || ok "a.test kommt nicht an b.test"
     runuser -u "$ka" -- cat /etc/sernuvio/secret "$p/storage/sernuvio.sqlite" >/dev/null 2>&1 && nein "a.test liest das Panel" || ok "a.test kommt nicht ans Panel"
 
+    echo "== Kunden über die API"
+    tok="$(panel token)"
+    api() { curl -ks --max-time 120 -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' ${3:+-d "$3"} -X "$1" "https://127.0.0.1:8443/api/v1$2"; }
+    feld() { php -r '$d=json_decode(stream_get_contents(STDIN),true); foreach(explode(".",$argv[1]) as $k){$d=$d[$k]??null;} echo is_bool($d)?($d?"ja":"nein"):(is_scalar($d)?$d:json_encode($d));' "$1"; }
+    mysql_plan="$(cd "$p" && runuser -u sernuvio -- php -r '$d=new PDO("sqlite:storage/sernuvio.sqlite"); $d->exec("UPDATE plans SET site_cpu_percent=50, site_memory_mb=300, site_disk_mb=20 WHERE id=(SELECT MIN(id) FROM plans)"); echo $d->query("SELECT name FROM plans ORDER BY id LIMIT 1")->fetchColumn();')"
+    kn="$(api POST /customers "{\"email\":\"kunde@sernuvio.test\",\"name\":\"Kunde\",\"password\":\"Kunde-$kw\",\"plan\":\"$mysql_plan\"}")"; ki="$(feld data.id <<<"$kn")"
+    [[ "$ki" =~ ^[0-9]+$ ]] && ok "Kunde angelegt" || nein "Kunde" "$kn"
+    s="$(api POST /websites "{\"customer_id\":$ki,\"domain\":\"k.test\"}")"; gleich "Webseite eingerichtet" 'active|' "$(feld data.status <<<"$s")|$(feld data.problem <<<"$s")"
+    hat "k.test antwortet" k.test "$(seite k.test)"
+    s="$(api POST "/websites/$(panel site k.test id)/databases" '{"kind":"mysql","name":"shop"}')"
+    gleich "Datenbank samt Zugang" 1 "$(MYSQL_PWD="$(feld data.password <<<"$s")" mysql -h 127.0.0.1 -u "$(feld data.username <<<"$s")" "$(feld data.name <<<"$s")" -Nse 'SELECT 1' 2>&1)"
+
+    echo "== Grenzen je Webseite"
+    kk="$(panel site k.test konto)"; rk="$(panel site k.test document_root)"; cg="/sys/fs/cgroup/sernuvio.slice/sernuvio-$kk.slice"
+    warte 90 "[ \"\$(cat $cg/cpu.max 2>/dev/null)\" = '50000 100000' ]"
+    gleich "Prozessor" '50000 100000' "$(cat "$cg/cpu.max" 2>&1)"
+    gleich "Arbeitsspeicher" "$((300 * 1048576))" "$(cat "$cg/memory.max" 2>&1)"
+    hat "PHP läuft unter der Grenze" "sernuvio-$kk.slice" "$(cat "/proc/$(systemctl show -p MainPID --value "sernuvio-site-$kk.service")/cgroup" 2>&1)"
+    echo '<?php ini_set("memory_limit", "-1"); $a = []; for ($i = 0; $i < 60; $i++) { $a[] = str_repeat("x", 10485760); } echo "belegt";' > "$rk/viel.php"; chown "$kk" "$rk/viel.php"
+    case "$(seite k.test /viel.php)" in *belegt*) nein "600 MB trotz Grenze von 300 MB" ;; *) ok "Zu viel Arbeitsspeicher wird beendet" ;; esac
+    warte 15 "seite k.test | grep -q k.test" && ok "danach läuft die Webseite weiter" || nein "Webseite nach dem Abbruch weg" "$(systemctl status "sernuvio-site-$kk.service" --no-pager | tail -n 15)"
+    if [ -e /etc/sernuvio/disk-quota ]; then
+        gleich "Bei 84 MB ist Schluss" nein "$(runuser -u "$kk" -- dd if=/dev/zero of="$rk/gross" bs=1M count=120 >/dev/null 2>&1 && echo ja || echo nein)"
+        [ "$(stat -c %s "$rk/gross")" -lt 90000000 ] && ok "Speicherplatz begrenzt" || nein "Speicherplatz" "$(repquota -g / | tail -n 5)"
+        gleich "auch für das Panel" nein "$(runuser -u sernuvio -- dd if=/dev/zero of="$rk/panel" bs=1M count=30 >/dev/null 2>&1 && echo ja || echo nein)"
+        rm -f "$rk/gross" "$rk/panel"; findmnt --verify >/dev/null 2>&1 && ok "fstab in Ordnung" || nein "fstab" "$(findmnt --verify; cat /etc/fstab)"
+    else
+        echo "hinweis Quote nicht eingerichtet: $(grep -A3 'Speicherplatz je Webseite' /var/log/install-test.log | tail -n 2)"
+    fi
+
+    echo "== Sperren und löschen"
+    gleich "gesperrt" ja "$(api POST "/customers/$ki/suspend" '{"reason":"x"}' | feld data.suspended)"
+    case "$(curl -s -o /dev/null -w '%{http_code}' --resolve k.test:80:127.0.0.1 http://k.test/)" in 200) nein "Webseite läuft trotz Sperre" ;; *) ok "Webseite steht" ;; esac
+    api POST "/customers/$ki/unsuspend" '{}' >/dev/null; hat "wieder da" k.test "$(seite k.test)"
+    s="$(api POST "/customers/$ki/delete" '{"confirm":"kunde@sernuvio.test","purge":true}')"; gleich "gelöscht" ja "$(feld data.deleted <<<"$s")"
+    { id "$kk" >/dev/null 2>&1 || [ -e "$rk" ]; } && nein "Reste der Webseite" "$s; $(ls -la "$rk" 2>&1)" || ok "Konto und Ordner weg"
+    systemctl cat "sernuvio-$kk.slice" 2>/dev/null | grep -q CPUQuota && nein "Grenzen bleiben liegen" "$(systemctl cat "sernuvio-$kk.slice")" || ok "Grenzen mit weg"
+
     echo "== Mail"
     m="$(panel mail a.test post "Kennwort-$kw")"; case "$m" in *Fatal*|*Exception*) nein "Postfach" "$m" ;; *) ok "Postfach" ;; esac
     ss -ltn | grep -q ':25 ' && ok "Postfix läuft" || nein "Postfix" "$(journalctl -u 'postfix*' -n 20 --no-pager)"

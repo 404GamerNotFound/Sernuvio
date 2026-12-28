@@ -16,7 +16,7 @@ final class WebSetup
     public const STEPS = ['check', 'account', 'server', 'services', 'games', 'review'];
 
     /** Zusagen, die der Betreiber abwählen kann, mit Vorgabe an. */
-    public const SERVICES = ['dns', 'mail', 'webmail', 'analytics', 'hardening', 'auto_updates', 'usage_report'];
+    public const SERVICES = ['dns', 'mail', 'webmail', 'analytics', 'hardening', 'auto_updates', 'usage_report', 'disk_quota'];
 
     /**
      * @param array<string, mixed> $facts siehe SetupServer::facts()
@@ -338,7 +338,7 @@ final class WebSetup
         }
         foreach (['dns' => '--without-dns', 'mail' => '--without-mail', 'webmail' => '--without-webmail',
             'analytics' => '--without-analytics', 'hardening' => '--without-hardening', 'auto_updates' => '--without-auto-updates',
-            'usage_report' => '--without-usage-report'] as $feld => $schalter) {
+            'usage_report' => '--without-usage-report', 'disk_quota' => '--without-disk-quota'] as $feld => $schalter) {
             if (!($a[$feld] ?? true)) {
                 $aus[] = $schalter;
             }

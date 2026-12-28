@@ -266,6 +266,23 @@ final class WebsiteRepository extends Repository
         return $this->execute('UPDATE websites SET traffic_action = ? WHERE id = ?', [$aktion, $id]) > 0;
     }
 
+    /** Prozessor und Arbeitsspeicher; null = aus dem Paket. */
+    public function setLimits(int $id, ?int $cpu, ?int $memory): void
+    {
+        $this->execute('UPDATE websites SET quota_cpu_percent = ?, quota_memory_mb = ?, limits_retry_at = 0 WHERE id = ?', [$cpu, $memory, $id]);
+    }
+
+    /** Auf einem Hosting-Server: Die Grenzen kommen vom Hauptserver, der eigene Planer rechnet nicht mit. */
+    public function limitsFixed(int $id, bool $fixed): void
+    {
+        $this->execute('UPDATE websites SET limits_fixed = ? WHERE id = ?', [$fixed ? 1 : 0, $id]);
+    }
+
+    public function limitsApplied(int $id, string $stand, int $retryAt): void
+    {
+        $this->execute('UPDATE websites SET limits_applied = ?, limits_retry_at = ? WHERE id = ?', [$stand, $retryAt, $id]);
+    }
+
     public function updateQuotas(int $id, array $werte): bool
     {
         return $this->execute(

@@ -302,6 +302,15 @@ if (!$dryRun && (int) $now->format('i') % 5 === 0) {
     }
 }
 
+// Prozessor, Arbeitsspeicher und Speicherplatz je Webseite, sobald sich etwas geändert hat
+if (!$dryRun) {
+    try {
+        \Sernuvio\Core\SiteLimits::tick();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Grenzen der Webseiten: ' . $fehler->getMessage() . "\n");
+    }
+}
+
 // Warnungen an Kunden: Speicher, Traffic, Postfächer, Zertifikate. Einmal je Stunde.
 if (!$dryRun && (int) $now->format('i') === 25) {
     try {

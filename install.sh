@@ -102,6 +102,8 @@ MIT_DOCKER=0
 MIT_VMS=0
 MIT_STEAM=0
 MIT_FTP=0
+# Vorgabe: auf einem neuen Server ja, auf einem eingerichteten nur, wenn es dort schon läuft
+MIT_QUOTA=auto
 VM_PLATZ=""
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
@@ -183,6 +185,8 @@ Sernuvio — Einrichtung
   --with-steam             Spieleserver mit SteamCMD, ohne Pterodactyl (Debian und Ubuntu, x86-64)
   --steam-only             Nur SteamCMD einrichten
   --with-ftp               SFTP und FTP für Webseiten mit ProFTPD (Debian und Ubuntu)
+  --with-disk-quota        Speicherplatz je Webseite vom Dateisystem begrenzen (ext4; Vorgabe auf neuen Servern)
+  --without-disk-quota     nicht einrichten; eine vorhandene Quote bleibt
   --game-connect           Pterodactyl selbst mit Sernuvio verbinden: Standort, Schlüssel und,
                            mit --with-game-node, dieser Server als Spielhost samt Ports
   --game-origin=…          Adresse, unter der Sernuvio im Browser geöffnet wird; von dort darf
@@ -257,6 +261,8 @@ for arg in "$@"; do
         --steam-only)        NUR_STEAM=1; MIT_STEAM=1 ;;
         --with-steam)        MIT_STEAM=1 ;;
         --with-ftp)          MIT_FTP=1 ;;
+        --with-disk-quota)   MIT_QUOTA=1 ;;
+        --without-disk-quota) MIT_QUOTA=0 ;;
         --vm-size=*)         VM_PLATZ="${arg#*=}" ;;
         --with-game-panel)   MIT_GAMEPANEL=1 ;;
         --game-panel-host=*) GP_HOST="${arg#*=}" ;;
@@ -2650,6 +2656,23 @@ if [ "$MIT_HARDENING" -eq 1 ]; then
     # shellcheck source=deploy/hardening.sh
     . "$PROJEKT/deploy/hardening.sh"
     hd_installieren || true
+fi
+
+if [ "$MIT_QUOTA" = auto ]; then
+    MIT_QUOTA=0
+    if [ ! -e /etc/sernuvio/installed ] || [ -e /etc/sernuvio/disk-quota ]; then MIT_QUOTA=1; fi
+fi
+if [ "$MIT_QUOTA" -eq 1 ]; then
+    schritt "Speicherplatz je Webseite"
+    # shellcheck source=deploy/disk-quota.sh
+    . "$PROJEKT/deploy/disk-quota.sh"
+    if grund="$(dq_einrichten)"; then
+        ok "Das Dateisystem setzt die Grenzen durch, auch bei FTP."
+        [ -z "$grund" ] || hinweis "$grund"
+    else
+        # Kein Fehler: Ohne Quote prüft das Panel den Speicherplatz wie bisher selbst
+        hinweis "Das Dateisystem kann die Grenzen nicht durchsetzen: $grund"
+    fi
 fi
 
 # Nach dem Serverschutz: Erst dann sind Firewall und Fail2ban da, in die der Dienst sich einträgt

@@ -605,6 +605,7 @@ final class SetupServer
             'analytics' => is_link('/opt/sernuvio-analytics/current'),
             'hardening' => is_file('/etc/fail2ban/jail.d/sernuvio.conf'),
             'auto_updates' => is_file('/etc/apt/apt.conf.d/52sernuvio-auto-upgrades') && !is_file('/etc/sernuvio/auto-updates-off'),
+            'disk_quota' => is_file('/etc/sernuvio/disk-quota'),
             'vms' => is_file('/etc/sernuvio/vm.ini'),
             'steam' => is_file('/etc/sernuvio/steam.ini'),
             'ftp' => is_file('/etc/sernuvio/ftp.ini'),

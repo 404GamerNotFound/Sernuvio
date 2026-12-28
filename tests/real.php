@@ -44,6 +44,12 @@ $antwort = match ($schritt) {
 
         return MailActions::setVacation((int) $repo->findAccountAddress((int) $repo->findDomainByName($domain)['id'], $local)['id'], $b !== '', 'Bin weg', $b);
     })(),
+    'token' => (static function () use ($admin): string {
+        $neu = Sernuvio\Core\ApiTokens::generate();
+        (new Sernuvio\Repositories\ApiTokenRepository())->create((int) $admin['id'], 'Test', $neu['lookup'], $neu['hash'], 'write', null, date('Y-m-d H:i:s'));
+
+        return $neu['token'];
+    })(),
     'maillog' => json_encode(MailManager::log($a, null), JSON_THROW_ON_ERROR),
     'umbenennen' => json_encode(WebsiteRename::run($site($a), $b, true), JSON_THROW_ON_ERROR | JSON_PARTIAL_OUTPUT_ON_ERROR),
     'sichern' => (static function () use ($a): string {

@@ -1699,6 +1699,14 @@ pruefe('API: Routen, Methoden und Schreibrechte', static function (): void {
         wahr(str_contains($mcp, "'" . $werkzeug . "'"), 'MCP-Werkzeug ' . $werkzeug);
     }
 });
+pruefe('Grenzen je Webseite: Paket, Abweichung, Mindestwerte', static function (): void {
+    $g = Sernuvio\Core\SiteLimits::class;
+    $paket = ['site_cpu_percent' => 50, 'site_memory_mb' => 512, 'max_disk_mb' => 1000];
+    gleich(['cpu' => 0, 'memory' => 0, 'disk' => 0], $g::effective([], null));
+    gleich(['cpu' => 50, 'memory' => 512, 'disk' => 1064], $g::effective(['quota_cpu_percent' => null], $paket));
+    gleich(['cpu' => 0, 'memory' => 64, 'disk' => 264], $g::effective(['quota_cpu_percent' => 0, 'quota_memory_mb' => 10, 'quota_disk_mb' => 200], $paket));
+    gleich([null, 0, 5, 6400], [$g::input(' ', 5, 6400), $g::input('0', 5, 6400), $g::input('1', 5, 6400), $g::input('99999', 5, 6400)]);
+});
 pruefe('SiteFiles: Hash schützt vor Überschreiben, Pfade bleiben im Verzeichnis', static function (): void {
     $wurzel = sys_get_temp_dir() . '/sernuvio-files-' . bin2hex(random_bytes(4));
     mkdir($wurzel . '/ordner', 0700, true);

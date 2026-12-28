@@ -871,6 +871,10 @@ trait AppWebsiteScreens
             $grenzen[] = self::field($feld, t('quota.' . $dim) . ' ' . t(str_ends_with($feld, '_mb') ? 'quota.in_mb' : 'quota.in_count'), 'number', $w[$feld] ?? 0);
         }
 
+        foreach (['quota_cpu_percent' => 'limits.cpu', 'quota_memory_mb' => 'limits.memory'] as $feld => $text) {
+            $grenzen[] = self::field($feld, t($text), 'number', $w[$feld] ?? '', t('app.from_plan'));
+        }
+
         return self::screen(t('website.tab_usage'), [
             self::section(t('quota.usage_title'), [
                 ...$zeilen,

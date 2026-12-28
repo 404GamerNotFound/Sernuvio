@@ -56,6 +56,8 @@ $webseite = [
     ['site_databases', 'quota.db_count', false],
     ['site_credentials', 'quota.credentials', false],
     ['site_tasks', 'quota.tasks', false],
+    ['site_cpu_percent', 'limits.cpu', false],
+    ['site_memory_mb', 'limits.memory', false],
 ];
 ?>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">

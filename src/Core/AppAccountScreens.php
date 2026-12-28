@@ -14,6 +14,7 @@ trait AppAccountScreens
         'max_tasks' => 'plan.tasks', 'max_disk_mb' => 'plan.disk', 'max_traffic_mb' => 'plan.traffic',
         'site_disk_mb' => 'quota.disk', 'site_db_mb' => 'quota.databases', 'site_traffic_mb' => 'quota.traffic',
         'site_databases' => 'quota.db_count', 'site_credentials' => 'quota.credentials', 'site_tasks' => 'quota.tasks',
+        'site_cpu_percent' => 'limits.cpu', 'site_memory_mb' => 'limits.memory',
     ];
 
     public static function account(array $d, string $path): array

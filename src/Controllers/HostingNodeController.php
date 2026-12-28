@@ -246,6 +246,17 @@ final class HostingNodeController
         if ($site === null || $site['hosting_server_id'] !== null) {
             throw new RuntimeException(t('flash.website_not_found'));
         }
+        if ($operation === 'site-limits') {
+            $grenze = static fn (string $feld): int => is_int($input[$feld] ?? null) ? $input[$feld] : throw new RuntimeException(t('hosting.invalid_request'));
+            (new SiteIsolation())->run($site, 'limits', ['cpu' => $grenze('cpu'), 'memory' => $grenze('memory'), 'disk' => $grenze('disk')]);
+            // Hier gilt, was der Hauptserver schickt; der eigene Planer soll es nicht zurücknehmen
+            $webseiten = new WebsiteRepository();
+            $webseiten->setLimits((int) $site['id'], $input['cpu'], $input['memory']);
+            $webseiten->limitsApplied((int) $site['id'], $input['cpu'] . ' ' . $input['memory'] . ' ' . $input['disk'], 0);
+            $webseiten->limitsFixed((int) $site['id'], true);
+
+            return [];
+        }
         if ($operation === 'site-status') {
             $status = $this->text($input, 'status', 10);
             if (!in_array($status, ['active', 'suspended'], true) || !SiteIsolation::enabled($site)) {
