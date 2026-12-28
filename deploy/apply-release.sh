@@ -281,9 +281,13 @@ nginx_einer || printf '%s\n' 'Hinweis: nginx läuft doppelt und ließ sich nicht
 # Bis 0.34 kam unter Debian 13 (Dovecot 2.4) keine Mail an: Dessen Vorgaben kürzten die Domain weg und legten den Posteingang nach /var/mail
 dov=/etc/dovecot/conf.d/90-sernuvio.conf
 if grep -qs '(Dovecot 2.4)' "$dov" && ! grep -q '^mail_inbox_path' "$dov"; then
+    konten=/etc/dovecot/conf.d/auth-sernuvio.conf.ext
     cp -p "$dov" "$work/90-sernuvio.conf"
-    printf '%s\n' 'mail_inbox_path =' 'maildir_very_dirty_syncs = no' 'protocol lmtp {' '  auth_username_format = %{user | lower}' '}' >> "$dov"
-    if doveconf -n >/dev/null 2>&1; then "$systemctl_path" reload dovecot || true; else cat "$work/90-sernuvio.conf" > "$dov"; fi
+    cp -p "$konten" "$work/auth-sernuvio.conf.ext"
+    # Heimatordner nicht im Maildir, sonst erscheinen Dovecots eigene Ordner als Mailordner
+    sed -i -E 's#^( *(mail_)?home = /var/vmail/)%#\1sieve/%#' "$dov" "$konten"
+    printf '%s\n' 'mail_inbox_path = /var/vmail/%{user | domain}/%{user | username}' 'maildir_very_dirty_syncs = no' 'protocol lmtp {' '  auth_username_format = %{user | lower}' '}' >> "$dov"
+    if doveconf -n >/dev/null 2>&1; then "$systemctl_path" reload dovecot || true; else cat "$work/90-sernuvio.conf" > "$dov"; cat "$work/auth-sernuvio.conf.ext" > "$konten"; fi
 fi
 # Bis 0.33 konnte OpenDKIM die Schlüssel nicht lesen, und Postfix wies Mails dieser Domains ab
 if id opendkim >/dev/null 2>&1 && [ -d /etc/opendkim/keys ]; then

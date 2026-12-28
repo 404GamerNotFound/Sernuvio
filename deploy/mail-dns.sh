@@ -855,8 +855,8 @@ mail_driver = maildir
 # Nicht im Maildir: Dovecot legt dort Ordner an, die sonst als Mailordner erschienen
 mail_home = /var/vmail/sieve/%{user | domain}/%{user | username}
 mail_path = /var/vmail/%{user | domain}/%{user | username}
-# Debian legt den Posteingang sonst nach /var/mail und kürzt bei der Zustellung die Domain weg
-mail_inbox_path =
+# Debian legt den Posteingang sonst nach /var/mail und kürzt bei der Zustellung die Domain weg. Leer lassen hilft nicht: Dann heißt er .INBOX
+mail_inbox_path = /var/vmail/%{user | domain}/%{user | username}
 # Sonst übersieht Dovecot, was andere ablegen: übernommene Mails, zurückgespielte Sicherungen
 maildir_very_dirty_syncs = no
 protocol lmtp {

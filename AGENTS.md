@@ -3976,7 +3976,7 @@ Radicale (`deploy/calendar.sh`, Dienst `sernuvio-dav`, 127.0.0.1:5232), Anmeldun
 
 ### Dovecot 2.4 (Debian 13)
 
-Debian setzt dort `mail_inbox_path = /var/mail/%{user}` und für `lmtp` `auth_username_format = %{user | username | lower}`. Beides überschreibt `90-sernuvio.conf`; ohne das kam bis 0.34 keine einzige Mail an
+Debian setzt dort `mail_inbox_path = /var/mail/%{user}` und für `lmtp` `auth_username_format = %{user | username | lower}`. Beides überschreibt `90-sernuvio.conf` (mit vollem Pfad: Ein leerer Wert legte den Posteingang nach `.INBOX`, an Übernahme und Sicherung vorbei); ohne das kam bis 0.34 keine einzige Mail an
 („User doesn't exist“), obwohl die Anmeldung ging. `apply-release.sh` trägt es auf vorhandenen Servern nach.
 
 ### Mailinglisten
