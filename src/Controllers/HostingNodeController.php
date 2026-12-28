@@ -15,6 +15,7 @@ use Sernuvio\Core\PythonManager;
 use Sernuvio\Core\ClusterLogin;
 use Sernuvio\Core\ClusterRuntime;
 use Sernuvio\Core\CmsInstaller;
+use Sernuvio\Core\MovePackage;
 use Sernuvio\Core\HostedBackups;
 use Sernuvio\Core\HostedCertificates;
 use Sernuvio\Core\HostedCron;
@@ -244,6 +245,16 @@ final class HostingNodeController
         }
         if ($site === null || $site['hosting_server_id'] !== null) {
             throw new RuntimeException(t('flash.website_not_found'));
+        }
+        if ($operation === 'site-status') {
+            $status = $this->text($input, 'status', 10);
+            if (!in_array($status, ['active', 'suspended'], true) || !SiteIsolation::enabled($site)) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+            $lock = CmsInstaller::lockWebsite((int) $site['id']);
+            MovePackage::setStatus($site, $status);
+
+            return [];
         }
         if ($operation === 'site-rename') {
             $lock = CmsInstaller::lockWebsite((int) $site['id']);

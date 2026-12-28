@@ -76,7 +76,7 @@ final class ApiTokens
         }
         $user = (new UserRepository())->find((int) $row['user_id']);
         // Administratoren nur aus den erlaubten Netzen, wie bei der Anmeldung im Browser
-        if ($user === null || !Auth::networkAllows($user)) {
+        if ($user === null || $user['suspended_at'] !== null || !Auth::networkAllows($user)) {
             return null;
         }
         // App-Schlüssel enden mit dem Passwortwechsel, wie Sitzungen im Browser

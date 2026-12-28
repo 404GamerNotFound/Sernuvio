@@ -85,6 +85,9 @@ final class Auth
     public static function mayActFor(array $ziel): ?string
     {
         $real = self::real();
+        if (($ziel['suspended_at'] ?? null) !== null && ($real === null || !(Role::isAdmin((string) $real['role']) || (int) ($ziel['reseller_id'] ?? 0) === (int) ($real['id'] ?? 0)))) {
+            return null;
+        }
         if ($real === null || ($ziel['role'] ?? '') !== Role::USER || (int) $ziel['id'] === (int) ($real['id'] ?? 0)) {
             return null;
         }
@@ -178,6 +181,13 @@ final class Auth
 
         $user = (new UserRepository())->find($id);
         if ($user === null) {
+            self::forget();
+
+            return null;
+        }
+
+        // Ein gesperrtes Konto (Customers::suspend) ist sofort abgemeldet
+        if ($user['suspended_at'] !== null) {
             self::forget();
 
             return null;

@@ -191,6 +191,13 @@ $isAdminUser = \Sernuvio\Core\Role::isAdmin((string) $user['role']);
     </div>
 </div>
 
+<?php if (!$isAdminUser): ?>
+    <div class="card mt-4">
+        <div class="card-header bg-transparent fw-medium"><?= e(t('customers.suspend')) ?></div>
+        <div class="card-body"><?= \Sernuvio\Core\View::partial('users/suspend', ['user' => $user]) ?></div>
+    </div>
+<?php endif; ?>
+
 <div class="card mt-4">
     <div class="card-header bg-transparent fw-medium"><?= e(t('users.grant_access')) ?></div>
     <div class="card-body">

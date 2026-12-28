@@ -13,6 +13,11 @@ use Sernuvio\Core\Terminal;
 use Sernuvio\Core\PushSender;
 use Sernuvio\Core\LogSearch;
 use Sernuvio\Core\Crypto;
+use Sernuvio\Core\Customers;
+use Sernuvio\Core\HostedDatabases;
+use Sernuvio\Core\PlanManager;
+use Sernuvio\Core\CmsInstaller;
+use Sernuvio\Repositories\PlanRepository;
 use Sernuvio\Core\ApiTokens;
 use Sernuvio\Core\App;
 use Sernuvio\Core\AppBridge;
@@ -134,10 +139,18 @@ final class ApiController
         ['POST', '/steam/(?<id>\d+)/command', 'steamCommand', true],
         ['GET', '/containers', 'containers', false],
         ['POST', '/websites/(?<id>\d+)/docker/(?<action>start|stop|restart)', 'dockerService', true],
+        ['GET', '/plans', 'plans', false],
+        ['GET', '/customers', 'customers', false],
+        ['POST', '/customers', 'createCustomer', true],
+        ['GET', '/customers/(?<id>\d+)', 'customer', false],
+        ['POST', '/customers/(?<id>\d+)/(?<action>plan|password|suspend|unsuspend|login|delete)', 'customerAction', true],
         ['GET', '/websites', 'websites', false],
+        ['POST', '/websites', 'createWebsite', true],
+        ['POST', '/websites/(?<id>\d+)/delete', 'deleteWebsite', true],
         ['GET', '/websites/(?<id>\d+)', 'website', false],
         ['GET', '/websites/(?<id>\d+)/screenshot', 'screenshot', false],
         ['GET', '/websites/(?<id>\d+)/databases', 'databases', false],
+        ['POST', '/websites/(?<id>\d+)/databases', 'createDatabase', true],
         ['GET', '/websites/(?<id>\d+)/files', 'files', false],
         ['POST', '/websites/(?<id>\d+)/files', 'changeFile', true],
         ['GET', '/websites/(?<id>\d+)/files/content', 'readFile', false],
@@ -582,6 +595,127 @@ final class ApiController
             'status' => $m['status'] ?? 'unknown', 'job' => $m['job'] ?? null, 'address' => $m === null ? '' : ($m['address'] ?: $stand['address']),
             'memory_used' => $m['memory_used'] ?? null, 'disk_used' => $m['disk_used'] ?? null,
             'ports' => $m['ports'] ?? [], 'snapshots' => $m['snapshots'] ?? [], 'created_at' => (string) $vm['created_at']];
+    }
+
+    private function plans(): array
+    {
+        $this->customerAdmin();
+
+        return array_map(static fn (array $p): array => ['id' => (int) $p['id'], 'name' => (string) $p['name'], 'description' => (string) $p['description'],
+            'limits' => array_map('intval', array_filter($p, static fn (string $k): bool => str_starts_with($k, 'max_'), ARRAY_FILTER_USE_KEY))], (new PlanRepository())->all());
+    }
+
+    private function customers(): array
+    {
+        $this->customerAdmin();
+        $email = is_string($_GET['email'] ?? null) ? trim($_GET['email']) : '';
+
+        return array_map(static fn (array $u): array => Customers::data($u), array_values(array_filter(Customers::all(),
+            static fn (array $u): bool => $email === '' || strcasecmp((string) $u['email'], $email) === 0)));
+    }
+
+    private function customer(array $params): array
+    {
+        return Customers::data($this->ownCustomer($params), true);
+    }
+
+    private function createCustomer(array $params, array $body): array
+    {
+        $this->customerAdmin();
+        try {
+            $user = Customers::create($this->text($body, 'email'), $this->text($body, 'name'), is_string($body['password'] ?? null) ? $body['password'] : '', self::planOf($body));
+        } catch (\DomainException) {
+            throw new ApiError(409, 'exists', t('flash.user_exists'));
+        }
+
+        return Customers::data($user);
+    }
+
+    private function customerAction(array $params, array $body): array
+    {
+        $user = $this->ownCustomer($params);
+        set_time_limit(0);
+        ignore_user_abort(true);
+        $notes = [];
+        switch ($params['action']) {
+            case 'plan': Customers::changePlan($user, self::planOf($body)); break;
+            case 'password': Customers::changePassword($user, is_string($body['password'] ?? null) ? $body['password'] : ''); break;
+            case 'suspend': $notes = Customers::suspend($user, $this->text($body, 'reason')); break;
+            case 'unsuspend': $notes = Customers::unsuspend($user); break;
+            case 'login': return ['url' => Customers::loginLink($user), 'expires_in' => Customers::LINK_SECONDS];
+            default:
+                // Wie in der Oberfläche: Wer löscht, nennt, was er löscht
+                if (strcasecmp($this->text($body, 'confirm'), (string) $user['email']) !== 0) {
+                    throw new ApiError(422, 'confirm_required', t('customers.confirm_email'));
+                }
+
+                return ['deleted' => true, 'notes' => Customers::delete($user, ($body['purge'] ?? false) === true)];
+        }
+
+        return Customers::data((array) Customers::find((int) $user['id'])) + ['notes' => $notes];
+    }
+
+    private function customerAdmin(): void
+    {
+        if (!Customers::mayManage()) {
+            throw new ApiError(403, 'forbidden', 'Administrators and resellers only.');
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function ownCustomer(array $params): array
+    {
+        $this->customerAdmin();
+
+        return Customers::find((int) $params['id']) ?? throw new ApiError(404, 'not_found', t('flash.user_not_found'));
+    }
+
+    private static function planOf(array $body): int|string
+    {
+        $plan = $body['plan'] ?? '';
+
+        return is_int($plan) || is_string($plan) ? $plan : '';
+    }
+
+    private function createWebsite(array $params, array $body): array
+    {
+        $kunde = isset($body['customer_id']) ? $this->ownCustomer(['id' => $body['customer_id']]) : null;
+        if ($kunde === null && Auth::isAdmin()) {
+            throw new ApiError(422, 'customer_required', t('customers.website_needs_customer'));
+        }
+        $wp = is_array($body['wordpress'] ?? null) ? $body['wordpress'] : null;
+        $ergebnis = Customers::createWebsite($kunde ?? (array) Auth::user(), $this->text($body, 'domain'), $this->text($body, 'name'), $wp === null ? null : [
+            'username' => $this->text($wp, 'username'), 'email' => $this->text($wp, 'email'), 'password' => is_string($wp['password'] ?? null) ? $wp['password'] : '',
+        ]);
+
+        return $this->websiteData($ergebnis['site']) + ['problem' => $ergebnis['problem']];
+    }
+
+    private function deleteWebsite(array $params, array $body): array
+    {
+        $site = $this->site($params);
+        if (!Auth::isAdmin() && (int) $site['owner_id'] !== Auth::id()) {
+            throw new ApiError(403, 'forbidden', t('flash.website_not_found'));
+        }
+        if (strcasecmp($this->text($body, 'confirm'), (string) $site['domain']) !== 0) {
+            throw new ApiError(422, 'confirm_required', t('flash.db_confirm_mismatch', ['name' => (string) $site['domain']]));
+        }
+        set_time_limit(0);
+        ignore_user_abort(true);
+        $lock = ClusterHosting::lock();
+
+        return ['deleted' => true, 'notes' => HostedWebsiteController::remove($site)];
+    }
+
+    private function createDatabase(array $params, array $body): array
+    {
+        $site = $this->site($params);
+        if (!HostedSite::validKey($site['hosting_key'] ?? null) || (!Auth::isAdmin() && (int) $site['owner_id'] !== Auth::id())) {
+            throw new ApiError(409, 'unavailable', t('api.website_not_hosted'));
+        }
+        $art = $this->text($body, 'kind') ?: 'mysql';
+
+        return HostedWebsiteController::createDatabase($site, $art, strtolower($this->text($body, 'name')));
     }
 
     private function websites(): array

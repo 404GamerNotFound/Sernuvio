@@ -124,6 +124,9 @@ trait AppAccountScreens
                 self::field('new_password', t('account.new_password'), 'secure', required: true),
                 self::field('new_password_confirm', t('account.repeat_password'), 'secure', required: true),
             ]));
+        $gesperrt = ($u['suspended_at'] ?? null) !== null;
+        $sperre = Role::isAdmin((string) $u['role']) ? null : self::section(t('customers.suspend'), $gesperrt ? [self::fact(t('customers.badge_suspended'), (string) $u['suspend_reason'] ?: '—', 'warn')] : [], t('customers.suspend_hint'),
+            self::act(t($gesperrt ? 'customers.unsuspend' : 'customers.suspend'), '/customers/' . (int) $u['id'] . '/suspend', [], $gesperrt ? [] : [self::field('reason', t('customers.reason'))]));
         $weg = (int) $u['id'] === Auth::id() ? null : self::section('', [
             self::button(self::act(t('app.user_delete'), $path . '/delete', confirm: t('users.delete_confirm'), destructive: true, icon: 'delete'))]);
         if ($admin) {
@@ -175,7 +178,7 @@ trait AppAccountScreens
                 self::button(self::act(t('games.quota_heading'), $path . '/game-limits', [], self::limitFields(GameQuota::LIMITS, 'games.quota_', $u), icon: 'game')),
                 self::button(self::act(t('vms.quota_heading'), $path . '/vm-limits', [], self::limitFields(VmQuota::LIMITS, 'vms.quota_', $u), icon: 'server')),
             ], t('mail.quota_override_hint')),
-            $ende, $weg,
+            $ende, $sperre, $weg,
         ]);
     }
 

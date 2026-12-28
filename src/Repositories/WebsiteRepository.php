@@ -236,6 +236,12 @@ final class WebsiteRepository extends Repository
 
     /** Die sechs Quoten einer Webseite. @param array<string, int> $werte */
     /** Setzt nur den Status (active oder suspended). Die Serverkonfiguration folgt beim Schreiben. */
+    /** Zusammen mit dem Konto angehalten: Beim Freischalten geht nur an, was vorher lief. */
+    public function markSuspendedByAccount(int $id, bool $marked): void
+    {
+        $this->execute('UPDATE websites SET suspended_by_account = ? WHERE id = ?', [$marked ? 1 : 0, $id]);
+    }
+
     public function setStatus(int $id, string $status): bool
     {
         return $this->execute('UPDATE websites SET status = ? WHERE id = ?', [$status, $id]) > 0;

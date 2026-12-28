@@ -97,6 +97,18 @@ function tools(): array
             'server_id' => ['type' => 'integer', 'description' => 'ID from list_steam_servers'],
             'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart', 'update'], 'description' => 'What to do'],
         ], ['server_id', 'action'], 'POST', '/steam/{server_id}/{action}', true],
+        'list_plans' => ['List the hosting plans with their limits (administrators and resellers).', [], [], 'GET', '/plans', false],
+        'list_customers' => ['List the customers with plan and suspension (administrators: all, resellers: their own).', [], [], 'GET', '/customers', false],
+        'get_customer' => ['Show a customer: plan, usage against the limits, websites.', ['customer_id' => ['type' => 'integer', 'description' => 'ID from list_customers']], ['customer_id'], 'GET', '/customers/{customer_id}', false],
+        'suspend_customer' => ['Suspend or unsuspend a customer. Suspending stops the websites and blocks every sign-in; nothing is deleted.', [
+            'customer_id' => ['type' => 'integer', 'description' => 'ID from list_customers'],
+            'action' => ['type' => 'string', 'enum' => ['suspend', 'unsuspend'], 'description' => 'What to do'],
+            'reason' => ['type' => 'string', 'description' => 'Note for the administrator'],
+        ], ['customer_id', 'action'], 'POST', '/customers/{customer_id}/{action}', true],
+        'create_website' => ['Create a website for a customer. It is set up on the server right away; "problem" says why if that failed.', [
+            'customer_id' => ['type' => 'integer', 'description' => 'Owner, from list_customers'],
+            'domain' => ['type' => 'string', 'description' => 'Domain of the website'],
+        ], ['customer_id', 'domain'], 'POST', '/websites', true],
         'list_containers' => ['List the Docker containers of the websites (administrators: every container on the server) with state, CPU and memory.', [], [], 'GET', '/containers', false],
         'control_container' => ['Start, stop or restart the Docker container of a website. While it runs, the web server passes all requests to it.', $site + [
             'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart'], 'description' => 'What to do'],

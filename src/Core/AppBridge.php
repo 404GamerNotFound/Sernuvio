@@ -153,7 +153,7 @@ final class AppBridge
         '/dns/zones', '/dns/zones/delete', '/dns/vorlagen',
         '/mail/domains', '/mail/domains/delete', '/mail/domains/settings', '/mail/accounts/settings',
         '/mail/queue/flush', '/mail/queue/delete', '/settings/server-backup/run',
-        '/users', '/users/{id}/password', '/users/{id}/delete', '/users/{id}/plan', '/users/{id}/features',
+        '/customers/{id}/suspend', '/users', '/users/{id}/password', '/users/{id}/delete', '/users/{id}/plan', '/users/{id}/features',
         '/users/{id}/game-limits', '/users/{id}/vm-limits', '/users/{id}/mail-limits', '/users/{id}/hosting-server',
         '/users/{id}/access', '/users/{id}/access/{credentialId}/revoke',
         '/users/{id}/subscription', '/users/{id}/subscription/cancel', '/users/{id}/subscription/resume',

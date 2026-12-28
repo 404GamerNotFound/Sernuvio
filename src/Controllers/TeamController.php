@@ -6,6 +6,7 @@ namespace Sernuvio\Controllers;
 use DomainException;
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
+use Sernuvio\Core\Customers;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\PlanManager;
@@ -171,6 +172,24 @@ final class TeamController
             Flash::set('error', t('flash.user_exists'));
         }
         Response::redirect('/customers');
+    }
+
+    /** Konto sperren oder freigeben, vom Administrator oder Wiederverkäufer. */
+    public function suspend(array $params = []): void
+    {
+        $kunde = Customers::find((int) ($params['id'] ?? 0));
+        $zurueck = Auth::isAdmin() ? '/users' . ($kunde === null ? '' : '/' . $kunde['id']) : '/customers';
+        if ($kunde === null) {
+            Flash::set('error', t('flash.user_not_found'));
+            Response::redirect($zurueck);
+        }
+        $an = $kunde['suspended_at'] === null;
+        $rest = $an ? Customers::suspend($kunde, Input::text('reason')) : Customers::unsuspend($kunde);
+        Flash::set('success', t($an ? 'customers.suspended' : 'customers.unsuspended'));
+        foreach ($rest as $hinweis) {
+            Flash::set('error', $hinweis);
+        }
+        Response::redirect($zurueck);
     }
 
     public function customerPlan(array $params = []): void

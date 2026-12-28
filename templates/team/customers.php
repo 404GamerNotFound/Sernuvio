@@ -23,6 +23,7 @@
                 <div class="fw-medium text-break"><?= e($k['name']) ?></div>
                 <div class="small text-secondary text-break"><?= e($k['email']) ?> · <?= e(t('plans.site_count', ['count' => (int) $k['website_count']])) ?></div>
             </div>
+            <?php if ($k['suspended_at'] !== null): ?><span class="badge text-bg-warning ms-auto"><?= e(t('customers.badge_suspended')) ?></span><?php endif; ?>
             <form method="post" action="/acting/<?= $id ?>/start"><?= csrf_field() ?><button type="submit" class="btn btn-sm btn-primary"><?= e(t('acting.start')) ?></button></form>
         </div>
         <details class="border-top">
@@ -40,6 +41,7 @@
                     <input type="password" name="new_password" class="form-control" required minlength="<?= $minLength ?>" autocomplete="new-password" placeholder="<?= e(t('customers.new_password')) ?>" aria-label="<?= e(t('customers.new_password')) ?>">
                     <button type="submit" class="btn sv-chip"><?= e(t('common.save')) ?></button>
                 </form>
+                <?= \Sernuvio\Core\View::partial('users/suspend', ['user' => $k]) ?>
                 <form method="post" action="/customers/<?= $id ?>/delete" data-sv-confirm="<?= e(t('users.delete_confirm')) ?>">
                     <?= csrf_field() ?><button type="submit" class="btn btn-sm btn-outline-danger"><?= e(t('common.delete')) ?></button>
                 </form>

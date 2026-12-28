@@ -64,10 +64,21 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | POST | `/auth/login` | | Ohne Schlüssel: Anmeldung einer App (siehe oben) |
 | DELETE | `/auth/token` | | Den eigenen Schlüssel löschen (auch mit „Nur lesen“) |
 | GET | `/me` | | Konto, Rolle, Rechte des Schlüssels, `timezone` (Zeiten ohne Zone sind Ortszeit des Servers), `features`, `accent` (Farbe des Themes, sonst null) |
+| GET | `/plans` | | Pakete mit ihren Grenzen (nur Administratoren und Wiederverkäufer, wie alles unter `/customers`) |
+| GET | `/customers`, `/customers?email=…` | | Eigene Kunden: Paket, gesperrt? Administratoren sehen alle |
+| GET | `/customers/{id}` | | Ein Kunde, dazu `usage` (belegt und Grenze, 0 = keine) und `websites` |
+| POST | `/customers` | ja | Kunde anlegen: `{"email": "…", "name": "…", "password": "…", "plan": "Premium 1"}`; `plan` ist Name oder Nummer. Gibt es die Adresse schon: 409 `exists` |
+| POST | `/customers/{id}/{plan\|password}` | ja | Paket wechseln `{"plan": …}` oder Kennwort setzen `{"password": "…"}` |
+| POST | `/customers/{id}/{suspend\|unsuspend}` | ja | Sperren (`{"reason": "…"}`) und freigeben; `notes` nennt, was nicht geklappt hat |
+| POST | `/customers/{id}/login` | ja | Einmaliger Anmeldelink, eine Minute gültig: `url` |
+| POST | `/customers/{id}/delete` | ja | Löschen: `{"confirm": "<E-Mail des Kontos>", "purge": true}`; mit `purge` samt Webseiten, Datenbanken, Mail-Domains und DNS-Zonen, sonst nur ohne Webseiten |
 | GET | `/websites` | | Webseiten des Kontos |
+| POST | `/websites` | ja | Webseite anlegen: `{"domain": "…", "customer_id": 7, "name": "…", "wordpress": {"username", "email", "password"}}`; `wordpress` und `name` können fehlen, `customer_id` lassen Kunden weg. `problem` ist nicht leer, wenn sie angelegt, aber noch nicht eingerichtet ist |
+| POST | `/websites/{id}/delete` | ja | Webseite mit allem löschen: `{"confirm": "<Domain>"}` |
 | GET | `/websites/{id}` | | Eine Webseite; `screenshot` ist die Aufnahmezeit des Vorschaubilds (Unixzeit) oder `null` |
 | GET | `/websites/{id}/screenshot` | `size=klein` für die kleine Fassung | Das Vorschaubild als PNG, kein JSON. Kein MCP-Werkzeug |
 | GET | `/websites/{id}/databases` | | Datenbanken (lokale Webseiten: nur Administratoren) |
+| POST | `/websites/{id}/databases` | ja | Datenbank anlegen: `{"kind": "mysql", "name": "shop"}` (oder `sqlite`); die Antwort enthält Host, Benutzer und Kennwort. Nur bei Webseiten, die für einen Kunden angelegt wurden |
 | GET | `/websites/{id}/files?path=ordner` | | Inhalt eines Ordners im Dokumentenverzeichnis |
 | POST | `/websites/{id}/files` | ja | Anlegen, umbenennen, löschen, ZIP entpacken: `{"action": "create-file"\|"create-directory"\|"rename"\|"delete"\|"unzip", "path": "…", "name": "…"}`; beim Anlegen ist `path` der übergeordnete Ordner; `unzip` ersetzt Vorhandenes nur mit `"replace": true` |
 | GET | `/websites/{id}/files/content?path=index.php` | | Textdatei (UTF-8) mit `content` und `hash` |
@@ -174,6 +185,10 @@ Diese Routen nehmen nur Schlüssel einer angemeldeten App an und haben kein MCP-
   `closed`, `reason`), `POST /terminal/{token}/input` mit `{"data": "<Base64>"}` und `POST /terminal/{token}/close`.
 - `GET /push` sagt, ob ein Versanddienst eingetragen ist. `POST /push/register` meldet das Gerät an (`device`, `secret`,
   `sandbox`, `label`), `POST /push/remove` ab. Jede Mitteilung ist mit `secret` verschlüsselt (AES-256-GCM).
+
+## Shops
+
+Für WHMCS gibt es ein fertiges Modul, siehe [whmcs.md](whmcs.md).
 
 ## Home Assistant
 

@@ -5,6 +5,7 @@ namespace Sernuvio\Controllers;
 
 use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
+use Sernuvio\Core\Customers;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\LoginGuard;
 use Sernuvio\Core\Response;
@@ -60,6 +61,13 @@ final class AuthController
             AuditLog::record('login_blocked_network', $email);
             http_response_code(403);
             $this->renderLogin($email, t('auth.admin_network'));
+
+            return;
+        }
+
+        if (($user['suspended_at'] ?? null) !== null) {
+            http_response_code(403);
+            $this->renderLogin($email, t('auth.suspended'));
 
             return;
         }
@@ -128,6 +136,21 @@ final class AuthController
         }
 
         return $wartend;
+    }
+
+    /** Anmeldung über einen einmaligen Link (Customers::loginLink). */
+    public function link(array $params = []): void
+    {
+        header('Referrer-Policy: no-referrer');
+        header('Cache-Control: no-store');
+        $user = Customers::redeem((string) ($_GET['token'] ?? ''));
+        if ($user === null) {
+            http_response_code(403);
+            $this->renderLogin('', t('auth.link_invalid'));
+
+            return;
+        }
+        $this->finishLogin((int) $user['id']);
     }
 
     private function finishLogin(int $userId): void

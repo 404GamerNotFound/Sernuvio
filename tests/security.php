@@ -282,6 +282,75 @@ pruefe('Warnungen an Kunden', static function () use ($tmp, $id): void {
     $users->delete($kunde);
 });
 
+pruefe('Kunden über die API: Rechte, Sperren, Anmeldelink, Löschen', static function (): void {
+    $k = Sernuvio\Core\Customers::class;
+    $users = new UserRepository();
+    $db = Database::connection();
+    $plan = (int) $db->query('SELECT MIN(id) FROM plans')->fetchColumn();
+    $neu = static fn (string $mail, string $rolle = 'user'): array => (array) $users->find($users->create($mail, 'N', password_hash('x', PASSWORD_BCRYPT, ['cost' => 4]), $rolle));
+    $admin = $neu('chef@example.com', 'admin');
+    $haendler = $neu('haendler@example.com');
+    (new Sernuvio\Repositories\MemberRepository())->setReseller((int) $haendler['id'], true);
+    $haendler = (array) $users->find((int) $haendler['id']);
+    $auth = Sernuvio\Core\Auth::class;
+
+    $auth::actAs($admin);
+    wirft(static fn () => $k::create('a@example.com', 'A', 'langes-kennwort-1', 'gibt es nicht'), 'unbekanntes Paket');
+    wirft(static fn () => $k::create('a@example.com', 'A', 'kurz', $plan), 'kurzes Kennwort');
+    $a = $k::create('a@example.com', 'A', 'langes-kennwort-1', $plan);
+    gleich($plan, (int) $a['plan_id']);
+    $auth::actAs($haendler);
+    $b = $k::create('b@example.com', 'B', 'langes-kennwort-1', $plan);
+    gleich(null, $k::find((int) $a['id']), 'fremder Kunde');
+    gleich(null, $k::find((int) $admin['id']), 'Administrator ist kein Kunde');
+    gleich([(int) $b['id']], array_map(static fn (array $u): int => (int) $u['id'], $k::all()));
+    $auth::actAs($a);
+    gleich(false, $k::mayManage());
+    gleich([], $k::all(), 'ein Kunde sieht keine Kunden');
+
+    $auth::actAs($admin);
+    $sites = new WebsiteRepository();
+    $laeuft = $sites->create('L', 'laeuft.example.net', '/tmp/x');
+    $steht = $sites->create('S', 'steht.example.net', '/tmp/x', status: 'suspended');
+    $db->exec("UPDATE websites SET owner_id = {$a['id']}, vhost_managed = 0 WHERE id IN ($laeuft, $steht)");
+    App::config('url', '') === '' && $_SERVER['HTTPS'] = 'on';
+    $_SERVER['HTTP_HOST'] = 'panel.example.com';
+    $token = substr((string) strrchr($k::loginLink($a), '='), 1);
+    gleich((int) $a['id'], (int) ($k::redeem($token)['id'] ?? 0));
+    gleich(null, $k::redeem($token), 'Link gilt nur einmal');
+    $offen = substr((string) strrchr($k::loginLink($a), '='), 1);
+    $db->exec('UPDATE login_links SET expires_at = 1');
+    gleich(null, $k::redeem($offen), 'abgelaufen');
+    $offen = substr((string) strrchr($k::loginLink($a), '='), 1);
+    unset($_SERVER['HTTPS'], $_SERVER['HTTP_HOST']);
+
+    $k::suspend($a, "Rechnung\noffen");
+    $a = (array) $users->find((int) $a['id']);
+    gleich('Rechnung offen', $a['suspend_reason']);
+    gleich(['suspended', 'suspended'], [$sites->find($laeuft)['status'], $sites->find($steht)['status']]);
+    gleich(null, $k::redeem($offen), 'Link eines gesperrten Kontos');
+    wirft(static fn () => $k::loginLink($a), 'kein neuer Link');
+    wirft(static fn () => $k::createWebsite($a, 'neu.example.net'), 'keine neue Webseite');
+    $schluessel = Sernuvio\Core\ApiTokens::generate();
+    (new ApiTokenRepository())->create((int) $a['id'], 'x', $schluessel['lookup'], $schluessel['hash'], 'write', null, date('Y-m-d H:i:s'));
+    gleich(null, Sernuvio\Core\ApiTokens::authenticate($schluessel['token'], time()), 'API-Schlüssel eines gesperrten Kontos');
+    $k::unsuspend($a);
+    $a = (array) $users->find((int) $a['id']);
+    gleich(['active', 'suspended'], [$sites->find($laeuft)['status'], $sites->find($steht)['status']], 'nur was vorher lief');
+    wahr(Sernuvio\Core\ApiTokens::authenticate($schluessel['token'], time()) !== null, 'Schlüssel gilt wieder');
+
+    wirft(static fn () => $k::delete($a, false), 'hat noch Webseiten');
+    wirft(static fn () => $k::delete((array) $users->find((int) $haendler['id']), true), 'hat noch Kunden');
+    $db->exec("DELETE FROM websites WHERE id IN ($laeuft, $steht)");
+    $k::delete($a, false);
+    gleich(null, $users->find((int) $a['id']));
+    foreach ([$b, $haendler, $admin] as $u) {
+        $users->delete((int) $u['id']);
+    }
+    // Wieder ohne Konto, wie die übrigen Prüfungen
+    $auth::logout();
+});
+
 pruefe('Kennwort eines Postfachs aus dem Webmail', static function (): void {
     $mail = new Sernuvio\Repositories\MailRepository();
     $manager = Sernuvio\Core\MailManager::class;

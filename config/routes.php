@@ -104,6 +104,7 @@ $router->get('/language/{locale}', [LanguageController::class, 'change'], auth: 
 // Anmeldung
 $router->get('/login', [AuthController::class, 'showLogin'], auth: false);
 $router->post('/login', [AuthController::class, 'login'], auth: false);
+$router->get('/login/link', [AuthController::class, 'link'], auth: false);
 $router->get('/login/2fa', [AuthController::class, 'showSecondFactor'], auth: false);
 $router->post('/login/2fa', [AuthController::class, 'verifySecondFactor'], auth: false);
 $router->get('/password/forgot', [PasswordResetController::class, 'forgot'], auth: false);
@@ -552,6 +553,7 @@ $router->post('/team', [TeamController::class, 'store']);
 $router->post('/team/{id}', [TeamController::class, 'update']);
 $router->post('/team/{id}/remove', [TeamController::class, 'remove']);
 $router->get('/customers', [TeamController::class, 'customers']);
+$router->post('/customers/{id}/suspend', [TeamController::class, 'suspend']);
 $router->post('/customers', [TeamController::class, 'storeCustomer']);
 $router->post('/customers/{id}/plan', [TeamController::class, 'customerPlan']);
 $router->post('/customers/{id}/password', [TeamController::class, 'customerPassword']);
