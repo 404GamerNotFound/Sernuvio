@@ -7,6 +7,7 @@ use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\QuotaManager;
 use Sernuvio\Core\Response;
+use Sernuvio\Core\SiteLimits;
 use Sernuvio\Repositories\WebsiteRepository;
 
 /**
@@ -37,6 +38,11 @@ final class QuotaController
             'quota_credentials' => QuotaManager::clampLimit(Input::int('quota_credentials')),
             'quota_tasks' => QuotaManager::clampLimit(Input::int('quota_tasks')),
         ]);
+
+        if (isset($_POST['quota_cpu_percent'], $_POST['quota_memory_mb'])) {
+            (new WebsiteRepository())->setLimits((int) $website['id'], SiteLimits::input(Input::text('quota_cpu_percent'), SiteLimits::MIN_CPU, 6400),
+                SiteLimits::input(Input::text('quota_memory_mb'), SiteLimits::MIN_MEMORY, 1048576));
+        }
 
         $aktion = Input::text('traffic_action');
         (new \Sernuvio\Repositories\WebsiteRepository())->updateTrafficAction(

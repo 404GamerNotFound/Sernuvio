@@ -1699,6 +1699,61 @@ pruefe('API: Routen, Methoden und Schreibrechte', static function (): void {
         wahr(str_contains($mcp, "'" . $werkzeug . "'"), 'MCP-Werkzeug ' . $werkzeug);
     }
 });
+pruefe('PostgreSQL: fremde SQL-Dateien können keine Befehle von psql ausführen', static function (): void {
+    $lauf = static function (string $inhalt): string {
+        [$a, $b] = [tempnam(sys_get_temp_dir(), 'sv'), tempnam(sys_get_temp_dir(), 'sv')];
+        file_put_contents($a, $inhalt);
+        try {
+            Sernuvio\Core\Postgres::guard($a, $b, 'wort');
+
+            return (string) file_get_contents($b);
+        } finally {
+            unlink($a);
+            unlink($b);
+        }
+    };
+    gleich("\\restrict wort\nSELECT 1;\n\\! id\n", $lauf("SELECT 1;\n\\! id\n"), 'lehnt psql selbst ab');
+    gleich("\\restrict wort\n--\n-- Dump\nCREATE TABLE t();\n", $lauf("--\n-- Dump\n\\restrict Abc1\nCREATE TABLE t();\n\\unrestrict Abc1\n"), 'Klammer von pg_dump fällt weg');
+    gleich("\\restrict wort\nSELECT 1;\n\\unrestrict x\n\\restrict y\n", $lauf("SELECT 1;\n\\unrestrict x\n\\restrict y\n"), 'später nicht mehr');
+    $weg = '';
+    try {
+        $lauf('PGDMP123');
+    } catch (RuntimeException $e) {
+        $weg = $e->getMessage();
+    }
+    gleich(t('pg.plain_only'), $weg);
+});
+pruefe('Weitere Nameserver und DNSSEC', static function (): void {
+    $z = static fn (string $name, string $typ, string ...$werte): array => ['name' => $name, 'type' => $typ, 'ttl' => 3600, 'records' => array_map(static fn (string $w): array => ['content' => $w, 'disabled' => false], $werte)];
+    $zone = [$z('example.com.', 'NS', 'ns1.example.com.')];
+    $zwei = [['name' => 'ns2.example.com', 'ip' => '203.0.113.7'], ['name' => 'ns3.example.net', 'ip' => '2001:db8::7']];
+    $inhalt = static fn (array $aus): array => array_map(static fn (array $r): array => [$r['name'], $r['type'], array_column($r['records'], 'content')], $aus);
+    $zonenStand = ['a.test.' => '5', 'b.test.' => '7s'];
+    [$rufen, $stand] = Sernuvio\Core\DnsSecondary::due($zonenStand, ['a.test.' => ['5', 0], 'b.test.' => ['7', 0], 'weg.test.' => ['1', 2]]);
+    gleich([['b.test.'], ['a.test.' => ['5', 0], 'b.test.' => ['7s', 2]]], [$rufen, $stand], 'nur nach einer Änderung');
+    $zahl = 1;
+    while (($n = Sernuvio\Core\DnsSecondary::due($zonenStand, $stand))[0] !== []) {
+        [$rufen, $stand] = $n;
+        $zahl++;
+    }
+    gleich(3, $zahl, 'dreimal, dann Ruhe');
+    $f = Sernuvio\Core\DnsSecondary::records(...);
+    gleich([['example.com.', 'NS', ['ns1.example.com.', 'ns2.example.com.', 'ns3.example.net.']], ['ns2.example.com.', 'A', ['203.0.113.7']]], $inhalt($f('example.com.', $zone, $zwei)));
+    $fertig = [$z('example.com.', 'NS', 'ns1.example.com.', 'ns2.example.com.'), $z('ns2.example.com.', 'A', '203.0.113.99')];
+    gleich([], $f('example.com.', $fertig, [$zwei[0]]), 'vorhandene Adresse bleibt');
+    gleich([['example.com.', 'NS', ['ns1.example.com.']]], $inhalt($f('example.com.', $fertig, [], 'ns2.example.com.')));
+    gleich([], $f('example.com.', [$z('example.com.', 'NS', 'ns2.example.com.')], [], 'ns2.example.com.'), 'nie ohne Nameserver');
+    $s = Sernuvio\Core\Dnssec::state(...);
+    gleich(['off', 'unknown', 'off', 'pending', 'ok', 'broken', 'broken'], [$s(null, []), $s(null, ['1 13 2 ab']), $s([], []), $s([], ['1 13 2 ab']), $s(['1 13 2 AB CD'], ['9 13 2 ff', '1 13 2 abcd']), $s(['1 13 2 aa'], ['1 13 2 bb']), $s(['1 13 2 aa'], [])]);
+});
+pruefe('Grenzen je Webseite: Paket, Abweichung, Mindestwerte', static function (): void {
+    $g = Sernuvio\Core\SiteLimits::class;
+    $paket = ['site_cpu_percent' => 50, 'site_memory_mb' => 512, 'max_disk_mb' => 1000];
+    gleich(['cpu' => 0, 'memory' => 0, 'disk' => 0], $g::effective([], null));
+    gleich(['cpu' => 50, 'memory' => 512, 'disk' => 1064], $g::effective(['quota_cpu_percent' => null], $paket));
+    gleich(['cpu' => 0, 'memory' => 64, 'disk' => 264], $g::effective(['quota_cpu_percent' => 0, 'quota_memory_mb' => 10, 'quota_disk_mb' => 200], $paket));
+    gleich([null, 0, 5, 6400], [$g::input(' ', 5, 6400), $g::input('0', 5, 6400), $g::input('1', 5, 6400), $g::input('99999', 5, 6400)]);
+});
 pruefe('SiteFiles: Hash schützt vor Überschreiben, Pfade bleiben im Verzeichnis', static function (): void {
     $wurzel = sys_get_temp_dir() . '/sernuvio-files-' . bin2hex(random_bytes(4));
     mkdir($wurzel . '/ordner', 0700, true);
@@ -1963,7 +2018,7 @@ pruefe('DNS-Diagnose: gesunde Domain hier und typische Fehler', static function 
     $d = new \Sernuvio\Core\DnsDiagnosis(dnsFake($gut));
     $r = $d->run('Kunde.Example.', $kontext);
     $stand = array_column($r['checks'], 'status', 'id');
-    gleich(['ns' => 'ok', 'ns_answer' => 'ok', 'a' => 'ok', 'aaaa' => 'ok', 'www' => 'ok', 'mx' => 'info', 'spf' => 'ok', 'dmarc' => 'ok', 'caa' => 'ok'], $stand);
+    gleich(['ns' => 'ok', 'ns_answer' => 'ok', 'a' => 'ok', 'aaaa' => 'ok', 'www' => 'ok', 'mx' => 'info', 'spf' => 'ok', 'dmarc' => 'ok', 'caa' => 'ok', 'dnssec' => 'info'], $stand);
     gleich(0, $r['counts']['error'] + $r['counts']['warn']);
     $r = (new \Sernuvio\Core\DnsDiagnosis(dnsFake(array_merge($gut, ['kunde.example|MX' => ['10 mail.host.example.']]))))->run('kunde.example', $kontext);
     gleich('warn', array_column($r['checks'], 'status', 'id')['mx'], 'MX zeigt hierher, Mail-Domain fehlt');
@@ -1992,8 +2047,8 @@ pruefe('DNS-Diagnose: gesunde Domain hier und typische Fehler', static function 
     $r = (new \Sernuvio\Core\DnsDiagnosis(dnsFake(['shop.kunde.example|NS' => [], 'kunde.example|CAA' => ['0 issue "letsencrypt.org"'],
         'shop.kunde.example|A' => ['203.0.113.5']])))->run('shop.kunde.example', ['website' => false, 'mail' => null] + $kontext);
     $stand = array_column($r['checks'], 'status', 'id');
-    gleich(['ns' => 'info', 'a' => 'ok', 'mx' => 'info', 'spf' => 'info', 'dmarc' => 'info', 'caa' => 'ok'], $stand, 'Unterdomain erbt NS und CAA');
-    wahr(str_contains($r['checks'][count($r['checks']) - 1]['message'], 'kunde.example'), 'CAA nennt die Elternzone');
+    gleich(['ns' => 'info', 'a' => 'ok', 'mx' => 'info', 'spf' => 'info', 'dmarc' => 'info', 'caa' => 'ok', 'dnssec' => 'info'], $stand, 'Unterdomain erbt NS und CAA');
+    wahr(str_contains(array_column($r['checks'], 'message', 'id')['caa'], 'kunde.example'), 'CAA nennt die Elternzone');
 
     $mail = $kontext + [];
     $mail['website'] = false;
@@ -3488,9 +3543,43 @@ pruefe('Panel-Update von selbst: einmal je Nacht, höchstens dreimal, mit Meldun
     }
 });
 pruefe('Paket tauscht jeden installierten Helfer aus', static function (): void {
-    preg_match('/^HELFER=\(([^)]+)\)/m', (string) file_get_contents(__DIR__ . '/../install.sh'), $soll);
+    $install = (string) file_get_contents(__DIR__ . '/../install.sh');
+    preg_match('/^HELFER=\(([^)]+)\)/m', $install, $soll);
+    // Der Installer zählt die Zeilen der sudo-Regel gegen diese Liste und spielt sie sonst nicht ein
+    preg_match_all('#NOPASSWD: /usr/local/sbin/(\S+)#', (string) file_get_contents(__DIR__ . '/../deploy/sernuvio.sudoers'), $regeln);
+    $eigene = explode(' ', $soll[1]);
+    sort($eigene);
+    sort($regeln[1]);
+    gleich($regeln[1], $eigene, 'sudo-Regel und HELFER');
+    preg_match('/^HELFER_INTERN=\(([^)]+)\)/m', $install, $intern);
+    $soll[1] .= ' ' . $intern[1];
     preg_match('/^for helper in (.+); do/m', (string) file_get_contents(__DIR__ . '/../deploy/apply-release.sh'), $ist);
     gleich([], array_values(array_diff(explode(' ', $soll[1]), explode(' ', $ist[1]))));
+});
+pruefe('Routen: jede führt zu einer vorhandenen Methode', static function (): void {
+    $router = new class {
+        /** @var list<array{0: string, 1: string}> */
+        public array $ziele = [];
+        public function __call(string $art, array $angaben): void
+        {
+            foreach ($angaben as $a) {
+                is_array($a) && isset($a[0], $a[1]) && is_string($a[0]) && $this->ziele[] = $a;
+            }
+        }
+    };
+    (static function () use ($router): void {
+        $laden = require __DIR__ . '/../config/routes.php';
+        is_callable($laden) && $laden($router);
+    })();
+    wahr(count($router->ziele) > 200, 'Routen gelesen: ' . count($router->ziele));
+    gleich([], array_values(array_unique(array_map(static fn (array $z): string => implode('::', $z), array_filter($router->ziele, static fn (array $z): bool => !method_exists($z[0], $z[1]))))));
+});
+pruefe('install.sh: jeder Schalter hat eine Vorgabe', static function (): void {
+    // Mit „set -u“ bricht eine fehlende Vorgabe die Einrichtung mittendrin ab
+    $install = (string) file_get_contents(__DIR__ . '/../install.sh');
+    preg_match_all('/\$\{?((?:MIT|OHNE)_[A-Z_]+)/', $install, $benutzt);
+    preg_match_all('/^((?:MIT|OHNE)_[A-Z_]+)=/m', $install, $gesetzt);
+    gleich([], array_values(array_diff(array_unique($benutzt[1]), $gesetzt[1])));
 });
 pruefe('lang: alle Sprachen haben dieselben Schlüssel', static function (): void {
     $de = array_keys(require __DIR__ . '/../lang/de.php');
@@ -4000,15 +4089,15 @@ pruefe('Mail: Zustellprotokoll und Dateien für Mailprogramme', static function 
     gleich([], $keine);
 
     $m = \Sernuvio\Core\MailSetup::class;
-    foreach ([$m::thunderbird('a&b.test', 'mail.a.test'), $m::outlook('mail.a.test'), $m::appleProfile('info@a.test', 'mail.a.test')] as $xml) {
+    foreach ([$m::thunderbird('a&b.test', 'mail.a.test'), $m::outlook('mail.a.test'), $m::appleProfile('info@a.test', 'mail.a.test'), $m::appleProfile('info@a.test', 'mail.a.test', 'a.test')] as $xml) {
         $x = simplexml_load_string($xml);
         wahr($x !== false && str_contains($xml, 'mail.a.test') && str_starts_with($xml, '<?xml'), 'gültiges XML');
     }
     $config = ['log_bases' => ['/var/www/vhosts'], 'socket_bases' => ['/run/php']];
     foreach (['nginx', 'apache'] as $server) {
         foreach ([0, 31005] as $port) {
-            $conf = vhostFuerTest($server, ['nodePort' => $port, 'errorPages' => [], 'robots' => ['serve' => false, 'noindex' => false, 'mail' => true]]);
-            wahr(str_contains($conf, 'mail-autodiscover.xml'), $server . ' liefert die Dateien aus');
+            $conf = vhostFuerTest($server, ['nodePort' => $port, 'errorPages' => [], 'robots' => ['serve' => false, 'noindex' => false, 'mail' => true, 'dav' => true]]);
+            wahr(str_contains($conf, 'mail-autodiscover.xml') && str_contains($conf, '127.0.0.1:5232'), $server . ' liefert die Dateien aus');
             gleich(null, checkContent($conf, $config), $server . ' besteht die Positivliste');
         }
     }

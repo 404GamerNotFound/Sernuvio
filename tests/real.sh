@@ -3,6 +3,7 @@
 # Es richtet alles ein und ändert das ganze System. Zwei Server, damit die Wiederherstellung wirklich umzieht:
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster  /mnt/uebergabe
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh zweiter /mnt/uebergabe    (Ordner vom ersten)
+#   Mit SERNUVIO_REAL_WEB=apache statt nginx.
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh update  <ordner>   (darin alt/ = letzte Version, neu.run = Updatepaket)
 # .github/workflows/real.yml macht das auf Maschinen von GitHub.
 set -u
@@ -13,6 +14,8 @@ case "$rolle" in erster|zweiter|update) ;; *) echo "erster, zweiter oder update"
 hier="$(cd "$(dirname "$0")/.." && pwd)"; p=/opt/sernuvio
 quelle="$hier"; [ "$rolle" = update ] && quelle="$ueber/alt"
 gut=0; schlecht=0
+# nginx oder apache
+web="${SERNUVIO_REAL_WEB:-nginx}"; webtest() { if [ "$web" = apache ]; then apache2ctl configtest; else nginx -t; fi; }
 ok() { gut=$((gut+1)); echo "ok      $1"; }
 nein() { schlecht=$((schlecht+1)); echo "FEHLER  $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | tail -n 25 | sed 's/^/        /'; }
 gleich() { if [ "$2" = "$3" ]; then ok "$1"; else nein "$1" "erwartet: $2
@@ -23,17 +26,22 @@ panel() { (cd "$p" && runuser -u sernuvio -- env SERNUVIO_REAL_TEST=wegwerfserve
 seite() { curl -sS --max-time 45 --resolve "$1:80:127.0.0.1" "http://$1${2:-/}" 2>&1; }
 warte() { local i; for ((i = 0; i < $1; i++)); do eval "$2" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 kw="$(openssl rand -hex 12)"
+ohne=--without-webmail; [ "$rolle" != erster ] || ohne=--without-usage-report
+# Die alte Version, von der aus aktualisiert wird, kennt neue Schalter nicht
+pg=--with-postgres; [ "$rolle" != update ] || pg=
 
 echo "== Einrichten"
 mkdir -p "$p"; cp -a "$quelle/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
 (composer dump-autoload --quiet || true) 2>/dev/null
-SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --server-name=server.sernuvio.test --mysql-local --with-ftp \
-    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics --without-webmail --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
+SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver="$web" --server-name=server.sernuvio.test --mysql-local --with-ftp \
+    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics $pg $ohne --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
 echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
+# Ohne fertige Einrichtung wäre alles Weitere nur Folgefehler
+[ $code = 0 ] || exit 1
 [ "$rolle" = update ] || ! grep -q '✗' /var/log/install-test.log && ok "Installer ohne Fehlermeldung" || nein "Installer meldet Fehler" "$(grep -A6 '✗' /var/log/install-test.log)"
-nginx -t >/dev/null 2>&1 && ok "nginx nimmt die Konfiguration an" || nein "nginx -t" "$(nginx -t 2>&1)"
+webtest >/dev/null 2>&1 && ok "$web nimmt die Konfiguration an" || nein "$web" "$(webtest 2>&1)"
 
 k="$(mktemp)"
 form() { # Pfad, Felder …
@@ -47,7 +55,8 @@ anlegen() {
     form /websites "name=$1" "domain=$1" starter=empty isolation=1 > /dev/null
     gleich "$1 angelegt und getrennt" ja "$(panel isoliert "$1")"
     [ "$(panel isoliert "$1")" = ja ] || { meldung "/websites/$(panel site "$1" id)"; journalctl -n 40 --no-pager | grep -v 'systemd\|pam_unix'; }
-    gleich "$1 aktiv" active "$(panel aktiv "$1" | tail -n 1)"
+    gleich "$1 aktiv" active "$(panel site "$1" status)"
+    warte 10 "seite $1 | grep -q $1" || { nein "$1 wird nicht ausgeliefert" "$(ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/apache2/sites-enabled 2>&1; journalctl -t sudo -n 5 --no-pager; ps -eo pid,ppid,lstart,args | grep "[n]ginx: master"; tail -n 5 /var/log/nginx/error.log)"; panel aktiv "$1"; }
 }
 anmelden() { von=/login form /login email=admin@sernuvio.test "password=$1" > /dev/null; hat "Anmeldung" 302 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"; }
 inhalt() { # Domain, Datenbank
@@ -63,6 +72,7 @@ if [ "$rolle" = update ]; then
     form /websites name=a.test domain=a.test starter=empty > /dev/null
     warte 10 "seite a.test | grep -q a.test"
     hat "Webseite in $alte" "a.test" "$(seite a.test)"
+    echo "Status: $(panel site a.test status)"; ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/apache2/sites-enabled 2>&1 /etc/nginx/conf.d
     # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ
     install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
     echo "== Update"
@@ -93,6 +103,79 @@ elif [ "$rolle" = erster ]; then
     runuser -u "$ka" -- cat "$rb/index.html" >/dev/null 2>&1 && nein "a.test darf b.test lesen" || ok "a.test kommt nicht an b.test"
     runuser -u "$ka" -- cat /etc/sernuvio/secret "$p/storage/sernuvio.sqlite" >/dev/null 2>&1 && nein "a.test liest das Panel" || ok "a.test kommt nicht ans Panel"
 
+    echo "== DNS: zweiter Nameserver und DNSSEC"
+    form /dns/zones zone=zone.test >/dev/null
+    hat "Zone angelegt" 'zone.test' "$(dig +short NS zone.test @127.0.0.1; dig +noall +answer SOA zone.test @127.0.0.1)"
+    sek=/tmp/sek; mkdir -p $sek; SVDS_TEST_DIR=$sek bash "$hier/deploy/dns-secondary.sh" --primary=127.0.0.1 --name=ns2.zone.test && ok "dns-secondary.sh" || nein "dns-secondary.sh"
+    chmod -R a+rwX $sek
+    printf '%s\n' launch=gsqlite3 gsqlite3-database=$sek/pdns.sqlite3 gsqlite3-dnssec=yes local-address=127.0.0.2 socket-dir=$sek "include-dir=" > $sek/pdns.conf; cat $sek/sernuvio-secondary.conf >> $sek/pdns.conf
+    (pdns_server --config-dir=$sek --daemon=no --guardian=no > $sek/log 2>&1 &)
+    form /dns/secondary name=ns2.zone.test ip=127.0.0.2 >/dev/null
+    warte 90 "dig +short NS zone.test @127.0.0.2 | grep -q ns2.zone.test" && ok "Zone kommt beim zweiten Nameserver an" || nein "Zone fehlt beim zweiten" "$(meldung /dns; tail -n 25 $sek/log; journalctl -u pdns -n 15 --no-pager)"
+    gleich "Adresse des zweiten eingetragen" 127.0.0.2 "$(dig +short A ns2.zone.test @127.0.0.1)"
+    form /dns/records zone=zone.test. type=TXT name=neu content=hallo ttl=60 >/dev/null
+    warte 90 "dig +short TXT neu.zone.test @127.0.0.2 | grep -q hallo" && ok "Änderungen folgen" || nein "Änderung fehlt beim zweiten" "$(tail -n 25 $sek/log)"
+    form /dns/dnssec zone=zone.test. enable=1 >/dev/null
+    warte 5 "dig +dnssec A ns2.zone.test @127.0.0.1 | grep -q RRSIG" && ok "DNSSEC unterschreibt" || nein "DNSSEC" "$(meldung /dns; journalctl -u pdns -n 15 --no-pager)"
+    warte 200 "dig +dnssec A ns2.zone.test @127.0.0.2 | grep -q RRSIG" && ok "auch beim zweiten" || nein "Unterschriften fehlen beim zweiten" "$(dig +dnssec SOA zone.test @127.0.0.1; dig +dnssec SOA zone.test @127.0.0.2; meldung "/dns?zone=zone.test."; tail -n 8 $sek/log; journalctl -u pdns -n 25 --no-pager; pdnsutil show-zone zone.test)"
+    hat "DS für den Registrar" 'DS ' "$(curl -ks -b "$k" 'https://127.0.0.1:8443/dns?zone=zone.test.')"
+    form /dns/dnssec zone=zone.test. enable=0 >/dev/null; case "$(dig +dnssec A ns2.zone.test @127.0.0.1)" in *RRSIG*) nein "DNSSEC bleibt an" "$(meldung /dns)" ;; *) ok "DNSSEC wieder aus" ;; esac
+    form /dns/zones/delete zone=zone.test. >/dev/null; for i in 1 2; do SVDS_TEST_DIR=$sek bash "$hier/deploy/dns-secondary.sh" --clean; done
+    gleich "Gelöschte Zone räumt der zweite ab" 0 "$(sqlite3 $sek/pdns.sqlite3 "SELECT COUNT(*) FROM domains WHERE name = 'zone.test'")"
+    pkill -f "config-dir=$sek" || true; form /dns/secondary remove=ns2.zone.test >/dev/null
+
+    echo "== Kunden über die API"
+    tok="$(panel token)"
+    api() { curl -ks --max-time 120 -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' ${3:+-d "$3"} -X "$1" "https://127.0.0.1:8443/api/v1$2"; }
+    feld() { php -r '$d=json_decode(stream_get_contents(STDIN),true); foreach(explode(".",$argv[1]) as $k){$d=$d[$k]??null;} echo is_bool($d)?($d?"ja":"nein"):(is_scalar($d)?$d:json_encode($d));' "$1"; }
+    mysql_plan="$(cd "$p" && runuser -u sernuvio -- php -r '$d=new PDO("sqlite:storage/sernuvio.sqlite"); $d->exec("UPDATE plans SET site_cpu_percent=50, site_memory_mb=300, site_disk_mb=20 WHERE id=(SELECT MIN(id) FROM plans)"); echo $d->query("SELECT name FROM plans ORDER BY id LIMIT 1")->fetchColumn();')"
+    kn="$(api POST /customers "{\"email\":\"kunde@sernuvio.test\",\"name\":\"Kunde\",\"password\":\"Kunde-$kw\",\"plan\":\"$mysql_plan\"}")"; ki="$(feld data.id <<<"$kn")"
+    [[ "$ki" =~ ^[0-9]+$ ]] && ok "Kunde angelegt" || nein "Kunde" "$kn"
+    s="$(api POST /websites "{\"customer_id\":$ki,\"domain\":\"k.test\"}")"; gleich "Webseite eingerichtet" 'active|' "$(feld data.status <<<"$s")|$(feld data.problem <<<"$s")"
+    warte 10 "seite k.test | grep -q k.test"; hat "k.test antwortet" k.test "$(seite k.test)"
+    s="$(api POST "/websites/$(panel site k.test id)/databases" '{"kind":"mysql","name":"shop"}')"
+    gleich "Datenbank samt Zugang" 1 "$(MYSQL_PWD="$(feld data.password <<<"$s")" mysql -h 127.0.0.1 -u "$(feld data.username <<<"$s")" "$(feld data.name <<<"$s")" -Nse 'SELECT 1' 2>&1)"
+
+    echo "== PostgreSQL"
+    ai="$(panel site a.test id)"; echo "        $(form "/websites/$ai/postgres" name=pgeins) $(meldung "/websites/$ai?tab=databases")"; tail -n 12 "$p/storage/php-error.log" 2>/dev/null | cut -c1-600
+    pg() { panel pg "$1" "$2"; }
+    gleich "Datenbank angelegt" ok "$(pg sv_pgeins "CREATE TABLE t (w text); INSERT INTO t VALUES ('Größe pg');")"
+    form "/websites/$(panel site b.test id)/postgres" name=pgzwei >/dev/null
+    hat "Fremde Datenbank bleibt zu" 'permission denied' "$(panel pgfremd sv_pgeins sv_pgzwei)"
+    echo "<?php try { \$d = new PDO('$(panel pgdsn sv_pgeins)'); echo \$d->query('SELECT w FROM t')->fetchColumn(); } catch (Throwable \$e) { echo \$e->getMessage(); }" > "$ra/pg.php"; chown "$ka" "$ra/pg.php"
+    gleich "PHP der Webseite kommt heran" 'Größe pg' "$(seite a.test /pg.php)"
+    curl -ks -b "$k" "https://127.0.0.1:8443/postgres/1/export" > /tmp/pg.sql; hat "Export" 'Größe pg' "$(cat /tmp/pg.sql)"
+    cp /tmp/pg.sql /tmp/pg-einspielen.sql; chown sernuvio /tmp/pg-einspielen.sql; pg sv_pgeins 'DROP TABLE t;' >/dev/null
+    gleich "Import" ok "$(panel pgimport sv_pgeins /tmp/pg-einspielen.sql)"; hat "Inhalt wieder da" 'Größe pg' "$(seite a.test /pg.php)"
+    printf 'SELECT 1;\n\\! touch /tmp/pg-ausbruch\n' > /tmp/boese.sql; chown sernuvio /tmp/boese.sql; s="$(panel pgimport sv_pgeins /tmp/boese.sql)"
+    [ -e /tmp/pg-ausbruch ] && nein "SQL-Datei startet Programme" "$s" || hat "SQL-Datei startet keine Programme" restrict "$s"
+
+    echo "== Grenzen je Webseite"
+    kk="$(panel site k.test konto)"; rk="$(panel site k.test document_root)"; cg="/sys/fs/cgroup/sernuvio.slice/sernuvio-$kk.slice"
+    warte 90 "[ \"\$(cat $cg/cpu.max 2>/dev/null)\" = '50000 100000' ]"
+    gleich "Prozessor" '50000 100000' "$(cat "$cg/cpu.max" 2>&1)"
+    gleich "Arbeitsspeicher" "$((300 * 1048576))" "$(cat "$cg/memory.max" 2>&1)"
+    hat "PHP läuft unter der Grenze" "sernuvio-$kk.slice" "$(cat "/proc/$(systemctl show -p MainPID --value "sernuvio-site-$kk.service")/cgroup" 2>&1)"
+    echo '<?php ini_set("memory_limit", "-1"); $a = []; for ($i = 0; $i < 60; $i++) { $a[] = str_repeat("x", 10485760); } echo "belegt";' > "$rk/viel.php"; chown "$kk" "$rk/viel.php"
+    case "$(seite k.test /viel.php)" in *belegt*) nein "600 MB trotz Grenze von 300 MB" ;; *) ok "Zu viel Arbeitsspeicher wird beendet" ;; esac
+    warte 15 "seite k.test | grep -q k.test" && ok "danach läuft die Webseite weiter" || nein "Webseite nach dem Abbruch weg" "$(systemctl status "sernuvio-site-$kk.service" --no-pager | tail -n 15)"
+    if [ -e /etc/sernuvio/disk-quota ]; then
+        gleich "Bei 84 MB ist Schluss" nein "$(runuser -u "$kk" -- dd if=/dev/zero of="$rk/gross" bs=1M count=120 >/dev/null 2>&1 && echo ja || echo nein)"
+        [ "$(stat -c %s "$rk/gross")" -lt 90000000 ] && ok "Speicherplatz begrenzt" || nein "Speicherplatz" "$(repquota -g / | tail -n 5)"
+        gleich "auch für das Panel" nein "$(runuser -u sernuvio -- dd if=/dev/zero of="$rk/panel" bs=1M count=30 >/dev/null 2>&1 && echo ja || echo nein)"
+        rm -f "$rk/gross" "$rk/panel"; findmnt --verify 2>&1 | awk '/^[^ ]/{z=$1} /\[E\]/ && z == "/"{f=1} END{exit f}' && ok "fstab in Ordnung" || nein "fstab" "$(findmnt --verify; cat /etc/fstab)"
+    else
+        echo "hinweis Quote nicht eingerichtet: $(grep -A1 'Speicherplatz je Webseite' /var/log/install-test.log | tail -n 1)"
+    fi
+
+    echo "== Sperren und löschen"
+    gleich "gesperrt" ja "$(api POST "/customers/$ki/suspend" '{"reason":"x"}' | feld data.suspended)"
+    sleep 2; case "$(curl -s -o /dev/null -w '%{http_code}' --resolve k.test:80:127.0.0.1 http://k.test/)" in 200) nein "Webseite läuft trotz Sperre" ;; *) ok "Webseite steht" ;; esac
+    api POST "/customers/$ki/unsuspend" '{}' >/dev/null; sleep 2; hat "wieder da" k.test "$(seite k.test)"
+    s="$(api POST "/customers/$ki/delete" '{"confirm":"kunde@sernuvio.test","purge":true}')"; gleich "gelöscht" ja "$(feld data.deleted <<<"$s")"
+    { id "$kk" >/dev/null 2>&1 || [ -e "$rk" ]; } && nein "Reste der Webseite" "$s; $(ls -la "$rk" 2>&1)" || ok "Konto und Ordner weg"
+    systemctl cat "sernuvio-$kk.slice" 2>/dev/null | grep -q CPUQuota && nein "Grenzen bleiben liegen" "$(systemctl cat "sernuvio-$kk.slice")" || ok "Grenzen mit weg"
+
     echo "== Mail"
     m="$(panel mail a.test post "Kennwort-$kw")"; case "$m" in *Fatal*|*Exception*) nein "Postfach" "$m" ;; *) ok "Postfach" ;; esac
     ss -ltn | grep -q ':25 ' && ok "Postfix läuft" || nein "Postfix" "$(journalctl -u 'postfix*' -n 20 --no-pager)"
@@ -106,7 +189,7 @@ P
     grep -rqs '^Ende' /var/vmail/a.test/post && ok "Text nach einer Zeile mit Punkt bleibt" || nein "Text abgeschnitten"
     hat "Im Mailprotokoll" '"state":"sent"' "$(panel maillog post@a.test)"
     viele=0; for i in $(seq 1 12); do n="$(seite a.test "/mail.php?n=20&t=viele$i" | awk '{print $1}')"; [[ "$n" =~ ^[0-9]+$ ]] || n=0; viele=$((viele+n)); done
-    [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 240 ] && ok "Grenze greift ($viele von 240)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t postfix/smtpd -n 10 --no-pager)"
+    [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 240 ] && ok "Grenze greift ($viele von 240)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t sernuvio-mail-policy -n 5 --no-pager; journalctl --no-pager | grep -i "policy\|spawn" | tail -n 5); $(journalctl -t postfix/smtpd -n 10 --no-pager)"
     # Über 127.0.0.1 zählt Postfix mit. Nach außen (eine Testadresse, die niemandem gehört) muss sofort abgewiesen werden
     aussen() { runuser -u "$1" -- python3 -c "
 import socket
@@ -117,6 +200,80 @@ except Exception: print('offen')"; }
     gleich "für Postfix offen" offen "$(aussen postfix)"
     hat "autoconfig für Thunderbird" '<incomingServer' "$(seite a.test /.well-known/autoconfig/mail/config-v1.1.xml)"
     hat "autodiscover für Outlook" '<Protocol>' "$(curl -sS --resolve a.test:80:127.0.0.1 -d '<x/>' http://a.test/autodiscover/autodiscover.xml 2>&1)"
+
+    echo "== Webmail"
+    w="$(mktemp)"; wm=https://127.0.0.1:8443/webmail/; neu="Neues-Kennwort-$kw"
+    hole() { curl -ksL -b "$w" -c "$w" "$@" 2>&1; }
+    ss -ltn | grep -q '127.0.0.1:4190 ' && ok "ManageSieve lauscht" || nein "ManageSieve" "$(journalctl -u dovecot -n 20 --no-pager; doveconf -n 2>&1 | tail -n 30)"
+    ss -ltn | grep -E ':4190 ' | grep -qv '127.0.0.1:4190' && nein "ManageSieve von außen erreichbar" "$(ss -ltn)" || ok "nur auf dem Server selbst"
+    t="$(hole "$wm" | grep -o 'name="_token" value="[^"]*"' | head -n 1 | cut -d'"' -f4)"
+    s="$(hole "$wm?_task=login" --data-urlencode "_token=$t" -d _task=login -d _action=login -d _timezone=UTC --data-urlencode _user=post@a.test --data-urlencode "_pass=Kennwort-$kw")"
+    enthaelt() { case "$3" in *"$2"*) ok "$1" ;; *) nein "$1" "$(sed 's/<[^>]*>//g' <<<"$3" | grep -v '^ *$' | head -n 12; tail -n 8 /var/lib/sernuvio-webmail/logs/*)" ;; esac; }
+    enthaelt "Anmeldung am Webmail" '_task=logout' "$s"
+    enthaelt "Filter im Webmail" 'plugin.managesieve' "$(hole "$wm?_task=settings&_action=plugin.managesieve")"
+    s="$(hole "$wm?_task=settings&_action=plugin.password")"
+    enthaelt "Kennwort im Webmail" '_curpasswd' "$s"
+    t="$(grep -o '"request_token":"[^"]*"' <<<"$s" | head -n 1 | cut -d'"' -f4)"
+    s="$(hole "$wm?_task=settings&_action=plugin.password-save" --data-urlencode "_token=$t" --data-urlencode "_curpasswd=Kennwort-$kw" --data-urlencode "_newpasswd=$neu" --data-urlencode "_confpasswd=$neu")"
+    doveadm auth test post@a.test "$neu" >/tmp/da 2>&1 && ok "Kennwort im Webmail geändert" || nein "Kennwort im Webmail ändern" "$(cat /tmp/da; grep -o 'display_message([^)]*)' <<<"$s"; tail -n 8 /var/lib/sernuvio-webmail/logs/*)"
+    doveadm auth test post@a.test "Kennwort-$kw" >/dev/null 2>&1 && nein "Das alte Kennwort gilt noch" || ok "Das alte Kennwort gilt nicht mehr"
+    enthaelt "Sitzung läuft weiter" '_task=logout' "$(hole "$wm?_task=mail")"
+    # Eigene Filter und die Abwesenheitsnotiz aus dem Panel nebeneinander
+    m="$(python3 "$p/tests/sieve.py" "$neu" 2>&1)"
+    gleich "Filter gespeichert, Programme starten verboten" "OK OK OK OK NO" "$(awk '{print $1}' <<<"$m" | xargs)"
+    panel mail a.test zwei "Kennwort-$kw" >/dev/null; panel abwesend post@a.test 'Ich bin im Urlaub.' >/dev/null
+    echo '<?php echo mail("post@a.test", "Rechnung 7", "Hallo", "From: zwei@a.test", "-fzwei@a.test") ? "weg" : "nein";' > "$rb/brief.php"
+    # Von b.test aus: a.test hat seine Grenze oben schon erreicht
+    chown "$(panel site b.test konto)" "$rb/brief.php"; gleich "Mail von zwei@a.test" weg "$(seite b.test /brief.php)"
+    warte 20 "grep -rqs 'Rechnung 7' /var/vmail/a.test/post/.Belege" && ok "Filter sortiert ein" || nein "Filter" "$m; $(ls -laR /var/vmail/sieve; find /var/vmail/a.test/post -maxdepth 1 -name '.*'; journalctl -t dovecot -n 20 --no-pager)"
+    warte 20 "grep -rqs 'Bin weg' /var/vmail/a.test/zwei" && ok "Abwesenheitsnotiz antwortet trotz Filter" || nein "Abwesenheitsnotiz" "$(ls -laR /var/vmail/sieve; journalctl -t dovecot -n 20 --no-pager)"
+    panel abwesend post@a.test '' >/dev/null
+    [ -e /var/vmail/sieve/a.test/post/sernuvio-vacation.sieve ] && nein "Notiz bleibt liegen" || ok "Notiz wieder weg"
+    [ -L /var/vmail/sieve/a.test/post/active.sieve ] && ok "eigene Filter bleiben" || nein "eigene Filter weg" "$(ls -laR /var/vmail/sieve)"
+    [ -s /var/lib/sernuvio-webmail/logs/php-error.log ] && nein "PHP-Fehler im Webmail" "$(cat /var/lib/sernuvio-webmail/logs/php-error.log)" || ok "Webmail ohne PHP-Fehler"
+    echo "$neu" > "$ueber/postfach"
+
+    echo "== Alte Mails übernehmen"
+    # Dieser Server ist zugleich der alte Anbieter: von post@a.test nach drei@b.test
+    touch /etc/sernuvio/mail-fetch-private; panel mail b.test drei "Kennwort-$kw" >/dev/null
+    grep -q 'server.sernuvio.test' /etc/hosts || echo '127.0.0.1 server.sernuvio.test' >> /etc/hosts
+    make-ssl-cert generate-default-snakeoil --force-overwrite; cp /etc/ssl/certs/ssl-cert-snakeoil.pem /usr/local/share/ca-certificates/probe.crt; update-ca-certificates >/dev/null 2>&1; systemctl restart dovecot
+    # Schlüssel aus dem Auftrag dürfen nirgends stehen bleiben
+    form /mail/accounts/fetch "id=$(panel postfach drei@b.test)" server=server.sernuvio.test user=post@a.test "password=$neu" >/dev/null
+    warte 60 "grep -q '\"state\": \"done\"' /var/lib/sernuvio/mail-fetch/drei@b.test.json"
+    cut -c1-300 /var/lib/sernuvio/mail-fetch/drei@b.test.json; hat "Übernommen" '"state": "done"' "$(cat /var/lib/sernuvio/mail-fetch/drei@b.test.json 2>&1 | cut -c1-600; meldung /mail)"
+    gleich "Alle Mails da" "$(doveadm mailbox status -u post@a.test -t messages '*' 2>&1)" "$(doveadm mailbox status -u drei@b.test -t messages '*' 2>&1)"
+    hat "Ordner abonniert" Belege "$(warte 10 'doveadm mailbox list -s -u drei@b.test | grep -q Belege'; doveadm mailbox list -s -u drei@b.test 2>&1)"
+    ls /run/sernuvio-fetch.* >/dev/null 2>&1 && nein "Auftrag bleibt liegen" || ok "Kennwort bleibt nirgends liegen"
+
+    echo "== Kalender und Kontakte"
+    anlegen dav.test; panel mail dav.test kal "Kennwort-$kw" >/dev/null
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=dav.test -addext 'subjectAltName=DNS:dav.test,DNS:www.dav.test' -keyout /tmp/dav.key -out /tmp/dav.crt 2>/dev/null
+    cat /tmp/dav.key /tmp/dav.crt > /tmp/dav.pem; chown sernuvio /tmp/dav.pem; z="$(panel zertifikat dav.test /tmp/dav.pem)"
+    dav() { local wer="$1" pfad="$2"; shift 2; curl -ks --max-time 30 --resolve dav.test:443:127.0.0.1 -u "$wer" "$@" "https://dav.test$pfad"; }
+    warte 30 "dav x:x / | grep -q dav.test" && ok "HTTPS mit eigenem Zertifikat" || nein "HTTPS für dav.test" "$z"
+    warte 90 "dav x:x /.well-known/dav/ -o /dev/null -w '%{http_code}' -X PROPFIND | grep -q 401"
+    ich="kal@dav.test:Kennwort-$kw"; oben=/.well-known/dav/kal@dav.test
+    gleich "Falsches Kennwort abgelehnt" 401 "$(dav kal@dav.test:falsch $oben/ -X PROPFIND -o /dev/null -w '%{http_code}')"
+    s="$(dav "$ich" /.well-known/caldav -L -X PROPFIND -H 'Depth: 0' -d '<propfind xmlns="DAV:"><prop><current-user-principal/></prop></propfind>')"
+    hat "Geräte finden den Dienst über die Domain" "$oben/" "$(sed 's/%40/@/g; s/[<>]/ /g' <<<"$s")$(journalctl -u sernuvio-dav -n 15 --no-pager)"
+    gleich "Kalender und Adressbuch sind da" 2 "$(dav "$ich" $oben/ -X PROPFIND -H 'Depth: 1' | grep -oE '<(C|CR):(calendar|addressbook) ?/>' | wc -l)"
+    gleich "Termin gespeichert" 201 "$(dav "$ich" $oben/calendar/t.ics -X PUT -H 'Content-Type: text/calendar' -o /dev/null -w '%{http_code}' --data-binary $'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:t\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270101T100000Z\r\nSUMMARY:Zahnarzt\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n')"
+    hat "und wieder gelesen" Zahnarzt "$(dav "$ich" $oben/calendar/t.ics)"
+    gleich "Fremde Kalender bleiben zu" 403 "$(panel mail dav.test zwei "Kennwort-$kw" >/dev/null; dav "zwei@dav.test:Kennwort-$kw" $oben/calendar/t.ics -o /dev/null -w '%{http_code}')"
+
+    echo "== Mailingliste"
+    hat "Liste angelegt" gespeichert "$(panel liste team@dav.test kal@dav.test 'kal@dav.test, zwei@dav.test')"
+    echo '<?php echo mail("team@dav.test", $_GET["t"], "Hallo alle", "From: " . $_GET["von"], "-f" . $_GET["von"]) ? "weg" : "nein";' > "$rb/liste.php"; chown "$(panel site b.test konto)" "$rb/liste.php"
+    gleich "Mail an die Liste" weg "$(seite b.test '/liste.php?t=AnAlle&von=zwei@dav.test')"
+    warte 30 "grep -rqs AnAlle /var/vmail/dav.test/zwei && grep -rqs AnAlle /var/vmail/dav.test/kal" && ok "Beide Mitglieder haben sie" || nein "Liste verteilt nicht" "$(postqueue -p; journalctl -t postfix/pipe -t postfix/lmtp -t postfix/smtpd -n 20 --no-pager)"
+    m="$(grep -rlis --exclude="dovecot*" AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m" || { sed '/^$/q' "$m"; journalctl -t opendkim -t postfix/cleanup -t postfix/pickup -n 14 --no-pager; postconf non_smtpd_milters; } | sed 's/d=dav/D=dav/g')"
+    seite b.test '/liste.php?t=Fremd&von=fremd@b.test' >/dev/null; sleep 5
+    grep -rqs 'Hallo alle' /var/vmail/dav.test/kal && ! grep -rlis '^Subject: Fremd' /var/vmail/dav.test/zwei | grep -q . && ok "Fremde kommen nicht durch" || nein "Fremde schreiben an die Liste"
+
+    echo "== HTTPS von selbst"
+    warte 150 "panel site a.test auto_ssl_note | grep -q '|'"
+    hat "Der Planer hat nachgesehen" "|a.test|" "$(panel site a.test auto_ssl_note)"
 
     echo "== FTP und SFTP"
     warte 60 "[ -s /etc/proftpd/conf.d/sernuvio.conf ]"
@@ -152,6 +309,7 @@ except Exception: print('offen')"; }
     echo "== Löschen"
     kb="$(panel site b.test konto)"; panel loeschen b.test > /tmp/loe
     id "$kb" >/dev/null 2>&1 && nein "Konto von b.test noch da" "$(cat /tmp/loe)" || ok "Konto weg"
+    runuser -u postgres -- psql -Atc "SELECT datname FROM pg_database; SELECT rolname FROM pg_roles" | grep -q pgzwei && nein "PostgreSQL von b.test noch da" || ok "PostgreSQL weg"
     [ -e "$rb" ] && nein "Dateien von b.test noch da" "$(cat /tmp/loe)" || ok "Dateien weg"
     mysql -N -e "SHOW DATABASES LIKE 'sv\\_zwei'" | grep -q . && nein "Datenbank noch da" || ok "Datenbank weg"
 else
@@ -167,10 +325,11 @@ else
         hat "$d antwortet" "Inhalt von $n" "$(seite $d)"
         gleich "$d: PHP als eigenes Konto" "$(id -u "$(panel site $d konto)" 2>&1)" "$(seite $d /wer.php | awk '{print $NF}')"
     done
+    gleich "PostgreSQL samt Umlaut" 'Größe pg' "$(seite a.test /pg.php)"
     gleich "Datenbank samt Umlaut" 'Größe eins' "$(mysql --default-character-set=utf8mb4 -N -e 'SELECT w FROM sv_eins.t' 2>&1)"
     grep -rqs 'Test eins0' /var/vmail/a.test/post && ok "Mails sind da" || nein "Mails fehlen" "$(ls -laR /var/vmail 2>&1 | head -n 20)"
-    doveadm auth test post@a.test "Kennwort-$alt" >/tmp/da 2>&1 && ok "Postfach nimmt das alte Kennwort" || nein "Anmeldung am Postfach" "$(cat /tmp/da)"
-    nginx -t >/dev/null 2>&1 && ok "nginx -t" || nein "nginx -t" "$(nginx -t 2>&1)"
+    doveadm auth test post@a.test "$(cat "$ueber/postfach")" >/tmp/da 2>&1 && ok "Postfach nimmt das alte Kennwort" || nein "Anmeldung am Postfach" "$(cat /tmp/da)"
+    webtest >/dev/null 2>&1 && ok "$web nimmt die Konfiguration an" || nein "$web" "$(webtest 2>&1)"
     echo "== Umgezogene Webseite"
     anlegen umzug.test
     hat "Auspacken" '[' "$(panel auspacken umzug.test "$ueber/paket")"

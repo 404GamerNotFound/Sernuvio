@@ -54,6 +54,7 @@ final class MailController
             'domains' => $domains,
             'konten' => array_values(array_filter($repo->accounts(), static fn (array $k): bool => in_array((int) $k['domain_id'], $eigeneIds, true))),
             'aliase' => array_values(array_filter($repo->aliases(), static fn (array $a): bool => in_array((int) $a['domain_id'], $eigeneIds, true))),
+            'listen' => array_values(array_filter($repo->lists(), static fn (array $l): bool => in_array((int) $l['domain_id'], $eigeneIds, true))),
             'dkim' => $dkim,
             'helperVorhanden' => is_file('/usr/local/sbin/' . MailManager::HELPER),
             'vorschlaege' => MailManager::candidates(
@@ -64,7 +65,9 @@ final class MailController
             'webmail' => is_file('/opt/sernuvio-webmail/current/public_html/index.php'),
             'verbrauch' => MailManager::usage(),
             'versand' => MailManager::sending(),
+            'uebernahmen' => MailManager::fetches(),
             'mailHost' => MailSetup::host(),
+            'kalender' => self::calendarDomains(),
             'sendeVorgabe' => MailManager::defaultSendLimit(),
             'darfKontingent' => Auth::isAdmin() || MailQuota::limited($grenzen),
             'kontingent' => $eigenes,
@@ -237,6 +240,12 @@ final class MailController
             Response::redirect('/mail');
         }
 
+        $kennwort = Input::raw('password');
+        if ($kennwort !== '' && !MailManager::validPassword($kennwort)) {
+            Flash::set('error', t('mail.invalid_password', ['min' => MailManager::MIN_PASSWORD]));
+            Response::redirect('/mail');
+        }
+
         // Das Sendelimit schützt den Ruf des ganzen Servers, deshalb setzt es nur der Administrator
         $limit = $konto['send_limit'] === null ? null : (int) $konto['send_limit'];
         if (Auth::isAdmin() && isset($_POST['send_limit'])) {
@@ -248,9 +257,29 @@ final class MailController
         }
         $repo->setMailboxSettings((int) $konto['id'], $kontingent, $weiter, Input::bool('forward_keep'));
         $repo->setSending((int) $konto['id'], $limit, Input::bool('send_any'));
+        if ($kennwort !== '') {
+            $repo->setPassword((int) $konto['id'], MailManager::hashPassword($kennwort));
+            AuditLog::record('mail_password_changed', $adresse);
+        }
         AuditLog::record('mail_account_changed', $adresse);
         $this->sync(t('mail.mailbox_saved'));
         Response::redirect('/mail');
+    }
+
+    /** Alte Mails von einem anderen Anbieter holen. */
+    public function fetch(array $params = []): void
+    {
+        $repo = new MailRepository();
+        $konto = $repo->findAccount(Input::int('id'));
+        $domain = $konto === null ? '' : $this->domainName($repo, (int) $konto['domain_id']);
+        $this->erlaubt($domain);
+        $this->attempt(static function () use ($konto, $domain): string {
+            $adresse = $konto['local_part'] . '@' . $domain;
+            MailManager::fetch($adresse, Input::text('server'), Input::text('user'), Input::raw('password'), (int) $konto['quota_mb']);
+            AuditLog::record('mail_account_changed', $adresse, t('mail_fetch.title'));
+
+            return t('mail_fetch.started');
+        });
     }
 
     /** Abwesenheitsnotiz eines Postfachs. Leerer Text schaltet sie ab. */
@@ -316,6 +345,13 @@ final class MailController
         ]);
     }
 
+    /** @return array<string, int> Domains, unter denen es Kalender und Kontakte gibt */
+    private static function calendarDomains(): array
+    {
+        return array_flip(array_column(array_filter((new \Sernuvio\Repositories\WebsiteRepository())->all(),
+            static fn (array $w): bool => $w['hosting_server_id'] === null && (bool) $w['vhost_managed'] && MailSetup::dav($w)), 'domain'));
+    }
+
     /** Einrichtungsprofil eines Postfachs für iPhone, iPad und Mac. */
     public function profile(array $params = []): void
     {
@@ -329,7 +365,7 @@ final class MailController
         header('Content-Type: application/x-apple-aspen-config');
         header('Content-Disposition: attachment; filename="mail.mobileconfig"');
         header('Cache-Control: no-store');
-        echo MailSetup::appleProfile($konto['local_part'] . '@' . $konto['domain'], $host);
+        echo MailSetup::appleProfile($konto['local_part'] . '@' . $konto['domain'], $host, isset(self::calendarDomains()[$konto['domain']]) ? (string) $konto['domain'] : '');
     }
 
     public function flushQueue(array $params = []): void

@@ -7,7 +7,7 @@
  * @var int $port
  * @var list<string> $grants
  */
-$dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, (string) $user['database_name']);
+$dsn ??= sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, (string) $user['database_name']);
 ?>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
     <div>

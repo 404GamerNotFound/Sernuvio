@@ -53,7 +53,7 @@ final class MemberRepository extends Repository
     /** @return list<array<string, mixed>> */
     public function customersOf(int $resellerId): array
     {
-        return $this->fetchAll('SELECT u.id, u.name, u.email, u.plan_id, p.name AS plan_name,
+        return $this->fetchAll('SELECT u.id, u.name, u.email, u.plan_id, u.suspended_at, u.suspend_reason, p.name AS plan_name,
                 (SELECT COUNT(*) FROM websites w WHERE w.owner_id = u.id) AS website_count
             FROM users u LEFT JOIN plans p ON p.id = u.plan_id WHERE u.reseller_id = ? ORDER BY u.name', [$resellerId]);
     }

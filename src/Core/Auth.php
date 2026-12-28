@@ -85,6 +85,9 @@ final class Auth
     public static function mayActFor(array $ziel): ?string
     {
         $real = self::real();
+        if (($ziel['suspended_at'] ?? null) !== null && ($real === null || !(Role::isAdmin((string) $real['role']) || (int) ($ziel['reseller_id'] ?? 0) === (int) ($real['id'] ?? 0)))) {
+            return null;
+        }
         if ($real === null || ($ziel['role'] ?? '') !== Role::USER || (int) $ziel['id'] === (int) ($real['id'] ?? 0)) {
             return null;
         }
@@ -183,6 +186,13 @@ final class Auth
             return null;
         }
 
+        // Ein gesperrtes Konto (Customers::suspend) ist sofort abgemeldet
+        if ($user['suspended_at'] !== null) {
+            self::forget();
+
+            return null;
+        }
+
         // Stand der Sitzungszählung des Kontos. Nach einem Passwortwechsel
         // steht sie weiter, und jede Sitzung mit dem alten Stand ist hinfällig
         // — auch eine, die jemand anderes offen hat. Fehlt der Stand in der
@@ -262,6 +272,7 @@ final class Auth
         unset($_SESSION['cluster_login_token'], $_SESSION['cluster_login_request'], $_SESSION['acting_for'], $_SESSION['website_nav']);
         self::closeRow();
         $_SESSION['user_id'] = $userId;
+        (new UserRepository())->rememberLocale($userId, Translator::locale());
         $_SESSION['user_version'] = (new UserRepository())->sessionVersion($userId);
 
         $token = bin2hex(random_bytes(16));

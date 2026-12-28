@@ -24,6 +24,7 @@ final class PlanRepository extends Repository
         'max_disk_mb', 'max_traffic_mb',
         'site_disk_mb', 'site_db_mb', 'site_traffic_mb',
         'site_databases', 'site_credentials', 'site_tasks',
+        'site_cpu_percent', 'site_memory_mb',
         ...GameQuota::LIMITS,
         ...VmQuota::LIMITS,
         ...MailQuota::LIMITS,
@@ -150,6 +151,7 @@ final class PlanRepository extends Repository
                 COUNT(*) AS websites,
                 COALESCE(SUM(
                     (SELECT COUNT(*) FROM hosted_database_requests h WHERE h.website_id = w.id)
+                    + (SELECT COUNT(*) FROM site_postgres p WHERE p.website_id = w.id)
                     + (SELECT COUNT(*) FROM site_databases d WHERE d.website_id = w.id AND NOT EXISTS
                         (SELECT 1 FROM hosted_database_requests h WHERE h.website_id = w.id
                             AND h.kind = \'mysql\' AND h.resource = d.name))

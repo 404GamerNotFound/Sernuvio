@@ -68,6 +68,12 @@ $fehlerseiten = static function () use ($errorPages, $errorDir, $robots, $securi
             . "\nAlias \"/autodiscover/autodiscover.xml\" \"$errorDir/mail-autodiscover.xml\""
             . "\nAlias \"/Autodiscover/Autodiscover.xml\" \"$errorDir/mail-autodiscover.xml\"";
     }
+    // Kalender und Kontakte der Postfächer (deploy/calendar.sh). Nur mit HTTPS: Geräte schicken das Kennwort jedes Mal mit
+    if ($robots['dav'] ?? false) {
+        $conf .= "\nProxyPass \"/.well-known/dav/\" \"http://127.0.0.1:5232/\""
+            . "\nRedirectMatch 301 \"^/\\.well-known/(?:caldav|carddav)/?$\" \"/.well-known/dav/\""
+            . "\n<Location \"/.well-known/dav/\">\n    RequestHeader set X-Script-Name \"/.well-known/dav\"\n</Location>";
+    }
     if ($errorPages === []) {
         return $conf;
     }
@@ -318,7 +324,7 @@ $nodeBody = static function () use ($preview, $sperre, $wartung, $documentRoot, 
     }
 
     $ausnahme = ($robots['mail'] ?? false)
-        ? 'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/(?:acme-challenge|autoconfig)|sernuvio-errors)/|robots\.txt$|[Aa]utodiscover/)'
+        ? 'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/(?:acme-challenge|autoconfig|dav|caldav|carddav)|sernuvio-errors)/|robots\.txt$|[Aa]utodiscover/)'
         : 'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/acme-challenge|sernuvio-errors)/|robots\.txt$)';
     $conf .= "\n\n# Node.js-Anwendung"
         . "\nProxyPreserveHost On"

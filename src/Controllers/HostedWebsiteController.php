@@ -32,77 +32,89 @@ final class HostedWebsiteController
 {
     public static function create(string $name, string $domain, array $owner, ?array $wordpress = null): void
     {
+        try {
+            $id = self::reserve($name, $domain, $owner, $wordpress);
+        } catch (RuntimeException $error) {
+            Flash::set('error', $error->getMessage());
+            Response::redirect('/websites');
+        }
+        $site = (new WebsiteRepository())->find($id);
+        if ($site !== null) {
+            self::provision($site);
+        }
+        Response::redirect('/websites/' . $id);
+    }
+
+    /**
+     * Webseite im Panel eintragen, geprüft gegen Paket, Domain und Server. Eingerichtet wird sie danach (setUp).
+     * Der Aufrufer hält ClusterHosting::lock().
+     *
+     * @param array<string, mixed> $owner
+     */
+    public static function reserve(string $name, string $domain, array $owner, ?array $wordpress = null): int
+    {
         // WebsiteController holds the account/website placement lock.
         $owner = (new UserRepository())->find((int) ($owner['id'] ?? 0));
         if ($owner === null || $owner['role'] !== 'user') {
-            Flash::set('error', t('hosting.account_required'));
-            Response::redirect('/websites');
+            throw new RuntimeException(t('hosting.account_required'));
         }
 
         $placement = (int) ($owner['hosting_server_id'] ?? 0);
         $manager = new PlanManager();
         $plan = $manager->planOf($owner);
-        try {
-            if (!Auth::isAdmin() && $plan === null) {
-                throw new RuntimeException(t('hosting.account_required'));
-            }
-            if ($placement > 0 ? !isset(ClusterHosting::nodes()[$placement]) : !SiteIsolation::available()) {
-                throw new RuntimeException(t('hosting.unavailable'));
-            }
-            if ($name === '' || strlen($name) > 180 || !Hosting::isValidHostname($domain)) {
-                throw new RuntimeException(t('flash.website_invalid'));
-            }
-            $limit = $manager->check($owner, 'websites');
-            if ($limit === '' && $wordpress !== null) {
-                $limit = $manager->check($owner, 'databases');
-            }
-            if ($limit !== '') {
-                throw new RuntimeException($limit);
-            }
-            HostedSite::assertDomainAvailable($domain);
-            self::assertParent($domain, (int) $owner['id']);
-            $key = bin2hex(random_bytes(32));
-            $capabilities = $placement > 0
-                ? ClusterHosting::request(['hosting_server_id' => $placement, 'hosting_key' => $key],
-                    'check-domain', ['domain' => $domain])
-                : ['wordpress' => CmsInstaller::availableForHosted()];
-            if ($wordpress !== null && ($capabilities['wordpress'] ?? false) !== true) {
-                throw new RuntimeException(t('hosting.wordpress_unavailable'));
-            }
+        if (!Auth::isAdmin() && $plan === null) {
+            throw new RuntimeException(t('hosting.account_required'));
+        }
+        if ($placement > 0 ? !isset(ClusterHosting::nodes()[$placement]) : !SiteIsolation::available()) {
+            throw new RuntimeException(t('hosting.unavailable'));
+        }
+        if ($name === '' || strlen($name) > 180 || !Hosting::isValidHostname($domain)) {
+            throw new RuntimeException(t('flash.website_invalid'));
+        }
+        $limit = $manager->check($owner, 'websites');
+        if ($limit === '' && $wordpress !== null) {
+            $limit = $manager->check($owner, 'databases');
+        }
+        if ($limit !== '') {
+            throw new RuntimeException($limit);
+        }
+        HostedSite::assertDomainAvailable($domain);
+        self::assertParent($domain, (int) $owner['id']);
+        $key = bin2hex(random_bytes(32));
+        $capabilities = $placement > 0
+            ? ClusterHosting::request(['hosting_server_id' => $placement, 'hosting_key' => $key],
+                'check-domain', ['domain' => $domain])
+            : ['wordpress' => CmsInstaller::availableForHosted()];
+        if ($wordpress !== null && ($capabilities['wordpress'] ?? false) !== true) {
+            throw new RuntimeException(t('hosting.wordpress_unavailable'));
+        }
 
-            $repository = new WebsiteRepository();
-            $connection = Database::connection();
-            $id = null;
-            $connection->beginTransaction();
-            try {
-                $id = $repository->reserveHosted($name, $domain, $key, (int) $owner['id'],
-                    $placement ?: null, $wordpress === null ? null : 'wordpress');
-                $quotas = PlanManager::websiteQuotas($plan);
-                if ($quotas !== []) {
-                    $repository->updateQuotas($id, $quotas);
-                }
-                if ($wordpress !== null) {
-                    CmsInstaller::queue($id, 'wordpress', $wordpress);
-                }
-                $connection->commit();
-            } catch (Throwable $error) {
-                if ($connection->inTransaction()) {
-                    $connection->rollBack();
-                }
-                if ($id !== null && $wordpress !== null) {
-                    CmsInstaller::forget($id);
-                }
-                throw $error;
+        $repository = new WebsiteRepository();
+        $connection = Database::connection();
+        $id = null;
+        $connection->beginTransaction();
+        try {
+            $id = $repository->reserveHosted($name, $domain, $key, (int) $owner['id'],
+                $placement ?: null, $wordpress === null ? null : 'wordpress');
+            $quotas = PlanManager::websiteQuotas($plan);
+            if ($quotas !== []) {
+                $repository->updateQuotas($id, $quotas);
             }
-        } catch (RuntimeException $error) {
-            Flash::set('error', $error->getMessage());
-            Response::redirect('/websites');
+            if ($wordpress !== null) {
+                CmsInstaller::queue($id, 'wordpress', $wordpress);
+            }
+            $connection->commit();
+        } catch (Throwable $error) {
+            if ($connection->inTransaction()) {
+                $connection->rollBack();
+            }
+            if ($id !== null && $wordpress !== null) {
+                CmsInstaller::forget($id);
+            }
+            throw $error;
         }
-        $site = $repository->find($id);
-        if ($site !== null) {
-            self::provision($site);
-        }
-        Response::redirect('/websites/' . $id);
+
+        return $id;
     }
 
     /** Eine Unterdomain gehört dem, dem die Domain darüber gehört. */
@@ -169,29 +181,35 @@ final class HostedWebsiteController
             return;
         }
         try {
-            $wordpress = ($site['hosted_cms'] ?? null) === 'wordpress';
-            if ($site['hosting_server_id'] === null) {
-                HostedSite::provision($site, !$wordpress);
-            } else {
-                $data = ClusterHosting::request($site, 'provision', [
-                    'name' => $site['name'], 'domain' => $site['domain'],
-                    'starter' => $wordpress ? 'wordpress' : 'empty',
-                ]);
-                $root = $data['root'] ?? null;
-                $version = $data['php_version'] ?? null;
-                if (!is_string($root) || !SiteIsolation::isPath($root) || !is_string($version)
-                    || !preg_match('/^8\.[2-9][0-9]?$/D', $version)) {
-                    throw new RuntimeException(t('hosting.invalid_request'));
-                }
-                (new WebsiteRepository())->publishHosted((int) $site['id'], '', $version);
-            }
-            if ($wordpress) {
-                CmsInstaller::start();
-            }
+            self::setUp($site);
             Flash::set('success', t('hosting.provisioned'));
         } catch (Throwable $error) {
             error_log('Sernuvio hosting provision ' . $site['id'] . ': ' . $error->getMessage());
             Flash::set('error', $error instanceof RuntimeException ? $error->getMessage() : t('hosting.unavailable'));
+        }
+    }
+
+    /** Eine eingetragene Webseite auf ihrem Server einrichten. @param array<string, mixed> $site */
+    public static function setUp(array $site): void
+    {
+        $wordpress = ($site['hosted_cms'] ?? null) === 'wordpress';
+        if ($site['hosting_server_id'] === null) {
+            HostedSite::provision($site, !$wordpress);
+        } else {
+            $data = ClusterHosting::request($site, 'provision', [
+                'name' => $site['name'], 'domain' => $site['domain'],
+                'starter' => $wordpress ? 'wordpress' : 'empty',
+            ]);
+            $root = $data['root'] ?? null;
+            $version = $data['php_version'] ?? null;
+            if (!is_string($root) || !SiteIsolation::isPath($root) || !is_string($version)
+                || !preg_match('/^8\.[2-9][0-9]?$/D', $version)) {
+                throw new RuntimeException(t('hosting.invalid_request'));
+            }
+            (new WebsiteRepository())->publishHosted((int) $site['id'], '', $version);
+        }
+        if ($wordpress) {
+            CmsInstaller::start();
         }
     }
 
@@ -218,7 +236,7 @@ final class HostedWebsiteController
         }
         if ($filesAvailable && $tab === 'files') {
             try {
-                $this->prepareRemote($site);
+                self::prepareRemote($site);
                 $listing = SiteFiles::request($site, 'list', ['path' => $path]);
                 if ($edit !== '') {
                     $contents = SiteFiles::request($site, 'read', ['path' => $edit])['content'] ?? null;
@@ -234,8 +252,8 @@ final class HostedWebsiteController
                 if (!$exists) {
                     throw new RuntimeException(t('flash.website_not_found'));
                 }
-                $this->prepareRemote($site);
-                $database = $this->databaseRequest($site, 'db-inspect');
+                self::prepareRemote($site);
+                $database = self::databaseRequest($site, 'db-inspect');
                 $indices = [];
                 foreach ($database['entries'] as $index => $entry) {
                     $indices[$entry['kind']][$entry['resource']] = $index;
@@ -305,11 +323,37 @@ final class HostedWebsiteController
         ];
     }
 
-    private function prepareRemote(array $site): void
+    private static function prepareRemote(array $site): void
     {
         if ($site['hosting_server_id'] !== null && $site['status'] !== 'active') {
             ClusterHosting::request($site, 'prepare-site', ['name' => $site['name'], 'domain' => $site['domain']]);
         }
+    }
+
+    /**
+     * Webseite mit allem löschen, hier oder auf ihrem Hosting-Server.
+     *
+     * @param array<string, mixed> $site
+     * @return list<string> Was übrig blieb
+     */
+    public static function remove(array $site): array
+    {
+        $id = (int) $site['id'];
+        $cmsLock = CmsInstaller::lockWebsite($id);
+        if (CmsInstaller::busy($id) && $site['status'] === 'active') {
+            throw new RuntimeException(t('cms.working'));
+        }
+        \Sernuvio\Core\Plugins::emit('website.deleting', ['website' => $site]);
+        if ($site['hosting_server_id'] === null) {
+            $rest = WebsiteRemoval::run($site);
+        } else {
+            // Ein Knoten mit älterer Fassung kennt 'purge' nicht: Er behält die Dateien und lehnt bei Datenbanken ab
+            $rest = array_filter((array) (ClusterHosting::request($site, 'site-retire', ['purge' => true], 4, 240)['left'] ?? []), 'is_string');
+            $rest = [...$rest, ...WebsiteRemoval::forget($site)];
+        }
+        AuditLog::record('website_deleted', (string) $site['domain']);
+
+        return array_values($rest);
     }
 
     public function destroy(array $params): void
@@ -324,20 +368,8 @@ final class HostedWebsiteController
             Flash::set('error', t('flash.db_confirm_mismatch', ['name' => (string) $site['domain']]));
             Response::redirect('/websites/' . $id);
         }
-        $cmsLock = CmsInstaller::lockWebsite($id);
         try {
-            if (CmsInstaller::busy($id) && $site['status'] === 'active') {
-                throw new RuntimeException(t('cms.working'));
-            }
-            \Sernuvio\Core\Plugins::emit('website.deleting', ['website' => $site]);
-            if ($site['hosting_server_id'] === null) {
-                $rest = HostedSite::retire($site, true);
-            } else {
-                // Ein Knoten mit älterer Fassung kennt 'purge' nicht: Er behält die Dateien und lehnt bei Datenbanken ab
-                $rest = array_filter((array) (ClusterHosting::request($site, 'site-retire', ['purge' => true], 4, 240)['left'] ?? []), 'is_string');
-                $rest = [...$rest, ...WebsiteRemoval::forget($site)];
-            }
-            AuditLog::record('website_deleted', (string) $site['domain']);
+            $rest = self::remove($site);
             Flash::set('success', t('flash.website_deleted'));
             foreach ($rest as $hinweis) {
                 Flash::set('info', $hinweis);
@@ -367,9 +399,9 @@ final class HostedWebsiteController
         }
         $requests = new HostedDatabaseRepository();
         try {
-            $this->prepareRemote($site);
+            self::prepareRemote($site);
             if ($operation === 'connection') {
-                $record = $this->databaseRequest($site, 'db-connection', $kind, $name);
+                $record = self::databaseRequest($site, 'db-connection', $kind, $name);
                 header('Cache-Control: no-store, max-age=0');
                 View::render('databases/reveal', [
                     'title' => t('db.connection_info'),
@@ -383,14 +415,7 @@ final class HostedWebsiteController
                 throw new RuntimeException(t('cms.working'));
             }
             if ($operation === 'create' && HostedDatabases::valid($kind, $name)) {
-                if ($requests->find($id, $kind, $name) === null) {
-                    $limit = PlanManager::withQuota($site, 'db_count');
-                    if ($limit !== '') {
-                        throw new RuntimeException($limit);
-                    }
-                    $requests->reserve($id, $kind, $name, HostedDatabases::resource($site, $kind, $name));
-                }
-                $this->databaseRequest($site, 'db-create', $kind, $name);
+                self::addDatabase($site, $kind, $name);
                 Flash::set('success', t('hosting.database_created', ['name' => $name]));
             } elseif ($operation === 'remove' && in_array($kind, ['mysql', 'sqlite'], true)) {
                 $resource = Input::text('resource');
@@ -398,7 +423,7 @@ final class HostedWebsiteController
                 if ($resource === '' || $resource !== ($request['resource'] ?? $name) || Input::text('confirm') !== $name) {
                     throw new RuntimeException(t('flash.db_confirm_mismatch', ['name' => $name]));
                 }
-                $this->databaseRequest($site, 'db-remove', $kind, $resource);
+                self::databaseRequest($site, 'db-remove', $kind, $resource);
                 $requests->forget($id, $kind, $name);
                 Flash::set('success', t('hosting.database_removed', ['name' => $name]));
             } else {
@@ -412,7 +437,44 @@ final class HostedWebsiteController
         Response::redirect($back);
     }
 
-    private function databaseRequest(array $site, string $operation, string $kind = '', string $name = ''): array
+    /** Reserviert im Panel, damit das Paket zählt, und legt sie auf ihrem Server an. Der Aufrufer hält die Sperren. */
+    private static function addDatabase(array $site, string $kind, string $name): void
+    {
+        $requests = new HostedDatabaseRepository();
+        if ($requests->find((int) $site['id'], $kind, $name) === null) {
+            $limit = PlanManager::withQuota($site, 'db_count');
+            if ($limit !== '') {
+                throw new RuntimeException($limit);
+            }
+            $requests->reserve((int) $site['id'], $kind, $name, HostedDatabases::resource($site, $kind, $name));
+        }
+        self::databaseRequest($site, 'db-create', $kind, $name);
+    }
+
+    /**
+     * Für die API: Datenbank anlegen und die Zugangsdaten zurückgeben.
+     *
+     * @param array<string, mixed> $site
+     * @return array<string, mixed>
+     */
+    public static function createDatabase(array $site, string $kind, string $name): array
+    {
+        if (!HostedDatabases::valid($kind, $name)) {
+            throw new RuntimeException(t('hosting.database_name_invalid'));
+        }
+        $lock = ClusterHosting::lock();
+        $cmsLock = CmsInstaller::lockWebsite((int) $site['id']);
+        if ($site['status'] === 'active' && CmsInstaller::busy((int) $site['id'])) {
+            throw new RuntimeException(t('cms.working'));
+        }
+        self::prepareRemote($site);
+        self::addDatabase($site, $kind, $name);
+
+        return ['kind' => $kind] + ($kind === 'sqlite' ? ['name' => $name]
+            : self::databaseRequest($site, 'db-connection', $kind, HostedDatabases::resource($site, $kind, $name)));
+    }
+
+    private static function databaseRequest(array $site, string $operation, string $kind = '', string $name = ''): array
     {
         if ($site['hosting_server_id'] !== null) {
             return ClusterHosting::request($site, $operation, ['kind' => $kind, 'name' => $name]);
@@ -443,7 +505,7 @@ final class HostedWebsiteController
         $operation = Input::text('operation');
         $input = ['path' => $path, 'name' => Input::text('name')];
         try {
-            $this->prepareRemote($site);
+            self::prepareRemote($site);
             if ($operation === 'save') {
                 $input['content'] = Input::raw('contents');
                 if (strlen($input['content']) > ClusterHosting::MAX_FILE) {
@@ -462,9 +524,11 @@ final class HostedWebsiteController
                 $input['name'] = basename(str_replace('\\', '/', (string) $file['name']));
                 $input['contents'] = base64_encode($contents);
                 $input['replace'] = Input::bool('replace') ? '1' : '';
+            } elseif ($operation === 'unzip') {
+                $input['replace'] = Input::bool('replace') ? '1' : '';
             }
-            SiteFiles::change($site, $operation, $input);
-            Flash::set('success', t('hosting.files_saved'));
+            $ergebnis = SiteFiles::change($site, $operation, $input);
+            Flash::set('success', $operation === 'unzip' ? SiteFiles::unzipped($ergebnis) : t('hosting.files_saved'));
         } catch (RuntimeException $error) {
             Flash::set('error', $error->getMessage());
         }
@@ -480,7 +544,7 @@ final class HostedWebsiteController
             return;
         }
         try {
-            $download = SiteFiles::request($site, 'download', ['path' => Input::query('path')]);
+            $download = SiteFiles::request($site, Input::query('zip') === '1' ? 'zip' : 'download', ['path' => Input::query('path')]);
             $content = base64_decode((string) ($download['contents'] ?? ''), true);
             if ($content === false) {
                 throw new RuntimeException(t('hosting.invalid_request'));

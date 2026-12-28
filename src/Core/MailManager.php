@@ -6,6 +6,8 @@ namespace Sernuvio\Core;
 
 use RuntimeException;
 use Sernuvio\Repositories\MailRepository;
+use Sernuvio\Repositories\OwnershipRepository;
+use Sernuvio\Repositories\UserRepository;
 
 /**
  * Mail auf dem eigenen Server: Prüfung der Eingaben, Passwörter, DKIM-Schlüssel
@@ -351,6 +353,23 @@ final class MailManager
     }
 
     /** Liest den gesamten Zustand aus der Datenbank und übergibt ihn dem Helfer. */
+    /**
+     * Postfächer gesperrter Konten nehmen weiter an, aber niemand kommt hinein: Sie bekommen ein Kennwort, das keiner kennt.
+     *
+     * @param list<array<string, mixed>> $konten
+     * @return list<array<string, mixed>>
+     */
+    private static function withoutSuspended(array $konten): array
+    {
+        $gesperrt = [];
+        foreach ((new UserRepository())->suspended() as $id) {
+            $gesperrt += array_fill_keys((new OwnershipRepository())->domainsOf($id), true);
+        }
+        $hash = $gesperrt === [] ? '' : self::hashPassword(bin2hex(random_bytes(24)));
+
+        return array_map(static fn (array $k): array => isset($gesperrt[strtolower((string) $k['domain'])]) ? ['password_hash' => $hash] + $k : $k, $konten);
+    }
+
     public static function sync(): void
     {
         $repo = new MailRepository();
@@ -367,7 +386,7 @@ final class MailManager
             ];
         }
 
-        self::run(self::state($domains, $repo->accounts(), $repo->aliases(), self::defaultSendLimit(), self::webLimit()));
+        self::run(self::state($domains, self::withoutSuspended($repo->accounts()), $repo->aliases(), self::defaultSendLimit(), self::webLimit()) + ['lists' => MailLists::state()]);
         SecuritySettings::save([self::APPLIED => self::wanted()]);
         MailSetup::refresh();
     }
@@ -386,7 +405,9 @@ final class MailManager
     /** Was der Helfer umgesetzt haben muss. Eine neue PHP-Version braucht die Umleitung ebenfalls. */
     private static function wanted(): string
     {
-        return self::defaultSendLimit() . ' ' . self::webLimit() . ' ' . count(glob('/etc/php/*/fpm/conf.d', GLOB_ONLYDIR) ?: []);
+        return self::defaultSendLimit() . ' ' . self::webLimit() . ' ' . count(glob('/etc/php/*/fpm/conf.d', GLOB_ONLYDIR) ?: [])
+            // Mit Filtern im Webmail zieht die Abwesenheitsnotiz an einen anderen Ort
+            . (str_contains((string) @file_get_contents('/etc/dovecot/conf.d/91-sernuvio-sieve.conf'), 'sernuvio-vacation.sieve') ? ' filter' : '');
     }
 
     /**
@@ -497,6 +518,37 @@ final class MailManager
     public static function deleteQueued(string $id, ?string $sender = null): int
     {
         return (int) (self::command(['action' => 'queue-delete'] + ($sender === null ? ['id' => $id] : ['sender' => $sender]))['deleted'] ?? 0);
+    }
+
+    /**
+     * Alte Mails eines Postfachs von einem anderen Anbieter holen, im Hintergrund. Das Kennwort dort wird nirgends gespeichert.
+     */
+    public static function fetch(string $adresse, string $server, string $nutzer, string $kennwort, int $grenzeMb): void
+    {
+        [$host, $port] = self::imapServer($server) ?? throw new RuntimeException(t('mail_fetch.invalid_server'));
+        if ($nutzer === '' || $kennwort === '' || strlen($nutzer) > 255 || strlen($kennwort) > 255) {
+            throw new RuntimeException(t('mail_fetch.invalid_login'));
+        }
+        self::command(['action' => 'fetch', 'address' => $adresse, 'host' => $host, 'port' => $port, 'user' => $nutzer, 'password' => $kennwort, 'quota_mb' => $grenzeMb]);
+    }
+
+    /** @return array{0: string, 1: int}|null Server und Port; nur die beiden Ports von IMAP, immer verschlüsselt */
+    public static function imapServer(string $eingabe): ?array
+    {
+        $teile = explode(':', strtolower(trim($eingabe)));
+        $port = $teile[1] ?? '993';
+
+        return count($teile) <= 2 && Hosting::isValidHostname($teile[0]) && in_array($port, ['993', '143'], true) ? [$teile[0], (int) $port] : null;
+    }
+
+    /** @return array<string, array<string, mixed>> Stand der Übernahmen je Postfach */
+    public static function fetches(): array
+    {
+        try {
+            return array_filter(self::command(['action' => 'fetch-status']), 'is_array');
+        } catch (RuntimeException) {
+            return [];
+        }
     }
 
     /** @param array<string, mixed> $auftrag @return array<string, mixed> */

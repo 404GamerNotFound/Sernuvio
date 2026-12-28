@@ -10,7 +10,7 @@ final class HostedFiles
     public static function perform(array $site, string $operation, array $input): array
     {
         $id = (int) $site['id'];
-        if (!in_array($operation, ['usage', 'list', 'read', 'download'], true)) {
+        if (!in_array($operation, ['usage', 'list', 'read', 'download', 'inspect-zip', 'zip'], true)) {
             $lock = CmsInstaller::lockWebsite($id);
             if (CmsInstaller::busy($id)) {
                 throw new RuntimeException(t('hosting.cms_busy'));
@@ -43,6 +43,19 @@ final class HostedFiles
             return ['name' => $file['name'], 'contents' => base64_encode($content)];
         }
 
+        if ($operation === 'inspect-zip') {
+            return $files->archive()->inspect($path);
+        }
+        if ($operation === 'zip') {
+            $file = $files->archive()->pack($path);
+            $content = $file['size'] > ClusterHosting::MAX_FILE ? false : stream_get_contents($file['handle']);
+            fclose($file['handle']);
+            if ($content === false) {
+                throw new RuntimeException(t('hosting.file_too_large'));
+            }
+            return ['name' => $file['name'], 'contents' => base64_encode($content)];
+        }
+
         $name = self::text($input, 'name');
         switch ($operation) {
             case 'save':
@@ -59,6 +72,8 @@ final class HostedFiles
             case 'rename':
                 $files->rename($path, $name);
                 break;
+            case 'unzip':
+                return $files->archive()->extract($path, ($input['replace'] ?? '') === '1');
             case 'delete':
                 $files->delete($path);
                 break;

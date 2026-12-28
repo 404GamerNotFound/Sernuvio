@@ -258,6 +258,11 @@ return [
         'prefix' => 'sv_',
     ],
 
+    // Warnungen per E-Mail an Kunden: Speicher, Traffic, Postfächer, Zertifikate
+    'notices' => [
+        'customers' => true,
+    ],
+
     'ssl' => [
         // Zertifikatsverwaltung über Let's Encrypt an- oder abschalten
         'enabled' => true,
@@ -269,6 +274,9 @@ return [
 
         // Helfer, der certbot aufruft. Ohne Argumente.
         'command' => 'sudo -n /usr/local/sbin/sernuvio-cert',
+
+        // Zertifikat und HTTPS von selbst, sobald die Domain hierher zeigt (je Webseite abschaltbar)
+        'auto' => true,
 
         // Ab wann die Oberfläche zur Erneuerung mahnt
         'warn_days' => 21,

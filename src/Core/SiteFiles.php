@@ -13,7 +13,7 @@ use Sernuvio\Repositories\UsageRepository;
  */
 final class SiteFiles
 {
-    public const CHANGES = ['create-file', 'create-directory', 'save', 'delete', 'rename', 'upload'];
+    public const CHANGES = ['create-file', 'create-directory', 'save', 'delete', 'rename', 'upload', 'unzip'];
 
     /** Bereitgestellt über den Hosting-Weg (hier oder auf einem Knoten)? */
     public static function hosted(array $site): bool
@@ -41,8 +41,12 @@ final class SiteFiles
         return HostedFiles::apply(new FileManager((string) $site['document_root']), $operation, $input);
     }
 
-    /** Eine Änderung samt Quote. Nur der Zuwachs zählt: kleiner speichern geht auch über der Grenze. */
-    public static function change(array $site, string $operation, array $input): void
+    /**
+     * Eine Änderung samt Quote. Nur der Zuwachs zählt: kleiner speichern geht auch über der Grenze.
+     *
+     * @return array<string, mixed> beim Entpacken `files` und `skipped`, sonst leer
+     */
+    public static function change(array $site, string $operation, array $input): array
     {
         if (!in_array($operation, self::CHANGES, true)) {
             throw new RuntimeException(t('hosting.invalid_request'));
@@ -59,6 +63,9 @@ final class SiteFiles
         } elseif ($operation === 'upload') {
             $growth = strlen((string) base64_decode((string) ($input['contents'] ?? ''), true));
         }
+        if ($operation === 'unzip') {
+            $growth = (int) (self::request($site, 'inspect-zip', ['path' => $input['path'] ?? ''])['growth'] ?? 0);
+        }
         if ($growth > 0) {
             if (self::hosted($site)) {
                 self::refreshUsage($site);
@@ -68,10 +75,20 @@ final class SiteFiles
                 throw new RuntimeException($limit);
             }
         }
-        self::request($site, $operation, $input);
+        $ergebnis = self::request($site, $operation, $input);
         if (self::hosted($site)) {
             self::refreshUsage($site);
         }
+
+        return $ergebnis;
+    }
+
+    /** Meldung nach dem Entpacken. @param array<string, mixed> $ergebnis */
+    public static function unzipped(array $ergebnis): string
+    {
+        $text = t('zip.extracted', ['count' => (int) ($ergebnis['files'] ?? 0)]);
+
+        return (int) ($ergebnis['skipped'] ?? 0) === 0 ? $text : $text . ' ' . t('zip.skipped', ['count' => (int) $ergebnis['skipped']]);
     }
 
     private static function refreshUsage(array $site): void

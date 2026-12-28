@@ -78,6 +78,7 @@ final class MailRepository extends Repository
         $this->transaction(function () use ($id): void {
             $this->execute('DELETE FROM mail_accounts WHERE domain_id = ?', [$id]);
             $this->execute('DELETE FROM mail_aliases WHERE domain_id = ?', [$id]);
+            $this->execute('DELETE FROM mail_lists WHERE domain_id = ?', [$id]);
             $this->execute('DELETE FROM mail_domains WHERE id = ?', [$id]);
         });
     }
@@ -111,6 +112,11 @@ final class MailRepository extends Repository
             'INSERT INTO mail_accounts (domain_id, local_part, password_hash) VALUES (?, ?, ?)',
             [$domainId, $localPart, $hash]
         );
+    }
+
+    public function setPassword(int $accountId, string $hash): void
+    {
+        $this->execute('UPDATE mail_accounts SET password_hash = ? WHERE id = ?', [$hash, $accountId]);
     }
 
     /** Löscht ein Postfach. Zeigte der Catch-All seiner Domain darauf, wird er entfernt (sonst kreist die Mail). */
@@ -156,6 +162,41 @@ final class MailRepository extends Repository
             'INSERT INTO mail_aliases (domain_id, local_part, destination) VALUES (?, ?, ?)',
             [$domainId, $localPart, $destination]
         );
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function lists(): array
+    {
+        return $this->fetchAll('SELECT l.*, d.domain FROM mail_lists l JOIN mail_domains d ON d.id = l.domain_id ORDER BY d.domain, l.local_part');
+    }
+
+    public function findList(int $id): ?array
+    {
+        return $this->fetchOne('SELECT l.*, d.domain FROM mail_lists l JOIN mail_domains d ON d.id = l.domain_id WHERE l.id = ?', [$id]);
+    }
+
+    /** @param array<string, int|string> $l id 0: neu */
+    public function saveList(array $l): void
+    {
+        $werte = [$l['title'], $l['contact'], $l['post'], $l['reply'], $l['members'], $l['posters']];
+        if ($l['id'] > 0) {
+            // Ohne bekannte Adresse der Oberfläche bleibt die alte
+            $this->execute("UPDATE mail_lists SET title = ?, contact = ?, post = ?, reply = ?, members = ?, posters = ?, base_url = CASE WHEN ? = '' THEN base_url ELSE ? END WHERE id = ?",
+                [...$werte, $l['base_url'], $l['base_url'], $l['id']]);
+        } else {
+            $this->execute('INSERT INTO mail_lists (title, contact, post, reply, members, posters, base_url, domain_id, local_part) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [...$werte, $l['base_url'], $l['domain_id'], $l['local_part']]);
+        }
+    }
+
+    public function setListMembers(int $id, string $members): void
+    {
+        $this->execute('UPDATE mail_lists SET members = ? WHERE id = ?', [$members, $id]);
+    }
+
+    public function deleteList(int $id): void
+    {
+        $this->execute('DELETE FROM mail_lists WHERE id = ?', [$id]);
     }
 
     public function deleteAlias(int $id): void

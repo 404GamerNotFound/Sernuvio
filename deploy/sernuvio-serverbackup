@@ -20,7 +20,7 @@ declare(strict_types=1);
 const UNIT = 'sernuvio-serverbackup-run.service';
 const TAG = 'sernuvio';
 /** Hierher darf eine Wiederherstellung schreiben, nirgends sonst. Dazu das Basisverzeichnis der Webseiten. */
-const AREAS = ['/var/www', '/srv', '/home', '/var/vmail', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth',
+const AREAS = ['/var/www', '/srv', '/home', '/var/vmail', '/var/lib/sernuvio-dav', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth',
     '/var/lib/sernuvio/managed-sqlite', '/var/lib/sernuvio/website-sqlite'];
 /** Aus /etc/sernuvio kommt nur zurück, was nicht zum Gerät gehört: Schlüssel und Zertifikate. */
 const SECRETS = ['secret', 'payments.json', 'panel', 'certs'];
@@ -347,7 +347,7 @@ function stage(array &$warnungen, array &$verloren): array
     }
 
     // Ordner: das Basisverzeichnis, dazu Webseiten, die woanders liegen
-    $pfade = array_values(array_filter([$i['base'], '/var/vmail', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth', '/var/lib/sernuvio/managed-sqlite',
+    $pfade = array_values(array_filter([$i['base'], '/var/vmail', '/var/lib/sernuvio-dav', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth', '/var/lib/sernuvio/managed-sqlite',
         '/var/lib/sernuvio/website-sqlite'], static fn (string $p): bool => is_dir(ROOT . $p)));
     $panel = new PDO('sqlite:' . STAGE . '/panel.sqlite');
     $webseiten = 0;
@@ -362,6 +362,18 @@ function stage(array &$warnungen, array &$verloren): array
         } else {
             $warnungen[] = "Webseite $domain ausgelassen, ihr Ordner liegt an einer ungewöhnlichen Stelle: $wurzel";
         }
+    }
+    // PostgreSQL: nur die Datenbanken der Webseiten. Ältere Panels kennen die Tabelle nicht
+    try {
+        $pg = $panel->query('SELECT name FROM site_postgres')->fetchAll(PDO::FETCH_COLUMN);
+    } catch (PDOException) {
+        $pg = [];
+    }
+    foreach ($pg as $name) {
+        preg_match('/^sv_[a-z0-9_]{1,40}$/D', (string) $name) === 1 || throw new RuntimeException('Ungültiger Name: ' . $name);
+        is_dir(STAGE . '/postgres') || mkdir(STAGE . '/postgres', 0700);
+        [$code, $text] = run(['runuser', '-u', 'postgres', '--', 'pg_dump', '--no-owner', '--no-privileges', '--clean', '--if-exists', '--', $name], [], STAGE . '/postgres/' . $name . '.sql');
+        $code === 0 ? $datenbanken[] = $name : $verloren[] = $name . ' (' . substr(trim($text), -200) . ')';
     }
     $panel = null;
 
@@ -655,7 +667,9 @@ function restore(string $datei, string $stand, bool $ja): never
         $dumps = ROOT . $eigen . '/restore-' . bin2hex(random_bytes(6));
         mkdir($dumps, 0700);
         try {
-            is_dir($abzug . '/mysql') && must('cp', '-a', '--', $abzug . '/mysql', $dumps . '/mysql');
+            foreach (['mysql', 'postgres'] as $art) {
+                is_dir($abzug . '/' . $art) && must('cp', '-a', '--', $abzug . '/' . $art, $dumps . '/' . $art);
+            }
             ROOT === '' && must('chown', '-R', $i['user'] . ':', $dumps);
             [$code, $text] = $panelPhp(ROOT . $i['app'] . '/bin/server-restore.php', $dumps);
             foreach (array_filter(explode("\n", $text)) as $zeile) {

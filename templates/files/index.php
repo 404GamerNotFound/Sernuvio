@@ -10,6 +10,8 @@
  * @var bool $rootWritable
  * @var int $maxUpload
  */
+use Sernuvio\Core\SiteArchive;
+
 $id = (int) $website['id'];
 $base = '/websites/' . $id . '/files';
 $link = static fn (string $p): string => $p === '' ? $base : $base . '?path=' . rawurlencode($p);
@@ -181,6 +183,13 @@ $size = static function (?int $bytes): string {
                                         <?= icon('download') ?>
                                     </a>
                                 <?php endif; ?>
+                                <?php if ($entry['is_dir']): ?>
+                                    <a class="btn btn-sm sv-chip" title="<?= e(t('zip.download')) ?>"
+                                       href="/websites/<?= $id ?>/files/zip?path=<?= rawurlencode((string) $entry['path']) ?>"><?= icon('download') ?></a>
+                                <?php elseif ($rootWritable && str_ends_with(strtolower((string) $entry['name']), '.zip') && SiteArchive::canExtract()): ?>
+                                    <button type="button" class="btn btn-sm sv-chip" data-bs-toggle="modal" data-bs-target="#svUnzip"
+                                            data-sv-path="<?= e($entry['path']) ?>" data-sv-name="<?= e($entry['name']) ?>"><?= e(t('zip.extract')) ?></button>
+                                <?php endif; ?>
                                 <?php if ($rootWritable && empty($entry['managed'])): ?>
                                     <button type="button" class="btn btn-sm sv-chip" title="<?= e(t('files.rename')) ?>"
                                             data-bs-toggle="modal" data-bs-target="#svRename"
@@ -205,6 +214,9 @@ $size = static function (?int $bytes): string {
         </div>
     <?php endif; ?>
 </div>
+<?php if ($entries !== []): ?>
+    <p class="mt-3 mb-0"><a class="btn btn-sm sv-chip" href="/websites/<?= $id ?>/files/zip?path=<?= rawurlencode($path) ?>"><?= icon('download') ?> <?= e(t('zip.download_folder')) ?></a></p>
+<?php endif; ?>
 
 <?php if ($rootWritable): ?>
 <!-- Neuer Eintrag -->
@@ -236,6 +248,32 @@ $size = static function (?int $bytes): string {
             <div class="modal-footer">
                 <button type="button" class="btn sv-chip" data-bs-dismiss="modal"><?= e(t('common.cancel')) ?></button>
                 <button type="submit" class="btn btn-primary"><?= e(t('files.create')) ?></button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Entpacken -->
+<div class="modal fade" id="svUnzip" tabindex="-1" aria-hidden="true" data-sv-rename>
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" action="/websites/<?= $id ?>/files/unzip">
+            <?= csrf_field() ?>
+            <input type="hidden" name="path" value="" data-sv-rename-path>
+            <div class="modal-header">
+                <h2 class="modal-title h5"><?= e(t('zip.extract')) ?></h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= e(t('common.close')) ?>"></button>
+            </div>
+            <div class="modal-body">
+                <input type="text" class="form-control-plaintext sv-mono pt-0" readonly data-sv-rename-name aria-label="<?= e(t('files.name')) ?>">
+                <p class="small text-secondary"><?= e(t('zip.extract_hint')) ?></p>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="replace" value="1" id="unzip-replace">
+                    <label class="form-check-label" for="unzip-replace"><?= e(t('zip.replace')) ?></label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn sv-chip" data-bs-dismiss="modal"><?= e(t('common.cancel')) ?></button>
+                <button type="submit" class="btn btn-primary"><?= e(t('zip.extract')) ?></button>
             </div>
         </form>
     </div>

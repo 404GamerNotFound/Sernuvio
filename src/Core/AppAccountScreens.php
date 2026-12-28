@@ -14,6 +14,7 @@ trait AppAccountScreens
         'max_tasks' => 'plan.tasks', 'max_disk_mb' => 'plan.disk', 'max_traffic_mb' => 'plan.traffic',
         'site_disk_mb' => 'quota.disk', 'site_db_mb' => 'quota.databases', 'site_traffic_mb' => 'quota.traffic',
         'site_databases' => 'quota.db_count', 'site_credentials' => 'quota.credentials', 'site_tasks' => 'quota.tasks',
+        'site_cpu_percent' => 'limits.cpu', 'site_memory_mb' => 'limits.memory',
     ];
 
     public static function account(array $d, string $path): array
@@ -31,7 +32,8 @@ trait AppAccountScreens
                 self::fact(t('users.email'), (string) $u['email']),
                 self::fact(t('account.twofa_card'), t(($d['twoFactorEnabled'] ?? false) ? 'options.on' : 'options.off'), ($d['twoFactorEnabled'] ?? false) ? 'ok' : 'warn'),
             ], ($d['twoFactorEnabled'] ?? false) ? '' : t('app.twofa_in_panel')),
-            self::section(t('account.profile'), [], '', self::act(t('common.save'), '/account/profile', [], [self::field('name', t('users.name'), value: $u['name'], required: true)])),
+            self::section(t('account.profile'), [], '', self::act(t('common.save'), '/account/profile', Role::isAdmin((string) $u['role']) ? [] : ['notices_form' => '1'], [self::field('name', t('users.name'), value: $u['name'], required: true),
+                Role::isAdmin((string) $u['role']) ? null : self::field('notices', t('notices.account'), 'toggle', (int) ($u['notices'] ?? 1) === 1, t('notices.account_hint'))])),
             self::section(t('account.password'), [], t('account.password_hint', ['count' => (string) $d['minLength']]), self::act(t('account.change_password'), '/account/password', [], [
                 self::field('current_password', t('account.current_password'), 'secure', required: true),
                 self::field('new_password', t('account.new_password'), 'secure', required: true),
@@ -123,6 +125,9 @@ trait AppAccountScreens
                 self::field('new_password', t('account.new_password'), 'secure', required: true),
                 self::field('new_password_confirm', t('account.repeat_password'), 'secure', required: true),
             ]));
+        $gesperrt = ($u['suspended_at'] ?? null) !== null;
+        $sperre = Role::isAdmin((string) $u['role']) ? null : self::section(t('customers.suspend'), $gesperrt ? [self::fact(t('customers.badge_suspended'), (string) $u['suspend_reason'] ?: '—', 'warn')] : [], t('customers.suspend_hint'),
+            self::act(t($gesperrt ? 'customers.unsuspend' : 'customers.suspend'), '/customers/' . (int) $u['id'] . '/suspend', [], $gesperrt ? [] : [self::field('reason', t('customers.reason'))]));
         $weg = (int) $u['id'] === Auth::id() ? null : self::section('', [
             self::button(self::act(t('app.user_delete'), $path . '/delete', confirm: t('users.delete_confirm'), destructive: true, icon: 'delete'))]);
         if ($admin) {
@@ -174,7 +179,7 @@ trait AppAccountScreens
                 self::button(self::act(t('games.quota_heading'), $path . '/game-limits', [], self::limitFields(GameQuota::LIMITS, 'games.quota_', $u), icon: 'game')),
                 self::button(self::act(t('vms.quota_heading'), $path . '/vm-limits', [], self::limitFields(VmQuota::LIMITS, 'vms.quota_', $u), icon: 'server')),
             ], t('mail.quota_override_hint')),
-            $ende, $weg,
+            $ende, $sperre, $weg,
         ]);
     }
 

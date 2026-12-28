@@ -46,6 +46,17 @@
                                required maxlength="80" value="<?= e((string) $user['name']) ?>">
                     </div>
 
+                    <?php if (!\Sernuvio\Core\Role::isAdmin((string) $user['role'])): ?>
+                        <div class="col-12">
+                            <input type="hidden" name="notices_form" value="1">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="sv-account-notices" name="notices" value="1"<?= (int) ($user['notices'] ?? 1) === 1 ? ' checked' : '' ?>>
+                                <label class="form-check-label" for="sv-account-notices"><?= e(t('notices.account')) ?></label>
+                            </div>
+                            <div class="form-text"><?= e(t('notices.account_hint')) ?></div>
+                        </div>
+                    <?php endif; ?>
+
                     <div class="col-12">
                         <span class="badge text-bg-light border">
                             <?= e(t('role.' . (string) $user['role'])) ?>

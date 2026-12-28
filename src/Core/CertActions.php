@@ -105,6 +105,7 @@ final class CertActions
             if ($applied) {
                 (new WebsiteRepository())->setSslEnabled((int) $website['id']);
                 $saved = true;
+                WordPress::useHttps($website);
             }
             $meldungen[] = [$result['ok'] ? 'success' : 'error', $result['ok'] ? t('flash.cert_activated') : t('flash.vhost_failed')];
             if ($result['output'] !== '') {

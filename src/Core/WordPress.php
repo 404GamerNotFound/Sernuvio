@@ -254,6 +254,7 @@ final class WordPress extends PackageJobs
 
         return [
             'installed' => $version !== null,
+            'https' => (bool) ($website['ssl_enabled'] ?? false),
             'version' => $version ?? '',
             'scan' => $scan,
             'scanned' => (int) ($scan['scanned'] ?? 0),
@@ -322,6 +323,9 @@ final class WordPress extends PackageJobs
         if ($summe['updates'] - ($summe['core'] !== '' ? 1 : 0) > 0) {
             $punkte[] = ['key' => 'wp_extensions_outdated', 'level' => 'medium'];
         }
+        if (($info['https'] ?? false) === true && str_starts_with((string) ($scan['siteurl'] ?? ''), 'http://')) {
+            $punkte[] = ['key' => 'wp_http', 'level' => 'medium'];
+        }
         if ($summe['inactive'] > 0) {
             $punkte[] = ['key' => 'wp_inactive_plugins', 'level' => 'low'];
         }
@@ -347,8 +351,23 @@ final class WordPress extends PackageJobs
         return $punkte;
     }
 
+    /**
+     * Nach dem Einschalten von HTTPS: WordPress kennt seine eigene Adresse und lüde Bilder und Stile sonst weiter über
+     * http, was der Browser sperrt. Scheitert das, bleibt ein Prüfpunkt (wp_http) mit einem Knopf stehen.
+     */
+    public static function useHttps(array $website): void
+    {
+        try {
+            if (static::available() && static::detect($website) !== null) {
+                static::queueAsSystem(array_replace($website, ['ssl_enabled' => 1]), 'wp-fix', [], ['fixes' => ['https']]);
+            }
+        } catch (\Throwable $fehler) {
+            error_log('WordPress auf https umstellen: ' . $fehler->getMessage());
+        }
+    }
+
     /** Schritte, die der Helfer in einem Lauf (wp-fix) erledigt. */
-    public const FIX_STEPS = ['update', 'file-edit', 'debug', 'maintenance', 'plugins'];
+    public const FIX_STEPS = ['update', 'file-edit', 'debug', 'maintenance', 'plugins', 'https'];
 
     /**
      * Welche der gemeldeten Punkte sich ohne Rückfrage beheben lassen, und womit. „harden“ und „xmlrpc“ sind Einstellungen des
@@ -362,7 +381,7 @@ final class WordPress extends PackageJobs
     {
         $schritte = ['wp_not_scanned' => 'scan', 'wp_vulnerable' => 'update', 'wp_core_outdated' => 'update',
             'wp_extensions_outdated' => 'update', 'wp_inactive_plugins' => 'plugins', 'wp_file_edit' => 'file-edit',
-            'wp_debug' => 'debug', 'wp_web_rules' => 'harden', 'wp_xmlrpc' => 'xmlrpc', 'wp_maintenance' => 'maintenance'];
+            'wp_debug' => 'debug', 'wp_web_rules' => 'harden', 'wp_xmlrpc' => 'xmlrpc', 'wp_maintenance' => 'maintenance', 'wp_http' => 'https'];
         $da = array_intersect_key($schritte, array_flip(array_column(static::checks($info), 'key')));
         // Eine Lücke ohne neue Version kann niemand mit einem Klick schließen
         return static::summary($info)['updates'] > 0 ? $da : array_diff($da, ['update']);

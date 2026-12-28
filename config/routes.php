@@ -16,6 +16,8 @@ use Sernuvio\Controllers\DnsController;
 use Sernuvio\Controllers\FirewallController;
 use Sernuvio\Controllers\DnsDiagnosisController;
 use Sernuvio\Controllers\MailController;
+use Sernuvio\Controllers\MailListController;
+use Sernuvio\Controllers\MailboxPasswordController;
 use Sernuvio\Controllers\CertController;
 use Sernuvio\Controllers\ClusterLoginController;
 use Sernuvio\Controllers\ClusterSetupController;
@@ -43,6 +45,7 @@ use Sernuvio\Controllers\OptionsController;
 use Sernuvio\Controllers\DiscoveryController;
 use Sernuvio\Controllers\PaymentWebhookController;
 use Sernuvio\Controllers\PlanController;
+use Sernuvio\Controllers\PostgresController;
 use Sernuvio\Controllers\PhpSettingController;
 use Sernuvio\Controllers\PluginController;
 use Sernuvio\Controllers\ThemeController;
@@ -103,6 +106,7 @@ $router->get('/language/{locale}', [LanguageController::class, 'change'], auth: 
 // Anmeldung
 $router->get('/login', [AuthController::class, 'showLogin'], auth: false);
 $router->post('/login', [AuthController::class, 'login'], auth: false);
+$router->get('/login/link', [AuthController::class, 'link'], auth: false);
 $router->get('/login/2fa', [AuthController::class, 'showSecondFactor'], auth: false);
 $router->post('/login/2fa', [AuthController::class, 'verifySecondFactor'], auth: false);
 $router->get('/password/forgot', [PasswordResetController::class, 'forgot'], auth: false);
@@ -240,6 +244,7 @@ $router->post('/websites/{id}/delete', [WebsiteController::class, 'destroy'], ad
 $router->post('/websites/{id}/ssl/check', [CertController::class, 'check']);
 $router->post('/websites/{id}/ssl/prepare', [CertController::class, 'prepare']);
 $router->post('/websites/{id}/ssl/request', [CertController::class, 'request']);
+$router->post('/websites/{id}/ssl/auto', [CertController::class, 'auto']);
 $router->post('/websites/{id}/ssl/wildcard', [CertController::class, 'requestWildcard']);
 $router->post('/websites/{id}/ssl/upload', [CertController::class, 'upload']);
 $router->post('/websites/{id}/ssl/remove-own', [CertController::class, 'removeOwn']);
@@ -250,6 +255,8 @@ $router->post('/websites/{id}/ssl/activate', [CertController::class, 'activate']
 $router->get('/websites/{id}/files', [FileController::class, 'index']);
 $router->get('/websites/{id}/files/download', [FileController::class, 'download']);
 $router->get('/websites/{id}/files/edit', [FileController::class, 'edit']);
+$router->get('/websites/{id}/files/zip', [FileController::class, 'zip']);
+$router->post('/websites/{id}/files/unzip', [FileController::class, 'unzip']);
 $router->post('/websites/{id}/files/save', [FileController::class, 'save']);
 $router->post('/websites/{id}/files/upload', [FileController::class, 'upload']);
 $router->post('/websites/{id}/files/create', [FileController::class, 'create']);
@@ -266,6 +273,12 @@ $router->post('/websites/{id}/sqlite/{db}/query', [SqliteController::class, 'que
 $router->post('/websites/{id}/sqlite/{db}/row', [SqliteController::class, 'saveRow'], admin: true);
 $router->post('/websites/{id}/sqlite/{db}/row/delete', [SqliteController::class, 'deleteRow'], admin: true);
 $router->post('/websites/{id}/sqlite/{db}/delete', [SqliteController::class, 'destroy'], admin: true);
+$router->post('/websites/{id}/postgres', [PostgresController::class, 'store']);
+foreach (['connection', 'password', 'import'] as $vorgang) {
+    $router->post('/postgres/{id}/' . $vorgang, [PostgresController::class, $vorgang]);
+}
+$router->post('/postgres/{id}/delete', [PostgresController::class, 'destroy']);
+$router->get('/postgres/{id}/export', [PostgresController::class, 'export']);
 $router->post('/databases/{id}/phpmyadmin', [DatabaseController::class, 'phpMyAdmin'], admin: true);
 $router->get('/databases/{id}/export', [DatabaseController::class, 'export'], admin: true);
 $router->post('/databases/{id}/import', [DatabaseController::class, 'import'], admin: true);
@@ -520,9 +533,13 @@ $router->post('/dns/zones', [DnsController::class, 'createZone']);
 $router->post('/dns/zones/delete', [DnsController::class, 'deleteZone']);
 $router->post('/dns/records', [DnsController::class, 'addRecord']);
 $router->post('/dns/records/delete', [DnsController::class, 'deleteRecord']);
+$router->post('/dns/dnssec', [DnsController::class, 'dnssec']);
+$router->post('/dns/secondary', [DnsController::class, 'secondary'], admin: true);
 $router->post('/dns/vorlagen', [DnsController::class, 'applyTemplates']);
 
 $router->get('/mail', [MailController::class, 'index']);
+// Aus dem Webmail, mit dem bisherigen Kennwort statt einer Anmeldung
+$router->post('/mail/password', [MailboxPasswordController::class, 'change'], auth: false, csrf: false);
 $router->get('/mail/queue', [MailController::class, 'queue'], admin: true);
 $router->post('/mail/queue/flush', [MailController::class, 'flushQueue'], admin: true);
 $router->post('/mail/queue/delete', [MailController::class, 'deleteQueued'], admin: true);
@@ -536,6 +553,12 @@ $router->post('/mail/accounts', [MailController::class, 'addAccount']);
 $router->post('/mail/accounts/delete', [MailController::class, 'deleteAccount']);
 $router->post('/mail/accounts/vacation', [MailController::class, 'updateVacation']);
 $router->post('/mail/accounts/settings', [MailController::class, 'updateMailbox']);
+$router->post('/mail/accounts/fetch', [MailController::class, 'fetch']);
+$router->post('/mail/lists', [MailListController::class, 'save']);
+$router->post('/mail/lists/delete', [MailListController::class, 'delete']);
+// Abmeldelink einer Mailingliste: Die Prüfsumme in der Adresse ist der Nachweis
+$router->get('/list/leave', [MailListController::class, 'confirm'], auth: false);
+$router->post('/list/leave', [MailListController::class, 'leave'], auth: false, csrf: false);
 $router->post('/mail/aliases', [MailController::class, 'addAlias']);
 $router->post('/mail/aliases/delete', [MailController::class, 'deleteAlias']);
 // Für ein anderes Konto arbeiten. Wer für wen darf, prüft Auth::mayActFor() bei jeder Anfrage
@@ -546,6 +569,7 @@ $router->post('/team', [TeamController::class, 'store']);
 $router->post('/team/{id}', [TeamController::class, 'update']);
 $router->post('/team/{id}/remove', [TeamController::class, 'remove']);
 $router->get('/customers', [TeamController::class, 'customers']);
+$router->post('/customers/{id}/suspend', [TeamController::class, 'suspend']);
 $router->post('/customers', [TeamController::class, 'storeCustomer']);
 $router->post('/customers/{id}/plan', [TeamController::class, 'customerPlan']);
 $router->post('/customers/{id}/password', [TeamController::class, 'customerPassword']);

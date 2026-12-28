@@ -11,7 +11,7 @@ use Sernuvio\Core\Role;
 final class UserRepository extends Repository
 {
     private const PUBLIC_COLUMNS = 'id, email, name, role, created_at, session_version, plan_id, hosting_server_id,
-        reseller, reseller_id, member_only, max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent, max_vms, max_vm_cpu, max_vm_memory_mb, max_vm_disk_gb,
+        reseller, reseller_id, member_only, notices, locale, suspended_at, suspend_reason, max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent, max_vms, max_vm_cpu, max_vm_memory_mb, max_vm_disk_gb,
         max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb';
 
     /** @param array<string, ?int> $limits NULL übernimmt den Wert aus dem Paket */
@@ -170,6 +170,29 @@ final class UserRepository extends Repository
     public function markMember(int $id): void
     {
         $this->execute('UPDATE users SET member_only = 1 WHERE id = ?', [$id]);
+    }
+
+    /** @return list<int> Nummern gesperrter Konten */
+    public function suspended(): array
+    {
+        return array_map(static fn (array $z): int => (int) $z['id'], $this->fetchAll('SELECT id FROM users WHERE suspended_at IS NOT NULL'));
+    }
+
+    public function setSuspended(int $id, bool $suspended, string $reason): void
+    {
+        $this->execute('UPDATE users SET suspended_at = ?, suspend_reason = ? WHERE id = ?', [$suspended ? date('Y-m-d H:i:s') : null, $reason, $id]);
+    }
+
+    /** Warnungen per E-Mail an dieses Konto (Core\CustomerNotices). */
+    public function setNotices(int $id, bool $enabled): void
+    {
+        $this->execute('UPDATE users SET notices = ? WHERE id = ?', [$enabled ? 1 : 0, $id]);
+    }
+
+    /** Sprache der letzten Anmeldung, für E-Mails an dieses Konto. */
+    public function rememberLocale(int $id, string $locale): void
+    {
+        $this->execute('UPDATE users SET locale = ? WHERE id = ? AND locale <> ?', [$locale, $id, $locale]);
     }
 
     public function updateName(int $id, string $name): bool

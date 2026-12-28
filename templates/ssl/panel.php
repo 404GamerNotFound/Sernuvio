@@ -12,6 +12,7 @@
  * @var string $actionBase              Ziel der Formulare; für Webseiten auf einem Hosting-Knoten
  *                                      /websites/{id}/hosting/ssl (HostedCertController)
  */
+use Sernuvio\Core\AutoCertificate;
 use Sernuvio\Core\CertManager;
 use Sernuvio\Core\Auth;
 
@@ -59,6 +60,21 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
     </div>
 
     <div class="card-body">
+        <?php if ($lokal && $managed && !$eigenes && AutoCertificate::isEnabled()): ?>
+            <?php $auto = (int) ($website['auto_ssl'] ?? 0) === 1; $stand = $auto ? AutoCertificate::describe((string) ($website['auto_ssl_note'] ?? '')) : ''; ?>
+            <form method="post" action="<?= e($actionBase) ?>/auto" class="d-flex flex-wrap align-items-start justify-content-between gap-2 border-bottom pb-3 mb-3">
+                <?= csrf_field() ?>
+                <input type="hidden" name="auto" value="<?= $auto ? '' : '1' ?>">
+                <div class="min-w-0">
+                    <div class="fw-medium"><?= e(t($auto ? 'autossl.title_on' : 'autossl.title_off')) ?></div>
+                    <div class="small text-secondary"><?= e($stand !== '' ? $stand : t('autossl.hint')) ?></div>
+                    <?php if ($stand !== '' && (int) $website['auto_ssl_next'] > time()): ?>
+                        <div class="small text-secondary"><?= e(t('autossl.next', ['time' => date('d.m.Y H:i', (int) $website['auto_ssl_next'])])) ?></div>
+                    <?php endif; ?>
+                </div>
+                <button class="btn btn-sm <?= $auto ? 'sv-chip' : 'btn-primary' ?>"><?= e(t($auto ? 'autossl.turn_off' : 'autossl.turn_on')) ?></button>
+            </form>
+        <?php endif; ?>
         <?php if ($cert['state'] === 'none'): ?>
             <p class="text-secondary"><?= e(t('cert.none_hint')) ?></p>
         <?php else: ?>

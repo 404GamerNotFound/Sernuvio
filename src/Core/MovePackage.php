@@ -68,6 +68,9 @@ final class MovePackage
     public static function export(array $site, string $dir): void
     {
         $id = (int) $site['id'];
+        if ((new \Sernuvio\Repositories\PostgresRepository())->count($id) > 0) {
+            throw new RuntimeException(t('pg.no_move'));
+        }
         $backups = new BackupManager();
         $sperre = $backups->lock($id);
         if ($sperre === false) {

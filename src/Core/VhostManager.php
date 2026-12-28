@@ -122,7 +122,7 @@ final class VhostManager
             'blocking' => BotBlocker::forVhost($website),
 
             // robots.txt, die Sernuvio ausliefert, und X-Robots-Tag: noindex (RobotsTxt)
-            'robots' => RobotsTxt::forVhost($website) + ['mail' => MailSetup::forVhost($website)],
+            'robots' => RobotsTxt::forVhost($website) + ['mail' => MailSetup::forVhost($website), 'dav' => MailSetup::dav($website)],
             'securityHeaders' => SecurityHeaders::forVhost($website),
 
             // WordPress-Härtung: wp-config.php, readme, PHP in uploads, xmlrpc.php (WordPress)

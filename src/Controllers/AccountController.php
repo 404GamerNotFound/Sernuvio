@@ -314,6 +314,9 @@ final class AccountController
         }
 
         (new UserRepository())->updateName((int) $user['id'], $name);
+        if (Input::bool('notices_form')) {
+            (new UserRepository())->setNotices((int) $user['id'], Input::bool('notices'));
+        }
         Flash::set('success', t('flash.account_saved'));
         Response::redirect('/account');
     }

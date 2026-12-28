@@ -75,6 +75,13 @@ foreach ($webseiten as $w) {
 }
 
 foreach ($webseiten as $w) {
+    foreach ((new Sernuvio\Repositories\PostgresRepository())->forWebsite((int) $w['id']) as $db) {
+        $versuch('PostgreSQL ' . $db['name'], static fn () => is_file($ordner . '/postgres/' . $db['name'] . '.sql')
+            ? Sernuvio\Core\Postgres::recreate($db, $ordner . '/postgres/' . $db['name'] . '.sql') : throw new RuntimeException('Der Abzug fehlt.'));
+    }
+}
+
+foreach ($webseiten as $w) {
     $isoliert = SiteIsolation::enabled($w);
     if (is_dir('/var/lib/sernuvio/managed-sqlite/' . SiteIsolation::account($w))) {
         $versuch('SQLite ' . $w['domain'], static fn () => (new SiteIsolation())->run($w, 'sqlite-prepare', ['isolated' => $isoliert, 'prepare_only' => true]));

@@ -5,12 +5,16 @@ namespace Sernuvio\Controllers;
 
 use Sernuvio\Core\Response;
 use Sernuvio\Core\Translator;
+use Sernuvio\Repositories\UserRepository;
 
 final class LanguageController
 {
     public function change(array $params = []): void
     {
-        Translator::set((string) ($params['locale'] ?? ''));
+        // Auch für E-Mails an dieses Konto
+        if (Translator::set((string) ($params['locale'] ?? '')) && isset($_SESSION['user_id'])) {
+            (new UserRepository())->rememberLocale((int) $_SESSION['user_id'], Translator::locale());
+        }
 
         // Zur vorherigen Seite zurückkehren, aber nur innerhalb dieser
         // Anwendung: übernommen wird allein der Pfad des Verweises, und auch

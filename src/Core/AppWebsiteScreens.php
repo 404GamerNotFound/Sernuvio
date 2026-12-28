@@ -412,7 +412,21 @@ trait AppWebsiteScreens
             ]),
             ...$abschnitte,
             self::section('SQLite', $sqlite),
+            self::postgres($w),
         ], subtitle: (string) $w['domain']);
+    }
+
+    private static function postgres(array $w): ?array
+    {
+        $pg = \Sernuvio\Controllers\PostgresController::panel($w);
+
+        return $pg === null ? null : self::section('PostgreSQL', array_map(static fn (array $z): array => self::item((string) $z['name'], $z['size'] === null ? '' : bytes_text((int) $z['size']), actions: [
+            self::act(t('db.connection_info'), '/postgres/' . (int) $z['id'] . '/connection', icon: 'eye'),
+            self::act(t('db.new_password'), '/postgres/' . (int) $z['id'] . '/password', confirm: t('db.password_confirm'), icon: 'key'),
+            self::download(t('db.export'), '/postgres/' . (int) $z['id'] . '/export'),
+            self::act(t('common.delete'), '/postgres/' . (int) $z['id'] . '/delete', [], [self::field('confirm', t('db.name'), hint: t('db.delete_typed', ['name' => (string) $z['name']]), required: true)],
+                destructive: true, icon: 'delete'),
+        ], icon: 'database'), $pg['rows']), t('pg.create_hint'), self::act(t('db.create_button'), '/websites/' . (int) $w['id'] . '/postgres', [], [self::field('name', t('db.name'), required: true)]));
     }
 
     private static function hostedDatabases(array $d): array
@@ -823,7 +837,13 @@ trait AppWebsiteScreens
         $punkte = array_map(static fn (array $p): array => self::item(t('websec.' . $p['key'] . '_title', $p['params']),
             t('websec.' . $p['key'], $p['params']), t('websec.level_' . $p['level']),
             match ($p['level']) { 'high' => 'bad', 'medium' => 'warn', default => '' }), $d['security'] ?? []);
-        $sperre = $kopf = null;
+        $sperre = $kopf = $auto = null;
+        if (!$d['hostedOnly'] && (bool) $w['vhost_managed'] && AutoCertificate::isEnabled() && FeatureAccess::canOperate($w, 'tls')) {
+            $an = (int) ($w['auto_ssl'] ?? 0) === 1;
+            $auto = self::section(t($an ? 'autossl.title_on' : 'autossl.title_off'),
+                [self::button(self::act(t($an ? 'autossl.turn_off' : 'autossl.turn_on'), $base . '/ssl/auto', ['auto' => $an ? '' : '1']))],
+                ($an ? AutoCertificate::describe((string) $w['auto_ssl_note']) : '') ?: t('autossl.hint'));
+        }
         if (!$d['hostedOnly'] && FeatureAccess::canOperate($w, 'robots')) {
             $b = BotBlocker::settings($w);
             $sperre = self::section(t('blocking.title'), [], t('blocking.intro'), self::act(t('common.save'), $base . '/blocking', [], [
@@ -842,7 +862,7 @@ trait AppWebsiteScreens
 
         return self::screen(t('website.tab_security'), [
             self::section(t('websec.title'), $punkte === [] ? [self::text(t('websec.all_good'), 'ok')] : $punkte),
-            $sperre, $kopf,
+            $auto, $sperre, $kopf,
         ], subtitle: (string) $w['domain']);
     }
 
@@ -863,6 +883,10 @@ trait AppWebsiteScreens
         foreach (['quota_disk_mb' => 'disk', 'quota_db_mb' => 'databases', 'quota_traffic_mb' => 'traffic', 'quota_databases' => 'db_count',
             'quota_credentials' => 'credentials', 'quota_tasks' => 'tasks'] as $feld => $dim) {
             $grenzen[] = self::field($feld, t('quota.' . $dim) . ' ' . t(str_ends_with($feld, '_mb') ? 'quota.in_mb' : 'quota.in_count'), 'number', $w[$feld] ?? 0);
+        }
+
+        foreach (['quota_cpu_percent' => 'limits.cpu', 'quota_memory_mb' => 'limits.memory'] as $feld => $text) {
+            $grenzen[] = self::field($feld, t($text), 'number', $w[$feld] ?? '', t('app.from_plan'));
         }
 
         return self::screen(t('website.tab_usage'), [

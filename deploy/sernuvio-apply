@@ -355,6 +355,14 @@ function nginxTemplates(): array
         'location = /Autodiscover/Autodiscover.xml {',
         'error_page 405 =200 $uri;',
         'alias %path%/mail-autodiscover.xml;',
+        // Kalender und Kontakte der Postfächer
+        'location ^~ /.well-known/dav/ {',
+        'proxy_pass http://127.0.0.1:5232/;',
+        'proxy_set_header X-Script-Name /.well-known/dav;',
+        'client_max_body_size 20m;',
+        'location = /.well-known/caldav {',
+        'location = /.well-known/carddav {',
+        'return 301 /.well-known/dav/;',
         'add_header X-Robots-Tag "noindex, nofollow" always;',
 
         // Sicherheits-Header je Webseite (Core\SecurityHeaders, feste Vorlagen)
@@ -486,6 +494,11 @@ function apacheTemplates(): array
         'RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"',
         'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/acme-challenge|sernuvio-errors)/|robots\.txt$)',
         'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/(?:acme-challenge|autoconfig)|sernuvio-errors)/|robots\.txt$|[Aa]utodiscover/)',
+        'RewriteCond %{REQUEST_URI} !^/(?:\.(?:well-known/(?:acme-challenge|autoconfig|dav|caldav|carddav)|sernuvio-errors)/|robots\.txt$|[Aa]utodiscover/)',
+        'ProxyPass "/.well-known/dav/" "http://127.0.0.1:5232/"',
+        'RedirectMatch 301 "^/\.well-known/(?:caldav|carddav)/?$" "/.well-known/dav/"',
+        '<Location "/.well-known/dav/">',
+        'RequestHeader set X-Script-Name "/.well-known/dav"',
         'RewriteCond %{HTTP:Upgrade} =websocket [NC]',
         'RewriteRule ^/?(.*)$ ws://127.0.0.1:%port%/$1 [P,L]',
         'RewriteRule ^/?(.*)$ http://127.0.0.1:%port%/$1 [P,L]',

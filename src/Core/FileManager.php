@@ -302,6 +302,11 @@ final class FileManager
         });
     }
 
+    public function archive(): SiteArchive
+    {
+        return new SiteArchive($this, $this->root);
+    }
+
     /** @param array<string, mixed> $upload Ein Eintrag aus $_FILES */
     public function storeUpload(string $parentRelative, array $upload): string
     {

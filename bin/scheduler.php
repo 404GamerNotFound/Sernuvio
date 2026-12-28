@@ -273,6 +273,7 @@ if (!$dryRun) {
 if (!$dryRun && (int) $now->format('i') % 5 === 0) {
     try {
         \Sernuvio\Core\MailManager::tick();
+        \Sernuvio\Core\MailSetup::tick();
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Mailversand: ' . $fehler->getMessage() . "\n");
     }
@@ -299,6 +300,29 @@ if (!$dryRun && (int) $now->format('i') % 5 === 0) {
         (new NotificationManager())->checkSecurity();
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Sicherheitsmeldungen: ' . $fehler->getMessage() . "\n");
+    }
+}
+
+// Prozessor, Arbeitsspeicher und Speicherplatz je Webseite, sobald sich etwas geändert hat
+if (!$dryRun) {
+    try {
+        \Sernuvio\Core\DnsSecondary::tick();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Weitere Nameserver: ' . $fehler->getMessage() . "\n");
+    }
+    try {
+        \Sernuvio\Core\SiteLimits::tick();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Grenzen der Webseiten: ' . $fehler->getMessage() . "\n");
+    }
+}
+
+// Warnungen an Kunden: Speicher, Traffic, Postfächer, Zertifikate. Einmal je Stunde.
+if (!$dryRun && (int) $now->format('i') === 25) {
+    try {
+        \Sernuvio\Core\CustomerNotices::run();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Warnungen an Kunden: ' . $fehler->getMessage() . "\n");
     }
 }
 
@@ -451,6 +475,15 @@ if (!$dryRun && PhpReleases::isEnabled() && (int) date('i') === 17 && PhpRelease
 // Aufgaben der Plugins, in einem eigenen Prozess
 if (!$dryRun) {
     \Sernuvio\Core\Plugins::startTick();
+}
+
+// HTTPS von selbst, sobald eine Domain hierher zeigt. Weit hinten: Die Prüfung fragt im Netz nach und darf dauern.
+if (!$dryRun) {
+    try {
+        \Sernuvio\Core\AutoCertificate::tick(time());
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'HTTPS einrichten: ' . $fehler->getMessage() . "\n");
+    }
 }
 
 // Automatische WordPress-Aktualisierungen: einmal am Tag zur eingestellten

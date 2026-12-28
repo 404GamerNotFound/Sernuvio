@@ -321,6 +321,9 @@ trait AppServerScreens
             self::section(t('dns.zones'), $zeilen === [] ? [self::text(t('dns.zones_empty'))] : $zeilen, t('dns.apply_templates_hint')),
             $bereit ? self::section(t('dns.create_zone'), [], '', self::act(t('dns.create_zone'), '/dns/zones', [],
                 [self::field('zone', t('dns.zone_name'), 'url', required: true)])) : null,
+            $bereit && Auth::isAdmin() ? self::section(t('dns2.title'), array_map(static fn (array $w): array => self::item($w['name'], $w['ip'], actions: [
+                self::act(t('common.delete'), '/dns/secondary', ['remove' => $w['name']], confirm: t('dns2.remove_confirm', ['name' => $w['name']]), destructive: true, icon: 'delete')], icon: 'server'), $d['weitere'] ?? []),
+                t('dns2.hint'), self::act(t('dns2.add'), '/dns/secondary', [], [self::field('name', t('dns2.name'), 'url', required: true), self::field('ip', t('dns2.ip'), required: true)])) : null,
         ]);
     }
 
@@ -396,6 +399,7 @@ trait AppServerScreens
             $konten[] = self::item($adresse, (string) ($k['forward_to'] ?? '') === '' ? '' : t('mail.badge_mailbox_forward', ['address' => (string) $k['forward_to']]),
                 $mb === 0 ? t('plan.unlimited') : $mb . ' MB', actions: [
                     self::act(t('mail.mailbox_settings'), '/mail/accounts/settings', ['id' => (string) (int) $k['id']], [
+                        self::field('password', t('mail.password_new'), 'password', hint: t('mail.password_keep')),
                         ($d['darfKontingent'] ?? false) ? self::field('quota_mb', t('mail.quota') . ' (MB)', 'number', $mb, t('mail.quota_hint')) : null,
                         self::field('forward_to', t('mail.mailbox_forward'), 'email', $k['forward_to'] ?? ''),
                         self::field('forward_keep', t('mail.forward_keep'), 'toggle', $k['forward_keep'] ?? true),

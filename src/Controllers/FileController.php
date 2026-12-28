@@ -83,6 +83,49 @@ final class FileController
         exit;
     }
 
+    /** Datei oder Ordner als ZIP herunterladen. */
+    public function zip(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+        // Ein großer Ordner dauert; andere Seiten derselben Sitzung sollen nicht warten
+        session_write_close();
+        try {
+            $file = $manager->archive()->pack($this->path());
+        } catch (RuntimeException $exception) {
+            session_start();
+            Flash::set('error', $exception->getMessage());
+            Response::redirect($this->back($website, $this->path()));
+        }
+        $name = $file['name'] === 'webseite.zip' ? $website['domain'] . '.zip' : $file['name'];
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . preg_replace('/[^\x20-\x7e]|["\\\\]/', '_', $name)
+            . '"; filename*=UTF-8\'\'' . rawurlencode($name));
+        header('Content-Length: ' . $file['size']);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store');
+        fpassthru($file['handle']);
+        exit;
+    }
+
+    /** Ein ZIP-Archiv in seinen Ordner entpacken. */
+    public function unzip(array $params = []): void
+    {
+        [$website, $manager] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+        $path = Input::text('path');
+        try {
+            Flash::set('success', SiteFiles::unzipped(SiteFiles::change($website, 'unzip', ['path' => $path, 'replace' => Input::bool('replace') ? '1' : ''])));
+        } catch (RuntimeException $exception) {
+            Flash::set('error', $exception->getMessage());
+        }
+        Response::redirect($this->back($website, dirname($path) === '.' ? '' : dirname($path)));
+    }
+
     public function edit(array $params = []): void
     {
         [$website, $manager] = $this->open($params);

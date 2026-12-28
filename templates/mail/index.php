@@ -266,6 +266,10 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                         <dt class="col-sm-4">IMAP</dt><dd class="col-sm-8 sv-mono text-break"><?= e($mailHost) ?>, 993, SSL/TLS</dd>
                                         <dt class="col-sm-4">SMTP</dt><dd class="col-sm-8 sv-mono text-break"><?= e($mailHost) ?>, 587, STARTTLS</dd>
                                     </dl>
+                                    <?php if (isset($kalender[$konto['domain']])): ?>
+                                        <p class="mb-2"><span class="fw-medium"><?= e(t('mail.calendar')) ?></span><br><?= e(t('mail.calendar_hint', ['domain' => (string) $konto['domain']])) ?>
+                                            <a href="https://<?= e((string) $konto['domain']) ?>/.well-known/dav/" target="_blank" rel="noopener"><?= e(t('mail.calendar_manage')) ?></a></p>
+                                    <?php endif; ?>
                                     <a class="btn btn-sm sv-chip" href="/mail/accounts/<?= (int) $konto['id'] ?>/profile"><?= icon('download') ?> <?= e(t('mail.setup_apple')) ?></a>
                                 </div>
                             </details>
@@ -275,6 +279,9 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                             <form method="post" action="/mail/accounts/settings" class="mt-2" style="max-width: 36rem">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="id" value="<?= e((string) $konto['id']) ?>">
+                                <label class="form-label small" for="mpw_<?= e((string) $konto['id']) ?>"><?= e(t('mail.password_new')) ?></label>
+                                <input type="password" class="form-control form-control-sm mb-2" name="password" id="mpw_<?= e((string) $konto['id']) ?>"
+                                       minlength="<?= \Sernuvio\Core\MailManager::MIN_PASSWORD ?>" autocomplete="new-password" placeholder="<?= e(t('mail.password_keep')) ?>">
                                 <label class="form-label small" for="quota_<?= e((string) $konto['id']) ?>"><?= e(t('mail.quota')) ?></label>
                                 <div class="input-group input-group-sm mb-1" style="max-width: 14rem">
                                     <input type="number" min="0" max="1048576" class="form-control" name="quota_mb" id="quota_<?= e((string) $konto['id']) ?>"
@@ -306,6 +313,7 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                 <button type="submit" class="btn btn-sm btn-primary"><?= e(t('common.save')) ?></button>
                             </form>
                         </details>
+                        <?php require __DIR__ . '/fetch.php'; ?>
                         <details class="mt-2">
                             <summary class="small"><?= e(t('mail.vacation')) ?></summary>
                             <form method="post" action="/mail/accounts/vacation" class="mt-2" style="max-width: 36rem">
@@ -422,4 +430,5 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
         </div>
     </form>
 </div>
+<?php require __DIR__ . '/lists.php'; ?>
 <?php endif; ?>

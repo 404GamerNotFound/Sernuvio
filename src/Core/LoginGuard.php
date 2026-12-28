@@ -48,7 +48,7 @@ final class LoginGuard
      * Ist die Anmeldung gerade gesperrt? Liefert die Sekunden bis zum Ablauf,
      * oder null, wenn nichts im Weg steht.
      */
-    public static function lockedFor(string $email): ?int
+    public static function lockedFor(string $email, bool $byAddress = true): ?int
     {
         $fenster = max(1, (int) App::config('auth.window_minutes', 15));
         $seit = self::stamp(time() - $fenster * 60);
@@ -57,7 +57,7 @@ final class LoginGuard
         $proIp = max(1, (int) App::config('auth.max_per_ip', 20));
 
         $email = self::normalize($email);
-        $ip = self::clientIp();
+        $ip = $byAddress ? self::clientIp() : '';
 
         try {
             $db = Database::connection();
@@ -108,18 +108,23 @@ final class LoginGuard
         return $fehler->getCode() === '42S02' || str_contains($fehler->getMessage(), 'no such table');
     }
 
-    /** Hält einen Fehlversuch fest. */
-    public static function recordFailure(string $email): void
+    /**
+     * Hält einen Fehlversuch fest. Ohne $byAddress nur je Konto: Kommt der Aufruf vom eigenen Server, träfe eine Sperre
+     * der Adresse alle, und Fail2ban sperrte den Server aus.
+     */
+    public static function recordFailure(string $email, bool $byAddress = true): void
     {
         try {
             Database::connection()
                 ->prepare('INSERT INTO login_attempts (ip, email, created_at) VALUES (?, ?, ?)')
-                ->execute([self::clientIp(), self::normalize($email), self::stamp(time())]);
+                ->execute([$byAddress ? self::clientIp() : '', self::normalize($email), self::stamp(time())]);
         } catch (PDOException) {
             // Siehe oben
         }
 
-        self::report();
+        if ($byAddress) {
+            self::report();
+        }
         self::prune();
     }
 

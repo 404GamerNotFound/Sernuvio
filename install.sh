@@ -102,6 +102,10 @@ MIT_DOCKER=0
 MIT_VMS=0
 MIT_STEAM=0
 MIT_FTP=0
+MIT_KALENDER=1
+MIT_POSTGRES=0
+# Vorgabe: auf einem neuen Server ja, auf einem eingerichteten nur, wenn es dort schon läuft
+MIT_QUOTA=auto
 VM_PLATZ=""
 HD_IGNORE=""
 HD_AUTO_UPDATES=1
@@ -176,6 +180,7 @@ Sernuvio — Einrichtung
   --game-panel-host=…      Hostname des Panels (eigene Domain, DNS vorher setzen)
   --game-panel-email=…     E-Mail für das Panel-Konto und das Zertifikat
   --with-game-node         Spielhost einrichten: Docker und Wings
+  --with-postgres          PostgreSQL für die Webseiten, neben MySQL/MariaDB
   --with-docker            Docker für Webseiten: fertige Apps hinter einer Domain
   --with-vms               Virtuelle Maschinen und Container mit Incus (Debian ab 13, Ubuntu ab 24.04)
   --vm-size=GB             Speicherplatz für die Maschinen (Vorgabe: 60 % des freien Platzes)
@@ -183,6 +188,8 @@ Sernuvio — Einrichtung
   --with-steam             Spieleserver mit SteamCMD, ohne Pterodactyl (Debian und Ubuntu, x86-64)
   --steam-only             Nur SteamCMD einrichten
   --with-ftp               SFTP und FTP für Webseiten mit ProFTPD (Debian und Ubuntu)
+  --with-disk-quota        Speicherplatz je Webseite vom Dateisystem begrenzen (ext4; Vorgabe auf neuen Servern)
+  --without-disk-quota     nicht einrichten; eine vorhandene Quote bleibt
   --game-connect           Pterodactyl selbst mit Sernuvio verbinden: Standort, Schlüssel und,
                            mit --with-game-node, dieser Server als Spielhost samt Ports
   --game-origin=…          Adresse, unter der Sernuvio im Browser geöffnet wird; von dort darf
@@ -213,6 +220,7 @@ Sernuvio — Einrichtung
                            Betriebssystem, PHP, Webserver; keine Domains, keine Kundendaten)
   --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
   --without-mail           ohne Mail (Postfix, Dovecot, OpenDKIM, Rspamd, Sieve)
+  --without-calendar       ohne Kalender und Kontakte zu den Postfächern (Radicale)
   --without-webmail        ohne Webmail (Roundcube unter /webmail/ auf der Adresse der Oberfläche)
   --without-analytics      ohne Statistik (Matomo unter /analytics/; Knoten im Verbund installieren
                            es nie, sie schicken ihre Zugriffsprotokolle an den Hauptserver)
@@ -257,6 +265,8 @@ for arg in "$@"; do
         --steam-only)        NUR_STEAM=1; MIT_STEAM=1 ;;
         --with-steam)        MIT_STEAM=1 ;;
         --with-ftp)          MIT_FTP=1 ;;
+        --with-disk-quota)   MIT_QUOTA=1 ;;
+        --without-disk-quota) MIT_QUOTA=0 ;;
         --vm-size=*)         VM_PLATZ="${arg#*=}" ;;
         --with-game-panel)   MIT_GAMEPANEL=1 ;;
         --game-panel-host=*) GP_HOST="${arg#*=}" ;;
@@ -275,8 +285,10 @@ for arg in "$@"; do
         --without-dns)       MIT_DNS=0 ;;
         --without-mail)      MIT_MAIL=0; MIT_WEBMAIL=0 ;;
         --without-webmail)   MIT_WEBMAIL=0 ;;
+        --without-calendar)  MIT_KALENDER=0 ;;
         --without-analytics) MIT_ANALYTICS=0 ;;
         --with-docker)       MIT_DOCKER=1 ;;
+        --with-postgres)     MIT_POSTGRES=1 ;;
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
         --without-auto-updates) HD_AUTO_UPDATES=0 ;;
         --without-usage-report) OHNE_MELDUNG=1 ;;
@@ -870,7 +882,10 @@ paket_bekannt() {
         apt)
             # Ein virtuelles Paket hat "Candidate: (none)" und lässt sich
             # nicht installieren — das gilt hier als unbekannt.
-            apt-cache policy -- "$1" 2>/dev/null | grep -q '^  Candidate: [^(]'
+            # Erst lesen, dann suchen: „grep -q“ beendet apt-cache mitten im Schreiben, und mit pipefail hieße das „unbekannt“
+            local stand
+            stand="$(apt-cache policy "$1" 2>/dev/null)" || return 1
+            grep -qE '^ +Candidate: [^( ]' <<<"$stand"
             ;;
         dnf|yum)
             "$PM" info -q -- "$1" >/dev/null 2>&1
@@ -1004,6 +1019,9 @@ else
 
         PHPBIN="$(command -v php || true)"
         dienste_starten
+        # shellcheck source=deploy/nginx-single.sh
+        . "$PROJEKT/deploy/nginx-single.sh"
+        nginx_einer || hinweis "nginx läuft doppelt und ließ sich nicht neu starten: sudo systemctl restart nginx"
     else
         hinweis "Übersprungen. Ohne sie bleiben Teile von Sernuvio abgeschaltet."
     fi
@@ -1196,7 +1214,9 @@ if [ -n "$WEBUSER" ]; then
 fi
 
 HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp)
-for helfer in "${HELFER[@]}"; do
+# Diese ruft nie das Panel auf, sondern ein anderer Helfer oder Postfix: ohne sudo-Regel
+HELFER_INTERN=(sernuvio-mail-fetch sernuvio-mail-list)
+for helfer in "${HELFER[@]}" "${HELFER_INTERN[@]}"; do
     install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
     ok "/usr/local/sbin/$helfer"
 done
@@ -2635,6 +2655,18 @@ if [ "$MIT_DNS" -eq 1 ] || [ "$MIT_MAIL" -eq 1 ]; then
         webmail_einrichten || true
     fi
     md_dns_info_schreiben || true
+    if [ "$MIT_MAIL" -eq 1 ] && [ "$MIT_KALENDER" -eq 1 ]; then
+        # shellcheck source=deploy/calendar.sh
+        . "$PROJEKT/deploy/calendar.sh"
+        kalender_einrichten || true
+    fi
+fi
+
+# Einmal eingerichtet, bleibt es dabei: neue PHP-Versionen bekommen so die Erweiterung
+if [ "$MIT_POSTGRES" -eq 1 ] || [ -e /etc/sernuvio/postgres.json ]; then
+    # shellcheck source=deploy/postgres.sh
+    . "$PROJEKT/deploy/postgres.sh"
+    pg_einrichten || true
 fi
 
 # Statistik nach dem vHost der Oberfläche: Matomo hängt sich dort unter /analytics/ ein
@@ -2650,6 +2682,23 @@ if [ "$MIT_HARDENING" -eq 1 ]; then
     # shellcheck source=deploy/hardening.sh
     . "$PROJEKT/deploy/hardening.sh"
     hd_installieren || true
+fi
+
+if [ "$MIT_QUOTA" = auto ]; then
+    MIT_QUOTA=0
+    if [ ! -e /etc/sernuvio/installed ] || [ -e /etc/sernuvio/disk-quota ]; then MIT_QUOTA=1; fi
+fi
+if [ "$MIT_QUOTA" -eq 1 ]; then
+    schritt "Speicherplatz je Webseite"
+    # shellcheck source=deploy/disk-quota.sh
+    . "$PROJEKT/deploy/disk-quota.sh"
+    if grund="$(dq_einrichten)"; then
+        ok "Das Dateisystem setzt die Grenzen durch, auch bei FTP."
+        [ -z "$grund" ] || hinweis "$grund"
+    else
+        # Kein Fehler: Ohne Quote prüft das Panel den Speicherplatz wie bisher selbst
+        hinweis "Das Dateisystem kann die Grenzen nicht durchsetzen: $grund"
+    fi
 fi
 
 # Nach dem Serverschutz: Erst dann sind Firewall und Fail2ban da, in die der Dienst sich einträgt

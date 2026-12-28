@@ -137,7 +137,7 @@ final class WebsiteRepository extends Repository
         return $this->execute(
             'UPDATE websites
              SET name = ?, php_version = ?, ssl_enabled = ?, status = ?, document_root = ?,
-                 aliases = ?, vhost_managed = ?, waf_mode = ?, fpm_pool = ?
+                 aliases = ?, vhost_managed = ?, waf_mode = ?, fpm_pool = ?, auto_ssl_next = 0, auto_ssl_tries = 0
              WHERE id = ?',
             [
                 (string) $settings['name'],
@@ -208,6 +208,27 @@ final class WebsiteRepository extends Repository
         $this->execute('UPDATE websites SET vhost_managed = ? WHERE id = ?', [$managed ? 1 : 0, $id]);
     }
 
+    /** HTTPS von selbst, ab sofort oder nicht mehr (Core\AutoCertificate). */
+    public function setAutoSsl(int $id, bool $enabled): void
+    {
+        $this->execute("UPDATE websites SET auto_ssl = ?, auto_ssl_next = 0, auto_ssl_tries = 0, auto_ssl_note = '' WHERE id = ?", [$enabled ? 1 : 0, $id]);
+    }
+
+    /** @return list<array<string, mixed>> Webseiten dieses Servers, bei denen ein Versuch ansteht */
+    public function autoSslDue(int $now, int $limit): array
+    {
+        return $this->fetchAll(
+            "SELECT * FROM websites WHERE auto_ssl = 1 AND auto_ssl_next <= ? AND status = 'active' AND vhost_managed = 1
+             AND hosting_server_id IS NULL ORDER BY auto_ssl_next, id LIMIT " . max(1, $limit),
+            [$now]
+        );
+    }
+
+    public function autoSslResult(int $id, int $next, int $tries, string $note): void
+    {
+        $this->execute('UPDATE websites SET auto_ssl_next = ?, auto_ssl_tries = ?, auto_ssl_note = ? WHERE id = ?', [$next, $tries, mb_substr($note, 0, 255), $id]);
+    }
+
     public function setSslEnabled(int $id, bool $enabled = true): void
     {
         $this->execute('UPDATE websites SET ssl_enabled = ? WHERE id = ?', [$enabled ? 1 : 0, $id]);
@@ -215,6 +236,12 @@ final class WebsiteRepository extends Repository
 
     /** Die sechs Quoten einer Webseite. @param array<string, int> $werte */
     /** Setzt nur den Status (active oder suspended). Die Serverkonfiguration folgt beim Schreiben. */
+    /** Zusammen mit dem Konto angehalten: Beim Freischalten geht nur an, was vorher lief. */
+    public function markSuspendedByAccount(int $id, bool $marked): void
+    {
+        $this->execute('UPDATE websites SET suspended_by_account = ? WHERE id = ?', [$marked ? 1 : 0, $id]);
+    }
+
     public function setStatus(int $id, string $status): bool
     {
         return $this->execute('UPDATE websites SET status = ? WHERE id = ?', [$status, $id]) > 0;
@@ -237,6 +264,23 @@ final class WebsiteRepository extends Repository
     public function updateTrafficAction(int $id, string $aktion): bool
     {
         return $this->execute('UPDATE websites SET traffic_action = ? WHERE id = ?', [$aktion, $id]) > 0;
+    }
+
+    /** Prozessor und Arbeitsspeicher; null = aus dem Paket. */
+    public function setLimits(int $id, ?int $cpu, ?int $memory): void
+    {
+        $this->execute('UPDATE websites SET quota_cpu_percent = ?, quota_memory_mb = ?, limits_retry_at = 0 WHERE id = ?', [$cpu, $memory, $id]);
+    }
+
+    /** Auf einem Hosting-Server: Die Grenzen kommen vom Hauptserver, der eigene Planer rechnet nicht mit. */
+    public function limitsFixed(int $id, bool $fixed): void
+    {
+        $this->execute('UPDATE websites SET limits_fixed = ? WHERE id = ?', [$fixed ? 1 : 0, $id]);
+    }
+
+    public function limitsApplied(int $id, string $stand, int $retryAt): void
+    {
+        $this->execute('UPDATE websites SET limits_applied = ?, limits_retry_at = ? WHERE id = ?', [$stand, $retryAt, $id]);
     }
 
     public function updateQuotas(int $id, array $werte): bool

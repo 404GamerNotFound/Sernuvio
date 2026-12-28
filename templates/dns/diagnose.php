@@ -14,7 +14,7 @@ $stil = [
     'error' => ['danger', 'x', 'dnsdiag.state_error'],
 ];
 $titel = ['ns' => 'NS', 'ns_answer' => t('dnsdiag.check_ns_answer'), 'a' => 'A', 'aaaa' => 'AAAA', 'www' => 'www',
-    'mx' => 'MX', 'spf' => 'SPF', 'dkim' => 'DKIM', 'dmarc' => 'DMARC', 'caa' => 'CAA'];
+    'mx' => 'MX', 'spf' => 'SPF', 'dkim' => 'DKIM', 'dmarc' => 'DMARC', 'caa' => 'CAA', 'dnssec' => 'DNSSEC'];
 ?>
 <div class="mb-4">
     <h1 class="h3 mb-1"><?= e(t('dnsdiag.title')) ?></h1>

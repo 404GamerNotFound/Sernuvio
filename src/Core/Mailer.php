@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Sernuvio\Core;
 
 use RuntimeException;
+use Sernuvio\Repositories\NotificationRepository;
 
 /**
  * Versand einer Textmail über SMTP, ohne fremde Bibliothek.
@@ -154,5 +155,26 @@ final class Mailer
         ];
 
         return implode("\r\n", $headers) . "\r\n\r\n" . $encodedBody;
+    }
+
+    /** Versandeinstellungen, oder null, wenn keine nutzbaren hinterlegt sind. @return array<string, mixed>|null */
+    public static function configured(): ?array
+    {
+        $einstellungen = (new NotificationRepository())->settings();
+        if (trim((string) ($einstellungen['smtp_host'] ?? '')) === ''
+            || trim((string) ($einstellungen['from_address'] ?? '')) === '') {
+            return null;
+        }
+
+        $kennwort = (string) ($einstellungen['smtp_password'] ?? '');
+
+        return [
+            'host' => (string) $einstellungen['smtp_host'],
+            'port' => (int) ($einstellungen['smtp_port'] ?? 587),
+            'encryption' => (string) ($einstellungen['smtp_encryption'] ?? 'starttls'),
+            'user' => (string) ($einstellungen['smtp_user'] ?? ''),
+            'password' => $kennwort === '' ? '' : Crypto::decrypt($kennwort),
+            'from' => (string) $einstellungen['from_address'],
+        ];
     }
 }

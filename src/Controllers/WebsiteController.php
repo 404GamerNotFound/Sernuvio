@@ -941,6 +941,11 @@ final class WebsiteController
             'fpm_pool' => $fpmPool,
         ]);
 
+        // Wer HTTPS ausschaltet, will es nicht eine Minute später von selbst zurück
+        if ((bool) $website['ssl_enabled'] && !Input::bool('ssl_enabled')) {
+            (new WebsiteRepository())->setAutoSsl($id, false);
+        }
+
         AuditLog::record('website_settings_changed', (string) $website['domain']);
         Flash::set('success', t('flash.website_updated'));
         if ($fpmPool !== $fpmAlt) {

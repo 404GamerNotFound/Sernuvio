@@ -135,7 +135,7 @@ while IFS= read -r file; do check_target "$app/$file"; done < "$work/touched"
 
 # Binaries copied out of the repository during installation also need updating.
 declare -A system_sources=()
-for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
+for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-mail-fetch sernuvio-mail-list sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
     target="/usr/local/sbin/$helper"
     if [ -f "$target" ]; then
         [ -f "$work/release/deploy/$helper" ] || fail "Im Paket fehlt der installierte Helfer $helper"
@@ -144,11 +144,12 @@ for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuv
 done
 # Neue Helfer, die ohne install.sh auskommen: Sie holen sich beim Einrichten selbst, was ihnen fehlt.
 # Bei einem Rückrollen verschwinden sie wieder, weil es keine vorige Fassung gibt.
-for helper in sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard; do
+for helper in sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard sernuvio-mail-fetch sernuvio-mail-list; do
     if [ -f "$work/release/deploy/$helper" ] && [ ! -e "/usr/local/sbin/$helper" ]; then
         system_sources["/usr/local/sbin/$helper"]="$work/release/deploy/$helper"
     fi
 done
+[ -f /usr/local/lib/sernuvio/sernuvio_radicale.py ] && system_sources[/usr/local/lib/sernuvio/sernuvio_radicale.py]="$work/release/deploy/sernuvio_radicale.py"
 [ -f "$work/release/deploy/sernuvio-sendmail" ] && system_sources[/usr/local/bin/sernuvio-sendmail]="$work/release/deploy/sernuvio-sendmail"
 if [ -f /etc/letsencrypt/renewal-hooks/deploy/sernuvio ]; then
     system_sources[/etc/letsencrypt/renewal-hooks/deploy/sernuvio]="$work/release/deploy/sernuvio-cert-hook"
@@ -275,6 +276,19 @@ for vhost in /etc/nginx/sites-available/sernuvio.conf /etc/nginx/conf.d/sernuvio
         if nginx -t >/dev/null 2>&1; then "$systemctl_path" reload nginx || true; else cp -p "$vhost.vor-ipv6-tls" "$vhost"; fi
     fi
 done
+. "$work/release/deploy/nginx-single.sh"
+nginx_einer || printf '%s\n' 'Hinweis: nginx läuft doppelt und ließ sich nicht neu starten: systemctl restart nginx' >&2
+# Bis 0.34 kam unter Debian 13 (Dovecot 2.4) keine Mail an: Dessen Vorgaben kürzten die Domain weg und legten den Posteingang nach /var/mail
+dov=/etc/dovecot/conf.d/90-sernuvio.conf
+if grep -qs '(Dovecot 2.4)' "$dov" && ! grep -q '^mail_inbox_path' "$dov"; then
+    konten=/etc/dovecot/conf.d/auth-sernuvio.conf.ext
+    cp -p "$dov" "$work/90-sernuvio.conf"
+    cp -p "$konten" "$work/auth-sernuvio.conf.ext"
+    # Heimatordner nicht im Maildir, sonst erscheinen Dovecots eigene Ordner als Mailordner
+    sed -i -E 's#^( *(mail_)?home = /var/vmail/)%#\1sieve/%#' "$dov" "$konten"
+    printf '%s\n' 'mail_inbox_path = /var/vmail/%{user | domain}/%{user | username}' 'maildir_very_dirty_syncs = no' 'protocol lmtp {' '  auth_username_format = %{user | lower}' '}' >> "$dov"
+    if doveconf -n >/dev/null 2>&1; then "$systemctl_path" reload dovecot || true; else cat "$work/90-sernuvio.conf" > "$dov"; cat "$work/auth-sernuvio.conf.ext" > "$konten"; fi
+fi
 # Bis 0.33 konnte OpenDKIM die Schlüssel nicht lesen, und Postfix wies Mails dieser Domains ab
 if id opendkim >/dev/null 2>&1 && [ -d /etc/opendkim/keys ]; then
     find /etc/opendkim/keys -mindepth 1 -maxdepth 1 -type d -exec chgrp opendkim {} + || true

@@ -34,20 +34,20 @@ $schalter = static fn (string $name, string $parent = ''): string => View::parti
 
     <fieldset class="mb-4">
         <legend class="h6"><?= e(t('setup.services_domains')) ?></legend>
-        <?= $schalter('dns') . $schalter('mail') . $schalter('webmail', 'mail') . $schalter('analytics') ?>
+        <?= $schalter('dns') . $schalter('mail') . $schalter('webmail', 'mail') . $schalter('calendar', 'mail') . $schalter('analytics') ?>
     </fieldset>
 
     <fieldset class="mb-4">
         <legend class="h6"><?= e(t('setup.services_apps')) ?></legend>
         <?= $schalter('ftp') ?>
-        <?= $schalter('docker') ?>
+        <?= $schalter('postgres') . $schalter('docker') ?>
         <?= $schalter('vms') ?>
         <?= $schalter('steam') ?>
     </fieldset>
 
     <fieldset>
         <legend class="h6"><?= e(t('setup.services_protection')) ?></legend>
-        <?= $schalter('hardening') . $schalter('auto_updates', 'hardening') ?>
+        <?= $schalter('hardening') . $schalter('auto_updates', 'hardening') . $schalter('disk_quota') ?>
         <div class="ms-4 mt-3" data-setup-needs="hardening">
             <?= $feld(['name' => 'ignore', 'label' => 'setup.ignore', 'value' => $a['ignore'], 'required' => false, 'hint' => 'setup.ignore_hint', 'attributes' => 'spellcheck="false"']) ?>
         </div>

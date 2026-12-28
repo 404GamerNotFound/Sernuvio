@@ -69,11 +69,13 @@ deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           sernuvio-sync-catalog.service samt .timer; sernuvio-node und
                           node.ini.example (Node.js-Anwendungen), sernuvio-firewall,
                           sernuvio-vm (virtuelle Maschinen mit Incus), sernuvio-steam (Spieleserver mit SteamCMD), sernuvio-serverbackup (ganzer Server),
-                          sernuvio-ftp (ProFTPD), sernuvio-mail-policy (Sendelimit), sernuvio-sitetool und sitetool.ini.example (WordPress,
+                          sernuvio-ftp (ProFTPD), sernuvio-mail-policy (Sendelimit), sernuvio-mail-fetch (alte Mails holen), sernuvio-mail-list (Mailinglisten),
+                          sernuvio_radicale.py (Anmeldung am Kalender), dns-secondary.sh (zweiter Nameserver, läuft für sich), calendar.sh, postgres.sh, disk-quota.sh, sernuvio-sitetool und sitetool.ini.example (WordPress,
                           Schadcode-Suche), sernuvio-phpapp und phpapp.ini.example
                           (Laravel), sernuvio-docker und docker.ini.example (Container)
 docs/api.md               REST-API und MCP-Server, für Nutzer
 docs/plugins.md           Plugins benutzen und schreiben
+docs/whmcs.md             WHMCS-Modul (resources/whmcs/sernuvio)
                           (iOS-App: eigenes Repository Sernuvio-App-IOS, siehe „Anmeldung der iOS-App“)
 resources/icons.php       Symbolsammlung (Inline-SVG)
 resources/vhost/          Vorlagen der Webserver-Konfiguration: nginx.php, apache.php
@@ -112,6 +114,8 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           AppServerScreens, AppPanelScreens, AppAccountScreens
                           Ganzer Server: ServerBackup · FTP und SFTP: FtpAccounts · eigene Zertifikate: CustomCertificate
                           · Aufruf eines root-Helfers mit JSON: RootHelper
+                          Kunden über die API: Customers · Grenzen je Webseite: SiteLimits · DNS: DnsSecondary, Dnssec
+                          · PostgreSQL: Postgres · Mailinglisten: MailLists · Einrichtung, Kalender: MailSetup
 src/Controllers/          Auth, Account, Dashboard, Website, Credential, Database, File, Cert,
                           Git, Cron, Screenshot, Log, Backup, Monitor, Quota,
                           Protection, PhpSetting, Discovery, User, Settings, Language,
@@ -266,6 +270,7 @@ bash tests/fpm-sandbox.sh                            # Freigabe des PHP-Dienstes
 bash tests/serverbackup.sh                           # Sicherung des Servers prüfen (ändert nichts)
 sudo sernuvio-serverbackup --run                     # jetzt sichern (auf dem Server)
 sudo sernuvio-serverbackup --restore=DATEI [--snapshot=ID]   # auf einem neuen Server zurückspielen
+python3 tests/mail_fetch.py; python3 tests/mail_list.py   # Übernahme alter Mails und Mailinglisten, nachgebaut (ändert nichts)
 bash tests/ftp.sh                                    # Helfer für FTP und SFTP prüfen (ändert nichts)
 sudo sernuvio-ftp --setup                            # ProFTPD einrichten (auf dem Server)
 bash tests/steam.sh                                  # Helfer für Steam-Spieleserver prüfen (ändert nichts)
@@ -332,6 +337,11 @@ alten Benutzer wird neu gestartet und unter dem neuen Konto geprüft.
 **Platz und Abbrüche:** Vor den Paketen verlangt `install.sh` 2000 MB frei unter `/var/lib` und nennt nicht zugeteilten
 LVM-Platz. Endet es über `set -e`, meldet ein ERR-Trap Datei und Zeile. **Falle:** `systemctl list-unit-files` endet ohne
 Treffer mit 1; mit `pipefail` braucht so eine Zuweisung `|| true`.
+
+**Doppeltes nginx:** Debian und Ubuntu tauschen nginx bei jeder Paketinstallation im laufenden Betrieb aus, und manchmal bleibt der alte Hauptprozess übrig. Er antwortet weiter mit seinem alten Stand („Welcome to nginx“
+statt der neuen Webseite). `deploy/nginx-single.sh` (`nginx_einer`, von `install.sh` und jedem Update) räumt das auf. **Nicht abgedeckt:** ein nginx-Update durch unattended-upgrades dazwischen.
+
+**`befehl | grep -q` mit pipefail** heißt „nicht gefunden“, wenn der Befehl beim Abbruch noch schreibt oder selbst mit 1 endet (`apt-cache policy`, `quotaon -p`). Erst in eine Variable lesen.
 
 **sudo-rs** (Ubuntu ab 25.10) lehnt eine sudoers-Datei mit unbekannter Einstellung ganz ab. `requiretty` in unserer Regel hieß dort: kein
 einziger Helfer lief, gemeldet am 26.12.2026 beim Anlegen einer Webseite. `sudo_regel_bauen` (`deploy/sudo-rule.sh`) lässt die Zeile weg, wenn `visudo` sie nicht
@@ -446,7 +456,7 @@ GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hi
 - **Grenze:** Ausgetauscht werden nur Helfer, die schon installiert sind. Die sudo-Regel erneuert jedes Update, auch `get.sh`; so lässt sich ein Server
   reparieren, dessen Panel keinen Helfer starten darf. Neue Helfer und Pakete bringt erst `sudo ./install.sh --web`.
   Ausnahme: `sernuvio-serverbackup`, `sernuvio-ftp` und `sernuvio-mail-policy` legt schon das Update an, weil sie sich beim Einrichten selbst holen, was fehlt.
-  Neue Helfer in `HELFER` (install.sh) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
+  Neue Helfer in `HELFER` (install.sh, mit Zeile in `sernuvio.sudoers`; was das Panel nie aufruft, in `HELFER_INTERN`) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
 - Abschalten: `allow_panel_update = 0` in `/etc/sernuvio/update.conf`.
 - Geprüft: Paketbau, Abruf, Unterschrift, falsches Paket, ältere Version, Anzeige. **Nicht geprüft:** der Lauf auf GitHub und das Einspielen als root.
 
@@ -1457,6 +1467,17 @@ von HTTPS müssen alle Hostnamen abgedeckt sein. Sernuvio speichert den SSL-Scha
 erfolgreichen Anwenden des vHosts. Bei extern verwalteten vHosts bleibt die Aktivierung bei der
 externen Webserver-Konfiguration. Ein Startfehler des Certbot-Helfers erscheint im Auftragsprotokoll.
 
+### HTTPS von selbst
+
+`Core\AutoCertificate` (Planer, höchstens zwei Webseiten je Takt, Migration 074): Führt die Domain hierher, holt es das Zertifikat und schaltet HTTPS ein. Es benutzt `CertActions`,
+also denselben Weg wie die Knöpfe. Schalter oben im Reiter SSL (`websites.auto_ssl`), für alle unter Betrieb (`ssl.auto`).
+
+- **An für neue Webseiten, aus für alle, die es vor 074 schon gab:** Deren Betreiber haben sich vielleicht bewusst dagegen entschieden. Wer HTTPS von Hand ausschaltet, schaltet auch die Automatik aus.
+- Vor jedem Antrag wird geprüft, ob alle Namen hierher führen. Scheitert etwas, wachsen die Abstände (`delay()`), sonst sperrte Let's Encrypt den Server. Warum es noch nicht ging, steht im Reiter.
+- WordPress bekommt beim Einschalten `https` in seine Adressen (`WordPress::useHttps()`, Vorgang `wp-fix`, Schritt `https`).
+- Hosting-Server machen es mit ihrem eigenen Planer. Einen Schalter dafür gibt es im Hauptpanel nicht.
+- Geprüft mit nachgebauter Prüfung und in `tests/real.sh` bis zur Absage (die Testdomain gibt es nicht). **Nicht geprüft:** ein echtes Zertifikat.
+
 ### Eigene Zertifikate
 
 Hochladen im Reiter SSL (`CertActions::upload()`, `CustomCertificate::check()`): Text oder Dateien, Reihenfolge egal, Kennwortschutz wird abgelehnt. Panel **und** `sernuvio-cert` prüfen Schlüssel, Laufzeit und Name. Der Auftrag `upload`
@@ -1710,6 +1731,14 @@ Wer Schreibzugriff bei getrennten Systembenutzern je Webseite braucht, müsste d
 
 Der Dateimanager ist für alle erreichbar, die die Webseite sehen dürfen: Wer einen FTP-Zugang
 dazu hat, käme ohnehin an dieselben Dateien.
+
+### ZIP entpacken und herunterladen
+
+`Core\SiteArchive` und `Core\ZipWriter`, auch in App, API und auf Hosting-Servern (dort bis 8 MB).
+
+- **Entpackt wird nie mit `extractTo()`:** Jeder Eintrag geht einzeln durch `SafeFiles`. Verknüpfungen, `.user.ini` und Pfade nach außen werden ausgelassen. Gibt es Dateien schon, geschieht nichts, bis man
+  „ersetzen“ wählt. Grenzen: 50.000 Einträge, 2 GB; die Quote zählt vorher.
+- Gepackt wird mit eigenem Code, weil `ZipArchive` Dateien über ihren Pfad öffnet und die Webseite sie dazwischen gegen eine Verknüpfung tauschen könnte.
 
 ## Datenbank-Export und -Import
 
@@ -1992,6 +2021,16 @@ Zwei Auslöser, beide per E-Mail über SMTP. Der Versand liegt in `Core\Mailer`,
 - Der Versand läuft synchron im Planer, pro Mail höchstens 15 Sekunden Wartezeit. Fehler gehen nur ins
   `error_log`, nie in eine Antwort an den Browser.
 - Texte: `notifications.*` in allen drei Sprachdateien.
+
+### Warnungen an Kunden
+
+`Core\CustomerNotices` (Planer, einmal je Stunde, Migration 075): eine E-Mail an den Kunden, wenn Speicher, Datenbanken oder Traffic seines Pakets oder einer Webseite 80 % erreichen, ein Postfach 90 % oder ein
+Zertifikat abläuft, und noch eine an der Grenze. Beim Postfach bekommt sie auch das Postfach selbst.
+
+- Versand über den Server aus den Benachrichtigungen (`Mailer::configured()`), sonst geschieht nichts. Abschaltbar für alle (`notices.customers`) und je Konto unter „Mein Konto“ (`users.notices`).
+- Gemerkt wird in `notification_state` (`notice.…`), erst nach dem Versand. Von vorn beginnt es, wenn der Wert zehn Punkte unter der Schwelle liegt.
+- `users.locale` ist die Sprache der letzten Anmeldung, für E-Mails an dieses Konto.
+- Dieselben Grenzen stehen für Kunden in `Alerts`, also auf der Startseite, in der App und als Push. Neuer Anlass: Zeile in `issues()`, Texte `notices.<text>`, `…_full` und `notices.subject_<text>`.
 
 ## Spieleserver (Pterodactyl)
 
@@ -2711,6 +2750,32 @@ Seite des Benutzers; dort stehen auch die Balken und die Webseiten des Kontos.
 
 Die Migration legt **Premium 1, 2 und 3** als Startpunkt an. Sie sind frei umbenennbar, änderbar
 und löschbar; wer eigene Stufen will, legt sie in der Oberfläche an.
+
+## Kunden über die API, Sperren und WHMCS
+
+`Core\Customers` (Migration 076) ist die eine Stelle, an der Konten von Kunden entstehen, gesperrt und gelöscht werden: für die Oberfläche, die API (`/plans`, `/customers…`, `POST /websites`) und das
+WHMCS-Modul (`resources/whmcs/sernuvio`, Anleitung `docs/whmcs.md`).
+
+- **Sperren** hält die Webseiten an (`suspended_by_account` merkt welche), beendet Sitzungen und API-Schlüssel und gibt den Postfächern ein Kennwort, das niemand kennt; Mails kommen weiter an.
+- **Löschen über die API** verlangt die E-Mail-Adresse des Kunden, mit `purge` gehen seine Webseiten mit.
+- **Anmeldelink** (`login_links`): einmal gültig, nur als Hash gespeichert, nie für Administratoren.
+- Das Modul heftet auf Wunsch das Zertifikat des Panels an. Geprüft mit nachgebautem WHMCS gegen ein echtes Panel, **nicht mit einem echten WHMCS**.
+
+## Feste Grenzen je Webseite
+
+`Core\SiteLimits` (Migration 077): Prozessor und Arbeitsspeicher als systemd-Slice `sernuvio-<konto>.slice` (PHP, Node.js, Laravel; Docker hat eigene Grenzen), Speicherplatz als Gruppen-Quota des
+Dateisystems. Nur für getrennte Webseiten. NULL heißt: aus dem Paket, 0: keine Grenze.
+
+- `deploy/disk-quota.sh` richtet die Quota auf ext4 ein (neue Server von selbst, vorhandene mit `--with-disk-quota`), sichert vorher `/etc/fstab`. Ob sie gilt, sagt `/etc/sernuvio/disk-quota`.
+- `tick()` im Planer übergibt nur, was sich geändert hat (`limits_applied`).
+
+## PostgreSQL
+
+`Core\Postgres` (Migration 078, `site_postgres`, `deploy/postgres.sh`, `--with-postgres`, Vorgabe aus): je Webseite Datenbanken mit gleichnamiger Rolle, für Administratoren und den Besitzer.
+
+- Bedient über `psql`, damit das PHP des Panels keine Erweiterung braucht. Die Verwaltungsrolle ist **kein Superuser**.
+- **Fremde SQL-Dateien** laufen als Rolle der Datenbank und hinter `\restrict` (`guard()`), sonst startete `\!` Programme als Panel-Benutzer. Ein psql, das das nicht kennt, lehnt ab.
+- In den Sicherungen (Webseite und ganzer Server) dabei. **Nicht:** Kopieren, Umzug zwischen Servern, Hosting-Server, Auswahl einzelner Datenbanken beim Zurückspielen.
 
 ## Preise und Zahlungen
 
@@ -3880,6 +3945,49 @@ nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
   vHost-Vorlagen und in der Positivliste), dazu SRV-Einträge aus den DNS-Vorlagen. Für iPhone und Mac gibt es ein Profil je Postfach zum Herunterladen. Nie mit Kennwort.
 - Outlook verlangt dafür HTTPS mit gültigem Zertifikat. Nicht mit echten Mailprogrammen geprüft.
 
+### Kennwort und Filter im Webmail
+
+Wer nur ein Postfach hat, kommt nicht ins Panel. In Roundcube ändert er unter „Einstellungen“ Kennwort, Filter und Abwesenheit selbst.
+
+- **Kennwort:** Der Treiber `deploy/roundcube-password.php` ruft `POST /mail/password` der Oberfläche auf (`MailboxPasswordController`, ohne Anmeldung, geprüft wird das bisherige Kennwort). Roundcube bekommt
+  dafür keinen Zugriff auf Datenbank oder root-Helfer. Fehlversuche zählen je Postfach (`mailbox:<adresse>`), nicht je Adresse: Alle Anfragen kommen vom Server selbst.
+- **Filter:** `dovecot-managesieved`, nur auf 127.0.0.1:4190. Kunden dürfen keine Programme starten (`vnd.dovecot.pipe` gilt nur für die Skripte des Servers).
+- **Die Abwesenheitsnotiz aus dem Panel** liegt deshalb getrennt als `sernuvio-vacation.sieve` und läuft vor den eigenen Filtern. Vorher hätte sie `active.sieve` überschrieben.
+- Kommt nur mit `install.sh` („Reparieren“) auf bestehende Server, ein Update allein genügt nicht.
+- Eigene Filter sind in der Sicherung des ganzen Servers, nicht in der einer Webseite.
+- Geprüft mit `tests/real.sh` (Ubuntu 24.04, Dovecot 2.3). Dovecot 2.4 (Debian 13) ungeprüft.
+
+### Alte Mails von einem anderen Anbieter
+
+„Alte Mails übernehmen“ je Postfach: `sernuvio-mail` startet `sernuvio-mail-fetch` als eigene Einheit. Es holt über IMAP (nur 993 oder 143 mit STARTTLS, Zertifikat wird geprüft, nur öffentliche Adressen) und
+legt die Mails direkt ins Maildir. Der Teil im Netz läuft als `vmail`.
+
+- Das Kennwort steht nur in einer Datei in `/run`, die als Erstes gelöscht wird, nie in Datenbank oder Argumenten.
+- Wiederholbar: Je Ordner sind die geholten UIDs vermerkt (`/var/lib/sernuvio/mail-fetch`). Nummeriert der Anbieter neu, bricht es ab, statt zu verdoppeln.
+- Microsoft lässt Anmeldung mit Kennwort nicht zu. Private Adressen erlaubt die Datei `/etc/sernuvio/mail-fetch-private`.
+
+### Kalender und Kontakte
+
+Radicale (`deploy/calendar.sh`, Dienst `sernuvio-dav`, 127.0.0.1:5232), Anmeldung mit Adresse und Kennwort des Postfachs (`sernuvio_radicale.py` fragt Dovecot). Abschaltbar mit `--without-calendar`.
+
+- Erreichbar unter `https://<Mail-Domain>/.well-known/dav/` der Webseite, also mit deren Zertifikat; ohne HTTPS bleibt es aus (`MailSetup::dav()`). Geräte finden es über `/.well-known/caldav` selbst.
+- Die Drosselung sitzt im Anmeldemodul, weil Dovecot immer nur 127.0.0.1 sieht.
+- Beim ersten Anmelden entstehen ein Kalender und ein Adressbuch. Ein gelöschtes Postfach nimmt sie mit.
+
+### Dovecot 2.4 (Debian 13)
+
+Debian setzt dort `mail_inbox_path = /var/mail/%{user}` und für `lmtp` `auth_username_format = %{user | username | lower}`. Beides überschreibt `90-sernuvio.conf` (mit vollem Pfad: Ein leerer Wert legte den Posteingang nach `.INBOX`, an Übernahme und Sicherung vorbei); ohne das kam bis 0.34 keine einzige Mail an
+(„User doesn't exist“), obwohl die Anmeldung ging. `apply-release.sh` trägt es auf vorhandenen Servern nach.
+
+### Mailinglisten
+
+`Core\MailLists` (Migration 079), verteilt von `sernuvio-mail-list` (Postfix-Transport, Benutzer `sernuvio-mailpol`). Eine Mail je Mitglied, höchstens 500, höchstens 20 Mails je Stunde und Liste.
+
+- **Als Absender steht immer die Liste**, sonst fielen die Mails bei DMARC durch. Der Schreiber steht im Namen und unter „Antworten an“.
+- Abmelden (`/list/leave`, ohne Anmeldung) geht nur mit Prüfsumme; Öffnen allein meldet nicht ab. Braucht die Adresse der Oberfläche beim Anlegen, sonst führt der Link zum Ansprechpartner.
+- Wer schreiben darf, prüft das Programm am Absender. Der lässt sich fälschen; dagegen hilft nur der Spamfilter. Als Spam Markiertes bekommt allein der Ansprechpartner.
+- Listen zählen als Aliasse. Sie stehen nicht in der Sicherung einer einzelnen Webseite und nicht in der App.
+
 ### Mail: echtes Zertifikat, Redis, CAA
 
 - `deploy/sernuvio-mail-tls` (nach `/usr/local/sbin`, ohne sudo-Regel, nur root): sucht unter
@@ -4340,6 +4448,15 @@ MCP-Werkzeug `diagnose_dns`. Bewusst ohne die Funktion „dns“: gelesen wird n
   einer Webseite hier ein Fehler.
 - Die Sitzung wird vor den Abfragen freigegeben. Getestet mit Attrappe (Unit) und gegen BIND im
   Prüfaufbau (gesunde Zone, toter Nameserver, falsches A, doppeltes SPF, CAA ohne LE).
+
+## Weitere Nameserver und DNSSEC
+
+- **Weitere Nameserver** (`Core\DnsSecondary`, nur Administratoren, Liste in `panel_settings`): Zonen werden „Master“, die eingetragenen Adressen dürfen sie holen (AXFR) und bekommen Bescheid, der NS-Eintrag
+  kommt dazu. Den zweiten Server richtet `deploy/dns-secondary.sh` ein, eine Datei ohne den Rest von Sernuvio; ein Anbieter mit „Secondary DNS“ geht ebenso. Gelöschte Zonen räumt er täglich ab, erst beim
+  zweiten Mal, und nie, wenn der Hauptserver schweigt.
+- `tick()` (Planer) gibt nach jeder Änderung noch dreimal Bescheid: Der erste kommt oft an, während PowerDNS die alte Seriennummer noch zwischenspeichert, und der andere Server fragte sonst erst nach Stunden wieder.
+- **DNSSEC** (`Core\Dnssec`): Schalter je Zone, PowerDNS unterschreibt. Die Seite zeigt DS und DNSKEY für den Registrar und vergleicht mit dem, was dort steht. **Ausschalten ist gesperrt, solange oben ein DS steht.**
+- Beides braucht einen Lauf von `install.sh` ab 0.35 (`primary`, `gsqlite3-dnssec`).
 
 ## IP- und Bot-Sperre je Webseite
 
@@ -5477,6 +5594,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   Release mit Änderungen an Installer, Helfern, Mail oder Sicherung laufen lassen.** Gleich beim ersten Mal (27.12.2026) fand er, was kein nachgebauter Befehl zeigte: Isolation wurde unter Ubuntu 24.04 nie
   eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Dazu das Update von der letzten Version (`update`). Offen: Debian 13, Apache.
 - FTP-Konten und eigene Zertifikate auf Hosting-Servern.
+- Mailinglisten und Übernahme alter Mails in der App.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
 - App: Protokollsuche auf Hosting-Knoten.
 - Node.js: Version je Webseite (nvm/fnm oder mehrere Pakete), Ablaufmeldung bei Absturz,
@@ -5490,7 +5608,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 - Objektcache (Redis) je Webseite: erst mit ACL-Benutzer je Webseite oder eigener Instanz.
 - Laravel und Docker: auf Hosting-Knoten; Docker-Apps mit echtem Daemon prüfen (`tests/docker.sh --real`);
   mehrere Container je Webseite oder Compose.
-- API für Skripte: Webseiten und Datenbanken anlegen, DNS-Zonen und Mail-Domains anlegen, Dateien hochladen (die App
+- API für Skripte: DNS-Zonen und Mail-Domains anlegen, Dateien hochladen (die App
   kann das über die App-Brücke); Ratenlimit je Schlüssel.
 - Sperre: für Webseiten auf Knoten; gepflegte IP-Listen (z. B. Spamhaus DROP) als Option mit
   geprüftem Abruf; DNS-Diagnose zusätzlich gegen die Zone hier vergleichen und regelmäßig
@@ -5521,9 +5639,8 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 - Git: Submodule, flache Klone, mehrere Repositories je Webseite
 - Vorschaubilder: Aufnahme hinter einem Passwortschutz
 - Protokolle: Protokolle von PHP-FPM je Webseite
-- PostgreSQL neben MySQL
+- PostgreSQL auf Hosting-Servern, beim Kopieren und beim Umzug
 - Zertifikate widerrufen und löschen
-- Zertifikate selbst beantragen und erneuern (bisher wird nur geprüft, ob die Datei da ist)
 
 - Erweiterungen und PHP-Versionen wieder entfernen (bisher nur installieren)
 - Remi auf RHEL selbst einrichten (Debian und Ubuntu: Knopf auf der PHP-Seite)
@@ -5535,4 +5652,4 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   die Schadcode-Suche, ClamAV optional). ModSecurity und
   Fail2ban sind in der Prüfumgebung getestet, nicht auf einem echten Server; ebenso die Firewall-Regeln.
   Weiter offen: neue Webseiten standardmäßig isolieren (berührt Anlage, CMS-Installation und entfernte
-  Knoten), verschlüsselte Sicherungen, DNSSEC mit Anzeige der DS-Einträge.
+  Knoten), verschlüsselte Sicherungen.

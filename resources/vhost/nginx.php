@@ -215,6 +215,14 @@ $robotsZeilen = static function () use ($robots, $errorDir, $serverHeader): arra
             $zeilen[] = '}';
         }
     }
+    // Kalender und Kontakte der Postfächer (deploy/calendar.sh). Nur mit HTTPS: Geräte schicken das Kennwort jedes Mal mit
+    if ($robots['dav'] ?? false) {
+        array_push($zeilen, '', 'location ^~ /.well-known/dav/ {', '    proxy_pass http://127.0.0.1:5232/;', '    proxy_set_header Host $host;',
+            '    proxy_set_header X-Script-Name /.well-known/dav;', '    client_max_body_size 20m;', '}');
+        foreach (['caldav', 'carddav'] as $art) {
+            array_push($zeilen, 'location = /.well-known/' . $art . ' {', '    return 301 /.well-known/dav/;', '}');
+        }
+    }
 
     return $zeilen;
 };

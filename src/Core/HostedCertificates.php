@@ -183,6 +183,7 @@ final class HostedCertificates
             }
             (new WebsiteRepository())->setSslEnabled((int) $site['id']);
             $saved = true;
+            WordPress::useHttps($site);
         } finally {
             if (!$saved) {
                 if (is_string($previous)) {

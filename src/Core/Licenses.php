@@ -29,6 +29,7 @@ final class Licenses
         ['nginx', 'BSD-2-Clause', 'https://nginx.org', ['/usr/sbin/nginx']],
         ['Apache HTTP Server', 'Apache-2.0', 'https://httpd.apache.org', ['/usr/sbin/apache2', '/usr/sbin/httpd']],
         ['MariaDB', 'GPL-2.0-only', 'https://mariadb.org', ['/usr/sbin/mariadbd', '/usr/libexec/mariadbd']],
+        ['PostgreSQL', 'PostgreSQL', 'https://www.postgresql.org', ['/usr/bin/pg_lsclusters']],
         ['SQLite', 'Public Domain', 'https://www.sqlite.org', []],
         ['Redis', 'BSD-3-Clause / AGPL-3.0-only', 'https://redis.io', ['/usr/bin/redis-server'], ['7.2', '8.0']],
         ['phpMyAdmin', 'GPL-2.0-only', 'https://www.phpmyadmin.net', ['/usr/share/phpmyadmin/index.php']],
@@ -39,6 +40,7 @@ final class Licenses
         ['OpenDKIM', 'BSD-3-Clause', 'http://www.opendkim.org', ['/usr/sbin/opendkim']],
         ['Rspamd', 'Apache-2.0', 'https://rspamd.com', ['/usr/bin/rspamd']],
         ['Roundcube', 'GPL-3.0-or-later', 'https://roundcube.net', ['/opt/sernuvio-webmail/current/index.php', '/opt/sernuvio-webmail/current/public_html/index.php']],
+        ['Radicale', 'GPL-3.0-or-later', 'https://radicale.org', ['/usr/lib/python3/dist-packages/radicale/__init__.py']],
         ['Matomo', 'GPL-3.0-or-later', 'https://matomo.org', ['/opt/sernuvio-analytics/current/matomo.php']],
         ['Certbot', 'Apache-2.0', 'https://certbot.eff.org', ['/usr/bin/certbot']],
         ['OpenSSL', 'Apache-2.0', 'https://www.openssl.org', ['/usr/bin/openssl']],
@@ -82,7 +84,7 @@ final class Licenses
     ];
 
     /** Kennungen, zu denen spdx.org den Text zeigt. */
-    private const SPDX = ['MIT', 'ISC', 'Zlib', 'Unlicense', 'CC0-1.0', 'CC-BY-4.0', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'MPL-2.0', 'EPL-2.0', 'IPL-1.0', 'PHP-3.01',
+    private const SPDX = ['MIT', 'PostgreSQL', 'ISC', 'Zlib', 'Unlicense', 'CC0-1.0', 'CC-BY-4.0', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'MPL-2.0', 'EPL-2.0', 'IPL-1.0', 'PHP-3.01',
         'PSF-2.0', 'Artistic-2.0', 'SSH-OpenSSH', 'GPL-2.0', 'GPL-2.0-only', 'GPL-2.0-or-later', 'GPL-3.0', 'GPL-3.0-only', 'GPL-3.0-or-later', 'LGPL-2.1', 'LGPL-2.1-only',
         'LGPL-2.1-or-later', 'LGPL-3.0', 'LGPL-3.0-only', 'LGPL-3.0-or-later', 'AGPL-3.0', 'AGPL-3.0-only', 'AGPL-3.0-or-later'];
 
