@@ -3975,6 +3975,7 @@ Radicale (`deploy/calendar.sh`, Dienst `sernuvio-dav`, 127.0.0.1:5232), Anmeldun
 
 - **Als Absender steht immer die Liste**, sonst fielen die Mails bei DMARC durch. Der Schreiber steht im Namen und unter „Antworten an“.
 - Abmelden (`/list/leave`, ohne Anmeldung) geht nur mit Prüfsumme; Öffnen allein meldet nicht ab. Braucht die Adresse der Oberfläche beim Anlegen, sonst führt der Link zum Ansprechpartner.
+- Wer schreiben darf, prüft das Programm am Absender. Der lässt sich fälschen; dagegen hilft nur der Spamfilter. Als Spam Markiertes bekommt allein der Ansprechpartner.
 - Listen zählen als Aliasse. Sie stehen nicht in der Sicherung einer einzelnen Webseite und nicht in der App.
 
 ### Mail: echtes Zertifikat, Redis, CAA

@@ -56,6 +56,7 @@ gleich('Newsletter: Ausgewählte schon', 0, lauf(post='posters', posters=['eins@
 gleich('Automatische Antwort still weg', (0, 0), (lambda r: (r[0], len(r[1])))(lauf('Auto-Submitted: auto-replied\r\n' + MAIL)))
 gleich('Schleife still weg', (0, 0), (lambda r: (r[0], len(r[1])))(lauf('List-Id: x <team.a.test>\r\n' + MAIL)))
 gleich('Fehlermeldung still weg', (0, 0), (lambda r: (r[0], len(r[1])))(lauf(umschlag='')))
+gleich('Spam nur an den Ansprechpartner', ['-i -f team-bounces@a.test -- chef@a.test'], [a for a, _ in lauf('X-Spam: Yes\r\n' + MAIL)[1]])
 boese = MAIL.replace('=?utf-8?q?J=C3=B6rg?=', '=?utf-8?q?A=0ABcc=3A_x=40y.test?=')
 gleich('Name schmuggelt keine Kopfzeile ein', None, lauf(boese)[1][0][1]['bcc'])
 print('Alles in Ordnung.' if fehler == 0 else '%d fehlgeschlagen' % fehler)

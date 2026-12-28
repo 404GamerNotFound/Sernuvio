@@ -135,12 +135,14 @@ def main(envelope, adresse):
     if not throttle(adresse):
         print('Too many messages to this list, trying again later.')
         return EX_TEMPFAIL
+    # Als Spam markiert: nur der Ansprechpartner sieht sie, nicht die ganze Liste
+    ziele = [l['contact']] if value(kopf, 'x-spam').lower() == 'yes' else l['members']
     geschickt = 0
-    for member in l['members']:
+    for member in ziele:
         r = subprocess.run([SENDMAIL, '-i', '-f', '%s-bounces@%s' % (lokal, domain), '--', member], input=build(l, kopf, member) + b'\n\n' + rest)
         geschickt += r.returncode == 0
     # Ging ein Teil hinaus, verdoppelte ein neuer Versuch alles
-    return 0 if geschickt or not l['members'] else EX_TEMPFAIL
+    return 0 if geschickt or not ziele else EX_TEMPFAIL
 
 
 if __name__ == '__main__':
