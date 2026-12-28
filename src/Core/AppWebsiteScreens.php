@@ -823,7 +823,13 @@ trait AppWebsiteScreens
         $punkte = array_map(static fn (array $p): array => self::item(t('websec.' . $p['key'] . '_title', $p['params']),
             t('websec.' . $p['key'], $p['params']), t('websec.level_' . $p['level']),
             match ($p['level']) { 'high' => 'bad', 'medium' => 'warn', default => '' }), $d['security'] ?? []);
-        $sperre = $kopf = null;
+        $sperre = $kopf = $auto = null;
+        if (!$d['hostedOnly'] && (bool) $w['vhost_managed'] && AutoCertificate::isEnabled() && FeatureAccess::canOperate($w, 'tls')) {
+            $an = (int) ($w['auto_ssl'] ?? 0) === 1;
+            $auto = self::section(t($an ? 'autossl.title_on' : 'autossl.title_off'),
+                [self::button(self::act(t($an ? 'autossl.turn_off' : 'autossl.turn_on'), $base . '/ssl/auto', ['auto' => $an ? '' : '1']))],
+                ($an ? AutoCertificate::describe((string) $w['auto_ssl_note']) : '') ?: t('autossl.hint'));
+        }
         if (!$d['hostedOnly'] && FeatureAccess::canOperate($w, 'robots')) {
             $b = BotBlocker::settings($w);
             $sperre = self::section(t('blocking.title'), [], t('blocking.intro'), self::act(t('common.save'), $base . '/blocking', [], [
@@ -842,7 +848,7 @@ trait AppWebsiteScreens
 
         return self::screen(t('website.tab_security'), [
             self::section(t('websec.title'), $punkte === [] ? [self::text(t('websec.all_good'), 'ok')] : $punkte),
-            $sperre, $kopf,
+            $auto, $sperre, $kopf,
         ], subtitle: (string) $w['domain']);
     }
 

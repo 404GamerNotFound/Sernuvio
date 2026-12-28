@@ -275,6 +275,9 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                             <form method="post" action="/mail/accounts/settings" class="mt-2" style="max-width: 36rem">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="id" value="<?= e((string) $konto['id']) ?>">
+                                <label class="form-label small" for="mpw_<?= e((string) $konto['id']) ?>"><?= e(t('mail.password_new')) ?></label>
+                                <input type="password" class="form-control form-control-sm mb-2" name="password" id="mpw_<?= e((string) $konto['id']) ?>"
+                                       minlength="<?= \Sernuvio\Core\MailManager::MIN_PASSWORD ?>" autocomplete="new-password" placeholder="<?= e(t('mail.password_keep')) ?>">
                                 <label class="form-label small" for="quota_<?= e((string) $konto['id']) ?>"><?= e(t('mail.quota')) ?></label>
                                 <div class="input-group input-group-sm mb-1" style="max-width: 14rem">
                                     <input type="number" min="0" max="1048576" class="form-control" name="quota_mb" id="quota_<?= e((string) $konto['id']) ?>"

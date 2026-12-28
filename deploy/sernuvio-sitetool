@@ -618,6 +618,16 @@ function fix(Lauf $lauf, array $auftrag): int
     if (in_array('maintenance', $schritte, true)) {
         $code = max($code, $lauf->maintenanceOff());
     }
+    if (in_array('https', $schritte, true)) {
+        // Nur die eigene Adresse, und nur, wenn WordPress noch http benutzt
+        $adresse = trim($lauf->wp(['option', 'get', 'siteurl'], false)['output']);
+        $host = strtolower((string) parse_url($adresse, PHP_URL_HOST));
+        if ($lauf->https && str_starts_with($adresse, 'http://') && hostname($host)) {
+            $code = max($code, $lauf->wp(['search-replace', 'http://' . $host, 'https://' . $host, '--all-tables-with-prefix',
+                '--precise', '--skip-columns=guid', '--report-changed-only'])['code']);
+            $lauf->wp(['cache', 'flush'], false);
+        }
+    }
     if (in_array('plugins', $schritte, true)) {
         if ($lauf->wp(['core', 'is-installed', '--network'], false)['code'] === 0) {
             // Hier inaktiv heißt im Netzwerk nicht unbenutzt: Eine andere Seite kann das Plugin aktiviert haben
@@ -1339,7 +1349,7 @@ try {
     $auftrag = [
         'packages' => $packages,
         'parts' => array_values(array_filter((array) ($request['parts'] ?? []), 'is_string')),
-        'fixes' => array_values(array_intersect(['update', 'file-edit', 'debug', 'maintenance', 'plugins'], array_filter((array) ($request['fixes'] ?? []), 'is_string'))),
+        'fixes' => array_values(array_intersect(['update', 'file-edit', 'debug', 'maintenance', 'plugins', 'https'], array_filter((array) ($request['fixes'] ?? []), 'is_string'))),
         'smart' => ($request['smart'] ?? false) === true,
         'minor' => ($request['minor'] ?? false) === true,
         'salts' => ($request['salts'] ?? false) === true,

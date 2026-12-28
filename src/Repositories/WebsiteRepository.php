@@ -137,7 +137,7 @@ final class WebsiteRepository extends Repository
         return $this->execute(
             'UPDATE websites
              SET name = ?, php_version = ?, ssl_enabled = ?, status = ?, document_root = ?,
-                 aliases = ?, vhost_managed = ?, waf_mode = ?, fpm_pool = ?
+                 aliases = ?, vhost_managed = ?, waf_mode = ?, fpm_pool = ?, auto_ssl_next = 0, auto_ssl_tries = 0
              WHERE id = ?',
             [
                 (string) $settings['name'],
@@ -206,6 +206,27 @@ final class WebsiteRepository extends Repository
     public function setVhostManaged(int $id, bool $managed): void
     {
         $this->execute('UPDATE websites SET vhost_managed = ? WHERE id = ?', [$managed ? 1 : 0, $id]);
+    }
+
+    /** HTTPS von selbst, ab sofort oder nicht mehr (Core\AutoCertificate). */
+    public function setAutoSsl(int $id, bool $enabled): void
+    {
+        $this->execute("UPDATE websites SET auto_ssl = ?, auto_ssl_next = 0, auto_ssl_tries = 0, auto_ssl_note = '' WHERE id = ?", [$enabled ? 1 : 0, $id]);
+    }
+
+    /** @return list<array<string, mixed>> Webseiten dieses Servers, bei denen ein Versuch ansteht */
+    public function autoSslDue(int $now, int $limit): array
+    {
+        return $this->fetchAll(
+            "SELECT * FROM websites WHERE auto_ssl = 1 AND auto_ssl_next <= ? AND status = 'active' AND vhost_managed = 1
+             AND hosting_server_id IS NULL ORDER BY auto_ssl_next, id LIMIT " . max(1, $limit),
+            [$now]
+        );
+    }
+
+    public function autoSslResult(int $id, int $next, int $tries, string $note): void
+    {
+        $this->execute('UPDATE websites SET auto_ssl_next = ?, auto_ssl_tries = ?, auto_ssl_note = ? WHERE id = ?', [$next, $tries, mb_substr($note, 0, 255), $id]);
     }
 
     public function setSslEnabled(int $id, bool $enabled = true): void

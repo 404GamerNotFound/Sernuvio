@@ -54,7 +54,7 @@ function tools(): array
             'hash' => ['type' => 'string', 'description' => 'hash returned by read_file'],
         ], ['website_id', 'path', 'content', 'hash'], 'POST', '/websites/{website_id}/files/content', true],
         'change_files' => ['Create, rename or delete a file or folder of a website. Deleting a folder removes everything in it and cannot be undone.', $site + [
-            'action' => ['type' => 'string', 'enum' => ['create-file', 'create-directory', 'rename', 'delete'], 'description' => 'What to do'],
+            'action' => ['type' => 'string', 'enum' => ['create-file', 'create-directory', 'rename', 'delete', 'unzip'], 'description' => 'What to do; unzip extracts a ZIP archive into its own folder'],
             'path' => ['type' => 'string', 'description' => 'create: the parent folder (empty for the root); rename, delete: the item itself'],
             'name' => ['type' => 'string', 'description' => 'New name (create, rename)'],
         ], ['website_id', 'action', 'path'], 'POST', '/websites/{website_id}/files', true],

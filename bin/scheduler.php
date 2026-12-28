@@ -302,6 +302,15 @@ if (!$dryRun && (int) $now->format('i') % 5 === 0) {
     }
 }
 
+// Warnungen an Kunden: Speicher, Traffic, Postfächer, Zertifikate. Einmal je Stunde.
+if (!$dryRun && (int) $now->format('i') === 25) {
+    try {
+        \Sernuvio\Core\CustomerNotices::run();
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'Warnungen an Kunden: ' . $fehler->getMessage() . "\n");
+    }
+}
+
 // Erreichbarkeit der Webseiten: alle fünf Minuten, parallel (UptimeMonitor)
 if (!$dryRun && (int) $now->format('i') % 5 === 0 && \Sernuvio\Core\UptimeMonitor::isEnabled()) {
     try {
@@ -451,6 +460,15 @@ if (!$dryRun && PhpReleases::isEnabled() && (int) date('i') === 17 && PhpRelease
 // Aufgaben der Plugins, in einem eigenen Prozess
 if (!$dryRun) {
     \Sernuvio\Core\Plugins::startTick();
+}
+
+// HTTPS von selbst, sobald eine Domain hierher zeigt. Weit hinten: Die Prüfung fragt im Netz nach und darf dauern.
+if (!$dryRun) {
+    try {
+        \Sernuvio\Core\AutoCertificate::tick(time());
+    } catch (Throwable $fehler) {
+        fwrite(STDERR, 'HTTPS einrichten: ' . $fehler->getMessage() . "\n");
+    }
 }
 
 // Automatische WordPress-Aktualisierungen: einmal am Tag zur eingestellten

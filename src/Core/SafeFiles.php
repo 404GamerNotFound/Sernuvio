@@ -226,8 +226,9 @@ final class SafeFiles
      * dabei ersetzt, nicht verfolgt.
      *
      * @param string|resource $content
+     * @param ?int $size so groß muss der Inhalt sein; gelesen wird höchstens ein Byte mehr
      */
-    public static function put(string $name, mixed $content, ?int $mode = null): void
+    public static function put(string $name, mixed $content, ?int $mode = null, ?int $size = null): void
     {
         self::name($name);
         $neben = '.sernuvio-' . bin2hex(random_bytes(8));
@@ -237,7 +238,8 @@ final class SafeFiles
         }
         $handle = self::verified($handle, $neben);
         try {
-            $ok = is_resource($content) ? stream_copy_to_stream($content, $handle) !== false
+            $kopiert = is_resource($content) ? stream_copy_to_stream($content, $handle, $size === null ? null : $size + 1) : 0;
+            $ok = is_resource($content) ? $kopiert !== false && ($size === null || $kopiert === $size)
                 : fwrite($handle, (string) $content) === strlen((string) $content);
             $ok = fclose($handle) && $ok;
             if (!$ok || is_link('./' . $neben)) {

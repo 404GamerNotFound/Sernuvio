@@ -54,6 +54,10 @@ final class Alerts
                 error_log('Hinweise: ' . $fehler->getMessage());
             }
         }
+        foreach ($admin ? [] : CustomerNotices::current($userId, array_values($eigene)) as $anlass) {
+            $aus[] = self::alert('quota:' . $anlass['key'], $anlass['stage'] === 2 ? 'high' : 'medium', CustomerNotices::text($anlass), '',
+                $anlass['website'] === null ? '/websites' : '/websites/' . $anlass['website'], $anlass['website']);
+        }
         $aus = [...$aus, ...Plugins::alerts(array_values($eigene), $admin)];
         usort($aus, static fn (array $a, array $b): int => self::RANK[$a['level']] <=> self::RANK[$b['level']]);
 

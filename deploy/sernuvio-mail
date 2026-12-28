@@ -29,6 +29,8 @@ const RSPAMD_SETTINGS = RSPAMD_LOCAL . '/settings.conf';
 const VMAIL_ROOT = '/var/vmail';
 const VMAIL_USER = 'vmail';
 const SIEVE_DATEI = 'sernuvio.sieve';
+const SIEVE_ABWESEND = 'sernuvio-vacation.sieve';
+const SIEVE_CONF = '/etc/dovecot/conf.d/91-sernuvio-sieve.conf';
 const VACATION_DAYS = 3;
 const DOVECOT_USERS = '/etc/dovecot/sernuvio-users';
 const DKIM_KEYTABLE = '/etc/opendkim/sernuvio_keytable';
@@ -119,6 +121,9 @@ function vmailOrdner(string $pfad, int $uid, int $gid, int $modus): void
  * Das Postfachverzeichnis ist zugleich Maildir, und dort hielte Dovecot ".dovecot.sieve"
  * für einen Mailordner (Maildir++-Ordner beginnen mit einem Punkt). Ein Ordner "sieve"
  * kann mit keiner Domain kollidieren, Domains enthalten immer einen Punkt.
+ *
+ * Kennt Dovecot die Datei sernuvio-vacation.sieve (install.sh ab 0.35), liegt die Notiz dort und läuft vor den Filtern,
+ * die der Benutzer im Webmail anlegt. Vorher war sie selbst das aktive Skript, und beides hätte sich verdrängt.
  */
 function abwesenheit(string $adresse, string $skript, int $uid, int $gid): void
 {
@@ -129,13 +134,25 @@ function abwesenheit(string $adresse, string $skript, int $uid, int $gid): void
     $skripte = $ordner . '/scripts';
     $datei = $skripte . '/' . SIEVE_DATEI;
     $aktiv = $ordner . '/active.sieve';
+    $davor = $ordner . '/' . SIEVE_ABWESEND;
+    static $eigene = null;
+    $eigene ??= str_contains((string) @file_get_contents(SIEVE_CONF), SIEVE_ABWESEND);
 
-    if ($skript === '') {
+    if ($skript === '' || $eigene) {
         if (is_link($aktiv) && readlink($aktiv) === 'scripts/' . SIEVE_DATEI) {
             unlink($aktiv);
         }
         if (is_dir($skripte) && !is_link($skripte) && !is_link($ordner)) {
             foreach ([$datei, $skripte . '/sernuvio.svbin'] as $alt) {
+                if (is_file($alt) && !is_link($alt)) {
+                    unlink($alt);
+                }
+            }
+        }
+    }
+    if ($skript === '') {
+        if (is_dir($ordner) && !is_link($ordner)) {
+            foreach ([$davor, $ordner . '/sernuvio-vacation.svbin'] as $alt) {
                 if (is_file($alt) && !is_link($alt)) {
                     unlink($alt);
                 }
@@ -147,6 +164,16 @@ function abwesenheit(string $adresse, string $skript, int $uid, int $gid): void
     vmailOrdner($wurzel, $uid, $gid, 0750);
     vmailOrdner($domainOrdner, $uid, $gid, 0750);
     vmailOrdner($ordner, $uid, $gid, 0700);
+    if ($eigene) {
+        if (is_link($davor)) {
+            fail('Symlink statt Datei, Abbruch: ' . $davor);
+        }
+        schreiben($davor, $skript, 0600);
+        chown($davor, $uid);
+        chgrp($davor, $gid);
+        @unlink($ordner . '/sernuvio-vacation.svbin');
+        return;
+    }
     vmailOrdner($skripte, $uid, $gid, 0700);
     if (is_link($datei)) {
         fail('Symlink statt Datei, Abbruch: ' . $datei);
@@ -169,6 +196,32 @@ function abwesenheit(string $adresse, string $skript, int $uid, int $gid): void
     }
     lchown($aktiv, $uid);
     lchgrp($aktiv, $gid);
+}
+
+/**
+ * Filter gelöschter Postfächer entfernen. Wer die Adresse später neu bekommt, erbte sonst die Weiterleitungen seines
+ * Vorgängers, ohne sie im Panel zu sehen.
+ *
+ * @param array<string, mixed> $konten Adresse => beliebig
+ */
+function filterAufraeumen(array $konten): void
+{
+    $weg = static function (string $ordner) use (&$weg): void {
+        foreach (scandir($ordner) ?: [] as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+            $pfad = $ordner . '/' . $name;
+            is_dir($pfad) && !is_link($pfad) ? $weg($pfad) : unlink($pfad);
+        }
+        rmdir($ordner);
+    };
+    foreach (glob(VMAIL_ROOT . '/sieve/*/*', GLOB_ONLYDIR) ?: [] as $ordner) {
+        $adresse = basename($ordner) . '@' . basename(dirname($ordner));
+        if (!is_link($ordner) && !is_link(dirname($ordner)) && addressOk($adresse) && !isset($konten[$adresse])) {
+            $weg($ordner);
+        }
+    }
 }
 
 /** @return list<string> geprüfte, eindeutige Domains aus einem Auftrag */
@@ -924,6 +977,7 @@ if ($vmail !== false && is_dir(VMAIL_ROOT) && !is_link(VMAIL_ROOT)) {
     foreach ($abwesend as $adresse => $skript) {
         abwesenheit($adresse, $skript, (int) $vmail['uid'], (int) $vmail['gid']);
     }
+    filterAufraeumen($konten);
 } elseif ($irgendwo) {
     fail('Abwesenheitsnotiz gesetzt, aber ' . VMAIL_ROOT . ' oder der Benutzer ' . VMAIL_USER . ' fehlt.');
 }

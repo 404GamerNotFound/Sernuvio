@@ -58,6 +58,55 @@ final class MailActions
         return self::finish('mail_account_changed', $account['local_part'] . '@' . $domain, 'mail.account_deleted');
     }
 
+    /** Neues Kennwort setzen, ohne das alte zu kennen: für den Besitzer der Domain und Administratoren. */
+    public static function setPassword(int $id, string $password): string
+    {
+        $repo = new MailRepository();
+        [$account, $domain] = self::account($repo, $id);
+        if (!MailManager::validPassword($password)) {
+            throw new RuntimeException(t('mail.invalid_password', ['min' => MailManager::MIN_PASSWORD]));
+        }
+        $repo->setPassword($id, MailManager::hashPassword($password));
+
+        return self::finish('mail_password_changed', $account['local_part'] . '@' . $domain, 'mail.password_saved');
+    }
+
+    /** Der Benutzer eines Postfachs ändert sein Kennwort selbst, aus dem Webmail. */
+    public static function changeOwnPassword(string $address, string $current, string $new): void
+    {
+        $address = strtolower(trim($address));
+        $key = 'mailbox:' . substr($address, 0, 254);
+        // Nur je Postfach gezählt: Der Aufruf kommt immer vom eigenen Server
+        if (LoginGuard::lockedFor($key, false) !== null) {
+            throw new RuntimeException(t('mail.password_locked'));
+        }
+        $repo = new MailRepository();
+        [$local, $domain] = array_pad(explode('@', $address, 2), 2, '');
+        $row = $repo->findDomainByName($domain);
+        $account = $row === null ? null : $repo->findAccountAddress((int) $row['id'], $local);
+        // Auch ohne Postfach gerechnet, sonst verriete die Dauer, welche es gibt
+        $hash = $account === null ? '$6$sernuvio0000000$' : (string) $account['password_hash'];
+        $ok = hash_equals($hash, (string) crypt(substr($current, 0, MailManager::MAX_PASSWORD), $hash));
+        if ($account === null || !$ok) {
+            LoginGuard::recordFailure($key, false);
+            throw new RuntimeException(t('mail.password_wrong'));
+        }
+        if (!MailManager::validPassword($new)) {
+            throw new RuntimeException(t('mail.invalid_password', ['min' => MailManager::MIN_PASSWORD]));
+        }
+        LoginGuard::clear($key);
+        $repo->setPassword((int) $account['id'], MailManager::hashPassword($new));
+        try {
+            MailManager::sync();
+        } catch (RuntimeException $fehler) {
+            // Sonst gälte im Panel ein anderes Kennwort als am Mailserver
+            $repo->setPassword((int) $account['id'], $hash);
+            error_log('Kennwort eines Postfachs nicht übernommen: ' . $fehler->getMessage());
+            throw new RuntimeException(t('mail.password_not_applied'));
+        }
+        AuditLog::record('mail_password_changed', $address, 'webmail');
+    }
+
     public static function setVacation(int $id, bool $enabled, string $subject, string $text): string
     {
         $repo = new MailRepository();

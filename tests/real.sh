@@ -23,12 +23,13 @@ panel() { (cd "$p" && runuser -u sernuvio -- env SERNUVIO_REAL_TEST=wegwerfserve
 seite() { curl -sS --max-time 45 --resolve "$1:80:127.0.0.1" "http://$1${2:-/}" 2>&1; }
 warte() { local i; for ((i = 0; i < $1; i++)); do eval "$2" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 kw="$(openssl rand -hex 12)"
+ohne=--without-webmail; [ "$rolle" != erster ] || ohne=--without-usage-report
 
 echo "== Einrichten"
 mkdir -p "$p"; cp -a "$quelle/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
 (composer dump-autoload --quiet || true) 2>/dev/null
 SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --server-name=server.sernuvio.test --mysql-local --with-ftp \
-    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics --without-webmail --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
+    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics $ohne --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
 echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
@@ -118,6 +119,41 @@ except Exception: print('offen')"; }
     hat "autoconfig für Thunderbird" '<incomingServer' "$(seite a.test /.well-known/autoconfig/mail/config-v1.1.xml)"
     hat "autodiscover für Outlook" '<Protocol>' "$(curl -sS --resolve a.test:80:127.0.0.1 -d '<x/>' http://a.test/autodiscover/autodiscover.xml 2>&1)"
 
+    echo "== Webmail"
+    w="$(mktemp)"; wm=https://127.0.0.1:8443/webmail/; neu="Neues-Kennwort-$kw"
+    hole() { curl -ksL -b "$w" -c "$w" "$@" 2>&1; }
+    ss -ltn | grep -q '127.0.0.1:4190 ' && ok "ManageSieve lauscht" || nein "ManageSieve" "$(journalctl -u dovecot -n 20 --no-pager; doveconf -n 2>&1 | tail -n 30)"
+    ss -ltn | grep -E ':4190 ' | grep -qv '127.0.0.1:4190' && nein "ManageSieve von außen erreichbar" "$(ss -ltn)" || ok "nur auf dem Server selbst"
+    t="$(hole "$wm" | grep -o 'name="_token" value="[^"]*"' | head -n 1 | cut -d'"' -f4)"
+    s="$(hole "$wm?_task=login" --data-urlencode "_token=$t" -d _task=login -d _action=login -d _timezone=UTC --data-urlencode _user=post@a.test --data-urlencode "_pass=Kennwort-$kw")"
+    enthaelt() { case "$3" in *"$2"*) ok "$1" ;; *) nein "$1" "$(sed 's/<[^>]*>//g' <<<"$3" | grep -v '^ *$' | head -n 12; tail -n 8 /var/lib/sernuvio-webmail/logs/*)" ;; esac; }
+    enthaelt "Anmeldung am Webmail" '_task=logout' "$s"
+    enthaelt "Filter im Webmail" 'plugin.managesieve' "$(hole "$wm?_task=settings&_action=plugin.managesieve")"
+    s="$(hole "$wm?_task=settings&_action=plugin.password")"
+    enthaelt "Kennwort im Webmail" '_curpasswd' "$s"
+    t="$(grep -o '"request_token":"[^"]*"' <<<"$s" | head -n 1 | cut -d'"' -f4)"
+    s="$(hole "$wm?_task=settings&_action=plugin.password-save" --data-urlencode "_token=$t" --data-urlencode "_curpasswd=Kennwort-$kw" --data-urlencode "_newpasswd=$neu" --data-urlencode "_confpasswd=$neu")"
+    doveadm auth test post@a.test "$neu" >/tmp/da 2>&1 && ok "Kennwort im Webmail geändert" || nein "Kennwort im Webmail ändern" "$(cat /tmp/da; grep -o 'display_message([^)]*)' <<<"$s"; tail -n 8 /var/lib/sernuvio-webmail/logs/*)"
+    doveadm auth test post@a.test "Kennwort-$kw" >/dev/null 2>&1 && nein "Das alte Kennwort gilt noch" || ok "Das alte Kennwort gilt nicht mehr"
+    enthaelt "Sitzung läuft weiter" '_task=logout' "$(hole "$wm?_task=mail")"
+    # Eigene Filter und die Abwesenheitsnotiz aus dem Panel nebeneinander
+    m="$(python3 "$p/tests/sieve.py" "$neu" 2>&1)"
+    gleich "Filter gespeichert, Programme starten verboten" "OK OK OK OK NO" "$(awk '{print $1}' <<<"$m" | xargs)"
+    panel mail a.test zwei "Kennwort-$kw" >/dev/null; panel abwesend post@a.test 'Ich bin im Urlaub.' >/dev/null
+    echo '<?php echo mail("post@a.test", "Rechnung 7", "Hallo", "From: zwei@a.test", "-fzwei@a.test") ? "weg" : "nein";' > "$ra/brief.php"
+    chown "$ka" "$ra/brief.php"; gleich "Mail von zwei@a.test" weg "$(seite a.test /brief.php)"
+    warte 20 "grep -rqs 'Rechnung 7' /var/vmail/a.test/post/.Belege" && ok "Filter sortiert ein" || nein "Filter" "$m; $(ls -laR /var/vmail/sieve; find /var/vmail/a.test/post -maxdepth 1 -name '.*'; journalctl -t dovecot -n 20 --no-pager)"
+    warte 20 "grep -rqs 'Bin weg' /var/vmail/a.test/zwei" && ok "Abwesenheitsnotiz antwortet trotz Filter" || nein "Abwesenheitsnotiz" "$(ls -laR /var/vmail/sieve; journalctl -t dovecot -n 20 --no-pager)"
+    panel abwesend post@a.test '' >/dev/null
+    [ -e /var/vmail/sieve/a.test/post/sernuvio-vacation.sieve ] && nein "Notiz bleibt liegen" || ok "Notiz wieder weg"
+    [ -L /var/vmail/sieve/a.test/post/active.sieve ] && ok "eigene Filter bleiben" || nein "eigene Filter weg" "$(ls -laR /var/vmail/sieve)"
+    [ -s /var/lib/sernuvio-webmail/logs/php-error.log ] && nein "PHP-Fehler im Webmail" "$(cat /var/lib/sernuvio-webmail/logs/php-error.log)" || ok "Webmail ohne PHP-Fehler"
+    echo "$neu" > "$ueber/postfach"
+
+    echo "== HTTPS von selbst"
+    warte 150 "panel site a.test auto_ssl_note | grep -q '|'"
+    hat "Der Planer hat nachgesehen" "|a.test|" "$(panel site a.test auto_ssl_note)"
+
     echo "== FTP und SFTP"
     warte 60 "[ -s /etc/proftpd/conf.d/sernuvio.conf ]"
     f="$(panel ftp a.test dateien "Ftp-$kw")"; [[ "$f" =~ ^[0-9]+$ ]] && ok "Zugang angelegt" || nein "Zugang" "$f"
@@ -169,7 +205,7 @@ else
     done
     gleich "Datenbank samt Umlaut" 'Größe eins' "$(mysql --default-character-set=utf8mb4 -N -e 'SELECT w FROM sv_eins.t' 2>&1)"
     grep -rqs 'Test eins0' /var/vmail/a.test/post && ok "Mails sind da" || nein "Mails fehlen" "$(ls -laR /var/vmail 2>&1 | head -n 20)"
-    doveadm auth test post@a.test "Kennwort-$alt" >/tmp/da 2>&1 && ok "Postfach nimmt das alte Kennwort" || nein "Anmeldung am Postfach" "$(cat /tmp/da)"
+    doveadm auth test post@a.test "$(cat "$ueber/postfach")" >/tmp/da 2>&1 && ok "Postfach nimmt das alte Kennwort" || nein "Anmeldung am Postfach" "$(cat /tmp/da)"
     nginx -t >/dev/null 2>&1 && ok "nginx -t" || nein "nginx -t" "$(nginx -t 2>&1)"
     echo "== Umgezogene Webseite"
     anlegen umzug.test

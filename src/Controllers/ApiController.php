@@ -687,7 +687,7 @@ final class ApiController
     {
         $site = $this->fileSite($params);
         $meldungen = ['create-file' => 'flash.file_created', 'create-directory' => 'flash.folder_created',
-            'rename' => 'flash.file_renamed', 'delete' => 'flash.file_deleted'];
+            'rename' => 'flash.file_renamed', 'delete' => 'flash.file_deleted', 'unzip' => 'zip.extracted'];
         $aktion = $body['action'] ?? null;
         $path = $body['path'] ?? '';
         $name = $body['name'] ?? '';
@@ -695,9 +695,9 @@ final class ApiController
             throw new ApiError(422, 'invalid', 'action must be one of ' . implode(', ', array_keys($meldungen)) . '.');
         }
         $lock = ClusterHosting::lock();
-        SiteFiles::change($site, $aktion, ['path' => $path, 'name' => trim($name)]);
+        $ergebnis = SiteFiles::change($site, $aktion, ['path' => $path, 'name' => trim($name), 'replace' => ($body['replace'] ?? false) === true ? '1' : '']);
 
-        return ['ok' => true, 'message' => t($meldungen[$aktion])];
+        return ['ok' => true, 'message' => $aktion === 'unzip' ? SiteFiles::unzipped($ergebnis) : t($meldungen[$aktion])];
     }
 
     private function backups(array $params): array

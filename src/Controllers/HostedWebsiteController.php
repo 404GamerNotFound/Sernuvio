@@ -462,9 +462,11 @@ final class HostedWebsiteController
                 $input['name'] = basename(str_replace('\\', '/', (string) $file['name']));
                 $input['contents'] = base64_encode($contents);
                 $input['replace'] = Input::bool('replace') ? '1' : '';
+            } elseif ($operation === 'unzip') {
+                $input['replace'] = Input::bool('replace') ? '1' : '';
             }
-            SiteFiles::change($site, $operation, $input);
-            Flash::set('success', t('hosting.files_saved'));
+            $ergebnis = SiteFiles::change($site, $operation, $input);
+            Flash::set('success', $operation === 'unzip' ? SiteFiles::unzipped($ergebnis) : t('hosting.files_saved'));
         } catch (RuntimeException $error) {
             Flash::set('error', $error->getMessage());
         }
@@ -480,7 +482,7 @@ final class HostedWebsiteController
             return;
         }
         try {
-            $download = SiteFiles::request($site, 'download', ['path' => Input::query('path')]);
+            $download = SiteFiles::request($site, Input::query('zip') === '1' ? 'zip' : 'download', ['path' => Input::query('path')]);
             $content = base64_decode((string) ($download['contents'] ?? ''), true);
             if ($content === false) {
                 throw new RuntimeException(t('hosting.invalid_request'));

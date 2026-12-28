@@ -38,6 +38,12 @@ $antwort = match ($schritt) {
 
         return MailActions::addAccount((int) $repo->findDomainByName($a)['id'], $b, $c);
     })(),
+    'abwesend' => (static function () use ($a, $b): string {
+        $repo = new MailRepository();
+        [$local, $domain] = explode('@', $a);
+
+        return MailActions::setVacation((int) $repo->findAccountAddress((int) $repo->findDomainByName($domain)['id'], $local)['id'], $b !== '', 'Bin weg', $b);
+    })(),
     'maillog' => json_encode(MailManager::log($a, null), JSON_THROW_ON_ERROR),
     'umbenennen' => json_encode(WebsiteRename::run($site($a), $b, true), JSON_THROW_ON_ERROR | JSON_PARTIAL_OUTPUT_ON_ERROR),
     'sichern' => (static function () use ($a): string {

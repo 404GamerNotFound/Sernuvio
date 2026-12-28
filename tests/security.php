@@ -117,6 +117,202 @@ pruefe('Dateimanager folgt keiner Verknüpfung nach außen', static function () 
     @unlink($root . '/datei.txt');
 });
 
+pruefe('ZIP: packen und entpacken bleiben in der Webseite', static function () use ($root, $panel, $geheim, $tmp): void {
+    $files = new FileManager($root);
+    mkdir($root . '/shop/leer', 0755, true);
+    file_put_contents($root . '/shop/größe.txt', str_repeat("Zeile\n", 60000));
+    file_put_contents($root . '/shop/leer.bin', '');
+    symlink($geheim, $root . '/shop/verweis');
+    symlink($panel . '/storage', $root . '/shop/ordner');
+    $paket = $files->archive()->pack('shop');
+    gleich('shop.zip', $paket['name']);
+    file_put_contents($tmp . '/shop.zip', $paket['handle']);
+    gleich(filesize($tmp . '/shop.zip'), $paket['size']);
+    $zip = new ZipArchive();
+    gleich(true, $zip->open($tmp . '/shop.zip', ZipArchive::CHECKCONS), 'lesbar und in sich stimmig');
+    $namen = [];
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $namen[] = $zip->getNameIndex($i);
+    }
+    sort($namen);
+    gleich(['shop/', 'shop/größe.txt', 'shop/leer.bin', 'shop/leer/'], $namen, 'ohne Verknüpfungen');
+    gleich(str_repeat("Zeile\n", 60000), $zip->getFromName('shop/größe.txt'));
+    $zip->close();
+
+    // Wieder hinein: erst nicht über Vorhandenes, dann auf Wunsch
+    copy($tmp . '/shop.zip', $root . '/shop.zip');
+    file_put_contents($root . '/shop/größe.txt', 'neuer');
+    wirft(static fn () => $files->archive()->extract('shop.zip', false), 'Vorhandenes überschrieben');
+    gleich('neuer', file_get_contents($root . '/shop/größe.txt'));
+    gleich(['files' => 2, 'skipped' => 0], $files->archive()->extract('shop.zip', true));
+    gleich(360000, filesize($root . '/shop/größe.txt'));
+
+    $bauen = static function (callable $tun) use ($root): void {
+        @unlink($root . '/x.zip');
+        $z = new ZipArchive();
+        $z->open($root . '/x.zip', ZipArchive::CREATE);
+        $tun($z);
+        $z->close();
+    };
+    $bauen(static fn (ZipArchive $z) => $z->addFromString('../raus.txt', 'x'));
+    wirft(static fn () => $files->archive()->extract('x.zip', true), 'Pfad nach oben');
+    wahr(!is_file(dirname($root) . '/raus.txt'), 'nichts außerhalb');
+    // In einen Ordner, der eine Verknüpfung in das Panel ist
+    $bauen(static fn (ZipArchive $z) => $z->addFromString('shop/ordner/geheim.txt', 'x'));
+    wirft(static fn () => $files->archive()->extract('x.zip', true), 'durch eine Verknüpfung');
+    // Eine Verknüpfung als Ziel wird ersetzt, nicht verfolgt; Verknüpfungen im Archiv bleiben draußen
+    $bauen(static function (ZipArchive $z): void {
+        $z->addFromString('shop/verweis', 'eigen');
+        $z->addFromString('link', '/etc/passwd');
+        $z->setExternalAttributesName('link', ZipArchive::OPSYS_UNIX, 0120777 << 16);
+        $z->addFromString('.user.ini', 'memory_limit=9G');
+        $z->addFromString('__MACOSX/._x', 'x');
+    });
+    gleich(['files' => 1, 'skipped' => 2], $files->archive()->extract('x.zip', true));
+    gleich('GEHEIM', file_get_contents($geheim));
+    wahr(!is_link($root . '/shop/verweis') && !file_exists($root . '/link') && !file_exists($root . '/.user.ini') && !file_exists($root . '/__MACOSX'), 'ausgelassen');
+    $bauen(static fn (ZipArchive $z) => $z->addFromString('shop', 'Datei statt Ordner'));
+    wirft(static fn () => $files->archive()->extract('x.zip', true), 'Ordner durch Datei ersetzt');
+    $bauen(static function (ZipArchive $z): void {
+        $z->addFromString('g.txt', 'x');
+        $z->setPassword('a');
+        $z->setEncryptionName('g.txt', ZipArchive::EM_AES_256);
+    });
+    wirft(static fn () => $files->archive()->extract('x.zip', true), 'mit Kennwort');
+    // Eine Datei, die größer wird, als das Archiv behauptet
+    $bauen(static fn (ZipArchive $z) => $z->addFromString('bombe.txt', str_repeat('A', 100000)));
+    $roh = (string) file_get_contents($root . '/x.zip');
+    file_put_contents($root . '/x.zip', str_replace(pack('V', 100000), pack('V', 10), $roh));
+    wirft(static fn () => $files->archive()->extract('x.zip', true), 'falsche Größe');
+    wahr(!file_exists($root . '/bombe.txt'), 'keine Reste');
+    file_put_contents($root . '/x.zip', 'kein zip');
+    wirft(static fn () => $files->archive()->inspect('x.zip'), 'kein ZIP');
+    gleich([], glob($panel . '/storage/tmp/zip-*'), 'Arbeitsdateien aufgeräumt');
+    foreach (['x.zip', 'shop.zip'] as $weg) {
+        unlink($root . '/' . $weg);
+    }
+    $files->delete('shop');
+});
+
+pruefe('HTTPS von selbst', static function () use ($id): void {
+    $repo = new WebsiteRepository();
+    $auto = Sernuvio\Core\AutoCertificate::class;
+    $jetzt = 1800000000;
+    gleich([], $repo->autoSslDue($jetzt, 5), 'fremd verwaltete Webseite bleibt unberührt');
+    $repo->setVhostManaged($id, true);
+    gleich([$id], array_map(static fn (array $w): int => (int) $w['id'], $repo->autoSslDue($jetzt, 5)), 'neue Webseite steht an');
+    $repo->autoSslResult($id, $jetzt + 300, 1, 'dns|example.com|');
+    gleich([], $repo->autoSslDue($jetzt, 5), 'wartet');
+    gleich(1, count($repo->autoSslDue($jetzt + 300, 5)));
+    $repo->setAutoSsl($id, false);
+    gleich([], $repo->autoSslDue($jetzt + 9999, 5), 'ausgeschaltet');
+    $repo->setAutoSsl($id, true);
+    gleich('', $repo->find($id)['auto_ssl_note']);
+    gleich([300, 600, 21600], [$auto::delay(1, false), $auto::delay(2, false), $auto::delay(30, false)]);
+    gleich([3600, 7200, 86400], [$auto::delay(1, true), $auto::delay(2, true), $auto::delay(30, true)]);
+    gleich('elsewhere|www.example.com|192.0.2.1', $auto::reason([['status' => 'ok_redirect', 'host' => 'example.com', 'address' => '192.0.2.1'],
+        ['status' => 'http', 'host' => 'www.example.com', 'address' => '192.0.2.1']]));
+    wahr(str_contains($auto::describe('dns|example.com|'), 'example.com') && $auto::describe('') === '' && str_ends_with($auto::describe('setup|a|b'), 'a|b'), 'Texte');
+    $repo->setVhostManaged($id, false);
+});
+
+pruefe('Warnungen an Kunden', static function () use ($tmp, $id): void {
+    // Ein Mailserver, der annimmt und aufschreibt
+    file_put_contents($tmp . '/smtp.php', <<<'S'
+        <?php $s = stream_socket_server('tcp://127.0.0.1:0'); file_put_contents($argv[1] . '.port', stream_socket_get_name($s, false));
+        while ($c = @stream_socket_accept($s, 20)) { fwrite($c, "220 x\r\n"); $d = false; $m = '';
+            while (($z = fgets($c)) !== false) { if ($d) { if ($z === ".\r\n") { $d = false; file_put_contents($argv[1], $m . "\n=====\n", FILE_APPEND); $m = ''; fwrite($c, "250 ok\r\n"); } else { $m .= $z; } continue; }
+                $m .= stripos($z, 'RCPT') === 0 ? $z : ''; if (stripos($z, 'DATA') === 0) { $d = true; fwrite($c, "354 x\r\n"); } elseif (stripos($z, 'QUIT') === 0) { fwrite($c, "221 x\r\n"); break; } else { fwrite($c, "250 ok\r\n"); } } fclose($c); }
+        S);
+    $post = $tmp . '/post';
+    $server = proc_open([PHP_BINARY, $tmp . '/smtp.php', $post], [], $rohre);
+    for ($i = 0; $i < 50 && !is_file($post . '.port'); $i++) {
+        usleep(100000);
+    }
+    $lies = static function () use ($post): array {
+        $aus = array_filter(explode("\n=====\n", (string) @file_get_contents($post)));
+        @unlink($post);
+
+        return array_values(array_map(static fn (string $m): string => $m . base64_decode(preg_replace('/\s+/', '', (string) strstr($m, "\r\n\r\n"))), $aus));
+    };
+    $n = Sernuvio\Core\CustomerNotices::class;
+    $db = Database::connection();
+    gleich([0, -1, 1, 1, 2], array_map(static fn (float $p): int => $n::stage($p, 80), [69.9, 70.0, 80.0, 99.9, 100.0]));
+    wahr(!$n::isEnabled(), 'ohne Versandserver aus');
+    (new Sernuvio\Core\NotificationManager())->save(['enabled' => false, 'smtp_host' => '127.0.0.1', 'smtp_port' => (int) substr((string) strrchr((string) file_get_contents($post . '.port'), ':'), 1),
+        'smtp_encryption' => 'none', 'smtp_user' => '', 'smtp_password' => '', 'from_address' => 'panel@example.com', 'to_address' => 'chef@example.com',
+        'cpu_percent' => 90, 'memory_percent' => 90, 'disk_percent' => 90, 'notify_failed_tasks' => false, 'webhook_url' => '']);
+    $users = new UserRepository();
+    $kunde = $users->create('kunde@example.com', 'Kim', password_hash('x', PASSWORD_BCRYPT, ['cost' => 4]), 'user');
+    $users->rememberLocale($kunde, 'en');
+    $db->exec("UPDATE websites SET owner_id = $kunde, quota_disk_mb = 10 WHERE id = $id");
+    $belegt = static fn (int $mb) => (new Sernuvio\Repositories\UsageRepository())->store($id, ['disk_bytes' => $mb * 1048576, 'disk_files' => 1, 'db_bytes' => 0, 'backup_bytes' => 0, 'measured_at' => date('Y-m-d H:i:s')]);
+    $belegt(5);
+    $n::run();
+    gleich([], $lies(), 'nichts zu melden');
+    $belegt(9);
+    $n::run();
+    $mails = $lies();
+    gleich(1, count($mails));
+    wahr(str_contains($mails[0], 'kunde@example.com') && str_contains($mails[0], 'Hello Kim') && str_contains($mails[0], 'example.com uses') && str_contains($mails[0], '90%'), $mails[0]);
+    $n::run();
+    gleich([], $lies(), 'nicht zweimal');
+    $eigene = array_values(array_filter((new WebsiteRepository())->all(), static fn (array $w): bool => (int) $w['id'] === $id));
+    gleich(1, count($n::current($kunde, $eigene)), 'in der Übersicht');
+    $belegt(10);
+    $n::run();
+    wahr(str_contains($lies()[0] ?? '', 'used up'), 'Grenze erreicht');
+    $belegt(2);
+    $n::run();
+    $belegt(9);
+    $users->setNotices($kunde, false);
+    $n::run();
+    gleich([], $lies(), 'abgeschaltet');
+    $users->setNotices($kunde, true);
+    $n::run();
+    gleich(1, count($lies()), 'beginnt von vorn');
+    gleich('de', Sernuvio\Core\Translator::locale(), 'Sprache wieder die alte');
+    proc_terminate($server);
+    $belegt(10);
+    $db->exec("UPDATE notification_settings SET smtp_port = 1");
+    $n::run();
+    gleich(0, (int) $db->query("SELECT active FROM notification_state WHERE alert_key LIKE '%.disk.2'")->fetchColumn(), 'ohne Versand nichts gemerkt');
+    $db->exec("UPDATE notification_settings SET smtp_host = ''");
+    $db->exec("UPDATE websites SET owner_id = NULL, quota_disk_mb = 0 WHERE id = $id");
+    $users->delete($kunde);
+});
+
+pruefe('Kennwort eines Postfachs aus dem Webmail', static function (): void {
+    $mail = new Sernuvio\Repositories\MailRepository();
+    $manager = Sernuvio\Core\MailManager::class;
+    $domain = $mail->addDomain('post.example.com', 's', 'p', '');
+    $konto = $mail->addAccount($domain, 'kim', $alt = $manager::hashPassword('altes-Kennwort-1'));
+    $aendern = static function (string $wer, string $bisher, string $neu): string {
+        try {
+            Sernuvio\Core\MailActions::changeOwnPassword($wer, $bisher, $neu);
+
+            return '';
+        } catch (RuntimeException $e) {
+            return $e->getMessage();
+        }
+    };
+    $falsch = t('mail.password_wrong');
+    gleich($falsch, $aendern('kim@post.example.com', 'falsch', 'neues-Kennwort-1'));
+    gleich($falsch, $aendern('gibtsnicht@post.example.com', 'altes-Kennwort-1', 'neues-Kennwort-1'), 'verrät keine Postfächer');
+    gleich($falsch, $aendern('', '', ''));
+    gleich(t('mail.invalid_password', ['min' => $manager::MIN_PASSWORD]), $aendern('kim@post.example.com', 'altes-Kennwort-1', 'kurz'));
+    // Ohne Mail-Helfer lässt sich nichts übernehmen: Dann bleibt das alte
+    gleich(t('mail.password_not_applied'), $aendern('Kim@post.example.com', 'altes-Kennwort-1', 'neues-Kennwort-1'));
+    gleich($alt, $mail->findAccount($konto)['password_hash']);
+    for ($i = 0; $i < 5; $i++) {
+        $aendern('kim@post.example.com', 'falsch', 'neues-Kennwort-1');
+    }
+    gleich(t('mail.password_locked'), $aendern('kim@post.example.com', 'altes-Kennwort-1', 'neues-Kennwort-1'), 'gesperrt');
+    gleich(0, (int) Database::connection()->query("SELECT COUNT(*) FROM login_attempts WHERE email LIKE 'mailbox:%' AND ip <> ''")->fetchColumn(), 'ohne Adresse gezählt');
+    Database::connection()->exec("DELETE FROM login_attempts WHERE email LIKE 'mailbox:%'");
+    $mail->deleteDomain($domain);
+});
+
 pruefe('shareTree lässt Ziele von Verknüpfungen in Ruhe', static function () use ($root, $geheim): void {
     chmod($geheim, 0600);
     symlink($geheim, $root . '/l');

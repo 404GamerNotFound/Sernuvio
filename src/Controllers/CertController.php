@@ -153,6 +153,20 @@ final class CertController
         ];
     }
 
+    /** HTTPS von selbst ein- oder ausschalten (AutoCertificate). */
+    public function auto(array $params = []): void
+    {
+        [$website] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+        $an = Input::bool('auto');
+        (new WebsiteRepository())->setAutoSsl((int) $website['id'], $an);
+        AuditLog::record('website_settings_changed', (string) $website['domain']);
+        Flash::set('success', t($an ? 'autossl.on' : 'autossl.off'));
+        Response::redirect(self::back($website));
+    }
+
     public function prepare(array $params = []): void
     {
         [$website] = $this->open($params);

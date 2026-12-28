@@ -237,6 +237,12 @@ final class MailController
             Response::redirect('/mail');
         }
 
+        $kennwort = Input::raw('password');
+        if ($kennwort !== '' && !MailManager::validPassword($kennwort)) {
+            Flash::set('error', t('mail.invalid_password', ['min' => MailManager::MIN_PASSWORD]));
+            Response::redirect('/mail');
+        }
+
         // Das Sendelimit schützt den Ruf des ganzen Servers, deshalb setzt es nur der Administrator
         $limit = $konto['send_limit'] === null ? null : (int) $konto['send_limit'];
         if (Auth::isAdmin() && isset($_POST['send_limit'])) {
@@ -248,6 +254,10 @@ final class MailController
         }
         $repo->setMailboxSettings((int) $konto['id'], $kontingent, $weiter, Input::bool('forward_keep'));
         $repo->setSending((int) $konto['id'], $limit, Input::bool('send_any'));
+        if ($kennwort !== '') {
+            $repo->setPassword((int) $konto['id'], MailManager::hashPassword($kennwort));
+            AuditLog::record('mail_password_changed', $adresse);
+        }
         AuditLog::record('mail_account_changed', $adresse);
         $this->sync(t('mail.mailbox_saved'));
         Response::redirect('/mail');

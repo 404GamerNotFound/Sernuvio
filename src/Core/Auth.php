@@ -262,6 +262,7 @@ final class Auth
         unset($_SESSION['cluster_login_token'], $_SESSION['cluster_login_request'], $_SESSION['acting_for'], $_SESSION['website_nav']);
         self::closeRow();
         $_SESSION['user_id'] = $userId;
+        (new UserRepository())->rememberLocale($userId, Translator::locale());
         $_SESSION['user_version'] = (new UserRepository())->sessionVersion($userId);
 
         $token = bin2hex(random_bytes(16));

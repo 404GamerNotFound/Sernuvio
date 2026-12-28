@@ -139,7 +139,10 @@ final class WebsiteRename
             }
         }
         AnalyticsImport::forget($old);
-        (int) $site['ssl_enabled'] === 1 && $rest[] = t('rename.certificate');
+        if ((int) $site['ssl_enabled'] === 1) {
+            (new WebsiteRepository())->setAutoSsl($id, true);
+            $rest[] = t(AutoCertificate::isEnabled() ? 'rename.certificate_auto' : 'rename.certificate');
+        }
         $rest[] = t('rename.check');
 
         return $rest;

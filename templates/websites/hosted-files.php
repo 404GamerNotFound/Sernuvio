@@ -49,6 +49,21 @@ $filesUrl = $url . '?tab=files';
                                         <a class="btn btn-sm sv-chip" href="<?= e($filesUrl . '&path=' . rawurlencode($path) . '&edit=' . rawurlencode($relative)) ?>"><?= e(t('hosting.edit')) ?></a>
                                     <?php endif; ?>
                                 <?php endif; ?>
+                                <?php if ($entry['is_dir']): ?>
+                                    <a class="btn btn-sm sv-chip" href="<?= e($url . '/hosting/download?zip=1&path=' . rawurlencode($relative)) ?>"><?= e(t('zip.download')) ?></a>
+                                <?php elseif (!$cmsBusy && str_ends_with(strtolower((string) $entry['name']), '.zip')): ?>
+                                    <details>
+                                        <summary class="btn btn-sm sv-chip"><?= e(t('zip.extract')) ?></summary>
+                                        <form method="post" action="<?= e($url . '/hosting/files') ?>" class="mt-2">
+                                            <?= csrf_field() ?>
+                                            <input type="hidden" name="operation" value="unzip">
+                                            <input type="hidden" name="folder" value="<?= e($path) ?>">
+                                            <input type="hidden" name="path" value="<?= e($relative) ?>">
+                                            <label class="form-check small mb-2"><input class="form-check-input" type="checkbox" name="replace" value="1"> <?= e(t('zip.replace')) ?></label>
+                                            <button class="btn btn-sm btn-primary" type="submit"><?= e(t('zip.extract')) ?></button>
+                                        </form>
+                                    </details>
+                                <?php endif; ?>
                                 <?php if (!$entry['managed'] && !$cmsBusy): ?>
                                     <details>
                                         <summary class="btn btn-sm sv-chip"><?= e(t('hosting.rename')) ?></summary>

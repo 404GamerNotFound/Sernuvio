@@ -365,8 +365,7 @@
         }
 
         // Umbenennen-Dialog mit dem angeklickten Eintrag füllen
-        var renameModal = document.querySelector('[data-sv-rename]');
-        if (renameModal) {
+        document.querySelectorAll('[data-sv-rename]').forEach(function (renameModal) {
             renameModal.addEventListener('show.bs.modal', function (event) {
                 var button = event.relatedTarget;
                 if (!button) { return; }
@@ -375,7 +374,7 @@
                 field.value = button.getAttribute('data-sv-name') || '';
                 window.setTimeout(function () { field.focus(); field.select(); }, 200);
             });
-        }
+        });
 
         // In die Zwischenablage kopieren, z. B. Verbindungsdaten
         document.querySelectorAll('[data-sv-copy]').forEach(function (button) {

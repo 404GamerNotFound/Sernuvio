@@ -113,6 +113,11 @@ final class MailRepository extends Repository
         );
     }
 
+    public function setPassword(int $accountId, string $hash): void
+    {
+        $this->execute('UPDATE mail_accounts SET password_hash = ? WHERE id = ?', [$hash, $accountId]);
+    }
+
     /** Löscht ein Postfach. Zeigte der Catch-All seiner Domain darauf, wird er entfernt (sonst kreist die Mail). */
     public function deleteAccount(int $id): void
     {

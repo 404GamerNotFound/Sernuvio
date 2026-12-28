@@ -98,7 +98,7 @@ final class AppBridge
         '/websites/{id}/hosting/retry', '/websites/{id}/hosting/delete', '/websites/{id}/cms/retry',
         '/websites/{id}/settings', '/websites/{id}/php-runtime', '/websites/{id}/owner',
         '/websites/{id}/vhost/write', '/websites/{id}/vhost/apply', '/websites/{id}/vhost/manage',
-        '/websites/{id}/subdomains', '/websites/{id}/screenshot/refresh', '/websites/{id}/ssl/wildcard',
+        '/websites/{id}/subdomains', '/websites/{id}/screenshot/refresh', '/websites/{id}/ssl/wildcard', '/websites/{id}/ssl/auto',
         '/websites/{id}/databases', '/websites/{id}/sqlite-databases', '/websites/{id}/sqlite/{db}/delete',
         '/websites/{id}/sqlite/{db}/query', '/websites/{id}/sqlite/{db}/row', '/websites/{id}/sqlite/{db}/row/delete',
         '/websites/{id}/hosting/databases',

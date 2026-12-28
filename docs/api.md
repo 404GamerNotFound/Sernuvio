@@ -69,7 +69,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | GET | `/websites/{id}/screenshot` | `size=klein` für die kleine Fassung | Das Vorschaubild als PNG, kein JSON. Kein MCP-Werkzeug |
 | GET | `/websites/{id}/databases` | | Datenbanken (lokale Webseiten: nur Administratoren) |
 | GET | `/websites/{id}/files?path=ordner` | | Inhalt eines Ordners im Dokumentenverzeichnis |
-| POST | `/websites/{id}/files` | ja | Anlegen, umbenennen, löschen: `{"action": "create-file"\|"create-directory"\|"rename"\|"delete", "path": "…", "name": "…"}`; beim Anlegen ist `path` der übergeordnete Ordner |
+| POST | `/websites/{id}/files` | ja | Anlegen, umbenennen, löschen, ZIP entpacken: `{"action": "create-file"\|"create-directory"\|"rename"\|"delete"\|"unzip", "path": "…", "name": "…"}`; beim Anlegen ist `path` der übergeordnete Ordner; `unzip` ersetzt Vorhandenes nur mit `"replace": true` |
 | GET | `/websites/{id}/files/content?path=index.php` | | Textdatei (UTF-8) mit `content` und `hash` |
 | POST | `/websites/{id}/files/content` | ja | Vorhandene Textdatei speichern: `{"path": "…", "content": "…", "hash": "…"}`; mit `hash` wird abgelehnt, wenn sie inzwischen geändert wurde |
 | GET | `/websites/{id}/cache` | | Seiten-Cache: verfügbar, an/aus, Minuten |

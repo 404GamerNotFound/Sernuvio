@@ -16,6 +16,7 @@ use Sernuvio\Controllers\DnsController;
 use Sernuvio\Controllers\FirewallController;
 use Sernuvio\Controllers\DnsDiagnosisController;
 use Sernuvio\Controllers\MailController;
+use Sernuvio\Controllers\MailboxPasswordController;
 use Sernuvio\Controllers\CertController;
 use Sernuvio\Controllers\ClusterLoginController;
 use Sernuvio\Controllers\ClusterSetupController;
@@ -240,6 +241,7 @@ $router->post('/websites/{id}/delete', [WebsiteController::class, 'destroy'], ad
 $router->post('/websites/{id}/ssl/check', [CertController::class, 'check']);
 $router->post('/websites/{id}/ssl/prepare', [CertController::class, 'prepare']);
 $router->post('/websites/{id}/ssl/request', [CertController::class, 'request']);
+$router->post('/websites/{id}/ssl/auto', [CertController::class, 'auto']);
 $router->post('/websites/{id}/ssl/wildcard', [CertController::class, 'requestWildcard']);
 $router->post('/websites/{id}/ssl/upload', [CertController::class, 'upload']);
 $router->post('/websites/{id}/ssl/remove-own', [CertController::class, 'removeOwn']);
@@ -250,6 +252,8 @@ $router->post('/websites/{id}/ssl/activate', [CertController::class, 'activate']
 $router->get('/websites/{id}/files', [FileController::class, 'index']);
 $router->get('/websites/{id}/files/download', [FileController::class, 'download']);
 $router->get('/websites/{id}/files/edit', [FileController::class, 'edit']);
+$router->get('/websites/{id}/files/zip', [FileController::class, 'zip']);
+$router->post('/websites/{id}/files/unzip', [FileController::class, 'unzip']);
 $router->post('/websites/{id}/files/save', [FileController::class, 'save']);
 $router->post('/websites/{id}/files/upload', [FileController::class, 'upload']);
 $router->post('/websites/{id}/files/create', [FileController::class, 'create']);
@@ -523,6 +527,8 @@ $router->post('/dns/records/delete', [DnsController::class, 'deleteRecord']);
 $router->post('/dns/vorlagen', [DnsController::class, 'applyTemplates']);
 
 $router->get('/mail', [MailController::class, 'index']);
+// Aus dem Webmail, mit dem bisherigen Kennwort statt einer Anmeldung
+$router->post('/mail/password', [MailboxPasswordController::class, 'change'], auth: false, csrf: false);
 $router->get('/mail/queue', [MailController::class, 'queue'], admin: true);
 $router->post('/mail/queue/flush', [MailController::class, 'flushQueue'], admin: true);
 $router->post('/mail/queue/delete', [MailController::class, 'deleteQueued'], admin: true);

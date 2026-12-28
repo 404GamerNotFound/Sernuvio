@@ -396,6 +396,7 @@ trait AppServerScreens
             $konten[] = self::item($adresse, (string) ($k['forward_to'] ?? '') === '' ? '' : t('mail.badge_mailbox_forward', ['address' => (string) $k['forward_to']]),
                 $mb === 0 ? t('plan.unlimited') : $mb . ' MB', actions: [
                     self::act(t('mail.mailbox_settings'), '/mail/accounts/settings', ['id' => (string) (int) $k['id']], [
+                        self::field('password', t('mail.password_new'), 'password', hint: t('mail.password_keep')),
                         ($d['darfKontingent'] ?? false) ? self::field('quota_mb', t('mail.quota') . ' (MB)', 'number', $mb, t('mail.quota_hint')) : null,
                         self::field('forward_to', t('mail.mailbox_forward'), 'email', $k['forward_to'] ?? ''),
                         self::field('forward_keep', t('mail.forward_keep'), 'toggle', $k['forward_keep'] ?? true),

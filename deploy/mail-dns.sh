@@ -613,6 +613,8 @@ protocol lmtp {
 plugin {
   sieve = file:/var/vmail/sieve/%d/%n/scripts;active=/var/vmail/sieve/%d/%n/active.sieve
   sieve_before = /etc/dovecot/sieve/sernuvio-spam.sieve
+  # Abwesenheitsnotiz aus dem Panel, vor den eigenen Filtern aus dem Webmail. Fehlt die Datei, geht es ohne weiter
+  sieve_before2 = file:/var/vmail/sieve/%d/%n/sernuvio-vacation.sieve
 }
 DOV
     else
@@ -633,6 +635,11 @@ sieve_script sernuvio_spam {
   type = before
   driver = file
   path = /etc/dovecot/sieve/sernuvio-spam.sieve
+}
+sieve_script sernuvio_vacation {
+  type = before
+  driver = file
+  path = /var/vmail/sieve/%{user | domain}/%{user | username}/sernuvio-vacation.sieve
 }
 DOV
     fi
@@ -966,6 +973,44 @@ RC_CONF=/etc/sernuvio/webmail
 RC_USER=sernuvio-webmail
 RC_SOCKET=/run/php/sernuvio-webmail.sock
 
+# Filterregeln im Webmail: ManageSieve, nur auf 127.0.0.1. Von außen braucht es niemand, und jeder offene
+# Port mit Anmeldung ist einer mehr zum Durchprobieren.
+webmail_filter() {
+    local version datei=/etc/dovecot/conf.d/93-sernuvio-managesieve.conf neu=0
+    version="$(md_dovecot_version)"
+    if ! grep -q 'sernuvio-vacation.sieve' /etc/dovecot/conf.d/91-sernuvio-sieve.conf 2>/dev/null; then
+        return 1
+    fi
+    if ! dpkg -s dovecot-managesieved >/dev/null 2>&1; then
+        neu=1
+        # Zuerst die Einstellung: Das Paket startet Dovecot neu und lauschte sonst kurz auf allen Adressen
+        rm -f "$datei"
+    fi
+    local adresse=address
+    [ "$version" = "2.3" ] || [ -z "$version" ] || adresse=listen
+    cat > "$datei" <<DOV
+# Von Sernuvio geschrieben: Filterregeln für das Webmail
+service managesieve-login {
+  inet_listener sieve {
+    $adresse = 127.0.0.1
+    port = 4190
+  }
+}
+DOV
+    [ "$neu" -eq 0 ] || pakete_installieren dovecot-managesieved
+    local fehlertext
+    fehlertext="$(doveconf -n 2>&1 >/dev/null || true)"
+    if ! dpkg -s dovecot-managesieved >/dev/null 2>&1 || printf '%s' "$fehlertext" | grep -qiE 'error|fatal'; then
+        hinweis "Filterregeln im Webmail bleiben aus (dovecot-managesieved)."
+        printf '%s\n' "$fehlertext" | sed 's/^/        /' >&2
+        rm -f "$datei"
+        [ "$neu" -eq 0 ] || DEBIAN_FRONTEND=noninteractive apt-get remove -y dovecot-managesieved >/dev/null 2>&1 || true
+        return 1
+    fi
+    systemctl restart dovecot >/dev/null 2>&1 || true
+    ok "Filterregeln im Webmail (ManageSieve auf 127.0.0.1)"
+}
+
 webmail_einrichten() {
     schritt "Webmail (Roundcube $RC_VERSION)"
 
@@ -1052,6 +1097,28 @@ webmail_einrichten() {
 RCCONF
         ok "Konfiguration geschrieben: $RC_CONF/config.inc.php"
     fi
+    # Kennwort und Filter im Webmail. Eigene Datei, bei jedem Lauf neu: config.inc.php gehört dem Betreiber
+    local plugins="'password'"
+    if webmail_filter; then
+        plugins="'password', 'managesieve'"
+    fi
+    install -o root -g root -m 0644 "$PROJEKT/deploy/roundcube-password.php" "$release/plugins/password/drivers/sernuvio.php"
+    cat > "$RC_CONF/sernuvio.inc.php" <<RCEXTRA
+<?php
+// Von Sernuvio geschrieben (install.sh), wird bei jedem Lauf ersetzt.
+\$config['plugins'] = array_values(array_unique(array_merge((array) (\$config['plugins'] ?? []), [$plugins])));
+\$config['password_driver'] = 'sernuvio';
+\$config['password_confirm_current'] = true;
+\$config['password_minimum_length'] = 12;
+\$config['managesieve_host'] = 'localhost:4190';
+\$config['managesieve_default'] = '';
+\$config['managesieve_vacation'] = 1;
+RCEXTRA
+    if ! grep -q 'sernuvio.inc.php' "$RC_CONF/config.inc.php"; then
+        printf '\n// Kennwort und Filterregeln\nif (is_file(%s)) {\n    include %s;\n}\n' "'$RC_CONF/sernuvio.inc.php'" "'$RC_CONF/sernuvio.inc.php'" >> "$RC_CONF/config.inc.php"
+    fi
+    chown root:"$RC_USER" "$RC_CONF/sernuvio.inc.php"
+    chmod 0640 "$RC_CONF/sernuvio.inc.php"
     chown root:"$RC_USER" "$RC_CONF/config.inc.php"
     chmod 0640 "$RC_CONF/config.inc.php"
     ln -sfn "$RC_CONF/config.inc.php" "$release/config/config.inc.php"

@@ -386,7 +386,9 @@ final class MailManager
     /** Was der Helfer umgesetzt haben muss. Eine neue PHP-Version braucht die Umleitung ebenfalls. */
     private static function wanted(): string
     {
-        return self::defaultSendLimit() . ' ' . self::webLimit() . ' ' . count(glob('/etc/php/*/fpm/conf.d', GLOB_ONLYDIR) ?: []);
+        return self::defaultSendLimit() . ' ' . self::webLimit() . ' ' . count(glob('/etc/php/*/fpm/conf.d', GLOB_ONLYDIR) ?: [])
+            // Mit Filtern im Webmail zieht die Abwesenheitsnotiz an einen anderen Ort
+            . (str_contains((string) @file_get_contents('/etc/dovecot/conf.d/91-sernuvio-sieve.conf'), 'sernuvio-vacation.sieve') ? ' filter' : '');
     }
 
     /**

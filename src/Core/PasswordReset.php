@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Sernuvio\Core;
 
 use Sernuvio\Repositories\ApiTokenRepository;
-use Sernuvio\Repositories\NotificationRepository;
 use Sernuvio\Repositories\PasswordResetRepository;
 use Sernuvio\Repositories\SessionRepository;
 use Sernuvio\Repositories\UserRepository;
@@ -24,7 +23,7 @@ final class PasswordReset
     /** Ist ein Versand möglich, damit der Link ankommt? */
     public static function available(): bool
     {
-        return self::url() !== '' && self::smtp() !== null;
+        return self::url() !== '' && Mailer::configured() !== null;
     }
 
     private static function url(): string
@@ -68,7 +67,7 @@ final class PasswordReset
         $url = self::url() . '/password/reset?token=' . $token;
         try {
             Mailer::send(
-                self::smtp() ?? [],
+                Mailer::configured() ?? [],
                 (string) $user['email'],
                 t('reset.mail_subject'),
                 t('reset.mail_body', ['minutes' => PasswordResetRepository::LIFETIME_MINUTES, 'url' => $url])
@@ -114,26 +113,5 @@ final class PasswordReset
     private static function hash(string $token): string
     {
         return hash('sha256', $token);
-    }
-
-    /** Versandeinstellungen, oder null, wenn keine nutzbaren hinterlegt sind. @return array<string, mixed>|null */
-    private static function smtp(): ?array
-    {
-        $einstellungen = (new NotificationRepository())->settings();
-        if (trim((string) ($einstellungen['smtp_host'] ?? '')) === ''
-            || trim((string) ($einstellungen['from_address'] ?? '')) === '') {
-            return null;
-        }
-
-        $kennwort = (string) ($einstellungen['smtp_password'] ?? '');
-
-        return [
-            'host' => (string) $einstellungen['smtp_host'],
-            'port' => (int) ($einstellungen['smtp_port'] ?? 587),
-            'encryption' => (string) ($einstellungen['smtp_encryption'] ?? 'starttls'),
-            'user' => (string) ($einstellungen['smtp_user'] ?? ''),
-            'password' => $kennwort === '' ? '' : Crypto::decrypt($kennwort),
-            'from' => (string) $einstellungen['from_address'],
-        ];
     }
 }

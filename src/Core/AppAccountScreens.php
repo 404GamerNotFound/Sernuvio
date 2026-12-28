@@ -31,7 +31,8 @@ trait AppAccountScreens
                 self::fact(t('users.email'), (string) $u['email']),
                 self::fact(t('account.twofa_card'), t(($d['twoFactorEnabled'] ?? false) ? 'options.on' : 'options.off'), ($d['twoFactorEnabled'] ?? false) ? 'ok' : 'warn'),
             ], ($d['twoFactorEnabled'] ?? false) ? '' : t('app.twofa_in_panel')),
-            self::section(t('account.profile'), [], '', self::act(t('common.save'), '/account/profile', [], [self::field('name', t('users.name'), value: $u['name'], required: true)])),
+            self::section(t('account.profile'), [], '', self::act(t('common.save'), '/account/profile', Role::isAdmin((string) $u['role']) ? [] : ['notices_form' => '1'], [self::field('name', t('users.name'), value: $u['name'], required: true),
+                Role::isAdmin((string) $u['role']) ? null : self::field('notices', t('notices.account'), 'toggle', (int) ($u['notices'] ?? 1) === 1, t('notices.account_hint'))])),
             self::section(t('account.password'), [], t('account.password_hint', ['count' => (string) $d['minLength']]), self::act(t('account.change_password'), '/account/password', [], [
                 self::field('current_password', t('account.current_password'), 'secure', required: true),
                 self::field('new_password', t('account.new_password'), 'secure', required: true),
