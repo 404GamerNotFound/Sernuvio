@@ -1457,6 +1457,17 @@ von HTTPS müssen alle Hostnamen abgedeckt sein. Sernuvio speichert den SSL-Scha
 erfolgreichen Anwenden des vHosts. Bei extern verwalteten vHosts bleibt die Aktivierung bei der
 externen Webserver-Konfiguration. Ein Startfehler des Certbot-Helfers erscheint im Auftragsprotokoll.
 
+### HTTPS von selbst
+
+`Core\AutoCertificate` (Planer, höchstens zwei Webseiten je Takt, Migration 074): Führt die Domain hierher, holt es das Zertifikat und schaltet HTTPS ein. Es benutzt `CertActions`,
+also denselben Weg wie die Knöpfe. Schalter oben im Reiter SSL (`websites.auto_ssl`), für alle unter Betrieb (`ssl.auto`).
+
+- **An für neue Webseiten, aus für alle, die es vor 074 schon gab:** Deren Betreiber haben sich vielleicht bewusst dagegen entschieden. Wer HTTPS von Hand ausschaltet, schaltet auch die Automatik aus.
+- Vor jedem Antrag wird geprüft, ob alle Namen hierher führen. Scheitert etwas, wachsen die Abstände (`delay()`), sonst sperrte Let's Encrypt den Server. Warum es noch nicht ging, steht im Reiter.
+- WordPress bekommt beim Einschalten `https` in seine Adressen (`WordPress::useHttps()`, Vorgang `wp-fix`, Schritt `https`).
+- Hosting-Server machen es mit ihrem eigenen Planer. Einen Schalter dafür gibt es im Hauptpanel nicht.
+- Geprüft mit nachgebauter Prüfung und in `tests/real.sh` bis zur Absage (die Testdomain gibt es nicht). **Nicht geprüft:** ein echtes Zertifikat.
+
 ### Eigene Zertifikate
 
 Hochladen im Reiter SSL (`CertActions::upload()`, `CustomCertificate::check()`): Text oder Dateien, Reihenfolge egal, Kennwortschutz wird abgelehnt. Panel **und** `sernuvio-cert` prüfen Schlüssel, Laufzeit und Name. Der Auftrag `upload`
@@ -1710,6 +1721,14 @@ Wer Schreibzugriff bei getrennten Systembenutzern je Webseite braucht, müsste d
 
 Der Dateimanager ist für alle erreichbar, die die Webseite sehen dürfen: Wer einen FTP-Zugang
 dazu hat, käme ohnehin an dieselben Dateien.
+
+### ZIP entpacken und herunterladen
+
+`Core\SiteArchive` und `Core\ZipWriter`, auch in App, API und auf Hosting-Servern (dort bis 8 MB).
+
+- **Entpackt wird nie mit `extractTo()`:** Jeder Eintrag geht einzeln durch `SafeFiles`. Verknüpfungen, `.user.ini` und Pfade nach außen werden ausgelassen. Gibt es Dateien schon, geschieht nichts, bis man
+  „ersetzen“ wählt. Grenzen: 50.000 Einträge, 2 GB; die Quote zählt vorher.
+- Gepackt wird mit eigenem Code, weil `ZipArchive` Dateien über ihren Pfad öffnet und die Webseite sie dazwischen gegen eine Verknüpfung tauschen könnte.
 
 ## Datenbank-Export und -Import
 
@@ -1992,6 +2011,16 @@ Zwei Auslöser, beide per E-Mail über SMTP. Der Versand liegt in `Core\Mailer`,
 - Der Versand läuft synchron im Planer, pro Mail höchstens 15 Sekunden Wartezeit. Fehler gehen nur ins
   `error_log`, nie in eine Antwort an den Browser.
 - Texte: `notifications.*` in allen drei Sprachdateien.
+
+### Warnungen an Kunden
+
+`Core\CustomerNotices` (Planer, einmal je Stunde, Migration 075): eine E-Mail an den Kunden, wenn Speicher, Datenbanken oder Traffic seines Pakets oder einer Webseite 80 % erreichen, ein Postfach 90 % oder ein
+Zertifikat abläuft, und noch eine an der Grenze. Beim Postfach bekommt sie auch das Postfach selbst.
+
+- Versand über den Server aus den Benachrichtigungen (`Mailer::configured()`), sonst geschieht nichts. Abschaltbar für alle (`notices.customers`) und je Konto unter „Mein Konto“ (`users.notices`).
+- Gemerkt wird in `notification_state` (`notice.…`), erst nach dem Versand. Von vorn beginnt es, wenn der Wert zehn Punkte unter der Schwelle liegt.
+- `users.locale` ist die Sprache der letzten Anmeldung, für E-Mails an dieses Konto.
+- Dieselben Grenzen stehen für Kunden in `Alerts`, also auf der Startseite, in der App und als Push. Neuer Anlass: Zeile in `issues()`, Texte `notices.<text>`, `…_full` und `notices.subject_<text>`.
 
 ## Spieleserver (Pterodactyl)
 
@@ -3880,6 +3909,18 @@ nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
   vHost-Vorlagen und in der Positivliste), dazu SRV-Einträge aus den DNS-Vorlagen. Für iPhone und Mac gibt es ein Profil je Postfach zum Herunterladen. Nie mit Kennwort.
 - Outlook verlangt dafür HTTPS mit gültigem Zertifikat. Nicht mit echten Mailprogrammen geprüft.
 
+### Kennwort und Filter im Webmail
+
+Wer nur ein Postfach hat, kommt nicht ins Panel. In Roundcube ändert er unter „Einstellungen“ Kennwort, Filter und Abwesenheit selbst.
+
+- **Kennwort:** Der Treiber `deploy/roundcube-password.php` ruft `POST /mail/password` der Oberfläche auf (`MailboxPasswordController`, ohne Anmeldung, geprüft wird das bisherige Kennwort). Roundcube bekommt
+  dafür keinen Zugriff auf Datenbank oder root-Helfer. Fehlversuche zählen je Postfach (`mailbox:<adresse>`), nicht je Adresse: Alle Anfragen kommen vom Server selbst.
+- **Filter:** `dovecot-managesieved`, nur auf 127.0.0.1:4190. Kunden dürfen keine Programme starten (`vnd.dovecot.pipe` gilt nur für die Skripte des Servers).
+- **Die Abwesenheitsnotiz aus dem Panel** liegt deshalb getrennt als `sernuvio-vacation.sieve` und läuft vor den eigenen Filtern. Vorher hätte sie `active.sieve` überschrieben.
+- Kommt nur mit `install.sh` („Reparieren“) auf bestehende Server, ein Update allein genügt nicht.
+- Eigene Filter sind in der Sicherung des ganzen Servers, nicht in der einer Webseite.
+- Geprüft mit `tests/real.sh` (Ubuntu 24.04, Dovecot 2.3). Dovecot 2.4 (Debian 13) ungeprüft.
+
 ### Mail: echtes Zertifikat, Redis, CAA
 
 - `deploy/sernuvio-mail-tls` (nach `/usr/local/sbin`, ohne sudo-Regel, nur root): sucht unter
@@ -5523,7 +5564,6 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 - Protokolle: Protokolle von PHP-FPM je Webseite
 - PostgreSQL neben MySQL
 - Zertifikate widerrufen und löschen
-- Zertifikate selbst beantragen und erneuern (bisher wird nur geprüft, ob die Datei da ist)
 
 - Erweiterungen und PHP-Versionen wieder entfernen (bisher nur installieren)
 - Remi auf RHEL selbst einrichten (Debian und Ubuntu: Knopf auf der PHP-Seite)

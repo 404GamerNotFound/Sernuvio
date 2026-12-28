@@ -244,6 +244,11 @@ das jederzeit von Hand anstoßen.
 Zum Ausprobieren ohne Mengenbegrenzung: In `/etc/sernuvio/cert.conf` `staging = 1` setzen. Die
 Zertifikate sind dann nicht vertrauenswürdig, der Ablauf ist aber derselbe.
 
+### Von selbst
+
+Neue Webseiten bekommen Zertifikat und HTTPS von selbst, sobald ihre Domain auf den Server zeigt. Warum es noch
+wartet, steht unter **SSL**; dort lässt es sich auch abschalten. Webseiten aus der Zeit vor 0.35 schaltest du dort ein.
+
 ## PHP-Versionen und Erweiterungen
 
 Unter **Einstellungen → PHP** siehst du, welche PHP-Versionen und Erweiterungen auf dem Server

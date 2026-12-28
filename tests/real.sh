@@ -140,8 +140,9 @@ except Exception: print('offen')"; }
     m="$(python3 "$p/tests/sieve.py" "$neu" 2>&1)"
     gleich "Filter gespeichert, Programme starten verboten" "OK OK OK OK NO" "$(awk '{print $1}' <<<"$m" | xargs)"
     panel mail a.test zwei "Kennwort-$kw" >/dev/null; panel abwesend post@a.test 'Ich bin im Urlaub.' >/dev/null
-    echo '<?php echo mail("post@a.test", "Rechnung 7", "Hallo", "From: zwei@a.test", "-fzwei@a.test") ? "weg" : "nein";' > "$ra/brief.php"
-    chown "$ka" "$ra/brief.php"; gleich "Mail von zwei@a.test" weg "$(seite a.test /brief.php)"
+    echo '<?php echo mail("post@a.test", "Rechnung 7", "Hallo", "From: zwei@a.test", "-fzwei@a.test") ? "weg" : "nein";' > "$rb/brief.php"
+    # Von b.test aus: a.test hat seine Grenze oben schon erreicht
+    chown "$(panel site b.test konto)" "$rb/brief.php"; gleich "Mail von zwei@a.test" weg "$(seite b.test /brief.php)"
     warte 20 "grep -rqs 'Rechnung 7' /var/vmail/a.test/post/.Belege" && ok "Filter sortiert ein" || nein "Filter" "$m; $(ls -laR /var/vmail/sieve; find /var/vmail/a.test/post -maxdepth 1 -name '.*'; journalctl -t dovecot -n 20 --no-pager)"
     warte 20 "grep -rqs 'Bin weg' /var/vmail/a.test/zwei" && ok "Abwesenheitsnotiz antwortet trotz Filter" || nein "Abwesenheitsnotiz" "$(ls -laR /var/vmail/sieve; journalctl -t dovecot -n 20 --no-pager)"
     panel abwesend post@a.test '' >/dev/null
