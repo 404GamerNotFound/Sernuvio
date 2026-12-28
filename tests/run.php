@@ -1728,11 +1728,11 @@ pruefe('Weitere Nameserver und DNSSEC', static function (): void {
     $zone = [$z('example.com.', 'NS', 'ns1.example.com.')];
     $zwei = [['name' => 'ns2.example.com', 'ip' => '203.0.113.7'], ['name' => 'ns3.example.net', 'ip' => '2001:db8::7']];
     $inhalt = static fn (array $aus): array => array_map(static fn (array $r): array => [$r['name'], $r['type'], array_column($r['records'], 'content')], $aus);
-    $z = ['a.test.' => '5', 'b.test.' => '7s'];
-    [$rufen, $stand] = Sernuvio\Core\DnsSecondary::due($z, ['a.test.' => ['5', 0], 'b.test.' => ['7', 0], 'weg.test.' => ['1', 2]]);
+    $zonenStand = ['a.test.' => '5', 'b.test.' => '7s'];
+    [$rufen, $stand] = Sernuvio\Core\DnsSecondary::due($zonenStand, ['a.test.' => ['5', 0], 'b.test.' => ['7', 0], 'weg.test.' => ['1', 2]]);
     gleich([['b.test.'], ['a.test.' => ['5', 0], 'b.test.' => ['7s', 2]]], [$rufen, $stand], 'nur nach einer Änderung');
     $zahl = 1;
-    while (($n = Sernuvio\Core\DnsSecondary::due($z, $stand))[0] !== []) {
+    while (($n = Sernuvio\Core\DnsSecondary::due($zonenStand, $stand))[0] !== []) {
         [$rufen, $stand] = $n;
         $zahl++;
     }
