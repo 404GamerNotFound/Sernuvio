@@ -33,7 +33,7 @@ chmod 0755 "$T/bin/"*
     teil '^ok()' '^# --- Schalter'
     teil '^dienste_starten()' '^}'
     echo 'frage_ja() { return 0; }; pakete_installieren() { FEHLGESCHLAGENE_PAKETE=(mariadb-server); [ -z "${VOLL:-}" ] || echo 3 > "$VOLL"; return "${KAPUTT:-0}"; }'
-    echo 'FEHLENDE_PAKETE=(mariadb-server)'
+    printf 'PROJEKT=%q\n' "$PROJEKT"; echo 'FEHLENDE_PAKETE=(mariadb-server)'
     teil '^if \[ "${#FEHLENDE_PAKETE' '^fi$'
     echo 'echo WEITER; [ -z "${STURZ:-}" ] || { false; }; echo ENDE'
 } > "$T/lauf.sh"
