@@ -54,6 +54,7 @@ final class MailController
             'domains' => $domains,
             'konten' => array_values(array_filter($repo->accounts(), static fn (array $k): bool => in_array((int) $k['domain_id'], $eigeneIds, true))),
             'aliase' => array_values(array_filter($repo->aliases(), static fn (array $a): bool => in_array((int) $a['domain_id'], $eigeneIds, true))),
+            'listen' => array_values(array_filter($repo->lists(), static fn (array $l): bool => in_array((int) $l['domain_id'], $eigeneIds, true))),
             'dkim' => $dkim,
             'helperVorhanden' => is_file('/usr/local/sbin/' . MailManager::HELPER),
             'vorschlaege' => MailManager::candidates(

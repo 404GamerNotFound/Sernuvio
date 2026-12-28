@@ -70,9 +70,10 @@ final class MailQuota
                 (SELECT COUNT(*) FROM mail_domains d WHERE d.domain IN ($platz)) AS domains,
                 (SELECT COUNT(*) FROM mail_accounts a JOIN mail_domains d ON d.id = a.domain_id WHERE d.domain IN ($platz)) AS boxes,
                 (SELECT COALESCE(SUM(a.quota_mb), 0) FROM mail_accounts a JOIN mail_domains d ON d.id = a.domain_id WHERE d.domain IN ($platz)) AS storage,
-                (SELECT COUNT(*) FROM mail_aliases l JOIN mail_domains d ON d.id = l.domain_id WHERE d.domain IN ($platz)) AS aliases"
+                (SELECT COUNT(*) FROM mail_aliases l JOIN mail_domains d ON d.id = l.domain_id WHERE d.domain IN ($platz))
+                    + (SELECT COUNT(*) FROM mail_lists m JOIN mail_domains d ON d.id = m.domain_id WHERE d.domain IN ($platz)) AS aliases"
         );
-        $abfrage->execute([...$namen, ...$namen, ...$namen, ...$namen]);
+        $abfrage->execute([...$namen, ...$namen, ...$namen, ...$namen, ...$namen]);
         $zeile = $abfrage->fetch() ?: [];
 
         return [

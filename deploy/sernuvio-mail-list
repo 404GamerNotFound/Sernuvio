@@ -1,0 +1,147 @@
+#!/usr/bin/python3 -I
+"""Verteilt eine Mail an die Mitglieder einer Mailingliste. Postfix startet das Programm als sernuvio-mailpol (Transport sernuvio-list).
+
+Aufruf: sernuvio-mail-list <Absender des Umschlags> <Adresse der Liste>, die Mail kommt über die Eingabe. Jedes Mitglied bekommt
+eine eigene Mail mit eigenem Abmeldelink. Als Absender steht die Liste da: Mit der fremden Adresse fiele die Mail bei den Empfängern
+durch (SPF, DMARC). Wer sie wirklich schrieb, steht im Namen und unter „Antworten an“.
+"""
+import email.header
+import email.utils
+import hashlib
+import hmac
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+
+LISTS = os.environ.get('SERNUVIO_LISTS', '/etc/postfix/sernuvio_lists.json')
+STATE = os.environ.get('SERNUVIO_LISTS_STATE', '/var/lib/sernuvio-mail')
+SENDMAIL = os.environ.get('SERNUVIO_LISTS_SENDMAIL', '/usr/sbin/sendmail')
+PER_HOUR = 20
+MAX_BYTES = 25 * 1024 * 1024
+EX_UNAVAILABLE, EX_TEMPFAIL, EX_NOPERM = 69, 75, 77
+DROP = {'return-path', 'sender', 'from', 'reply-to', 'dkim-signature', 'arc-seal', 'arc-message-signature', 'arc-authentication-results', 'authentication-results', 'precedence',
+        'list-id', 'list-post', 'list-help', 'list-unsubscribe', 'list-unsubscribe-post', 'list-subscribe', 'list-owner', 'list-archive', 'errors-to',
+        'disposition-notification-to', 'return-receipt-to', 'x-spam', 'x-spamd-bar', 'x-spam-status', 'delivered-to', 'bcc', 'resent-bcc'}
+
+
+def split(raw):
+    """Kopfzeilen als Paare (Name klein, ganze Zeile samt Fortsetzung) und der unveränderte Rest."""
+    raw = raw.replace(b'\r\n', b'\n')
+    if raw.startswith(b'From '):
+        raw = raw.split(b'\n', 1)[-1]
+    kopf, _, rest = (b'', b'', raw[1:]) if raw.startswith(b'\n') else raw.partition(b'\n\n')
+    aus = []
+    for zeile in kopf.split(b'\n'):
+        if zeile[:1] in (b' ', b'\t') and aus:
+            aus[-1][1] += b'\n' + zeile
+        elif b':' in zeile:
+            aus.append([zeile.split(b':', 1)[0].strip().lower().decode('ascii', 'replace'), zeile])
+    return [tuple(z) for z in aus], rest
+
+
+def value(kopf, name):
+    for n, zeile in kopf:
+        if n == name:
+            return re.sub(r'\n[ \t]+', ' ', zeile.split(b':', 1)[1].decode('utf-8', 'replace')).strip()
+    return ''
+
+
+def decode(text):
+    try:
+        return str(email.header.make_header(email.header.decode_header(text)))
+    except (ValueError, LookupError, UnicodeError):
+        return text
+
+
+def refuse(l, envelope, author):
+    """Warum diese Mail nicht verteilt wird, oder ''."""
+    if l['post'] == 'all':
+        return ''
+    darf = set(l['posters']) | {l['contact']} | (set(l['members']) if l['post'] == 'members' else set())
+    return '' if author in darf or envelope in darf else 'Only %s may post to this list.' % ('members' if l['post'] == 'members' else 'selected senders')
+
+
+def build(l, kopf, member):
+    """Die Kopfzeilen für ein Mitglied."""
+    adresse = l['address']
+    name, author = email.utils.parseaddr(value(kopf, 'from'))
+    name = re.sub(r'[\x00-\x1f\x7f"<>@\\]+', ' ', decode(name)).strip() or author.split('@')[0]
+    titel = l['title'] or adresse.split('@')[0]
+    neu = [z for n, z in kopf if n not in DROP]
+
+    def setzen(feld, wert):
+        neu.append((feld + ': ' + wert).encode('ascii', 'replace'))
+    setzen('From', '%s <%s>' % (email.header.Header('%s (%s)' % (name, titel), 'utf-8').encode() if not (name + titel).isascii() else '"%s (%s)"' % (name, titel), adresse))
+    setzen('Reply-To', adresse if l['reply'] == 'list' else (value(kopf, 'reply-to') or author).encode('ascii', 'ignore').decode())
+    setzen('Sender', adresse)
+    lokal, domain = adresse.split('@')
+    setzen('List-Id', '<%s.%s>' % (lokal, domain))
+    setzen('List-Post', '<mailto:%s>' % adresse)
+    setzen('Precedence', 'list')
+    abmelden = '<mailto:%s?subject=unsubscribe>' % l['contact']
+    if l['leave_url']:
+        summe = hmac.new(l['secret'].encode(), member.encode(), hashlib.sha256).hexdigest()[:32]
+        abmelden = '<%s&m=%s&s=%s>' % (l['leave_url'], urllib.parse.quote(member, safe=''), summe)
+        setzen('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click')
+    setzen('List-Unsubscribe', abmelden)
+    return b'\n'.join(neu)
+
+
+def throttle(adresse):
+    """Höchstens so viele Mails je Stunde. Schützt vor Schleifen, die niemand vorhersah."""
+    datei = os.path.join(STATE, 'list-' + hashlib.sha256(adresse.encode()).hexdigest()[:20])
+    jetzt = time.time()
+    try:
+        with open(datei) as f:
+            zeiten = [float(z) for z in f.read().split() if jetzt - float(z) < 3600]
+    except (OSError, ValueError):
+        zeiten = []
+    if len(zeiten) >= PER_HOUR:
+        return False
+    with open(datei, 'w') as f:
+        f.write(' '.join(map(str, zeiten + [jetzt])))
+    return True
+
+
+def main(envelope, adresse):
+    envelope, adresse = envelope.lower(), adresse.lower()
+    try:
+        with open(LISTS) as f:
+            l = json.load(f).get(adresse)
+    except (OSError, ValueError):
+        return EX_TEMPFAIL
+    if l is None:
+        print('Unknown mailing list.')
+        return EX_UNAVAILABLE
+    raw = sys.stdin.buffer.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        print('Message too large for this list.')
+        return EX_UNAVAILABLE
+    kopf, rest = split(raw)
+    lokal, domain = adresse.split('@')
+    # Automatische Antworten und schon verteilte Mails: still weg, sonst kreisen sie
+    if envelope in ('', '<>', 'mailer-daemon') or value(kopf, 'auto-submitted').lower() not in ('', 'no') or value(kopf, 'precedence').lower() in ('bulk', 'junk') \
+            or any(n == 'list-id' and ('<%s.%s>' % (lokal, domain)).encode() in z for n, z in kopf):
+        return 0
+    author = email.utils.parseaddr(value(kopf, 'from'))[1].lower()
+    grund = refuse(l, envelope, author)
+    if grund:
+        print(grund)
+        return EX_NOPERM
+    if not throttle(adresse):
+        print('Too many messages to this list, trying again later.')
+        return EX_TEMPFAIL
+    geschickt = 0
+    for member in l['members']:
+        r = subprocess.run([SENDMAIL, '-i', '-f', '%s-bounces@%s' % (lokal, domain), '--', member], input=build(l, kopf, member) + b'\n\n' + rest)
+        geschickt += r.returncode == 0
+    # Ging ein Teil hinaus, verdoppelte ein neuer Versuch alles
+    return 0 if geschickt or not l['members'] else EX_TEMPFAIL
+
+
+if __name__ == '__main__':
+    sys.exit(main(*sys.argv[1:3]) if len(sys.argv) == 3 else 64)

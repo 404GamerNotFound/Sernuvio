@@ -78,6 +78,8 @@ $antwort = match ($schritt) {
     })(),
     // Eigenes Zertifikat, damit HTTPS ohne Let's Encrypt geht
     'zertifikat' => json_encode(Sernuvio\Core\CertActions::upload($site($a), new Sernuvio\Core\CertManager(), (string) file_get_contents($b), ''), JSON_THROW_ON_ERROR),
+    'liste' => Sernuvio\Core\MailLists::save(0, ['domain_id' => (string) (new MailRepository())->findDomainByName(explode('@', $a)[1])['id'], 'local_part' => explode('@', $a)[0], 'title' => 'Team',
+        'contact' => $b, 'post' => 'members', 'reply' => 'sender', 'members' => $c, 'posters' => '']),
     'maillog' => json_encode(MailManager::log($a, null), JSON_THROW_ON_ERROR),
     'umbenennen' => json_encode(WebsiteRename::run($site($a), $b, true), JSON_THROW_ON_ERROR | JSON_PARTIAL_OUTPUT_ON_ERROR),
     'sichern' => (static function () use ($a): string {

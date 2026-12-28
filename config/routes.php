@@ -16,6 +16,7 @@ use Sernuvio\Controllers\DnsController;
 use Sernuvio\Controllers\FirewallController;
 use Sernuvio\Controllers\DnsDiagnosisController;
 use Sernuvio\Controllers\MailController;
+use Sernuvio\Controllers\MailListController;
 use Sernuvio\Controllers\MailboxPasswordController;
 use Sernuvio\Controllers\CertController;
 use Sernuvio\Controllers\ClusterLoginController;
@@ -552,6 +553,11 @@ $router->post('/mail/accounts/delete', [MailController::class, 'deleteAccount'])
 $router->post('/mail/accounts/vacation', [MailController::class, 'updateVacation']);
 $router->post('/mail/accounts/settings', [MailController::class, 'updateMailbox']);
 $router->post('/mail/accounts/fetch', [MailController::class, 'fetch']);
+$router->post('/mail/lists', [MailListController::class, 'save']);
+$router->post('/mail/lists/delete', [MailListController::class, 'delete']);
+// Abmeldelink einer Mailingliste: Die Prüfsumme in der Adresse ist der Nachweis
+$router->get('/list/leave', [MailListController::class, 'confirm'], auth: false);
+$router->post('/list/leave', [MailListController::class, 'leave'], auth: false, csrf: false);
 $router->post('/mail/aliases', [MailController::class, 'addAlias']);
 $router->post('/mail/aliases/delete', [MailController::class, 'deleteAlias']);
 // Für ein anderes Konto arbeiten. Wer für wen darf, prüft Auth::mayActFor() bei jeder Anfrage

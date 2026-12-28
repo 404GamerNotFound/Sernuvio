@@ -430,4 +430,5 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
         </div>
     </form>
 </div>
+<?php require __DIR__ . '/lists.php'; ?>
 <?php endif; ?>

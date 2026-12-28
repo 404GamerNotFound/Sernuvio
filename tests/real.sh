@@ -258,6 +258,15 @@ except Exception: print('offen')"; }
     hat "und wieder gelesen" Zahnarzt "$(dav "$ich" $oben/calendar/t.ics)"
     gleich "Fremde Kalender bleiben zu" 403 "$(panel mail dav.test zwei "Kennwort-$kw" >/dev/null; dav "zwei@dav.test:Kennwort-$kw" $oben/calendar/t.ics -o /dev/null -w '%{http_code}')"
 
+    echo "== Mailingliste"
+    hat "Liste angelegt" gespeichert "$(panel liste team@dav.test kal@dav.test 'kal@dav.test, zwei@dav.test')"
+    echo '<?php echo mail("team@dav.test", $_GET["t"], "Hallo alle", "From: " . $_GET["von"], "-f" . $_GET["von"]) ? "weg" : "nein";' > "$rb/liste.php"; chown "$(panel site b.test konto)" "$rb/liste.php"
+    gleich "Mail an die Liste" weg "$(seite b.test '/liste.php?t=AnAlle&von=zwei@dav.test')"
+    warte 30 "grep -rqs AnAlle /var/vmail/dav.test/zwei && grep -rqs AnAlle /var/vmail/dav.test/kal" && ok "Beide Mitglieder haben sie" || nein "Liste verteilt nicht" "$(postqueue -p; journalctl -t postfix/pipe -t postfix/lmtp -t postfix/smtpd -n 20 --no-pager)"
+    m="$(grep -rlis AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m")"
+    seite b.test '/liste.php?t=Fremd&von=fremd@b.test' >/dev/null; sleep 5
+    grep -rqs 'Hallo alle' /var/vmail/dav.test/kal && ! grep -rlis '^Subject: Fremd' /var/vmail/dav.test/zwei | grep -q . && ok "Fremde kommen nicht durch" || nein "Fremde schreiben an die Liste"
+
     echo "== HTTPS von selbst"
     warte 150 "panel site a.test auto_ssl_note | grep -q '|'"
     hat "Der Planer hat nachgesehen" "|a.test|" "$(panel site a.test auto_ssl_note)"

@@ -386,7 +386,7 @@ final class MailManager
             ];
         }
 
-        self::run(self::state($domains, self::withoutSuspended($repo->accounts()), $repo->aliases(), self::defaultSendLimit(), self::webLimit()));
+        self::run(self::state($domains, self::withoutSuspended($repo->accounts()), $repo->aliases(), self::defaultSendLimit(), self::webLimit()) + ['lists' => MailLists::state()]);
         SecuritySettings::save([self::APPLIED => self::wanted()]);
         MailSetup::refresh();
     }

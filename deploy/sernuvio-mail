@@ -22,6 +22,9 @@ const POSTFIX_LIMITS = '/etc/postfix/sernuvio_limits';
 const POLICY = '/usr/local/sbin/sernuvio-mail-policy';
 const SENDMAIL = '/usr/local/bin/sernuvio-sendmail';
 const GUARD = '/usr/local/sbin/sernuvio-mail-guard';
+const LISTER = '/usr/local/sbin/sernuvio-mail-list';
+const POSTFIX_LISTS = '/etc/postfix/sernuvio_lists.json';
+const POSTFIX_TRANSPORT = '/etc/postfix/sernuvio_transport';
 const POLICY_USER = 'sernuvio-mailpol';
 const POLICY_DIR = '/var/lib/sernuvio-mail';
 const RSPAMD_LOCAL = '/etc/rspamd/local.d';
@@ -560,6 +563,15 @@ function absichern(): bool
             $setzen[] = 'smtpd_data_restrictions = ' . ($alt === '' ? '' : $alt . ', ') . 'check_policy_service { unix:private/sernuvio-policy, timeout=10s, default_action=DUNNO }';
         }
     }
+    if (is_file(LISTER) && !is_link(LISTER) && fileowner(LISTER) === 0 && is_file(POSTFIX_TRANSPORT)) {
+        if (!str_contains(versuch(['postconf', '-M', 'sernuvio-list/unix'])[1], LISTER)) {
+            lauf(['postconf', '-M', 'sernuvio-list/unix=sernuvio-list unix - n n - 2 pipe flags=q user=' . POLICY_USER . ' argv=' . LISTER . ' ${sender} ${recipient}']);
+            $setzen[] = 'sernuvio-list_destination_recipient_limit = 1';
+        }
+        if (!str_contains($alt = $lesen('transport_maps'), POSTFIX_TRANSPORT)) {
+            $setzen[] = 'transport_maps = ' . ($alt === '' ? '' : $alt . ', ') . 'hash:' . POSTFIX_TRANSPORT;
+        }
+    }
     $setzen === [] || lauf(['postconf', '-e', ...$setzen]);
 
     return $setzen !== [];
@@ -905,6 +917,29 @@ foreach ((array) ($daten['aliases'] ?? []) as $a) {
     $aliase[$quelle] = $ziel;
 }
 
+// Mailinglisten: eigener Transport, die Adresse für Fehlermeldungen führt zum Ansprechpartner
+$listen = [];
+foreach ((array) ($daten['lists'] ?? []) as $l) {
+    $adresse = (string) ($l['address'] ?? '');
+    $mail = static fn (mixed $a): bool => is_string($a) && $a === strtolower($a) && strlen($a) <= 254 && filter_var($a, FILTER_VALIDATE_EMAIL) !== false;
+    $zurueck = str_replace('@', '-bounces@', $adresse);
+    if (!addressOk($adresse) || !isset($domains[explode('@', $adresse)[1]]) || isset($konten[$adresse]) || isset($aliase[$adresse]) || isset($konten[$zurueck]) || isset($aliase[$zurueck])) {
+        fail('Mailingliste nicht zulässig: ' . $adresse);
+    }
+    $mitglieder = array_values((array) ($l['members'] ?? []));
+    $schreiber = array_values((array) ($l['posters'] ?? []));
+    $url = (string) ($l['leave_url'] ?? '');
+    if (count($mitglieder) > 500 || count($schreiber) > 500 || array_filter([$l['contact'] ?? null, ...$mitglieder, ...$schreiber], static fn (mixed $a): bool => !$mail($a)) !== []
+        || in_array($adresse, $mitglieder, true) || !in_array($l['post'] ?? '', ['members', 'posters', 'all'], true) || !in_array($l['reply'] ?? '', ['sender', 'list'], true)
+        || !betreffOk((string) ($l['title'] ?? '')) || preg_match('/^[a-f0-9]{64}$/D', (string) ($l['secret'] ?? '')) !== 1
+        || ($url !== '' && preg_match('#^https://[A-Za-z0-9._:\[\]/-]+\?l=\d+$#D', $url) !== 1)) {
+        fail('Ungültige Mailingliste: ' . $adresse);
+    }
+    $listen[$adresse] = ['address' => $adresse, 'title' => (string) $l['title'], 'contact' => $l['contact'], 'post' => $l['post'], 'reply' => $l['reply'], 'members' => $mitglieder, 'posters' => $schreiber,
+        'secret' => $l['secret'], 'leave_url' => $url];
+    $aliase[$zurueck] = $l['contact'];
+}
+
 // Dateien für Postfix
 ksort($domains);
 ksort($konten);
@@ -927,10 +962,23 @@ foreach (array_keys($konten) as $adresse) {
         $zeilenKonten .= $adresse . " OK\n";
     }
 }
+$zeilenTransport = '';
+foreach (array_keys($listen) as $adresse) {
+    if ($domains[explode('@', $adresse)[1]]['weiter'] === '') {
+        $zeilenKonten .= $adresse . " OK\n";
+        $zeilenTransport .= $adresse . " sernuvio-list:\n";
+    }
+}
 // Postfix sucht zuerst nach der ganzen Adresse, dann nach @domain. Einzelne Aliase gewinnen also.
 $zeilenAliase = '';
 foreach ($aliase as $quelle => $ziel) {
     $zeilenAliase .= $quelle . ' ' . $ziel . "\n";
+}
+foreach (array_keys($listen) as $adresse) {
+    // Wie bei Postfächern: Ein Catch-All fängt die Adresse sonst weg
+    if (($d = $domains[explode('@', $adresse)[1]])['catch_all'] !== '' && $d['weiter'] === '') {
+        $zeilenAliase .= $adresse . ' ' . $adresse . "\n";
+    }
 }
 // Je Postfach höchstens eine Zeile: Weiterleitung (mit oder ohne Kopie) und, bei einem
 // Catch-All der Domain, der Selbst-Alias, sonst fängt der Catch-All auch die echten Postfächer.
@@ -962,6 +1010,10 @@ schreiben(POSTFIX_DOMAINS, $zeilenDomains, 0644);
 schreiben(POSTFIX_ALIAS_DOMAINS, $zeilenAliasDomains, 0644);
 schreiben(POSTFIX_MAILBOXES, $zeilenKonten, 0644);
 schreiben(POSTFIX_ALIASES, $zeilenAliase, 0644);
+if ($listen !== [] || is_file(POSTFIX_TRANSPORT)) {
+    schreiben(POSTFIX_TRANSPORT, $zeilenTransport, 0644);
+    lauf(['postmap', 'hash:' . POSTFIX_TRANSPORT]);
+}
 
 $zeilenAbsender = '';
 foreach (absender($domains, $jede, $aliase) as $quelle => $wer) {
@@ -1074,6 +1126,10 @@ lauf(['postmap', 'hash:' . POSTFIX_MAILBOXES]);
 lauf(['postmap', 'hash:' . POSTFIX_ALIASES]);
 lauf(['postmap', 'hash:' . POSTFIX_SENDER]);
 absichern();
+if ($listen !== [] || is_file(POSTFIX_LISTS)) {
+    // Erst nach absichern(): Das legt die Gruppe an. Mitglieder gehen sonst niemanden etwas an
+    schreiben(POSTFIX_LISTS, json_encode((object) $listen, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), 0640, posix_getgrnam(POLICY_USER) === false ? null : POLICY_USER);
+}
 webseitenLeiten();
 
 foreach (['postfix', 'dovecot', 'opendkim', 'rspamd'] as $dienst) {
