@@ -3534,9 +3534,25 @@ pruefe('Panel-Update von selbst: einmal je Nacht, höchstens dreimal, mit Meldun
     }
 });
 pruefe('Paket tauscht jeden installierten Helfer aus', static function (): void {
-    preg_match('/^HELFER=\(([^)]+)\)/m', (string) file_get_contents(__DIR__ . '/../install.sh'), $soll);
+    $install = (string) file_get_contents(__DIR__ . '/../install.sh');
+    preg_match('/^HELFER=\(([^)]+)\)/m', $install, $soll);
+    // Der Installer zählt die Zeilen der sudo-Regel gegen diese Liste und spielt sie sonst nicht ein
+    preg_match_all('#NOPASSWD: /usr/local/sbin/(\S+)#', (string) file_get_contents(__DIR__ . '/../deploy/sernuvio.sudoers'), $regeln);
+    $eigene = explode(' ', $soll[1]);
+    sort($eigene);
+    sort($regeln[1]);
+    gleich($regeln[1], $eigene, 'sudo-Regel und HELFER');
+    preg_match('/^HELFER_INTERN=\(([^)]+)\)/m', $install, $intern);
+    $soll[1] .= ' ' . $intern[1];
     preg_match('/^for helper in (.+); do/m', (string) file_get_contents(__DIR__ . '/../deploy/apply-release.sh'), $ist);
     gleich([], array_values(array_diff(explode(' ', $soll[1]), explode(' ', $ist[1]))));
+});
+pruefe('install.sh: jeder Schalter hat eine Vorgabe', static function (): void {
+    // Mit „set -u“ bricht eine fehlende Vorgabe die Einrichtung mittendrin ab
+    $install = (string) file_get_contents(__DIR__ . '/../install.sh');
+    preg_match_all('/\$\{?((?:MIT|OHNE)_[A-Z_]+)/', $install, $benutzt);
+    preg_match_all('/^((?:MIT|OHNE)_[A-Z_]+)=/m', $install, $gesetzt);
+    gleich([], array_values(array_diff(array_unique($benutzt[1]), $gesetzt[1])));
 });
 pruefe('lang: alle Sprachen haben dieselben Schlüssel', static function (): void {
     $de = array_keys(require __DIR__ . '/../lang/de.php');

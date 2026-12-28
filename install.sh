@@ -102,6 +102,8 @@ MIT_DOCKER=0
 MIT_VMS=0
 MIT_STEAM=0
 MIT_FTP=0
+MIT_KALENDER=1
+MIT_POSTGRES=0
 # Vorgabe: auf einem neuen Server ja, auf einem eingerichteten nur, wenn es dort schon läuft
 MIT_QUOTA=auto
 VM_PLATZ=""
@@ -880,7 +882,10 @@ paket_bekannt() {
         apt)
             # Ein virtuelles Paket hat "Candidate: (none)" und lässt sich
             # nicht installieren — das gilt hier als unbekannt.
-            apt-cache policy -- "$1" 2>/dev/null | grep -q '^  Candidate: [^(]'
+            # Erst lesen, dann suchen: „grep -q“ beendet apt-cache mitten im Schreiben, und mit pipefail hieße das „unbekannt“
+            local stand
+            stand="$(apt-cache policy "$1" 2>/dev/null)" || return 1
+            grep -qE '^ +Candidate: [^( ]' <<<"$stand"
             ;;
         dnf|yum)
             "$PM" info -q -- "$1" >/dev/null 2>&1
@@ -1205,8 +1210,10 @@ if [ -n "$WEBUSER" ]; then
     chmod 0644 /etc/sernuvio/web-user
 fi
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-mail-fetch sernuvio-mail-list sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp)
-for helfer in "${HELFER[@]}"; do
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp)
+# Diese ruft nie das Panel auf, sondern ein anderer Helfer oder Postfix: ohne sudo-Regel
+HELFER_INTERN=(sernuvio-mail-fetch sernuvio-mail-list)
+for helfer in "${HELFER[@]}" "${HELFER_INTERN[@]}"; do
     install -o root -g root -m 0755 "$PROJEKT/deploy/$helfer" "/usr/local/sbin/$helfer"
     ok "/usr/local/sbin/$helfer"
 done

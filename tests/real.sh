@@ -27,15 +27,19 @@ seite() { curl -sS --max-time 45 --resolve "$1:80:127.0.0.1" "http://$1${2:-/}" 
 warte() { local i; for ((i = 0; i < $1; i++)); do eval "$2" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 kw="$(openssl rand -hex 12)"
 ohne=--without-webmail; [ "$rolle" != erster ] || ohne=--without-usage-report
+# Die alte Version, von der aus aktualisiert wird, kennt neue Schalter nicht
+pg=--with-postgres; [ "$rolle" != update ] || pg=
 
 echo "== Einrichten"
 mkdir -p "$p"; cp -a "$quelle/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
 (composer dump-autoload --quiet || true) 2>/dev/null
 SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver="$web" --server-name=server.sernuvio.test --mysql-local --with-ftp \
-    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics --with-postgres $ohne --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
+    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics $pg $ohne --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
 echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
+# Ohne fertige Einrichtung wäre alles Weitere nur Folgefehler
+[ $code = 0 ] || exit 1
 [ "$rolle" = update ] || ! grep -q '✗' /var/log/install-test.log && ok "Installer ohne Fehlermeldung" || nein "Installer meldet Fehler" "$(grep -A6 '✗' /var/log/install-test.log)"
 webtest >/dev/null 2>&1 && ok "$web nimmt die Konfiguration an" || nein "$web" "$(webtest 2>&1)"
 

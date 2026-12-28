@@ -451,7 +451,7 @@ GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hi
 - **Grenze:** Ausgetauscht werden nur Helfer, die schon installiert sind. Die sudo-Regel erneuert jedes Update, auch `get.sh`; so lässt sich ein Server
   reparieren, dessen Panel keinen Helfer starten darf. Neue Helfer und Pakete bringt erst `sudo ./install.sh --web`.
   Ausnahme: `sernuvio-serverbackup`, `sernuvio-ftp` und `sernuvio-mail-policy` legt schon das Update an, weil sie sich beim Einrichten selbst holen, was fehlt.
-  Neue Helfer in `HELFER` (install.sh) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
+  Neue Helfer in `HELFER` (install.sh, mit Zeile in `sernuvio.sudoers`; was das Panel nie aufruft, in `HELFER_INTERN`) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
 - Abschalten: `allow_panel_update = 0` in `/etc/sernuvio/update.conf`.
 - Geprüft: Paketbau, Abruf, Unterschrift, falsches Paket, ältere Version, Anzeige. **Nicht geprüft:** der Lauf auf GitHub und das Einspielen als root.
 
