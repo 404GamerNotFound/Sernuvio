@@ -271,6 +271,12 @@ $router->post('/websites/{id}/sqlite/{db}/query', [SqliteController::class, 'que
 $router->post('/websites/{id}/sqlite/{db}/row', [SqliteController::class, 'saveRow'], admin: true);
 $router->post('/websites/{id}/sqlite/{db}/row/delete', [SqliteController::class, 'deleteRow'], admin: true);
 $router->post('/websites/{id}/sqlite/{db}/delete', [SqliteController::class, 'destroy'], admin: true);
+$router->post('/websites/{id}/postgres', [PostgresController::class, 'store']);
+foreach (['connection', 'password', 'import'] as $vorgang) {
+    $router->post('/postgres/{id}/' . $vorgang, [PostgresController::class, $vorgang]);
+}
+$router->post('/postgres/{id}/delete', [PostgresController::class, 'destroy']);
+$router->get('/postgres/{id}/export', [PostgresController::class, 'export']);
 $router->post('/databases/{id}/phpmyadmin', [DatabaseController::class, 'phpMyAdmin'], admin: true);
 $router->get('/databases/{id}/export', [DatabaseController::class, 'export'], admin: true);
 $router->post('/databases/{id}/import', [DatabaseController::class, 'import'], admin: true);

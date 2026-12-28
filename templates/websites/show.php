@@ -743,6 +743,7 @@ WebsiteNav::publish($website, $nav);
     <?php elseif ($hostedDbActive): ?>
         <div class="tab-pane show active" id="sv-hosted-databases">
             <?= View::partial('databases/hosted', $hosted) ?>
+            <?php if (($pg = \Sernuvio\Controllers\PostgresController::panel($website)) !== null): ?><?= View::partial('databases/postgres', ['pg' => $pg]) ?><?php endif; ?>
             <?php if ($localTools && $databases !== []): ?>
                 <details class="mt-3">
                     <summary><?= e(t('hosting.database_advanced')) ?></summary>
@@ -931,6 +932,7 @@ WebsiteNav::publish($website, $nav);
                 'prefix' => $dbPrefix,
                 'userHost' => $dbUserHost,
             ]) ?>
+            <?php if (($pg = \Sernuvio\Controllers\PostgresController::panel($website)) !== null): ?><?= View::partial('databases/postgres', ['pg' => $pg]) ?><?php endif; ?>
         </div>
     <?php endif; ?>
 

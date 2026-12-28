@@ -32,7 +32,7 @@ echo "== Einrichten"
 mkdir -p "$p"; cp -a "$quelle/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
 (composer dump-autoload --quiet || true) 2>/dev/null
 SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver="$web" --server-name=server.sernuvio.test --mysql-local --with-ftp \
-    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics $ohne --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
+    --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics --with-postgres $ohne --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
 echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
@@ -131,6 +131,20 @@ elif [ "$rolle" = erster ]; then
     hat "k.test antwortet" k.test "$(seite k.test)"
     s="$(api POST "/websites/$(panel site k.test id)/databases" '{"kind":"mysql","name":"shop"}')"
     gleich "Datenbank samt Zugang" 1 "$(MYSQL_PWD="$(feld data.password <<<"$s")" mysql -h 127.0.0.1 -u "$(feld data.username <<<"$s")" "$(feld data.name <<<"$s")" -Nse 'SELECT 1' 2>&1)"
+
+    echo "== PostgreSQL"
+    ai="$(panel site a.test id)"; form "/websites/$ai/postgres" name=pgeins >/dev/null
+    pg() { panel pg "$1" "$2"; }
+    gleich "Datenbank angelegt" ok "$(pg sv_pgeins "CREATE TABLE t (w text); INSERT INTO t VALUES ('Größe pg');")"
+    form "/websites/$(panel site b.test id)/postgres" name=pgzwei >/dev/null
+    hat "Fremde Datenbank bleibt zu" 'permission denied' "$(panel pgfremd sv_pgeins sv_pgzwei)"
+    echo "<?php try { \$d = new PDO('$(panel pgdsn sv_pgeins)'); echo \$d->query('SELECT w FROM t')->fetchColumn(); } catch (Throwable \$e) { echo \$e->getMessage(); }" > "$ra/pg.php"; chown "$ka" "$ra/pg.php"
+    gleich "PHP der Webseite kommt heran" 'Größe pg' "$(seite a.test /pg.php)"
+    curl -ks -b "$k" "https://127.0.0.1:8443/postgres/1/export" > /tmp/pg.sql; hat "Export" 'Größe pg' "$(cat /tmp/pg.sql)"
+    cp /tmp/pg.sql /tmp/pg-einspielen.sql; chown sernuvio /tmp/pg-einspielen.sql; pg sv_pgeins 'DROP TABLE t;' >/dev/null
+    gleich "Import" ok "$(panel pgimport sv_pgeins /tmp/pg-einspielen.sql)"; hat "Inhalt wieder da" 'Größe pg' "$(seite a.test /pg.php)"
+    printf 'SELECT 1;\n\\! touch /tmp/pg-ausbruch\n' > /tmp/boese.sql; chown sernuvio /tmp/boese.sql; s="$(panel pgimport sv_pgeins /tmp/boese.sql)"
+    [ -e /tmp/pg-ausbruch ] && nein "SQL-Datei startet Programme" "$s" || hat "SQL-Datei startet keine Programme" restrict "$s"
 
     echo "== Grenzen je Webseite"
     kk="$(panel site k.test konto)"; rk="$(panel site k.test document_root)"; cg="/sys/fs/cgroup/sernuvio.slice/sernuvio-$kk.slice"
@@ -282,6 +296,7 @@ except Exception: print('offen')"; }
     echo "== Löschen"
     kb="$(panel site b.test konto)"; panel loeschen b.test > /tmp/loe
     id "$kb" >/dev/null 2>&1 && nein "Konto von b.test noch da" "$(cat /tmp/loe)" || ok "Konto weg"
+    runuser -u postgres -- psql -Atc "SELECT datname FROM pg_database; SELECT rolname FROM pg_roles" | grep -q pgzwei && nein "PostgreSQL von b.test noch da" || ok "PostgreSQL weg"
     [ -e "$rb" ] && nein "Dateien von b.test noch da" "$(cat /tmp/loe)" || ok "Dateien weg"
     mysql -N -e "SHOW DATABASES LIKE 'sv\\_zwei'" | grep -q . && nein "Datenbank noch da" || ok "Datenbank weg"
 else
@@ -297,6 +312,7 @@ else
         hat "$d antwortet" "Inhalt von $n" "$(seite $d)"
         gleich "$d: PHP als eigenes Konto" "$(id -u "$(panel site $d konto)" 2>&1)" "$(seite $d /wer.php | awk '{print $NF}')"
     done
+    gleich "PostgreSQL samt Umlaut" 'Größe pg' "$(seite a.test /pg.php)"
     gleich "Datenbank samt Umlaut" 'Größe eins' "$(mysql --default-character-set=utf8mb4 -N -e 'SELECT w FROM sv_eins.t' 2>&1)"
     grep -rqs 'Test eins0' /var/vmail/a.test/post && ok "Mails sind da" || nein "Mails fehlen" "$(ls -laR /var/vmail 2>&1 | head -n 20)"
     doveadm auth test post@a.test "$(cat "$ueber/postfach")" >/tmp/da 2>&1 && ok "Postfach nimmt das alte Kennwort" || nein "Anmeldung am Postfach" "$(cat /tmp/da)"

@@ -1699,6 +1699,30 @@ pruefe('API: Routen, Methoden und Schreibrechte', static function (): void {
         wahr(str_contains($mcp, "'" . $werkzeug . "'"), 'MCP-Werkzeug ' . $werkzeug);
     }
 });
+pruefe('PostgreSQL: fremde SQL-Dateien können keine Befehle von psql ausführen', static function (): void {
+    $lauf = static function (string $inhalt): string {
+        [$a, $b] = [tempnam(sys_get_temp_dir(), 'sv'), tempnam(sys_get_temp_dir(), 'sv')];
+        file_put_contents($a, $inhalt);
+        try {
+            Sernuvio\Core\Postgres::guard($a, $b, 'wort');
+
+            return (string) file_get_contents($b);
+        } finally {
+            unlink($a);
+            unlink($b);
+        }
+    };
+    gleich("\\restrict wort\nSELECT 1;\n\\! id\n", $lauf("SELECT 1;\n\\! id\n"), 'lehnt psql selbst ab');
+    gleich("\\restrict wort\n--\n-- Dump\nCREATE TABLE t();\n", $lauf("--\n-- Dump\n\\restrict Abc1\nCREATE TABLE t();\n\\unrestrict Abc1\n"), 'Klammer von pg_dump fällt weg');
+    gleich("\\restrict wort\nSELECT 1;\n\\unrestrict x\n\\restrict y\n", $lauf("SELECT 1;\n\\unrestrict x\n\\restrict y\n"), 'später nicht mehr');
+    $weg = '';
+    try {
+        $lauf('PGDMP123');
+    } catch (RuntimeException $e) {
+        $weg = $e->getMessage();
+    }
+    gleich(t('pg.plain_only'), $weg);
+});
 pruefe('Weitere Nameserver und DNSSEC', static function (): void {
     $z = static fn (string $name, string $typ, string ...$werte): array => ['name' => $name, 'type' => $typ, 'ttl' => 3600, 'records' => array_map(static fn (string $w): array => ['content' => $w, 'disabled' => false], $werte)];
     $zone = [$z('example.com.', 'NS', 'ns1.example.com.')];

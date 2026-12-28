@@ -41,6 +41,7 @@ final class WebSetup
             'dns_anyway' => false,
             // Stellt das Netz des Servers um und wird nicht überall gebraucht: nur auf Wunsch
             'docker' => false,
+            'postgres' => false,
             'vms' => false,
             'steam' => false,
             'ftp' => false,
@@ -136,6 +137,7 @@ final class WebSetup
                 }
             }
             $answers['docker'] = $an('docker');
+            $answers['postgres'] = $an('postgres');
             $answers['vms'] = $an('vms');
             $answers['steam'] = $an('steam');
             $answers['ftp'] = $an('ftp');
@@ -343,6 +345,9 @@ final class WebSetup
             if (!($a[$feld] ?? true)) {
                 $aus[] = $schalter;
             }
+        }
+        if ($a['postgres'] ?? false) {
+            $aus[] = '--with-postgres';
         }
         if ($a['docker'] ?? false) {
             $aus[] = '--with-docker';

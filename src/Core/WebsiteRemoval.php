@@ -48,6 +48,11 @@ final class WebsiteRemoval
             (new MysqlManager())->connection();
         }
 
+        $postgres = (new \Sernuvio\Repositories\PostgresRepository())->forWebsite($id);
+        if ($postgres !== [] && ($grund = Postgres::problem()) !== null) {
+            throw new RuntimeException($grund);
+        }
+
         NodeApps::retire($site);
         PhpApp::retire($site);
         DockerApps::retire($site);
@@ -60,6 +65,7 @@ final class WebsiteRemoval
         foreach ($datenbanken as $datenbank) {
             self::dropDatabase($datenbank);
         }
+        array_map(Postgres::drop(...), $postgres);
 
         $rest = [];
         $versuch = static function (string $was, callable $tun) use (&$rest): void {

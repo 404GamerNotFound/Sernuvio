@@ -102,6 +102,7 @@ final class AppBridge
         '/websites/{id}/databases', '/websites/{id}/sqlite-databases', '/websites/{id}/sqlite/{db}/delete',
         '/websites/{id}/sqlite/{db}/query', '/websites/{id}/sqlite/{db}/row', '/websites/{id}/sqlite/{db}/row/delete',
         '/websites/{id}/hosting/databases',
+        '/websites/{id}/postgres', '/postgres/{id}/connection', '/postgres/{id}/password', '/postgres/{id}/delete',
         '/databases/{id}/import', '/databases/{id}/delete', '/databases/{id}/users',
         '/databases/users/{userId}/reveal', '/databases/users/{userId}/password', '/databases/users/{userId}/delete',
         '/websites/{id}/files/upload', '/websites/{id}/hosting/files',
@@ -179,7 +180,7 @@ final class AppBridge
         '/websites/{id}/files/download', '/websites/{id}/hosting/download',
         '/websites/{id}/backups/{backup}/download', '/websites/{id}/hosting/backups/{backup}/download',
         '/websites/{id}/logs/rotated', '/websites/{id}/hosting/logs/rotated',
-        '/websites/{id}/sqlite/{db}/download', '/databases/{id}/export',
+        '/websites/{id}/sqlite/{db}/download', '/databases/{id}/export', '/postgres/{id}/export',
     ];
 
     private static bool $active = false;

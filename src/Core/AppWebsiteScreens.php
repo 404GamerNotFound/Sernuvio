@@ -412,7 +412,21 @@ trait AppWebsiteScreens
             ]),
             ...$abschnitte,
             self::section('SQLite', $sqlite),
+            self::postgres($w),
         ], subtitle: (string) $w['domain']);
+    }
+
+    private static function postgres(array $w): ?array
+    {
+        $pg = \Sernuvio\Controllers\PostgresController::panel($w);
+
+        return $pg === null ? null : self::section('PostgreSQL', array_map(static fn (array $z): array => self::item((string) $z['name'], $z['size'] === null ? '' : bytes_text((int) $z['size']), actions: [
+            self::act(t('db.connection_info'), '/postgres/' . (int) $z['id'] . '/connection', icon: 'eye'),
+            self::act(t('db.new_password'), '/postgres/' . (int) $z['id'] . '/password', confirm: t('db.password_confirm'), icon: 'key'),
+            self::download(t('db.export'), '/postgres/' . (int) $z['id'] . '/export'),
+            self::act(t('common.delete'), '/postgres/' . (int) $z['id'] . '/delete', [], [self::field('confirm', t('db.name'), hint: t('db.delete_typed', ['name' => (string) $z['name']]), required: true)],
+                destructive: true, icon: 'delete'),
+        ], icon: 'database'), $pg['rows']), t('pg.create_hint'), self::act(t('db.create_button'), '/websites/' . (int) $w['id'] . '/postgres', [], [self::field('name', t('db.name'), required: true)]));
     }
 
     private static function hostedDatabases(array $d): array

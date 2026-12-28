@@ -39,6 +39,7 @@ final class BackupManager
 
     private const MANIFEST = 'manifest.json';
     private const DB_DIR = 'databases';
+    private const PG_DIR = 'postgres';
     private const MAIL_DIR = 'mail';
 
     /** Höchstens so viele Pfade auf einmal zurückholen. */
@@ -335,7 +336,7 @@ final class BackupManager
         $ordner = !$dateien ? '' : ($releaseBase === null ? basename($docroot) : substr($docroot, strlen($releaseBase) + 1));
         $shared = $dateien && $releaseBase !== null && is_dir($releaseBase . '/shared')
             && !is_link($releaseBase . '/shared');
-        if ($dateien && ($ordner === '' || $ordner === self::DB_DIR || $ordner === self::MANIFEST || $ordner === self::MAIL_DIR)) {
+        if ($dateien && ($ordner === '' || $ordner === self::DB_DIR || $ordner === self::MANIFEST || $ordner === self::MAIL_DIR || $ordner === self::PG_DIR)) {
             return $this->fehler(t('msg.das_dokumentenverzeichnis_heisst_wie_ein_e', ['v1' => $ordner]));
         }
 
@@ -359,6 +360,20 @@ final class BackupManager
                         'Abzug fehlgeschlagen: ' . implode(', ', $ergebnis['failed']) . "\n"
                         . implode("\n", $meldungen)
                     );
+                }
+            }
+
+            // PostgreSQL dieser Webseite; Kopien und Spiegel nehmen es nicht mit
+            $postgres = [];
+            if (in_array('databases', $scope, true) && !$mirror && !$websiteCopy) {
+                foreach ((new \Sernuvio\Repositories\PostgresRepository())->forWebsite($websiteId) as $db) {
+                    $this->ensure($arbeit . '/' . self::PG_DIR, 0700);
+                    try {
+                        Postgres::dump($db, $arbeit . '/' . self::PG_DIR . '/' . $db['name'] . '.sql');
+                    } catch (RuntimeException $e) {
+                        return $this->fehler('Abzug fehlgeschlagen: ' . $e->getMessage());
+                    }
+                    $postgres[] = (string) $db['name'];
                 }
             }
 
@@ -397,6 +412,7 @@ final class BackupManager
                 'document_root' => $docroot,
                 'files_dir' => $ordner,
                 'databases' => $gesichert,
+                'postgres' => $postgres,
                 'scope' => $scope,
                 'mail_domains' => $mailDomains,
             ];
@@ -429,6 +445,9 @@ final class BackupManager
             $args = array_merge($args, ['-C', $arbeit, self::MANIFEST, self::DB_DIR]);
             if ($mailDomains !== []) {
                 $args[] = self::MAIL_DIR;
+            }
+            if ($postgres !== []) {
+                $args[] = self::PG_DIR;
             }
 
             if ($dateien) {
@@ -799,7 +818,11 @@ final class BackupManager
             }
 
             if (in_array('databases', $scope, true)) {
-                $meldungen[] = $this->restoreDatabases($arbeit, $manifest, $erlaubteDatenbanken, $nurDatenbanken);
+                $postgres = $nurDatenbanken === null ? glob($arbeit . '/' . self::PG_DIR . '/*.sql') ?: [] : [];
+                if ($postgres === [] || (array) ($manifest['databases'] ?? []) !== []) {
+                    $meldungen[] = $this->restoreDatabases($arbeit, $manifest, $erlaubteDatenbanken, $nurDatenbanken);
+                }
+                $meldungen[] = $this->restorePostgres($websiteId, $postgres);
             }
 
             if (in_array('mail', $scope, true)) {
@@ -1178,6 +1201,31 @@ final class BackupManager
         // ist: sonst stünde "Fertig" da, obwohl nichts passiert ist.
         if ($fertig === []) {
             array_unshift($zeilen, t('msg.fehler_es_wurde_keine_datenbank_eingespiel'));
+        }
+
+        return implode("\n", $zeilen);
+    }
+
+    /** Wie bei MySQL nur in Datenbanken, die heute noch zur Webseite gehören. @param list<string> $dateien */
+    private function restorePostgres(int $websiteId, array $dateien): string
+    {
+        $eigene = array_column((new \Sernuvio\Repositories\PostgresRepository())->forWebsite($websiteId), null, 'name');
+        $zeilen = $fertig = [];
+        foreach ($dateien as $datei) {
+            $name = basename($datei, '.sql');
+            if (!isset($eigene[$name])) {
+                $zeilen[] = t('msg.uebersprungen_gehoert_nicht_mehr_zu_dieser', ['v1' => $name]);
+                continue;
+            }
+            try {
+                Postgres::import($eigene[$name], $datei);
+                $fertig[] = $name;
+            } catch (RuntimeException $e) {
+                $zeilen[] = t('msg.fehler_beim_einspielen', ['v1' => $name . ': ' . $e->getMessage()]);
+            }
+        }
+        if ($fertig !== []) {
+            array_unshift($zeilen, 'PostgreSQL: ' . implode(', ', $fertig) . '.');
         }
 
         return implode("\n", $zeilen);

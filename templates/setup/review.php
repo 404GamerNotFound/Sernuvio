@@ -26,6 +26,7 @@ $gruppen = [
         'setup.service_steam' => $a['steam'] ? $ja() : $nein,
         'setup.service_ftp' => $a['ftp'] ? $ja() : $nein,
         'setup.service_disk_quota' => $a['disk_quota'] ? $ja() : $nein,
+        'setup.service_postgres' => $a['postgres'] ? $ja() : $nein,
         'setup.service_docker' => $a['docker'] ? $ja() : $nein,
         'setup.service_hardening' => $a['hardening'] ? $ja() : $nein,
         'setup.service_auto_updates' => $a['auto_updates'] ? $ja() : $nein,

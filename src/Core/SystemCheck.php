@@ -102,6 +102,7 @@ final class SystemCheck
                 $this->checkDns(),
                 $this->checkMail(),
                 $this->checkWebmail(),
+                ...(Postgres::enabled() ? [$this->checkPostgres()] : []),
                 $this->checkUrl(),
                 $this->checkAnalytics(),
                 ...Plugins::checks(),
@@ -601,6 +602,13 @@ final class SystemCheck
         } catch (\Throwable $fehler) {
             return $this->result('analytics', t('msg.statistik'), self::WARN, t('msg.matomo_antwortet_nicht'), $fehler->getMessage());
         }
+    }
+
+    private function checkPostgres(): array
+    {
+        $grund = Postgres::problem();
+
+        return $this->result('postgres', 'PostgreSQL', $grund === null ? self::OK : self::FAIL, $grund ?? Postgres::server()['host'] . ':' . Postgres::server()['port'], '');
     }
 
     /** Webmail: Roundcube installiert, Pool-Socket da. */

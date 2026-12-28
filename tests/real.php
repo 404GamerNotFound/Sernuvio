@@ -8,7 +8,7 @@ if (PHP_SAPI !== 'cli' || getenv('SERNUVIO_REAL_TEST') !== 'wegwerfserver') {
 }
 require dirname(__DIR__) . '/vendor/autoload.php';
 
-use Sernuvio\Core\{App, Auth, Crypto, FtpAccounts, MailActions, MailManager, MovePackage, PackageJobs, ServerBackup, SiteIsolation, WebsiteRemoval, WebsiteRename};
+use Sernuvio\Core\{App, Auth, Crypto, FtpAccounts, MailActions, MailManager, MovePackage, PackageJobs, Postgres, ServerBackup, SiteIsolation, WebsiteRemoval, WebsiteRename};
 use Sernuvio\Repositories\{DatabaseRepository, MailRepository, UserRepository, WebsiteRepository};
 
 App::init(dirname(__DIR__));
@@ -18,7 +18,27 @@ $admin !== null && Auth::actAs($admin);
 [$schritt, $a, $b, $c] = array_slice($argv, 1) + ['', '', '', ''];
 $site = static fn (string $domain): array => $sites->findByDomain($domain) ?? throw new RuntimeException($domain . ' fehlt');
 
+$pg = static fn (string $name): array => (new PDO('sqlite:storage/sernuvio.sqlite'))->query('SELECT * FROM site_postgres WHERE name = ' . "'$name'")->fetch(PDO::FETCH_ASSOC);
+$psql = static function (string $rolle, string $db, string $sql) use ($pg): string {
+    $s = Postgres::server();
+    $r = Sernuvio\Core\ProcessRunner::run(['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-h', $s['host'], '-p', (string) $s['port'], '-U', $rolle, $db], null,
+        ['PATH' => '/usr/bin:/bin', 'PGPASSWORD' => Postgres::secret($pg($rolle))], 30, 65536, 'psql', $sql);
+
+    return $r['code'] === 0 ? (trim($r['output']) ?: 'ok') : $r['output'];
+};
 $antwort = match ($schritt) {
+    'pg' => $psql($a, $a, $b),
+    'pgfremd' => $psql($b, $a, 'SELECT 1;'),
+    'pgdsn' => sprintf('pgsql:host=%s;port=%d;dbname=%s;user=%s;password=%s', Postgres::server()['host'], Postgres::server()['port'], $a, $a, Postgres::secret($pg($a))),
+    'pgimport' => (static function () use ($pg, $a, $b): string {
+        try {
+            Postgres::import($pg($a), $b);
+
+            return 'ok';
+        } catch (RuntimeException $e) {
+            return $e->getMessage();
+        }
+    })(),
     // Eine Angabe zu einer Webseite: root, id oder konto
     'site' => $b === 'konto' ? SiteIsolation::account($site($a)) : (string) $site($a)[$b],
     'isoliert' => SiteIsolation::enabled($site($a)) ? 'ja' : 'nein',

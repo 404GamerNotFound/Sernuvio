@@ -610,6 +610,7 @@ final class SetupServer
             'vms' => is_file('/etc/sernuvio/vm.ini'),
             'steam' => is_file('/etc/sernuvio/steam.ini'),
             'ftp' => is_file('/etc/sernuvio/ftp.ini'),
+            'postgres' => is_file('/etc/sernuvio/postgres.json'),
             'docker' => is_file('/usr/bin/docker') && preg_match('/^(apps|images)\h*=\h*\S/m', $lies('/etc/sernuvio/docker.ini')) === 1,
             'game_panel' => $spiele !== '', 'game_node' => $spiele !== '' && $wings !== '',
         ];

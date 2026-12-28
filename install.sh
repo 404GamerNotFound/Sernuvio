@@ -178,6 +178,7 @@ Sernuvio — Einrichtung
   --game-panel-host=…      Hostname des Panels (eigene Domain, DNS vorher setzen)
   --game-panel-email=…     E-Mail für das Panel-Konto und das Zertifikat
   --with-game-node         Spielhost einrichten: Docker und Wings
+  --with-postgres          PostgreSQL für die Webseiten, neben MySQL/MariaDB
   --with-docker            Docker für Webseiten: fertige Apps hinter einer Domain
   --with-vms               Virtuelle Maschinen und Container mit Incus (Debian ab 13, Ubuntu ab 24.04)
   --vm-size=GB             Speicherplatz für die Maschinen (Vorgabe: 60 % des freien Platzes)
@@ -285,6 +286,7 @@ for arg in "$@"; do
         --without-calendar)  MIT_KALENDER=0 ;;
         --without-analytics) MIT_ANALYTICS=0 ;;
         --with-docker)       MIT_DOCKER=1 ;;
+        --with-postgres)     MIT_POSTGRES=1 ;;
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
         --without-auto-updates) HD_AUTO_UPDATES=0 ;;
         --without-usage-report) OHNE_MELDUNG=1 ;;
@@ -2648,6 +2650,13 @@ if [ "$MIT_DNS" -eq 1 ] || [ "$MIT_MAIL" -eq 1 ]; then
         . "$PROJEKT/deploy/calendar.sh"
         kalender_einrichten || true
     fi
+fi
+
+# Einmal eingerichtet, bleibt es dabei: neue PHP-Versionen bekommen so die Erweiterung
+if [ "$MIT_POSTGRES" -eq 1 ] || [ -e /etc/sernuvio/postgres.json ]; then
+    # shellcheck source=deploy/postgres.sh
+    . "$PROJEKT/deploy/postgres.sh"
+    pg_einrichten || true
 fi
 
 # Statistik nach dem vHost der Oberfläche: Matomo hängt sich dort unter /analytics/ ein

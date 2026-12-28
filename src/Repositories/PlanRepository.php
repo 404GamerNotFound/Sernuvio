@@ -151,6 +151,7 @@ final class PlanRepository extends Repository
                 COUNT(*) AS websites,
                 COALESCE(SUM(
                     (SELECT COUNT(*) FROM hosted_database_requests h WHERE h.website_id = w.id)
+                    + (SELECT COUNT(*) FROM site_postgres p WHERE p.website_id = w.id)
                     + (SELECT COUNT(*) FROM site_databases d WHERE d.website_id = w.id AND NOT EXISTS
                         (SELECT 1 FROM hosted_database_requests h WHERE h.website_id = w.id
                             AND h.kind = \'mysql\' AND h.resource = d.name))

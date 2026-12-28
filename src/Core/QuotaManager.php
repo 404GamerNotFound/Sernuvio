@@ -105,10 +105,11 @@ final class QuotaManager
             'backups' => (int) ($gemessen['backup_bytes'] ?? 0),
             'traffic' => (int) $traffic['bytes'],
             'requests' => (int) $traffic['requests'],
-            'db_count' => HostedSite::validKey($website['hosting_key'] ?? null)
+            'db_count' => (HostedSite::validKey($website['hosting_key'] ?? null)
                 ? HostedDatabases::count($website)
                 : (new DatabaseRepository())->countForWebsite($id) + count(WebsiteSqlite::managed($website))
-                    + (WebsiteSqlite::info((string) $website['domain']) === null ? 0 : 1),
+                    + (WebsiteSqlite::info((string) $website['domain']) === null ? 0 : 1))
+                + (new \Sernuvio\Repositories\PostgresRepository())->count($id),
             'credentials' => (new CredentialRepository())->countForWebsite($id),
             'tasks' => (new CronRepository())->countForWebsite($id),
             'measured_at' => $gemessen['measured_at'] ?? null,
@@ -369,6 +370,13 @@ final class QuotaManager
     }
 
     private function measureDatabases(int $websiteId): int
+    {
+        $eigene = Postgres::enabled() ? array_column((new \Sernuvio\Repositories\PostgresRepository())->forWebsite($websiteId), 'name') : [];
+
+        return $this->measureMysql($websiteId) + ($eigene === [] ? 0 : (int) array_sum(array_intersect_key(Postgres::sizes(), array_flip($eigene))));
+    }
+
+    private function measureMysql(int $websiteId): int
     {
         if (!MysqlManager::isEnabled()) {
             return 0;
