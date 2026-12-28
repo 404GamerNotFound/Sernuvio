@@ -4454,6 +4454,7 @@ MCP-Werkzeug `diagnose_dns`. Bewusst ohne die Funktion „dns“: gelesen wird n
 - **Weitere Nameserver** (`Core\DnsSecondary`, nur Administratoren, Liste in `panel_settings`): Zonen werden „Master“, die eingetragenen Adressen dürfen sie holen (AXFR) und bekommen Bescheid, der NS-Eintrag
   kommt dazu. Den zweiten Server richtet `deploy/dns-secondary.sh` ein, eine Datei ohne den Rest von Sernuvio; ein Anbieter mit „Secondary DNS“ geht ebenso. Gelöschte Zonen räumt er täglich ab, erst beim
   zweiten Mal, und nie, wenn der Hauptserver schweigt.
+- `tick()` (Planer) gibt nach jeder Änderung noch dreimal Bescheid: Der erste kommt oft an, während PowerDNS die alte Seriennummer noch zwischenspeichert, und der andere Server fragte sonst erst nach Stunden wieder.
 - **DNSSEC** (`Core\Dnssec`): Schalter je Zone, PowerDNS unterschreibt. Die Seite zeigt DS und DNSKEY für den Registrar und vergleicht mit dem, was dort steht. **Ausschalten ist gesperrt, solange oben ein DS steht.**
 - Beides braucht einen Lauf von `install.sh` ab 0.35 (`primary`, `gsqlite3-dnssec`).
 

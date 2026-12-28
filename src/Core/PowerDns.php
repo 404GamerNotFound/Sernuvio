@@ -45,12 +45,20 @@ final class PowerDns
     /** @return list<string> Zonennamen mit Punkt am Ende */
     public function zones(): array
     {
+        return array_keys($this->states());
+    }
+
+    /** @return array<string, string> Zone => Seriennummer und DNSSEC; ändert sich bei jeder Änderung */
+    public function states(): array
+    {
         $namen = [];
         foreach ($this->request('GET', '/zones') as $zone) {
-            $namen[] = (string) ($zone['name'] ?? '');
+            $namen[(string) ($zone['name'] ?? '')] = (int) ($zone['serial'] ?? 0) . (($zone['dnssec'] ?? false) === true ? 's' : '');
         }
 
-        return array_values(array_filter($namen, static fn (string $n): bool => $n !== ''));
+        unset($namen['']);
+
+        return $namen;
     }
 
     /** @return list<array<string, mixed>> RRsets der Zone */

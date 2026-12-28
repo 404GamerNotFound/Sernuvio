@@ -115,11 +115,9 @@ elif [ "$rolle" = erster ]; then
     gleich "Adresse des zweiten eingetragen" 127.0.0.2 "$(dig +short A ns2.zone.test @127.0.0.1)"
     form /dns/records zone=zone.test. type=TXT name=neu content=hallo ttl=60 >/dev/null
     warte 90 "dig +short TXT neu.zone.test @127.0.0.2 | grep -q hallo" && ok "Änderungen folgen" || nein "Änderung fehlt beim zweiten" "$(tail -n 25 $sek/log)"
-    # Kommt die nächste Änderung in derselben Sekunde, geht der Bescheid an den zweiten unter; der gleicht dann erst nach drei Stunden ab
-    sleep 5
     form /dns/dnssec zone=zone.test. enable=1 >/dev/null
     warte 5 "dig +dnssec A ns2.zone.test @127.0.0.1 | grep -q RRSIG" && ok "DNSSEC unterschreibt" || nein "DNSSEC" "$(meldung /dns; journalctl -u pdns -n 15 --no-pager)"
-    warte 90 "dig +dnssec A ns2.zone.test @127.0.0.2 | grep -q RRSIG" && ok "auch beim zweiten" || nein "Unterschriften fehlen beim zweiten" "$(dig +dnssec SOA zone.test @127.0.0.1; dig +dnssec SOA zone.test @127.0.0.2; meldung "/dns?zone=zone.test."; tail -n 8 $sek/log; journalctl -u pdns -n 25 --no-pager; pdnsutil show-zone zone.test)"
+    warte 200 "dig +dnssec A ns2.zone.test @127.0.0.2 | grep -q RRSIG" && ok "auch beim zweiten" || nein "Unterschriften fehlen beim zweiten" "$(dig +dnssec SOA zone.test @127.0.0.1; dig +dnssec SOA zone.test @127.0.0.2; meldung "/dns?zone=zone.test."; tail -n 8 $sek/log; journalctl -u pdns -n 25 --no-pager; pdnsutil show-zone zone.test)"
     hat "DS für den Registrar" 'DS ' "$(curl -ks -b "$k" 'https://127.0.0.1:8443/dns?zone=zone.test.')"
     form /dns/dnssec zone=zone.test. enable=0 >/dev/null; case "$(dig +dnssec A ns2.zone.test @127.0.0.1)" in *RRSIG*) nein "DNSSEC bleibt an" "$(meldung /dns)" ;; *) ok "DNSSEC wieder aus" ;; esac
     form /dns/zones/delete zone=zone.test. >/dev/null; for i in 1 2; do SVDS_TEST_DIR=$sek bash "$hier/deploy/dns-secondary.sh" --clean; done
@@ -269,7 +267,7 @@ except Exception: print('offen')"; }
     echo '<?php echo mail("team@dav.test", $_GET["t"], "Hallo alle", "From: " . $_GET["von"], "-f" . $_GET["von"]) ? "weg" : "nein";' > "$rb/liste.php"; chown "$(panel site b.test konto)" "$rb/liste.php"
     gleich "Mail an die Liste" weg "$(seite b.test '/liste.php?t=AnAlle&von=zwei@dav.test')"
     warte 30 "grep -rqs AnAlle /var/vmail/dav.test/zwei && grep -rqs AnAlle /var/vmail/dav.test/kal" && ok "Beide Mitglieder haben sie" || nein "Liste verteilt nicht" "$(postqueue -p; journalctl -t postfix/pipe -t postfix/lmtp -t postfix/smtpd -n 20 --no-pager)"
-    m="$(grep -rlis AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m" || { sed '/^$/q' "$m"; journalctl -t opendkim -t postfix/cleanup -t postfix/pickup -n 14 --no-pager; postconf non_smtpd_milters; } | sed 's/d=dav/D=dav/g')"
+    m="$(grep -rlis --exclude="dovecot*" AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m" || { sed '/^$/q' "$m"; journalctl -t opendkim -t postfix/cleanup -t postfix/pickup -n 14 --no-pager; postconf non_smtpd_milters; } | sed 's/d=dav/D=dav/g')"
     seite b.test '/liste.php?t=Fremd&von=fremd@b.test' >/dev/null; sleep 5
     grep -rqs 'Hallo alle' /var/vmail/dav.test/kal && ! grep -rlis '^Subject: Fremd' /var/vmail/dav.test/zwei | grep -q . && ok "Fremde kommen nicht durch" || nein "Fremde schreiben an die Liste"
 

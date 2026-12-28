@@ -50,6 +50,46 @@ final class DnsSecondary
         return self::applyAll($api, $name . '.');
     }
 
+    /**
+     * Der Planer, jede Minute: nach einer Änderung noch dreimal Bescheid geben. Der erste Bescheid kommt oft an, während PowerDNS die
+     * alte Seriennummer noch zwischengespeichert hat; der andere Server hält die Zone dann für aktuell und fragt erst nach Stunden wieder.
+     */
+    public static function tick(): void
+    {
+        $api = self::all() === [] ? null : PowerDns::fromConfig();
+        if ($api === null) {
+            return;
+        }
+        $datei = App::root() . '/storage/dns-zones.json';
+        $alt = json_decode((string) @file_get_contents($datei), true);
+        [$rufen, $neu] = self::due($api->states(), is_array($alt) ? $alt : []);
+        if ($neu !== $alt) {
+            file_put_contents($datei, json_encode($neu, JSON_THROW_ON_ERROR), LOCK_EX);
+        }
+        foreach ($rufen as $zone) {
+            $api->notify($zone);
+        }
+    }
+
+    /**
+     * @param array<string, string> $zonen Stand jetzt
+     * @param array<string, array{0: string, 1: int}> $alt Stand beim letzten Mal, dazu offene Wiederholungen
+     * @return array{0: list<string>, 1: array<string, array{0: string, 1: int}>}
+     */
+    public static function due(array $zonen, array $alt): array
+    {
+        $rufen = $neu = [];
+        foreach ($zonen as $zone => $stand) {
+            $offen = ($alt[$zone][0] ?? null) === $stand ? (int) ($alt[$zone][1] ?? 0) : 3;
+            if ($offen > 0) {
+                $rufen[] = (string) $zone;
+            }
+            $neu[$zone] = [$stand, max(0, $offen - 1)];
+        }
+
+        return [$rufen, $neu];
+    }
+
     /** Alle Zonen nachziehen. @return int Zahl der Zonen; eine gescheiterte bricht mit ihrem Namen ab */
     private static function applyAll(PowerDns $api, string $entfernt = ''): int
     {
