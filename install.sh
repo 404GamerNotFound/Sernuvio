@@ -2656,6 +2656,8 @@ fi
 if [ "$MIT_DNS" -eq 1 ] || [ "$MIT_MAIL" -eq 1 ]; then
     # shellcheck source=deploy/mail-dns.sh
     . "$PROJEKT/deploy/mail-dns.sh"
+    # shellcheck source=deploy/sieve-port.sh
+    . "$PROJEKT/deploy/sieve-port.sh"
     if [ "$MIT_DNS" -eq 1 ]; then
         dns_einrichten || true
     fi

@@ -1000,12 +1000,18 @@ webmail_filter() {
     fi
     local adresse=address
     [ "$version" = "2.3" ] || [ -z "$version" ] || adresse=listen
+    # Ältere Fassung: Port 2000 schließen und seine Freigabe in der Firewall zurücknehmen
+    sieve_port_schliessen || true
     cat > "$datei" <<DOV
 # Von Sernuvio geschrieben: Filterregeln für das Webmail
 service managesieve-login {
   inet_listener sieve {
     $adresse = 127.0.0.1
     port = 4190
+  }
+  # Debian 13 öffnet ihn sonst auf allen Adressen
+  inet_listener sieve_deprecated {
+    port = 0
   }
 }
 DOV

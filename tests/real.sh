@@ -210,6 +210,7 @@ except Exception: print('offen')"; }
     hole() { curl -ksL -b "$w" -c "$w" "$@" 2>&1; }
     ss -ltn | grep -q '127.0.0.1:4190 ' && ok "ManageSieve lauscht" || nein "ManageSieve" "$(journalctl -u dovecot -n 20 --no-pager; doveconf -n 2>&1 | tail -n 30)"
     ss -ltn | grep -E ':4190 ' | grep -qv '127.0.0.1:4190' && nein "ManageSieve von außen erreichbar" "$(ss -ltn)" || ok "nur auf dem Server selbst"
+    ss -ltn | grep -qE ':2000 ' && nein "alter Filterport 2000 offen" "$(ss -ltnp)" || ok "alter Filterport 2000 zu"
     t="$(hole "$wm" | grep -o 'name="_token" value="[^"]*"' | head -n 1 | cut -d'"' -f4)"
     s="$(hole "$wm?_task=login" --data-urlencode "_token=$t" -d _task=login -d _action=login -d _timezone=UTC --data-urlencode _user=post@a.test --data-urlencode "_pass=Kennwort-$kw")"
     enthaelt() { case "$3" in *"$2"*) ok "$1" ;; *) nein "$1" "$(sed 's/<[^>]*>//g' <<<"$3" | grep -v '^ *$' | head -n 12; tail -n 8 /var/lib/sernuvio-webmail/logs/*)" ;; esac; }

@@ -3954,6 +3954,8 @@ Wer nur ein Postfach hat, kommt nicht ins Panel. In Roundcube ändert er unter �
 - **Kennwort:** Der Treiber `deploy/roundcube-password.php` ruft `POST /mail/password` der Oberfläche auf (`MailboxPasswordController`, ohne Anmeldung, geprüft wird das bisherige Kennwort). Roundcube bekommt
   dafür keinen Zugriff auf Datenbank oder root-Helfer. Fehlversuche zählen je Postfach (`mailbox:<adresse>`), nicht je Adresse: Alle Anfragen kommen vom Server selbst.
 - **Filter:** `dovecot-managesieved`, nur auf 127.0.0.1:4190. Kunden dürfen keine Programme starten (`vnd.dovecot.pipe` gilt nur für die Skripte des Servers).
+- **Falle:** Debian 13 öffnet für die Filter zusätzlich den veralteten Port 2000 auf allen Adressen (`20-managesieve.conf`). `deploy/sieve-port.sh` schließt ihn beim Einrichten und bei jedem Update
+  und nimmt die Freigabe in ufw zurück, die der Serverschutz dafür angelegt hatte. Test: `bash tests/sieve-port.sh`.
 - **Die Abwesenheitsnotiz aus dem Panel** liegt deshalb getrennt als `sernuvio-vacation.sieve` und läuft vor den eigenen Filtern. Vorher hätte sie `active.sieve` überschrieben.
 - Kommt nur mit `install.sh` („Reparieren“) auf bestehende Server, ein Update allein genügt nicht.
 - Eigene Filter sind in der Sicherung des ganzen Servers, nicht in der einer Webseite.

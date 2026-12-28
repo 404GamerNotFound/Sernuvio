@@ -290,6 +290,8 @@ if grep -qs '(Dovecot 2.4)' "$dov" && ! grep -q '^mail_inbox_path' "$dov"; then
     printf '%s\n' 'mail_inbox_path = /var/vmail/%{user | domain}/%{user | username}' 'maildir_very_dirty_syncs = no' 'protocol lmtp {' '  auth_username_format = %{user | lower}' '}' >> "$dov"
     if doveconf -n >/dev/null 2>&1; then "$systemctl_path" reload dovecot || true; else cat "$work/90-sernuvio.conf" > "$dov"; cat "$work/auth-sernuvio.conf.ext" > "$konten"; fi
 fi
+. "$work/release/deploy/sieve-port.sh"
+sieve_port_schliessen || printf '%s\n' 'Hinweis: Dovecot lauscht weiter auf Port 2000: ss -ltnp "sport = :2000"' >&2
 # Bis 0.33 konnte OpenDKIM die Schlüssel nicht lesen, und Postfix wies Mails dieser Domains ab
 if id opendkim >/dev/null 2>&1 && [ -d /etc/opendkim/keys ]; then
     find /etc/opendkim/keys -mindepth 1 -maxdepth 1 -type d -exec chgrp opendkim {} + || true
