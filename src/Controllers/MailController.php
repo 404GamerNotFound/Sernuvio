@@ -64,6 +64,7 @@ final class MailController
             'webmail' => is_file('/opt/sernuvio-webmail/current/public_html/index.php'),
             'verbrauch' => MailManager::usage(),
             'versand' => MailManager::sending(),
+            'uebernahmen' => MailManager::fetches(),
             'mailHost' => MailSetup::host(),
             'sendeVorgabe' => MailManager::defaultSendLimit(),
             'darfKontingent' => Auth::isAdmin() || MailQuota::limited($grenzen),
@@ -261,6 +262,22 @@ final class MailController
         AuditLog::record('mail_account_changed', $adresse);
         $this->sync(t('mail.mailbox_saved'));
         Response::redirect('/mail');
+    }
+
+    /** Alte Mails von einem anderen Anbieter holen. */
+    public function fetch(array $params = []): void
+    {
+        $repo = new MailRepository();
+        $konto = $repo->findAccount(Input::int('id'));
+        $domain = $konto === null ? '' : $this->domainName($repo, (int) $konto['domain_id']);
+        $this->erlaubt($domain);
+        $this->attempt(static function () use ($konto, $domain): string {
+            $adresse = $konto['local_part'] . '@' . $domain;
+            MailManager::fetch($adresse, Input::text('server'), Input::text('user'), Input::raw('password'), (int) $konto['quota_mb']);
+            AuditLog::record('mail_account_changed', $adresse, t('mail_fetch.title'));
+
+            return t('mail_fetch.started');
+        });
     }
 
     /** Abwesenheitsnotiz eines Postfachs. Leerer Text schaltet sie ab. */

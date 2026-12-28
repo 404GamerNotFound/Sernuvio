@@ -3,6 +3,7 @@
 # Es richtet alles ein und ändert das ganze System. Zwei Server, damit die Wiederherstellung wirklich umzieht:
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster  /mnt/uebergabe
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh zweiter /mnt/uebergabe    (Ordner vom ersten)
+#   Mit SERNUVIO_REAL_WEB=apache statt nginx.
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh update  <ordner>   (darin alt/ = letzte Version, neu.run = Updatepaket)
 # .github/workflows/real.yml macht das auf Maschinen von GitHub.
 set -u
@@ -13,6 +14,8 @@ case "$rolle" in erster|zweiter|update) ;; *) echo "erster, zweiter oder update"
 hier="$(cd "$(dirname "$0")/.." && pwd)"; p=/opt/sernuvio
 quelle="$hier"; [ "$rolle" = update ] && quelle="$ueber/alt"
 gut=0; schlecht=0
+# nginx oder apache
+web="${SERNUVIO_REAL_WEB:-nginx}"; webtest() { if [ "$web" = apache ]; then apache2ctl configtest; else nginx -t; fi; }
 ok() { gut=$((gut+1)); echo "ok      $1"; }
 nein() { schlecht=$((schlecht+1)); echo "FEHLER  $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | tail -n 25 | sed 's/^/        /'; }
 gleich() { if [ "$2" = "$3" ]; then ok "$1"; else nein "$1" "erwartet: $2
@@ -28,13 +31,13 @@ ohne=--without-webmail; [ "$rolle" != erster ] || ohne=--without-usage-report
 echo "== Einrichten"
 mkdir -p "$p"; cp -a "$quelle/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
 (composer dump-autoload --quiet || true) 2>/dev/null
-SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver=nginx --server-name=server.sernuvio.test --mysql-local --with-ftp \
+SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" bash ./install.sh --yes --webserver="$web" --server-name=server.sernuvio.test --mysql-local --with-ftp \
     --admin-email=admin@sernuvio.test --admin-name=Test --without-analytics $ohne --without-usage-report --without-hardening > /var/log/install-test.log 2>&1
 code=$?
 [ $code = 0 ] && ok "install.sh" || nein "install.sh ($code)" "$(cat /var/log/install-test.log)"
 echo "::group::Protokoll von install.sh"; cat /var/log/install-test.log; echo "::endgroup::"
 [ "$rolle" = update ] || ! grep -q '✗' /var/log/install-test.log && ok "Installer ohne Fehlermeldung" || nein "Installer meldet Fehler" "$(grep -A6 '✗' /var/log/install-test.log)"
-nginx -t >/dev/null 2>&1 && ok "nginx nimmt die Konfiguration an" || nein "nginx -t" "$(nginx -t 2>&1)"
+webtest >/dev/null 2>&1 && ok "$web nimmt die Konfiguration an" || nein "$web" "$(webtest 2>&1)"
 
 k="$(mktemp)"
 form() { # Pfad, Felder …
@@ -49,7 +52,7 @@ anlegen() {
     gleich "$1 angelegt und getrennt" ja "$(panel isoliert "$1")"
     [ "$(panel isoliert "$1")" = ja ] || { meldung "/websites/$(panel site "$1" id)"; journalctl -n 40 --no-pager | grep -v 'systemd\|pam_unix'; }
     gleich "$1 aktiv" active "$(panel site "$1" status)"
-    warte 10 "seite $1 | grep -q $1" || { nein "$1 wird nicht ausgeliefert" "$(ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled; journalctl -t sudo -n 5 --no-pager)"; panel aktiv "$1"; }
+    warte 10 "seite $1 | grep -q $1" || { nein "$1 wird nicht ausgeliefert" "$(ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/apache2/sites-enabled 2>&1; journalctl -t sudo -n 5 --no-pager)"; panel aktiv "$1"; }
 }
 anmelden() { von=/login form /login email=admin@sernuvio.test "password=$1" > /dev/null; hat "Anmeldung" 302 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"; }
 inhalt() { # Domain, Datenbank
@@ -65,7 +68,7 @@ if [ "$rolle" = update ]; then
     form /websites name=a.test domain=a.test starter=empty > /dev/null
     warte 10 "seite a.test | grep -q a.test"
     hat "Webseite in $alte" "a.test" "$(seite a.test)"
-    echo "Status: $(panel site a.test status)"; ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/nginx/conf.d
+    echo "Status: $(panel site a.test status)"; ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/apache2/sites-enabled 2>&1 /etc/nginx/conf.d
     # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ
     install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
     echo "== Update"
@@ -212,6 +215,19 @@ except Exception: print('offen')"; }
     [ -s /var/lib/sernuvio-webmail/logs/php-error.log ] && nein "PHP-Fehler im Webmail" "$(cat /var/lib/sernuvio-webmail/logs/php-error.log)" || ok "Webmail ohne PHP-Fehler"
     echo "$neu" > "$ueber/postfach"
 
+    echo "== Alte Mails übernehmen"
+    # Dieser Server ist zugleich der alte Anbieter: von post@a.test nach drei@b.test
+    touch /etc/sernuvio/mail-fetch-private; panel mail b.test drei "Kennwort-$kw" >/dev/null
+    grep -q 'server.sernuvio.test' /etc/hosts || echo '127.0.0.1 server.sernuvio.test' >> /etc/hosts
+    make-ssl-cert generate-default-snakeoil --force-overwrite; cp /etc/ssl/certs/ssl-cert-snakeoil.pem /usr/local/share/ca-certificates/probe.crt; update-ca-certificates >/dev/null 2>&1; systemctl restart dovecot
+    # Schlüssel aus dem Auftrag dürfen nirgends stehen bleiben
+    form /mail/accounts/fetch "id=$(panel postfach drei@b.test)" server=server.sernuvio.test user=post@a.test "password=$neu" >/dev/null
+    warte 60 "grep -q '\"state\": \"done\"' /var/lib/sernuvio/mail-fetch/drei@b.test.json"
+    hat "Übernommen" '"state": "done"' "$(cat /var/lib/sernuvio/mail-fetch/drei@b.test.json 2>&1 | cut -c1-600; meldung /mail)"
+    gleich "Alle Mails da" "$(doveadm mailbox status -u post@a.test -t messages '*' 2>&1)" "$(doveadm mailbox status -u drei@b.test -t messages '*' 2>&1)"
+    hat "Ordner abonniert" Belege "$(warte 10 'doveadm mailbox list -s -u drei@b.test | grep -q Belege'; doveadm mailbox list -s -u drei@b.test 2>&1)"
+    ls /run/sernuvio-fetch.* >/dev/null 2>&1 && nein "Auftrag bleibt liegen" || ok "Kennwort bleibt nirgends liegen"
+
     echo "== HTTPS von selbst"
     warte 150 "panel site a.test auto_ssl_note | grep -q '|'"
     hat "Der Planer hat nachgesehen" "|a.test|" "$(panel site a.test auto_ssl_note)"
@@ -268,7 +284,7 @@ else
     gleich "Datenbank samt Umlaut" 'Größe eins' "$(mysql --default-character-set=utf8mb4 -N -e 'SELECT w FROM sv_eins.t' 2>&1)"
     grep -rqs 'Test eins0' /var/vmail/a.test/post && ok "Mails sind da" || nein "Mails fehlen" "$(ls -laR /var/vmail 2>&1 | head -n 20)"
     doveadm auth test post@a.test "$(cat "$ueber/postfach")" >/tmp/da 2>&1 && ok "Postfach nimmt das alte Kennwort" || nein "Anmeldung am Postfach" "$(cat /tmp/da)"
-    nginx -t >/dev/null 2>&1 && ok "nginx -t" || nein "nginx -t" "$(nginx -t 2>&1)"
+    webtest >/dev/null 2>&1 && ok "$web nimmt die Konfiguration an" || nein "$web" "$(webtest 2>&1)"
     echo "== Umgezogene Webseite"
     anlegen umzug.test
     hat "Auspacken" '[' "$(panel auspacken umzug.test "$ueber/paket")"

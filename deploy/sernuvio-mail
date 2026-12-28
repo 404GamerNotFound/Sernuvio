@@ -27,6 +27,8 @@ const POLICY_DIR = '/var/lib/sernuvio-mail';
 const RSPAMD_LOCAL = '/etc/rspamd/local.d';
 const RSPAMD_SETTINGS = RSPAMD_LOCAL . '/settings.conf';
 const VMAIL_ROOT = '/var/vmail';
+const FETCHER = '/usr/local/sbin/sernuvio-mail-fetch';
+const FETCH_STATES = '/var/lib/sernuvio/mail-fetch';
 const VMAIL_USER = 'vmail';
 const SIEVE_DATEI = 'sernuvio.sieve';
 const SIEVE_ABWESEND = 'sernuvio-vacation.sieve';
@@ -263,6 +265,67 @@ function baumPruefen(string $wurzel, string $was): void
             fail($was . ': harter Link nicht erlaubt: ' . $pfad);
         }
     }
+}
+
+/** Einheit, in der die Mails eines Postfachs geholt werden. Je Postfach höchstens eine. */
+function fetchUnit(string $adresse): string
+{
+    return 'sernuvio-mail-fetch-' . substr(hash('sha256', $adresse), 0, 20) . '.service';
+}
+
+/** Alte Mails von einem anderen Anbieter holen. Läuft als eigene Einheit weiter, auch wenn PHP neu startet. */
+function fetchStart(array $daten): never
+{
+    $adresse = (string) ($daten['address'] ?? '');
+    $host = strtolower((string) ($daten['host'] ?? ''));
+    $port = $daten['port'] ?? 0;
+    $nutzer = (string) ($daten['user'] ?? '');
+    $kennwort = (string) ($daten['password'] ?? '');
+    addressOk($adresse) || fail('Ungültige Adresse.');
+    preg_match('/^' . preg_quote($adresse, '/') . ':/m', (string) @file_get_contents(DOVECOT_USERS)) === 1 || fail('Dieses Postfach gibt es nicht.');
+    domainOk($host) && in_array($port, [993, 143], true) || fail('Ungültiger Server.');
+    foreach ([$nutzer, $kennwort] as $wert) {
+        $wert !== '' && strlen($wert) <= 255 && preg_match('/[\x00-\x1f\x7f]/', $wert) === 0 || fail('Ungültige Zugangsdaten.');
+    }
+    is_executable(FETCHER) || fail(FETCHER . ' fehlt. Einmal „Reparieren“ ausführen.');
+    if (!is_dir(FETCH_STATES)) {
+        mkdir(FETCH_STATES, 0700, true) || fail(FETCH_STATES . ' nicht anlegbar.');
+    }
+    chown(FETCH_STATES, 'vmail');
+    chgrp(FETCH_STATES, 'vmail');
+    $einheit = fetchUnit($adresse);
+    versuch(['systemctl', 'is-active', '--quiet', $einheit])[0] !== 0 || fail('Für dieses Postfach läuft schon eine Übernahme.');
+    // Nur für den Augenblick des Starts; das Programm löscht die Datei als Erstes
+    $datei = tempnam('/run', 'sernuvio-fetch.');
+    chmod($datei, 0600);
+    file_put_contents($datei, json_encode(['address' => $adresse, 'host' => $host, 'port' => $port, 'user' => $nutzer, 'password' => $kennwort,
+        'quota_mb' => max(0, (int) ($daten['quota_mb'] ?? 0))], JSON_THROW_ON_ERROR));
+    [$code, $text] = versuch(['systemd-run', '--quiet', '--collect', '--no-block', '--unit=' . $einheit, '--property=RuntimeMaxSec=86400', '--nice=10', FETCHER, $datei]);
+    if ($code !== 0) {
+        @unlink($datei);
+        fail(trim($text));
+    }
+    exit(0);
+}
+
+/** @return array<string, array<string, mixed>> Stand je Postfach, ohne die lange Liste der schon geholten Mails */
+function fetchStates(): array
+{
+    $aus = [];
+    foreach (glob(FETCH_STATES . '/*.json') ?: [] as $datei) {
+        $adresse = basename($datei, '.json');
+        $z = is_link($datei) ? null : json_decode((string) @file_get_contents($datei), true);
+        if (!is_array($z) || !addressOk($adresse)) {
+            continue;
+        }
+        unset($z['seen'], $z['folders']);
+        if (($z['state'] ?? '') === 'running' && (int) ($z['updated'] ?? 0) < time() - 30 && versuch(['systemctl', 'is-active', '--quiet', fetchUnit($adresse)])[0] !== 0) {
+            $z = ['state' => 'failed', 'error' => 'interrupted'] + $z;
+        }
+        $aus[$adresse] = $z;
+    }
+
+    return $aus;
 }
 
 /** Postfächer der Domains als tar.gz nach stdout. Sieve-Skripte entstehen aus dem Zustand neu. */
@@ -702,6 +765,13 @@ if ($aktion === 'log') {
         JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";
     exit(0);
 }
+if ($aktion === 'fetch') {
+    fetchStart($daten);
+}
+if ($aktion === 'fetch-status') {
+    echo json_encode((object) fetchStates(), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), "\n";
+    exit(0);
+}
 if ($aktion === 'queue-flush') {
     lauf(['postqueue', '-f']);
     exit(0);
@@ -910,6 +980,14 @@ foreach ($konten as $adresse => $hash) {
     $zeilenUsers .= $adresse . ':{SHA512-CRYPT}' . $hash . ':::::' . ':' . $extra . "\n";
 }
 schreiben(DOVECOT_USERS, $zeilenUsers, 0640, 'dovecot');
+// Ein neues Postfach gleichen Namens fängt bei der Übernahme alter Mails von vorn an
+foreach (glob(FETCH_STATES . '/*.json') ?: [] as $datei) {
+    $adresse = basename($datei, '.json');
+    if (!isset($konten[$adresse])) {
+        versuch(['systemctl', 'stop', fetchUnit($adresse)]);
+        unlink($datei);
+    }
+}
 
 // DKIM: Schlüssel je Domain, Tabellen für OpenDKIM
 $keytable = '';

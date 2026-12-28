@@ -545,6 +545,7 @@ $router->post('/mail/accounts', [MailController::class, 'addAccount']);
 $router->post('/mail/accounts/delete', [MailController::class, 'deleteAccount']);
 $router->post('/mail/accounts/vacation', [MailController::class, 'updateVacation']);
 $router->post('/mail/accounts/settings', [MailController::class, 'updateMailbox']);
+$router->post('/mail/accounts/fetch', [MailController::class, 'fetch']);
 $router->post('/mail/aliases', [MailController::class, 'addAlias']);
 $router->post('/mail/aliases/delete', [MailController::class, 'deleteAlias']);
 // Für ein anderes Konto arbeiten. Wer für wen darf, prüft Auth::mayActFor() bei jeder Anfrage

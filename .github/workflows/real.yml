@@ -51,3 +51,28 @@ jobs:
       - if: matrix.rolle == 'erster' && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: uebergabe, path: /tmp/uebergabe.tar, retention-days: 1 }
+
+  # Dasselbe auf Debian 13 (Dovecot 2.4, PHP 8.4, abgeschotteter PHP-Dienst), einmal mit nginx, einmal mit Apache. Als Container mit
+  # eigenem systemd, weil GitHub keine Maschinen mit Debian anbietet.
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        web: [nginx, apache]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Debian 13 starten
+        run: |
+          composer dump-autoload --quiet
+          sudo systemctl stop apparmor 2>/dev/null || true; sudo aa-teardown >/dev/null 2>&1 || true
+          printf '%s\n' 'FROM debian:13' 'RUN apt-get update -q && apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus libpam-systemd sudo ca-certificates curl iproute2 iptables procps openssh-server cron' 'CMD ["/sbin/init"]' > /tmp/Dockerfile
+          docker build -q -t debian-server - < /tmp/Dockerfile
+          docker run -d --name server --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec -v "$PWD:/quelle:ro" --hostname server debian-server
+          sleep 5; docker exec server systemctl is-system-running --wait || docker exec server systemctl --failed
+      - name: Prüfen
+        run: docker exec -e SERNUVIO_REAL_TEST -e SERNUVIO_REAL_WEB=${{ matrix.web }} server bash -c 'cp -a /quelle /root/quelle && cd /root/quelle && bash tests/real.sh erster /mnt/uebergabe'

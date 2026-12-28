@@ -1,0 +1,391 @@
+#!/usr/bin/python3 -I
+"""Holt die Mails eines Postfachs bei einem anderen Anbieter ab (IMAP) und legt sie in das Postfach hier.
+
+Gestartet von sernuvio-mail als eigene systemd-Einheit, nie über sudo. Der Auftrag steht in einer Datei, die root gehört und
+sofort gelöscht wird: Das Kennwort des alten Postfachs steht danach nirgends mehr. Der Teil im Netz läuft als vmail.
+
+Beliebig oft wiederholbar. Gemerkt wird je Ordner, welche Mails schon da sind; ein zweiter Lauf nach dem Umstellen der
+MX-Einträge holt nur, was seitdem dort ankam. Beim alten Anbieter wird nichts verändert, hier nichts gelöscht.
+"""
+import base64
+import calendar
+import imaplib
+import ipaddress
+import json
+import os
+import pwd
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import time
+
+STATES = os.environ.get('SERNUVIO_FETCH_STATES', '/var/lib/sernuvio/mail-fetch')
+ROOT = os.environ.get('SERNUVIO_FETCH_ROOT', '/var/vmail')
+# Gibt es die Datei, dürfen es auch private Adressen sein (alter Server im eigenen Netz)
+PRIVATE_OK = '/etc/sernuvio/mail-fetch-private'
+MAX_MAIL = 100 * 1024 * 1024
+BATCH_BYTES = 8 * 1024 * 1024
+BATCH = 50
+imaplib._MAXLINE = 50 * 1024 * 1024
+
+SPECIAL = {'\\sent': 'Sent', '\\junk': 'Junk', '\\trash': 'Trash', '\\drafts': 'Drafts', '\\archive': 'Archive'}
+# „Alle Nachrichten“ und Ähnliches enthält nur Doppelte
+SKIP = {'\\noselect', '\\nonexistent', '\\all', '\\flagged', '\\important'}
+NAMES = {
+    'sent': 'Sent', 'sent items': 'Sent', 'sent messages': 'Sent', 'gesendet': 'Sent', 'gesendete objekte': 'Sent', 'gesendete elemente': 'Sent',
+    'junk': 'Junk', 'junk-e-mail': 'Junk', 'junk e-mail': 'Junk', 'spam': 'Junk', 'spamverdacht': 'Junk',
+    'trash': 'Trash', 'deleted items': 'Trash', 'deleted messages': 'Trash', 'papierkorb': 'Trash', 'gelöschte objekte': 'Trash', 'gelöschte elemente': 'Trash',
+    'drafts': 'Drafts', 'entwürfe': 'Drafts', 'archive': 'Archive', 'archiv': 'Archive',
+}
+
+
+class Problem(Exception):
+    def __init__(self, code, text=''):
+        super().__init__(code)
+        self.code, self.text = code, re.sub(r'[^\x20-\x7e\u00a0-\uffff]', ' ', str(text))[:200]
+
+
+def utf7_decode(name):
+    """Ordnernamen stehen bei IMAP in einem eigenen UTF-7."""
+    def stueck(t):
+        if t.group(1) == '':
+            return '&'
+        b = t.group(1).replace(',', '/')
+        try:
+            return base64.b64decode(b + '=' * (-len(b) % 4)).decode('utf-16-be')
+        except ValueError:
+            return t.group(0)
+    return re.sub(r'&([^-]*)-', stueck, name)
+
+
+def utf7_encode(name):
+    aus, puffer = '', ''
+    for z in name + '\0':
+        if ' ' <= z <= '~':
+            if puffer:
+                aus += '&' + base64.b64encode(puffer.encode('utf-16-be')).decode().rstrip('=').replace('/', ',') + '-'
+                puffer = ''
+            aus += '&-' if z == '&' else z
+        elif z != '\0':
+            puffer += z
+        elif puffer:
+            aus += '&' + base64.b64encode(puffer.encode('utf-16-be')).decode().rstrip('=').replace('/', ',') + '-'
+            puffer = ''
+    return aus
+
+
+def parse_list(zeile):
+    """Eine Zeile von LIST: (Merkmale, Trenner, Name roh). Der Name kann als Literal kommen."""
+    if isinstance(zeile, tuple):
+        zeile = zeile[0].rsplit(b'{', 1)[0] + b'"' + zeile[1].replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
+    if not isinstance(zeile, bytes):
+        return None
+    t = re.match(r'\(([^)]*)\) (?:"(\\?.)"|NIL) (.*)$', zeile.decode('utf-8', 'replace').strip())
+    if t is None:
+        return None
+    name = t.group(3)
+    if name.startswith('"') and name.endswith('"'):
+        name = re.sub(r'\\(.)', r'\1', name[1:-1])
+    return {m.lower() for m in t.group(1).split()}, (t.group(2) or '')[-1:], name
+
+
+def target(merkmale, trenner, roh):
+    """Wohin gehört ein Ordner hier? Name in Klartext mit Punkten als Trenner, '' für den Posteingang, None: auslassen."""
+    if merkmale & SKIP:
+        return None
+    if roh.upper() == 'INBOX':
+        return ''
+    for merkmal, name in SPECIAL.items():
+        if merkmal in merkmale:
+            return name
+    name = utf7_decode(roh)
+    teile = name.split(trenner) if trenner else [name]
+    if len(teile) > 1 and teile[0].upper() in ('INBOX', '[GMAIL]', '[GOOGLE MAIL]'):
+        teile = teile[1:]
+    if len(teile) == 1 and teile[0].lower() in NAMES:
+        return NAMES[teile[0].lower()]
+    sauber = []
+    for teil in teile:
+        teil = re.sub(r'[\x00-\x1f\x7f/\\*%.~]', '_', teil).strip().lstrip('-')
+        if teil == '':
+            return None
+        sauber.append(teil[:80])
+    return '.'.join(sauber[:8])
+
+
+def connect(auftrag):
+    host, port = auftrag['host'], int(auftrag['port'])
+    try:
+        adressen = {a[4][0] for a in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError):
+        raise Problem('host')
+    if not os.path.exists(PRIVATE_OK) and any(not ipaddress.ip_address(a.split('%')[0]).is_global for a in adressen):
+        raise Problem('private')
+    kontext = ssl.create_default_context()
+    letzter = None
+    # IPv4 zuerst; an der geprüften Adresse festhalten, damit der Name nicht dazwischen umzieht
+    for adresse in sorted(adressen, key=lambda a: ':' in a):
+        class Fest(imaplib.IMAP4_SSL if port == 993 else imaplib.IMAP4):
+            def _create_socket(self, timeout):
+                s = socket.create_connection((adresse, port), 60)
+                return kontext.wrap_socket(s, server_hostname=host) if port == 993 else s
+        try:
+            m = Fest(host, port, timeout=60)
+            if port != 993:
+                m.host = host
+                m.starttls(kontext)
+        except ssl.SSLError as f:
+            raise Problem('tls', getattr(f, 'verify_message', '') or f)
+        except (OSError, imaplib.IMAP4.error) as f:
+            letzter = f
+            continue
+        try:
+            m.login(auftrag['user'], auftrag['password'])
+        except imaplib.IMAP4.abort as f:
+            letzter = f
+            continue
+        except imaplib.IMAP4.error as f:
+            raise Problem('auth', f.args[0].decode('utf-8', 'replace') if f.args and isinstance(f.args[0], bytes) else f)
+        except UnicodeEncodeError:
+            # LOGIN kann nur ASCII
+            nutzer, kennwort = auftrag['user'], auftrag['password']
+            try:
+                m.authenticate('PLAIN', lambda _: ('\0' + nutzer + '\0' + kennwort).encode())
+            except imaplib.IMAP4.error as f:
+                raise Problem('auth', f)
+        return m
+    raise Problem('connect', letzter or '')
+
+
+def quote(name):
+    return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def folder_size(pfad):
+    summe = 0
+    for ordner, _, dateien in os.walk(pfad):
+        if os.path.basename(ordner) in ('cur', 'new'):
+            for d in dateien:
+                t = re.search(r',S=(\d+)', d)
+                try:
+                    summe += int(t.group(1)) if t else os.path.getsize(os.path.join(ordner, d))
+                except OSError:
+                    pass
+    return summe
+
+
+class Ablage:
+    """Schreibt Mails in ein Maildir. Dovecot nimmt neue Dateien dort von selbst auf."""
+
+    def __init__(self, pfad, grenze):
+        self.pfad, self.grenze, self.zahl = pfad, grenze, 0
+        self.belegt = folder_size(pfad) if grenze else 0
+
+    def ordner(self, name):
+        ziel = self.pfad if name == '' else os.path.join(self.pfad, '.' + utf7_encode(name))
+        for teil in ('cur', 'new', 'tmp'):
+            os.makedirs(os.path.join(ziel, teil), 0o700, exist_ok=True)
+        if name != '':
+            open(os.path.join(ziel, 'maildirfolder'), 'a').close()
+        return ziel
+
+    def legen(self, ziel, inhalt, merkmale, zeit):
+        if self.grenze and self.belegt + len(inhalt) > self.grenze:
+            raise Problem('quota')
+        self.belegt += len(inhalt)
+        self.zahl += 1
+        kurz = ''.join(sorted(b for m, b in {'\\seen': 'S', '\\answered': 'R', '\\flagged': 'F', '\\draft': 'D'}.items() if m in merkmale))
+        jetzt = time.time()
+        name = '%d.M%06dP%dQ%d.sernuvio,S=%d' % (jetzt, jetzt % 1 * 1e6, os.getpid(), self.zahl, len(inhalt))
+        tmp = os.path.join(ziel, 'tmp', name)
+        with open(tmp, 'xb') as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(inhalt)
+        os.utime(tmp, (zeit, zeit))
+        os.rename(tmp, os.path.join(ziel, 'cur', name + ':2,' + kurz))
+
+
+def merkmale_aus(text):
+    t = re.search(r'FLAGS \(([^)]*)\)', text)
+    return {m.lower() for m in t.group(1).split()} if t else set()
+
+
+def zeit_aus(text):
+    t = re.search(r'INTERNALDATE "([^"]+)"', text)
+    if t:
+        try:
+            wann, zone = t.group(1).strip().rsplit(' ', 1)
+            tag, monat, rest = wann.split('-', 2)
+            nummer = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].index(monat.lower()) + 1
+            s = calendar.timegm(time.strptime('%s %d %s' % (tag.strip(), nummer, rest), '%d %m %Y %H:%M:%S'))
+            return s - (1 if zone[0] == '+' else -1) * (int(zone[1:3]) * 3600 + int(zone[3:5]) * 60)
+        except (ValueError, IndexError):
+            pass
+    return time.time()
+
+
+def nachrichten(antwort):
+    """Aus der Antwort auf FETCH: (UID, Kopf samt Anhang der Zeile, Inhalt)."""
+    aus = []
+    for i, teil in enumerate(antwort):
+        if isinstance(teil, tuple):
+            text = teil[0].decode('ascii', 'replace')
+            folgend = antwort[i + 1] if i + 1 < len(antwort) else b''
+            if isinstance(folgend, bytes):
+                text += ' ' + folgend.decode('ascii', 'replace')
+            uid = re.search(r'\bUID (\d+)', text)
+            if uid:
+                aus.append((int(uid.group(1)), text, teil[1]))
+    return aus
+
+
+def ja(antwort):
+    if antwort[0] != 'OK':
+        raise Problem('server', antwort[1][0].decode('utf-8', 'replace') if antwort[1] and isinstance(antwort[1][0], bytes) else '')
+    return antwort[1]
+
+
+def fetch_all(auftrag, stand, speichern):
+    adresse = auftrag['address']
+    ablage = Ablage(os.path.join(ROOT, *reversed(adresse.split('@'))), int(auftrag.get('quota_mb') or 0) * 1024 * 1024)
+    gesehen = stand['seen'].setdefault(auftrag['host'].lower() + '|' + auftrag['user'], {})
+    fertig, versuche, m = set(), 0, None
+    while True:
+        try:
+            m = connect(auftrag)
+            ordner = [o for o in map(parse_list, ja(m.list())) if o is not None]
+            if not any(o[2].upper() == 'INBOX' for o in ordner):
+                ordner.insert(0, (set(), '', 'INBOX'))
+            for merkmale, trenner, roh in ordner:
+                name = target(merkmale, trenner, roh)
+                if name is None or roh in fertig:
+                    continue
+                stand['folder'] = utf7_decode(roh)
+                ein_ordner(m, roh, name, ablage, gesehen, stand, speichern)
+                fertig.add(roh)
+                versuche = 0
+            try:
+                m.logout()
+            except (OSError, imaplib.IMAP4.error):
+                pass
+            return
+        except (imaplib.IMAP4.abort, OSError) as f:
+            # Verbindung weg: Viele Anbieter trennen nach einer Weile. Weiter, wo es aufhörte.
+            versuche += 1
+            speichern()
+            if versuche > 5:
+                raise Problem('lost', f)
+            time.sleep(5 * versuche)
+
+
+def ein_ordner(m, roh, name, ablage, gesehen, stand, speichern):
+    antwort = m.select(quote(roh), readonly=True)
+    if antwort[0] != 'OK':
+        # Ein Ordner, den der Anbieter nicht öffnet, hält die übrigen nicht auf
+        stand['skipped'] = stand.get('skipped', 0) + 1
+        return
+    gueltig = (m.response('UIDVALIDITY')[1] or [b''])[0]
+    gueltig = gueltig.decode() if isinstance(gueltig, bytes) else ''
+    merker = gesehen.setdefault(roh, {'validity': gueltig, 'uids': []})
+    if merker['validity'] != gueltig:
+        # Der Anbieter hat neu nummeriert: Was schon da ist, lässt sich nicht mehr zuordnen. Neu holen gäbe alles doppelt.
+        if merker['uids']:
+            raise Problem('renumbered', utf7_decode(roh))
+        merker['validity'] = gueltig
+    ziel = ablage.ordner(name)
+    if name != '' and name not in stand['folders']:
+        stand['folders'].append(name)
+    schon = set(merker['uids'])
+    liste = []
+    for zeile in ja(m.uid('FETCH', '1:*', '(UID FLAGS RFC822.SIZE)')) if int(antwort[1][0] or 0) > 0 else []:
+        text = (zeile[0] if isinstance(zeile, tuple) else zeile or b'').decode('ascii', 'replace')
+        uid, groesse = re.search(r'\bUID (\d+)', text), re.search(r'RFC822\.SIZE (\d+)', text)
+        if uid and groesse and '\\deleted' not in merkmale_aus(text):
+            liste.append((int(uid.group(1)), int(groesse.group(1))))
+    stand['found'] += len([1 for u, _ in liste if u not in schon])
+    speichern()
+    offen = []
+    for uid, groesse in liste:
+        if uid in schon:
+            continue
+        if groesse > MAX_MAIL:
+            stand['skipped'] = stand.get('skipped', 0) + 1
+            continue
+        offen.append((uid, groesse))
+    while offen:
+        paket, summe = [], 0
+        while offen and len(paket) < BATCH and (not paket or summe + offen[0][1] <= BATCH_BYTES):
+            uid, groesse = offen.pop(0)
+            paket.append(str(uid))
+            summe += groesse
+        for uid, text, inhalt in nachrichten(ja(m.uid('FETCH', ','.join(paket), '(UID FLAGS INTERNALDATE BODY.PEEK[])'))):
+            if uid in schon:
+                continue
+            ablage.legen(ziel, inhalt, merkmale_aus(text), zeit_aus(text))
+            schon.add(uid)
+            merker['uids'].append(uid)
+            stand['copied'] += 1
+        speichern()
+
+
+def child():
+    os.umask(0o077)
+    auftrag = json.load(sys.stdin)
+    datei = os.path.join(STATES, auftrag['address'] + '.json')
+    try:
+        with open(datei) as f:
+            alt = json.load(f)
+    except (OSError, ValueError):
+        alt = {}
+    stand = {'state': 'running', 'source': auftrag['user'], 'host': auftrag['host'], 'started': int(time.time()), 'found': 0, 'copied': 0, 'skipped': 0,
+             'folder': '', 'folders': [], 'seen': alt.get('seen') or {}}
+
+    def speichern():
+        stand['updated'] = int(time.time())
+        with open(datei + '.neu', 'w') as f:
+            json.dump(stand, f)
+        os.replace(datei + '.neu', datei)
+
+    speichern()
+    try:
+        fetch_all(auftrag, stand, speichern)
+        stand['state'] = 'done'
+    except Problem as p:
+        stand.update(state='failed', error=p.code, detail=p.text)
+    except Exception as f:  # noqa: BLE001 - jeder Fehler gehört in die Anzeige
+        stand.update(state='failed', error='server', detail=re.sub(r'[^\x20-\x7e]', ' ', str(f))[:200])
+    speichern()
+    return 0 if stand['state'] == 'done' else 1
+
+
+def main():
+    if sys.argv[1:] == ['--child']:
+        return child()
+    if len(sys.argv) != 2 or os.geteuid() != 0:
+        print('Wird von sernuvio-mail gestartet.', file=sys.stderr)
+        return 2
+    with open(sys.argv[1]) as f:
+        if os.fstat(f.fileno()).st_uid != 0:
+            return 2
+        roh = f.read()
+    os.unlink(sys.argv[1])
+    adresse = json.loads(roh)['address']
+    konto = pwd.getpwnam('vmail')
+    code = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--child'], input=roh.encode(), user=konto.pw_uid, group=konto.pw_gid,
+                          extra_groups=[], cwd='/', env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8'}).returncode
+    with open(os.path.join(STATES, adresse + '.json')) as f:
+        ordner = json.load(f).get('folders', [])
+    still = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+    # Dovecot bescheid sagen: neue Ordner abonnieren, damit Mailprogramme sie zeigen, und den Verbrauch neu zählen
+    for name in ordner:
+        if isinstance(name, str) and name and name[0] != '-':
+            subprocess.run(['doveadm', 'mailbox', 'subscribe', '-u', adresse, name], **still)
+    subprocess.run(['doveadm', 'force-resync', '-u', adresse, '*'], **still)
+    subprocess.run(['doveadm', 'quota', 'recalc', '-u', adresse], **still)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())

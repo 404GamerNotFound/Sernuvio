@@ -520,6 +520,37 @@ final class MailManager
         return (int) (self::command(['action' => 'queue-delete'] + ($sender === null ? ['id' => $id] : ['sender' => $sender]))['deleted'] ?? 0);
     }
 
+    /**
+     * Alte Mails eines Postfachs von einem anderen Anbieter holen, im Hintergrund. Das Kennwort dort wird nirgends gespeichert.
+     */
+    public static function fetch(string $adresse, string $server, string $nutzer, string $kennwort, int $grenzeMb): void
+    {
+        [$host, $port] = self::imapServer($server) ?? throw new RuntimeException(t('mail_fetch.invalid_server'));
+        if ($nutzer === '' || $kennwort === '' || strlen($nutzer) > 255 || strlen($kennwort) > 255) {
+            throw new RuntimeException(t('mail_fetch.invalid_login'));
+        }
+        self::command(['action' => 'fetch', 'address' => $adresse, 'host' => $host, 'port' => $port, 'user' => $nutzer, 'password' => $kennwort, 'quota_mb' => $grenzeMb]);
+    }
+
+    /** @return array{0: string, 1: int}|null Server und Port; nur die beiden Ports von IMAP, immer verschlüsselt */
+    public static function imapServer(string $eingabe): ?array
+    {
+        $teile = explode(':', strtolower(trim($eingabe)));
+        $port = $teile[1] ?? '993';
+
+        return count($teile) <= 2 && Hosting::isValidHostname($teile[0]) && in_array($port, ['993', '143'], true) ? [$teile[0], (int) $port] : null;
+    }
+
+    /** @return array<string, array<string, mixed>> Stand der Übernahmen je Postfach */
+    public static function fetches(): array
+    {
+        try {
+            return array_filter(self::command(['action' => 'fetch-status']), 'is_array');
+        } catch (RuntimeException) {
+            return [];
+        }
+    }
+
     /** @param array<string, mixed> $auftrag @return array<string, mixed> */
     private static function command(array $auftrag): array
     {

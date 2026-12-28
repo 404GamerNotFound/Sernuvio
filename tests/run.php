@@ -2015,7 +2015,7 @@ pruefe('DNS-Diagnose: gesunde Domain hier und typische Fehler', static function 
         'shop.kunde.example|A' => ['203.0.113.5']])))->run('shop.kunde.example', ['website' => false, 'mail' => null] + $kontext);
     $stand = array_column($r['checks'], 'status', 'id');
     gleich(['ns' => 'info', 'a' => 'ok', 'mx' => 'info', 'spf' => 'info', 'dmarc' => 'info', 'caa' => 'ok', 'dnssec' => 'info'], $stand, 'Unterdomain erbt NS und CAA');
-    wahr(str_contains($r['checks'][count($r['checks']) - 1]['message'], 'kunde.example'), 'CAA nennt die Elternzone');
+    wahr(str_contains(array_column($r['checks'], 'message', 'id')['caa'], 'kunde.example'), 'CAA nennt die Elternzone');
 
     $mail = $kontext + [];
     $mail['website'] = false;

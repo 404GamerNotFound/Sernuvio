@@ -44,6 +44,12 @@ $antwort = match ($schritt) {
 
         return MailActions::setVacation((int) $repo->findAccountAddress((int) $repo->findDomainByName($domain)['id'], $local)['id'], $b !== '', 'Bin weg', $b);
     })(),
+    'postfach' => (static function () use ($a): string {
+        $repo = new MailRepository();
+        [$local, $domain] = explode('@', $a);
+
+        return (string) $repo->findAccountAddress((int) $repo->findDomainByName($domain)['id'], $local)['id'];
+    })(),
     'token' => (static function () use ($admin): string {
         $neu = Sernuvio\Core\ApiTokens::generate();
         (new Sernuvio\Repositories\ApiTokenRepository())->create((int) $admin['id'], 'Test', $neu['lookup'], $neu['hash'], 'write', null, date('Y-m-d H:i:s'));

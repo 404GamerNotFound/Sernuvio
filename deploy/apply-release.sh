@@ -135,7 +135,7 @@ while IFS= read -r file; do check_target "$app/$file"; done < "$work/touched"
 
 # Binaries copied out of the repository during installation also need updating.
 declare -A system_sources=()
-for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
+for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-mail-fetch sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
     target="/usr/local/sbin/$helper"
     if [ -f "$target" ]; then
         [ -f "$work/release/deploy/$helper" ] || fail "Im Paket fehlt der installierte Helfer $helper"
@@ -144,7 +144,7 @@ for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuv
 done
 # Neue Helfer, die ohne install.sh auskommen: Sie holen sich beim Einrichten selbst, was ihnen fehlt.
 # Bei einem Rückrollen verschwinden sie wieder, weil es keine vorige Fassung gibt.
-for helper in sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard; do
+for helper in sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-mail-guard sernuvio-mail-fetch; do
     if [ -f "$work/release/deploy/$helper" ] && [ ! -e "/usr/local/sbin/$helper" ]; then
         system_sources["/usr/local/sbin/$helper"]="$work/release/deploy/$helper"
     fi

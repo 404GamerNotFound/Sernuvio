@@ -309,6 +309,7 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                 <button type="submit" class="btn btn-sm btn-primary"><?= e(t('common.save')) ?></button>
                             </form>
                         </details>
+                        <?php require __DIR__ . '/fetch.php'; ?>
                         <details class="mt-2">
                             <summary class="small"><?= e(t('mail.vacation')) ?></summary>
                             <form method="post" action="/mail/accounts/vacation" class="mt-2" style="max-width: 36rem">
