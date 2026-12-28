@@ -42,5 +42,23 @@ gleich nein "$([ -f "$D" ] || echo nein)" 'Ergänzung zurückgenommen'
 rm "$T/etc/php/8.4/fpm/pool.d/sernuvio-panel.conf"
 gleich 'php8.3-fpm.service php8.4-fpm.service' "$(fpm_panel_dienste php8.3-fpm.service php8.4-fpm.service | tr '\n' ' ' | sed 's/ $//')" 'ohne eigenen Pool alle laufenden'
 gleich '' "$(fpm_panel_dienste)" 'ohne PHP nichts'
+
+# Derselbe Pool in mehreren PHP-Versionen: 8.4 läuft und gehört zur Kommandozeile, 8.6 ist daran gescheitert
+P="$T/etc/php"; mkdir -p "$P/8.6/fpm/pool.d"; CLI=8.4; LAEUFT=' 8.4 '
+php() { printf '%s' "$CLI"; }
+systemctl() {
+    printf '%s\n' "$*" >> "$T/laufend"
+    case "$1" in is-active) local v="${3#php}"; [[ "$LAEUFT" == *" ${v%-fpm.service} "* ]] ;; esac
+}
+beide() { : > "$P/8.4/fpm/pool.d/sernuvio-panel.conf"; : > "$P/8.6/fpm/pool.d/sernuvio-panel.conf"; rm -f "$P"/*/fpm/pool.d/*.doppelt; : > "$T/laufend"; }
+gleich '' "$(fpm_pool_version sernuvio-panel)" 'kein Pool, keine Version'
+beide; gleich 8.4 "$(fpm_pool_version sernuvio-panel)" 'Version der Kommandozeile'
+aus="$(fpm_doppelte)"; gleich ja "$([[ "$aus" == *'nur noch in PHP 8.4 (nicht mehr in 8.6)'* ]] && echo ja)" 'Meldung zum doppelten Pool'
+gleich '8.4 8.6.doppelt' "$(cd "$P" && for f in */fpm/pool.d/sernuvio-panel.conf*; do v="${f%%/*}"; printf '%s%s ' "$v" "${f##*.conf}"; done | sed 's/ $//')" 'nur der falsche ist weg'
+gleich 'reset-failed php8.6-fpm.service restart php8.6-fpm.service reset-failed php8.4-fpm.service restart php8.4-fpm.service' \
+    "$(grep -E '^(restart|reset)' "$T/laufend" | tr '\n' ' ' | sed 's/ $//')" 'erst der falsche, dann der richtige'
+: > "$T/laufend"; fpm_doppelte; gleich 0 "$(grep -c '^restart' "$T/laufend")" 'danach kein Neustart mehr'
+beide; CLI=8.3; LAEUFT=' 8.6 '; gleich 8.6 "$(fpm_pool_version sernuvio-panel)" 'sonst die laufende'
+LAEUFT=' '; gleich 8.4 "$(fpm_pool_version sernuvio-panel)" 'sonst die erste'
 printf '%d Prüfungen, %d fehlgeschlagen\n' "$gut" "$schlecht"
 [ "$schlecht" -eq 0 ]

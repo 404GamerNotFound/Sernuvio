@@ -238,6 +238,12 @@ JAIL
     systemctl enable --now fail2ban >/dev/null 2>&1
     systemctl restart fail2ban >/dev/null 2>&1
 
+    # Die Jails entstehen erst einige Sekunden nach dem Start
+    local versuch
+    for versuch in 1 2 3 4 5 6 7 8 9 10; do
+        fail2ban-client status sshd >/dev/null 2>&1 && break
+        sleep 1
+    done
     if fail2ban-client status sshd >/dev/null 2>&1; then
         ok "Fail2ban schützt SSH (Ports: $ssh_ports)"
     else

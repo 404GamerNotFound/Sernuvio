@@ -23,6 +23,50 @@ fpm_panel_dienste() {
     [ -n "$gefunden" ] || [ $# -eq 0 ] || printf '%s\n' "$@"
 }
 
+fpm_laeuft() { systemctl is-active --quiet "php$1-fpm.service" 2>/dev/null; }
+
+# Unter welcher PHP-Version liegt der Pool $1? Bei mehreren: die des php auf der Kommandozeile, sonst eine laufende, sonst die erste.
+# Gibt nichts aus, wenn es ihn nicht gibt.
+fpm_pool_version() {
+    local pool v cli erste="" laufend=""
+    cli="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
+    for pool in "$FPM_ETC"/php/*/fpm/pool.d/"$1".conf; do
+        [ -f "$pool" ] || continue
+        v="${pool#"$FPM_ETC"/php/}"; v="${v%%/*}"
+        if [ "$v" = "$cli" ]; then printf '%s' "$v"; return 0; fi
+        erste="${erste:-$v}"
+        if [ -z "$laufend" ] && fpm_laeuft "$v"; then laufend="$v"; fi
+    done
+    printf '%s' "${laufend:-$erste}"
+}
+
+# Bis 0.35.0 nahm install.sh für die Oberfläche die neueste PHP-Version. Kam später eine dazu, lag derselbe Pool in zweien. Beide
+# wollen denselben Socket, und einer der beiden PHP-Dienste startet nicht mehr, samt aller Webseiten darin.
+fpm_doppelte() {
+    local name bleibt pool v noetig
+    for name in sernuvio-panel sernuvio-webmail sernuvio-analytics; do
+        bleibt="$(fpm_pool_version "$name")"
+        [ -n "$bleibt" ] || continue
+        noetig=0
+        for pool in "$FPM_ETC"/php/*/fpm/pool.d/"$name".conf; do
+            v="${pool#"$FPM_ETC"/php/}"; v="${v%%/*}"
+            [ -f "$pool" ] && [ "$v" != "$bleibt" ] || continue
+            mv -f -- "$pool" "$pool.doppelt" || continue
+            noetig=1
+            systemctl reset-failed "php$v-fpm.service" 2>/dev/null || true
+            if fpm_laeuft "$v" || systemctl is-enabled --quiet "php$v-fpm.service" 2>/dev/null; then
+                systemctl restart "php$v-fpm.service" 2>/dev/null || printf 'php%s-fpm startet nicht: journalctl -u php%s-fpm\n' "$v" "$v"
+            fi
+            printf 'Pool %s lag doppelt vor, jetzt nur noch in PHP %s (nicht mehr in %s).\n' "$name" "$bleibt" "$v"
+        done
+        # Der andere Dienst nimmt den gemeinsamen Socket beim Beenden mit
+        if [ "$noetig" -eq 1 ]; then
+            systemctl reset-failed "php$bleibt-fpm.service" 2>/dev/null || true
+            systemctl restart "php$bleibt-fpm.service" 2>/dev/null || printf 'php%s-fpm startet nicht: journalctl -u php%s-fpm\n' "$bleibt" "$bleibt"
+        fi
+    done
+}
+
 fpm_abgeschottet() {
     local werte
     werte="$(systemctl show "$1" -p ProtectSystem -p RestrictNamespaces -p PrivateDevices -p ProtectKernelTunables -p ProtectKernelModules \

@@ -468,6 +468,8 @@ dasselbe, weil cron nicht abgeschottet ist. `deploy/fpm-sandbox.sh` (`fpm_freige
 per Ergänzung `/etc/systemd/system/<dienst>.d/sernuvio.conf`, und startet ihn neu, sonst gilt sie nicht.
 
 - **Nicht über `nsenter` lösen:** `RestrictNamespaces` verbietet es. `systemd-run` zeigte Kennwörter in den Eigenschaften der Einheit.
+- **Der Pool der Oberfläche liegt in genau einer PHP-Version.** Bis 0.35.0 nahm `install.sh` immer die neueste; kam später eine dazu, lag er doppelt, beide wollten denselben Socket, und ein PHP-Dienst startete nicht mehr
+  samt seiner Webseiten (28.12.2026). `fpm_doppelte()` räumt das beim Einrichten und bei jedem Update auf. Es bleibt die Version des `php` auf der Kommandozeile.
 - Isolierte Webseiten haben eigene Dienste und bleiben abgeschottet. Nicht isolierte im selben Dienst verlieren die Sperren mit, wie auf Debian 12 und Ubuntu.
 - `SystemCheck::checkFpmSandbox()` meldet den Zustand. Test: `bash tests/fpm-sandbox.sh`. **Auf einem echten Debian 13 ungetestet.**
 
@@ -5592,7 +5594,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 **Offen:**
 - `tests/real.sh` (über `.github/workflows/real.yml`, Knopf „Run workflow“ oder Zweig `pruefung/…`) spielt Einrichtung, Mail, FTP, Sicherung und Wiederherstellung auf zwei frischen Servern (Ubuntu 24.04, nginx) durch. **Vor jedem
   Release mit Änderungen an Installer, Helfern, Mail oder Sicherung laufen lassen.** Gleich beim ersten Mal (27.12.2026) fand er, was kein nachgebauter Befehl zeigte: Isolation wurde unter Ubuntu 24.04 nie
-  eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Dazu das Update von der letzten Version (`update`). Offen: Debian 13, Apache.
+  eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Dazu das Update von der letzten Version (`update`). Meldet er „Prüfmaschine ist ungeeignet“, belegt GitHub dort selbst Port 443: `gh run rerun --failed`. Offen: Debian 13, Apache.
 - FTP-Konten und eigene Zertifikate auf Hosting-Servern.
 - Mailinglisten und Übernahme alter Mails in der App.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
