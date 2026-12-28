@@ -40,9 +40,9 @@ final class PostgresController
     public function store(array $params = []): void
     {
         $id = (int) ($params['id'] ?? 0);
-        $sperre = CmsInstaller::lockWebsite($id);
         $website = $this->website($id);
         $this->attempt($id, static function () use ($website, $id): string {
+            $sperre = CmsInstaller::lockWebsite($id);
             $grund = PlanManager::withQuota($website, 'db_count');
             if ($grund !== '') {
                 throw new RuntimeException($grund);

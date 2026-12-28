@@ -11,6 +11,8 @@ DQ_MARKE=/etc/sernuvio/disk-quota
 # quotaon -p endet mit 1, wenn die Quote an ist: nur den Text ansehen (pipefail)
 dq_an() { grep -q 'group quota on .* is on' <<<"$(quotaon -pg "$1" 2>/dev/null)"; }
 
+dq_fehler() { local t; t="$(findmnt --verify --tab-file "$1" 2>&1 || true)"; grep -c '\[E\]' <<<"$t" || true; }
+
 dq_einrichten() {
     local ziel typ optionen sicherung zeile grund
     read -r ziel typ <<<"$(findmnt -n -o TARGET,FSTYPE -T "$DQ_ORDNER" 2>/dev/null)"
@@ -43,7 +45,8 @@ dq_einrichten() {
         [ -e "$sicherung" ] || cp -p /etc/fstab "$sicherung"
         cp -p /etc/fstab /etc/fstab.neu
         awk -v n="$zeile" 'NR == n {$4 = $4 ",grpquota"} {print}' /etc/fstab > /etc/fstab.neu
-        if findmnt --verify --tab-file /etc/fstab.neu 2>&1 | grep -qiE '[1-9][0-9]* (parse )?errors?'; then
+        # Nur neue Fehler zählen: Einträge, die schon vorher nicht stimmten, ändert das hier nicht
+        if [ "$(dq_fehler /etc/fstab.neu)" -gt "$(dq_fehler /etc/fstab)" ]; then
             rm -f /etc/fstab.neu; echo "Die geänderte fstab besteht die Prüfung nicht; nach einem Neustart ist die Quote aus"
         else
             mv /etc/fstab.neu /etc/fstab; systemctl daemon-reload 2>/dev/null || true

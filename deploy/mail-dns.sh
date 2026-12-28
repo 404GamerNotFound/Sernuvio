@@ -856,6 +856,8 @@ mail_home = /var/vmail/%{user | domain}/%{user | username}
 mail_path = /var/vmail/%{user | domain}/%{user | username}
 # Debian legt den Posteingang sonst nach /var/mail und kürzt bei der Zustellung die Domain weg
 mail_inbox_path =
+# Sonst übersieht Dovecot, was andere ablegen: übernommene Mails, zurückgespielte Sicherungen
+maildir_very_dirty_syncs = no
 protocol lmtp {
   auth_username_format = %{user | lower}
 }

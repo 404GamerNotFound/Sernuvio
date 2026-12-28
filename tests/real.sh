@@ -117,7 +117,7 @@ elif [ "$rolle" = erster ]; then
     warte 90 "dig +short TXT neu.zone.test @127.0.0.2 | grep -q hallo" && ok "Änderungen folgen" || nein "Änderung fehlt beim zweiten" "$(tail -n 25 $sek/log)"
     form /dns/dnssec zone=zone.test. enable=1 >/dev/null
     warte 5 "dig +dnssec A ns2.zone.test @127.0.0.1 | grep -q RRSIG" && ok "DNSSEC unterschreibt" || nein "DNSSEC" "$(meldung /dns; journalctl -u pdns -n 15 --no-pager)"
-    warte 90 "dig +dnssec A ns2.zone.test @127.0.0.2 | grep -q RRSIG" && ok "auch beim zweiten" || nein "Unterschriften fehlen beim zweiten" "$(tail -n 25 $sek/log)"
+    warte 90 "dig +dnssec A ns2.zone.test @127.0.0.2 | grep -q RRSIG" && ok "auch beim zweiten" || nein "Unterschriften fehlen beim zweiten" "$(dig +dnssec SOA zone.test @127.0.0.1; dig +dnssec SOA zone.test @127.0.0.2; meldung "/dns?zone=zone.test."; tail -n 8 $sek/log; journalctl -u pdns -n 25 --no-pager; pdnsutil show-zone zone.test)"
     hat "DS für den Registrar" 'DS ' "$(curl -ks -b "$k" 'https://127.0.0.1:8443/dns?zone=zone.test.')"
     form /dns/dnssec zone=zone.test. enable=0 >/dev/null; case "$(dig +dnssec A ns2.zone.test @127.0.0.1)" in *RRSIG*) nein "DNSSEC bleibt an" "$(meldung /dns)" ;; *) ok "DNSSEC wieder aus" ;; esac
     form /dns/zones/delete zone=zone.test. >/dev/null; for i in 1 2; do SVDS_TEST_DIR=$sek bash "$hier/deploy/dns-secondary.sh" --clean; done
@@ -137,7 +137,7 @@ elif [ "$rolle" = erster ]; then
     gleich "Datenbank samt Zugang" 1 "$(MYSQL_PWD="$(feld data.password <<<"$s")" mysql -h 127.0.0.1 -u "$(feld data.username <<<"$s")" "$(feld data.name <<<"$s")" -Nse 'SELECT 1' 2>&1)"
 
     echo "== PostgreSQL"
-    ai="$(panel site a.test id)"; echo "        $(form "/websites/$ai/postgres" name=pgeins) $(meldung "/websites/$ai?tab=databases")"
+    ai="$(panel site a.test id)"; echo "        $(form "/websites/$ai/postgres" name=pgeins) $(meldung "/websites/$ai?tab=databases")"; tail -n 12 "$p/storage/php-error.log" 2>/dev/null | cut -c1-600
     pg() { panel pg "$1" "$2"; }
     gleich "Datenbank angelegt" ok "$(pg sv_pgeins "CREATE TABLE t (w text); INSERT INTO t VALUES ('Größe pg');")"
     form "/websites/$(panel site b.test id)/postgres" name=pgzwei >/dev/null
@@ -163,7 +163,7 @@ elif [ "$rolle" = erster ]; then
         gleich "Bei 84 MB ist Schluss" nein "$(runuser -u "$kk" -- dd if=/dev/zero of="$rk/gross" bs=1M count=120 >/dev/null 2>&1 && echo ja || echo nein)"
         [ "$(stat -c %s "$rk/gross")" -lt 90000000 ] && ok "Speicherplatz begrenzt" || nein "Speicherplatz" "$(repquota -g / | tail -n 5)"
         gleich "auch für das Panel" nein "$(runuser -u sernuvio -- dd if=/dev/zero of="$rk/panel" bs=1M count=30 >/dev/null 2>&1 && echo ja || echo nein)"
-        rm -f "$rk/gross" "$rk/panel"; findmnt --verify >/dev/null 2>&1 && ok "fstab in Ordnung" || nein "fstab" "$(findmnt --verify; cat /etc/fstab)"
+        rm -f "$rk/gross" "$rk/panel"; findmnt --verify 2>&1 | awk '/^[^ ]/{z=$1} /\[E\]/ && z == "/"{f=1} END{exit f}' && ok "fstab in Ordnung" || nein "fstab" "$(findmnt --verify; cat /etc/fstab)"
     else
         echo "hinweis Quote nicht eingerichtet: $(grep -A1 'Speicherplatz je Webseite' /var/log/install-test.log | tail -n 1)"
     fi
@@ -189,7 +189,7 @@ P
     grep -rqs '^Ende' /var/vmail/a.test/post && ok "Text nach einer Zeile mit Punkt bleibt" || nein "Text abgeschnitten"
     hat "Im Mailprotokoll" '"state":"sent"' "$(panel maillog post@a.test)"
     viele=0; for i in $(seq 1 12); do n="$(seite a.test "/mail.php?n=20&t=viele$i" | awk '{print $1}')"; [[ "$n" =~ ^[0-9]+$ ]] || n=0; viele=$((viele+n)); done
-    [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 240 ] && ok "Grenze greift ($viele von 240)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t postfix/smtpd -n 10 --no-pager)"
+    [ "${viele:-0}" -gt 150 ] 2>/dev/null && [ "$viele" -lt 240 ] && ok "Grenze greift ($viele von 240)" || nein "Grenze für Webseiten" "$viele angenommen; $(journalctl -t sernuvio-mail-policy -n 5 --no-pager; journalctl --no-pager | grep -i "policy\|spawn" | tail -n 5); $(journalctl -t postfix/smtpd -n 10 --no-pager)"
     # Über 127.0.0.1 zählt Postfix mit. Nach außen (eine Testadresse, die niemandem gehört) muss sofort abgewiesen werden
     aussen() { runuser -u "$1" -- python3 -c "
 import socket
@@ -241,7 +241,7 @@ except Exception: print('offen')"; }
     # Schlüssel aus dem Auftrag dürfen nirgends stehen bleiben
     form /mail/accounts/fetch "id=$(panel postfach drei@b.test)" server=server.sernuvio.test user=post@a.test "password=$neu" >/dev/null
     warte 60 "grep -q '\"state\": \"done\"' /var/lib/sernuvio/mail-fetch/drei@b.test.json"
-    hat "Übernommen" '"state": "done"' "$(cat /var/lib/sernuvio/mail-fetch/drei@b.test.json 2>&1 | cut -c1-600; meldung /mail)"
+    cut -c1-300 /var/lib/sernuvio/mail-fetch/drei@b.test.json; hat "Übernommen" '"state": "done"' "$(cat /var/lib/sernuvio/mail-fetch/drei@b.test.json 2>&1 | cut -c1-600; meldung /mail)"
     gleich "Alle Mails da" "$(doveadm mailbox status -u post@a.test -t messages '*' 2>&1)" "$(doveadm mailbox status -u drei@b.test -t messages '*' 2>&1)"
     hat "Ordner abonniert" Belege "$(warte 10 'doveadm mailbox list -s -u drei@b.test | grep -q Belege'; doveadm mailbox list -s -u drei@b.test 2>&1)"
     ls /run/sernuvio-fetch.* >/dev/null 2>&1 && nein "Auftrag bleibt liegen" || ok "Kennwort bleibt nirgends liegen"
@@ -267,7 +267,7 @@ except Exception: print('offen')"; }
     echo '<?php echo mail("team@dav.test", $_GET["t"], "Hallo alle", "From: " . $_GET["von"], "-f" . $_GET["von"]) ? "weg" : "nein";' > "$rb/liste.php"; chown "$(panel site b.test konto)" "$rb/liste.php"
     gleich "Mail an die Liste" weg "$(seite b.test '/liste.php?t=AnAlle&von=zwei@dav.test')"
     warte 30 "grep -rqs AnAlle /var/vmail/dav.test/zwei && grep -rqs AnAlle /var/vmail/dav.test/kal" && ok "Beide Mitglieder haben sie" || nein "Liste verteilt nicht" "$(postqueue -p; journalctl -t postfix/pipe -t postfix/lmtp -t postfix/smtpd -n 20 --no-pager)"
-    m="$(grep -rlis AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m")"
+    m="$(grep -rlis AnAlle /var/vmail/dav.test/zwei | head -n 1)"; hat "mit der Unterschrift der Domain" 'd=dav.test' "$(grep -i -A3 '^DKIM-Signature' "$m" || { sed '/^$/q' "$m"; cat /etc/opendkim/sernuvio_signingtable; journalctl -t opendkim -n 12 --no-pager; postconf non_smtpd_milters; })"
     seite b.test '/liste.php?t=Fremd&von=fremd@b.test' >/dev/null; sleep 5
     grep -rqs 'Hallo alle' /var/vmail/dav.test/kal && ! grep -rlis '^Subject: Fremd' /var/vmail/dav.test/zwei | grep -q . && ok "Fremde kommen nicht durch" || nein "Fremde schreiben an die Liste"
 
