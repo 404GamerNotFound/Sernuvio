@@ -45,6 +45,7 @@ use Sernuvio\Controllers\OptionsController;
 use Sernuvio\Controllers\DiscoveryController;
 use Sernuvio\Controllers\PaymentWebhookController;
 use Sernuvio\Controllers\PlanController;
+use Sernuvio\Controllers\PostgresController;
 use Sernuvio\Controllers\PhpSettingController;
 use Sernuvio\Controllers\PluginController;
 use Sernuvio\Controllers\ThemeController;

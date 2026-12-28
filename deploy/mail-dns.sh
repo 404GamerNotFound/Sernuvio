@@ -852,7 +852,8 @@ DOV
         cat > /etc/dovecot/conf.d/90-sernuvio.conf <<'DOV'
 # Von Sernuvio geschrieben (Dovecot 2.4)
 mail_driver = maildir
-mail_home = /var/vmail/%{user | domain}/%{user | username}
+# Nicht im Maildir: Dovecot legt dort Ordner an, die sonst als Mailordner erschienen
+mail_home = /var/vmail/sieve/%{user | domain}/%{user | username}
 mail_path = /var/vmail/%{user | domain}/%{user | username}
 # Debian legt den Posteingang sonst nach /var/mail und kürzt bei der Zustellung die Domain weg
 mail_inbox_path =
@@ -885,7 +886,7 @@ userdb static {
   fields {
     uid = vmail
     gid = vmail
-    home = /var/vmail/%{user | domain}/%{user | username}
+    home = /var/vmail/sieve/%{user | domain}/%{user | username}
   }
 }
 DOV

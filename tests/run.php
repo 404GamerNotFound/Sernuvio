@@ -3547,6 +3547,24 @@ pruefe('Paket tauscht jeden installierten Helfer aus', static function (): void 
     preg_match('/^for helper in (.+); do/m', (string) file_get_contents(__DIR__ . '/../deploy/apply-release.sh'), $ist);
     gleich([], array_values(array_diff(explode(' ', $soll[1]), explode(' ', $ist[1]))));
 });
+pruefe('Routen: jede führt zu einer vorhandenen Methode', static function (): void {
+    $router = new class {
+        /** @var list<array{0: string, 1: string}> */
+        public array $ziele = [];
+        public function __call(string $art, array $angaben): void
+        {
+            foreach ($angaben as $a) {
+                is_array($a) && isset($a[0], $a[1]) && is_string($a[0]) && $this->ziele[] = $a;
+            }
+        }
+    };
+    (static function () use ($router): void {
+        $laden = require __DIR__ . '/../config/routes.php';
+        is_callable($laden) && $laden($router);
+    })();
+    wahr(count($router->ziele) > 200, 'Routen gelesen: ' . count($router->ziele));
+    gleich([], array_values(array_unique(array_map(static fn (array $z): string => implode('::', $z), array_filter($router->ziele, static fn (array $z): bool => !method_exists($z[0], $z[1]))))));
+});
 pruefe('install.sh: jeder Schalter hat eine Vorgabe', static function (): void {
     // Mit „set -u“ bricht eine fehlende Vorgabe die Einrichtung mittendrin ab
     $install = (string) file_get_contents(__DIR__ . '/../install.sh');
