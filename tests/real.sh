@@ -228,6 +228,22 @@ except Exception: print('offen')"; }
     hat "Ordner abonniert" Belege "$(warte 10 'doveadm mailbox list -s -u drei@b.test | grep -q Belege'; doveadm mailbox list -s -u drei@b.test 2>&1)"
     ls /run/sernuvio-fetch.* >/dev/null 2>&1 && nein "Auftrag bleibt liegen" || ok "Kennwort bleibt nirgends liegen"
 
+    echo "== Kalender und Kontakte"
+    anlegen dav.test; panel mail dav.test kal "Kennwort-$kw" >/dev/null
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj /CN=dav.test -addext 'subjectAltName=DNS:dav.test,DNS:www.dav.test' -keyout /tmp/dav.key -out /tmp/dav.crt 2>/dev/null
+    cat /tmp/dav.key /tmp/dav.crt > /tmp/dav.pem; chown sernuvio /tmp/dav.pem; z="$(panel zertifikat dav.test /tmp/dav.pem)"
+    dav() { local wer="$1" pfad="$2"; shift 2; curl -ks --max-time 30 --resolve dav.test:443:127.0.0.1 -u "$wer" "$@" "https://dav.test$pfad"; }
+    warte 30 "dav x:x / | grep -q dav.test" && ok "HTTPS mit eigenem Zertifikat" || nein "HTTPS für dav.test" "$z"
+    warte 90 "dav x:x /.well-known/dav/ -o /dev/null -w '%{http_code}' -X PROPFIND | grep -q 401"
+    ich="kal@dav.test:Kennwort-$kw"; oben=/.well-known/dav/kal@dav.test
+    gleich "Falsches Kennwort abgelehnt" 401 "$(dav kal@dav.test:falsch $oben/ -X PROPFIND -o /dev/null -w '%{http_code}')"
+    s="$(dav "$ich" /.well-known/caldav -L -X PROPFIND -H 'Depth: 0' -d '<propfind xmlns="DAV:"><prop><current-user-principal/></prop></propfind>')"
+    hat "Geräte finden den Dienst über die Domain" "$oben/" "$(sed 's/%40/@/g; s/[<>]/ /g' <<<"$s")$(journalctl -u sernuvio-dav -n 15 --no-pager)"
+    gleich "Kalender und Adressbuch sind da" 2 "$(dav "$ich" $oben/ -X PROPFIND -H 'Depth: 1' | grep -oE '<(C|CR):(calendar|addressbook) ?/>' | wc -l)"
+    gleich "Termin gespeichert" 201 "$(dav "$ich" $oben/calendar/t.ics -X PUT -H 'Content-Type: text/calendar' -o /dev/null -w '%{http_code}' --data-binary $'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:t\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270101T100000Z\r\nSUMMARY:Zahnarzt\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n')"
+    hat "und wieder gelesen" Zahnarzt "$(dav "$ich" $oben/calendar/t.ics)"
+    gleich "Fremde Kalender bleiben zu" 403 "$(panel mail dav.test zwei "Kennwort-$kw" >/dev/null; dav "zwei@dav.test:Kennwort-$kw" $oben/calendar/t.ics -o /dev/null -w '%{http_code}')"
+
     echo "== HTTPS von selbst"
     warte 150 "panel site a.test auto_ssl_note | grep -q '|'"
     hat "Der Planer hat nachgesehen" "|a.test|" "$(panel site a.test auto_ssl_note)"

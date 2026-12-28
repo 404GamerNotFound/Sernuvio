@@ -27,6 +27,7 @@ const POLICY_DIR = '/var/lib/sernuvio-mail';
 const RSPAMD_LOCAL = '/etc/rspamd/local.d';
 const RSPAMD_SETTINGS = RSPAMD_LOCAL . '/settings.conf';
 const VMAIL_ROOT = '/var/vmail';
+const DAV_ROOT = '/var/lib/sernuvio-dav/collections/collection-root';
 const FETCHER = '/usr/local/sbin/sernuvio-mail-fetch';
 const FETCH_STATES = '/var/lib/sernuvio/mail-fetch';
 const VMAIL_USER = 'vmail';
@@ -980,6 +981,12 @@ foreach ($konten as $adresse => $hash) {
     $zeilenUsers .= $adresse . ':{SHA512-CRYPT}' . $hash . ':::::' . ':' . $extra . "\n";
 }
 schreiben(DOVECOT_USERS, $zeilenUsers, 0640, 'dovecot');
+// Kalender und Kontakte gehören zum Postfach: Wer die Adresse später bekommt, soll sie nicht sehen
+foreach (is_dir(DAV_ROOT) && !is_link(DAV_ROOT) ? scandir(DAV_ROOT) ?: [] : [] as $adresse) {
+    if (addressOk($adresse) && !isset($konten[$adresse])) {
+        versuch(['rm', '-rf', '--one-file-system', '--', DAV_ROOT . '/' . $adresse]);
+    }
+}
 // Ein neues Postfach gleichen Namens fängt bei der Übernahme alter Mails von vorn an
 foreach (glob(FETCH_STATES . '/*.json') ?: [] as $datei) {
     $adresse = basename($datei, '.json');

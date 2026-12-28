@@ -4022,15 +4022,15 @@ pruefe('Mail: Zustellprotokoll und Dateien für Mailprogramme', static function 
     gleich([], $keine);
 
     $m = \Sernuvio\Core\MailSetup::class;
-    foreach ([$m::thunderbird('a&b.test', 'mail.a.test'), $m::outlook('mail.a.test'), $m::appleProfile('info@a.test', 'mail.a.test')] as $xml) {
+    foreach ([$m::thunderbird('a&b.test', 'mail.a.test'), $m::outlook('mail.a.test'), $m::appleProfile('info@a.test', 'mail.a.test'), $m::appleProfile('info@a.test', 'mail.a.test', 'a.test')] as $xml) {
         $x = simplexml_load_string($xml);
         wahr($x !== false && str_contains($xml, 'mail.a.test') && str_starts_with($xml, '<?xml'), 'gültiges XML');
     }
     $config = ['log_bases' => ['/var/www/vhosts'], 'socket_bases' => ['/run/php']];
     foreach (['nginx', 'apache'] as $server) {
         foreach ([0, 31005] as $port) {
-            $conf = vhostFuerTest($server, ['nodePort' => $port, 'errorPages' => [], 'robots' => ['serve' => false, 'noindex' => false, 'mail' => true]]);
-            wahr(str_contains($conf, 'mail-autodiscover.xml'), $server . ' liefert die Dateien aus');
+            $conf = vhostFuerTest($server, ['nodePort' => $port, 'errorPages' => [], 'robots' => ['serve' => false, 'noindex' => false, 'mail' => true, 'dav' => true]]);
+            wahr(str_contains($conf, 'mail-autodiscover.xml') && str_contains($conf, '127.0.0.1:5232'), $server . ' liefert die Dateien aus');
             gleich(null, checkContent($conf, $config), $server . ' besteht die Positivliste');
         }
     }

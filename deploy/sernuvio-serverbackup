@@ -20,7 +20,7 @@ declare(strict_types=1);
 const UNIT = 'sernuvio-serverbackup-run.service';
 const TAG = 'sernuvio';
 /** Hierher darf eine Wiederherstellung schreiben, nirgends sonst. Dazu das Basisverzeichnis der Webseiten. */
-const AREAS = ['/var/www', '/srv', '/home', '/var/vmail', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth',
+const AREAS = ['/var/www', '/srv', '/home', '/var/vmail', '/var/lib/sernuvio-dav', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth',
     '/var/lib/sernuvio/managed-sqlite', '/var/lib/sernuvio/website-sqlite'];
 /** Aus /etc/sernuvio kommt nur zurück, was nicht zum Gerät gehört: Schlüssel und Zertifikate. */
 const SECRETS = ['secret', 'payments.json', 'panel', 'certs'];
@@ -347,7 +347,7 @@ function stage(array &$warnungen, array &$verloren): array
     }
 
     // Ordner: das Basisverzeichnis, dazu Webseiten, die woanders liegen
-    $pfade = array_values(array_filter([$i['base'], '/var/vmail', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth', '/var/lib/sernuvio/managed-sqlite',
+    $pfade = array_values(array_filter([$i['base'], '/var/vmail', '/var/lib/sernuvio-dav', '/etc/letsencrypt', '/var/lib/sernuvio/site-jails', '/var/lib/sernuvio/site-auth', '/var/lib/sernuvio/managed-sqlite',
         '/var/lib/sernuvio/website-sqlite'], static fn (string $p): bool => is_dir(ROOT . $p)));
     $panel = new PDO('sqlite:' . STAGE . '/panel.sqlite');
     $webseiten = 0;

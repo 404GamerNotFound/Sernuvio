@@ -17,6 +17,8 @@ final class MailSetup
 {
     public const THUNDERBIRD = 'mail-autoconfig.xml';
     public const OUTLOOK = 'mail-autodiscover.xml';
+    /** Legt deploy/calendar.sh an, wenn der Dienst läuft. */
+    private const DAV = '/etc/sernuvio/calendar';
 
     /** Name des Mailservers, wie er im Zertifikat steht; leer, wenn unbekannt. */
     public static function host(): string
@@ -30,6 +32,33 @@ final class MailSetup
         $domain = (string) ($website['domain'] ?? '');
 
         return Hosting::isValidHostname($domain) && is_file(ErrorPageManager::dir($domain) . '/' . self::OUTLOOK);
+    }
+
+    /** Gibt es unter der Domain Kalender und Kontakte? Nur mit HTTPS und eigenen Postfächern. Wirft nie. */
+    public static function dav(array $website): bool
+    {
+        return is_file(self::DAV) && (bool) ($website['ssl_enabled'] ?? false) && self::forVhost($website);
+    }
+
+    /** Kam der Kalender-Dienst dazu oder ging er weg, müssen die Webseiten der Mail-Domains neu geschrieben werden. */
+    public static function tick(): void
+    {
+        $soll = is_file(self::DAV) ? '1' : '0';
+        if (SecuritySettings::get('dav_vhosts', '0') === $soll) {
+            return;
+        }
+        SecuritySettings::save(['dav_vhosts' => $soll]);
+        try {
+            $vhosts = new VhostManager();
+            foreach ((new WebsiteRepository())->all() as $website) {
+                if ((bool) $website['vhost_managed'] && $website['hosting_server_id'] === null && self::forVhost($website)) {
+                    $vhosts->write($website);
+                }
+            }
+            $vhosts->apply();
+        } catch (Throwable $e) {
+            error_log('Sernuvio Kalender: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -151,9 +180,10 @@ final class MailSetup
     }
 
     /** Profil für iPhone, iPad und Mac. Das Kennwort fragt das Gerät ab. */
-    public static function appleProfile(string $address, string $host): string
+    public static function appleProfile(string $address, string $host, string $dav = ''): string
     {
         [$a, $h] = [self::x($address), self::x($host)];
+        $x = self::x(...);
         $uuid = static function (string $was) use ($address): string {
             $x = hash('sha256', $was . $address);
 
@@ -161,6 +191,13 @@ final class MailSetup
         };
         [$u1, $u2] = [$uuid('profil'), $uuid('konto')];
         $kennung = 'sernuvio.mail.' . substr(hash('sha256', $address), 0, 12);
+        $mehr = '';
+        foreach ($dav === '' ? [] : ['caldav' => 'CalDAV', 'carddav' => 'CardDAV'] as $art => $feld) {
+            $mehr .= "\n    <dict><key>PayloadType</key><string>com.apple.$art.account</string><key>PayloadVersion</key><integer>1</integer>"
+                . "<key>PayloadIdentifier</key><string>$kennung.$art</string><key>PayloadUUID</key><string>{$uuid($art)}</string><key>PayloadDisplayName</key><string>$a</string>"
+                . "<key>{$feld}AccountDescription</key><string>$a</string><key>{$feld}HostName</key><string>{$x($dav)}</string><key>{$feld}Port</key><integer>443</integer>"
+                . "<key>{$feld}UseSSL</key><true/><key>{$feld}Username</key><string>$a</string></dict>";
+        }
 
         return <<<XML
             <?xml version="1.0" encoding="UTF-8"?>
@@ -194,7 +231,7 @@ final class MailSetup
                   <key>OutgoingMailServerUseSSL</key><true/>
                   <key>OutgoingMailServerUsername</key><string>$a</string>
                   <key>OutgoingPasswordSameAsIncomingPassword</key><true/>
-                </dict>
+                </dict>$mehr
               </array>
             </dict>
             </plist>

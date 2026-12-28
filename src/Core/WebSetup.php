@@ -16,7 +16,7 @@ final class WebSetup
     public const STEPS = ['check', 'account', 'server', 'services', 'games', 'review'];
 
     /** Zusagen, die der Betreiber abwählen kann, mit Vorgabe an. */
-    public const SERVICES = ['dns', 'mail', 'webmail', 'analytics', 'hardening', 'auto_updates', 'usage_report', 'disk_quota'];
+    public const SERVICES = ['dns', 'mail', 'webmail', 'calendar', 'analytics', 'hardening', 'auto_updates', 'usage_report', 'disk_quota'];
 
     /**
      * @param array<string, mixed> $facts siehe SetupServer::facts()
@@ -141,6 +141,7 @@ final class WebSetup
             $answers['ftp'] = $an('ftp');
             // Webmail ohne Mail und Updates ohne Schutz kennt install.sh nicht
             $answers['webmail'] = $answers['webmail'] && $answers['mail'];
+            $answers['calendar'] = $answers['calendar'] && $answers['mail'];
             $answers['auto_updates'] = $answers['auto_updates'] && $answers['hardening'];
             $answers['ignore'] = implode(' ', preg_split('/[\s,;]+/', $text('ignore'), -1, PREG_SPLIT_NO_EMPTY) ?: []);
             foreach ($answers['ignore'] === '' ? [] : explode(' ', $answers['ignore']) as $netz) {
@@ -336,7 +337,7 @@ final class WebSetup
         } elseif ($a['database'] === 'local') {
             $aus[] = '--mysql-local';
         }
-        foreach (['dns' => '--without-dns', 'mail' => '--without-mail', 'webmail' => '--without-webmail',
+        foreach (['dns' => '--without-dns', 'mail' => '--without-mail', 'webmail' => '--without-webmail', 'calendar' => '--without-calendar',
             'analytics' => '--without-analytics', 'hardening' => '--without-hardening', 'auto_updates' => '--without-auto-updates',
             'usage_report' => '--without-usage-report', 'disk_quota' => '--without-disk-quota'] as $feld => $schalter) {
             if (!($a[$feld] ?? true)) {

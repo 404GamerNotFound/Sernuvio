@@ -71,7 +71,7 @@ jobs:
           composer dump-autoload --quiet
           sudo systemctl stop apparmor 2>/dev/null || true; sudo aa-teardown >/dev/null 2>&1 || true
           printf '%s\n' 'FROM debian:13' 'RUN apt-get update -q && apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus libpam-systemd sudo ca-certificates curl iproute2 iptables procps openssh-server cron' 'CMD ["/sbin/init"]' > /tmp/Dockerfile
-          docker build -q -t debian-server - < /tmp/Dockerfile
+          docker build --progress=plain --network=host -t debian-server - < /tmp/Dockerfile
           docker run -d --name server --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec -v "$PWD:/quelle:ro" --hostname server debian-server
           sleep 5; docker exec server systemctl is-system-running --wait || docker exec server systemctl --failed
       - name: Prüfen

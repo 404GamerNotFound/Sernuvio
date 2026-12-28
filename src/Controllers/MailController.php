@@ -66,6 +66,7 @@ final class MailController
             'versand' => MailManager::sending(),
             'uebernahmen' => MailManager::fetches(),
             'mailHost' => MailSetup::host(),
+            'kalender' => self::calendarDomains(),
             'sendeVorgabe' => MailManager::defaultSendLimit(),
             'darfKontingent' => Auth::isAdmin() || MailQuota::limited($grenzen),
             'kontingent' => $eigenes,
@@ -343,6 +344,13 @@ final class MailController
         ]);
     }
 
+    /** @return array<string, int> Domains, unter denen es Kalender und Kontakte gibt */
+    private static function calendarDomains(): array
+    {
+        return array_flip(array_column(array_filter((new \Sernuvio\Repositories\WebsiteRepository())->all(),
+            static fn (array $w): bool => $w['hosting_server_id'] === null && (bool) $w['vhost_managed'] && MailSetup::dav($w)), 'domain'));
+    }
+
     /** Einrichtungsprofil eines Postfachs für iPhone, iPad und Mac. */
     public function profile(array $params = []): void
     {
@@ -356,7 +364,7 @@ final class MailController
         header('Content-Type: application/x-apple-aspen-config');
         header('Content-Disposition: attachment; filename="mail.mobileconfig"');
         header('Cache-Control: no-store');
-        echo MailSetup::appleProfile($konto['local_part'] . '@' . $konto['domain'], $host);
+        echo MailSetup::appleProfile($konto['local_part'] . '@' . $konto['domain'], $host, isset(self::calendarDomains()[$konto['domain']]) ? (string) $konto['domain'] : '');
     }
 
     public function flushQueue(array $params = []): void

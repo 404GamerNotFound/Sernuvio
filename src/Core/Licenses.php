@@ -39,6 +39,7 @@ final class Licenses
         ['OpenDKIM', 'BSD-3-Clause', 'http://www.opendkim.org', ['/usr/sbin/opendkim']],
         ['Rspamd', 'Apache-2.0', 'https://rspamd.com', ['/usr/bin/rspamd']],
         ['Roundcube', 'GPL-3.0-or-later', 'https://roundcube.net', ['/opt/sernuvio-webmail/current/index.php', '/opt/sernuvio-webmail/current/public_html/index.php']],
+        ['Radicale', 'GPL-3.0-or-later', 'https://radicale.org', ['/usr/lib/python3/dist-packages/radicale/__init__.py']],
         ['Matomo', 'GPL-3.0-or-later', 'https://matomo.org', ['/opt/sernuvio-analytics/current/matomo.php']],
         ['Certbot', 'Apache-2.0', 'https://certbot.eff.org', ['/usr/bin/certbot']],
         ['OpenSSL', 'Apache-2.0', 'https://www.openssl.org', ['/usr/bin/openssl']],

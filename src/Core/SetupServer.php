@@ -601,6 +601,7 @@ final class SetupServer
             'database' => WebSetup::databaseChoice($lies('/etc/sernuvio/installed'), is_file('/etc/sernuvio/mysql.json')),
             'dns' => is_file('/etc/sernuvio/powerdns.key'),
             'mail' => str_contains($lies('/etc/postfix/main.cf'), 'sernuvio'),
+            'calendar' => is_file('/etc/sernuvio/calendar'),
             'webmail' => is_link('/opt/sernuvio-webmail/current'),
             'analytics' => is_link('/opt/sernuvio-analytics/current'),
             'hardening' => is_file('/etc/fail2ban/jail.d/sernuvio.conf'),

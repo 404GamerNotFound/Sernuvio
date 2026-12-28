@@ -149,6 +149,7 @@ for helper in sernuvio-serverbackup sernuvio-ftp sernuvio-mail-policy sernuvio-m
         system_sources["/usr/local/sbin/$helper"]="$work/release/deploy/$helper"
     fi
 done
+[ -f /usr/local/lib/sernuvio/sernuvio_radicale.py ] && system_sources[/usr/local/lib/sernuvio/sernuvio_radicale.py]="$work/release/deploy/sernuvio_radicale.py"
 [ -f "$work/release/deploy/sernuvio-sendmail" ] && system_sources[/usr/local/bin/sernuvio-sendmail]="$work/release/deploy/sernuvio-sendmail"
 if [ -f /etc/letsencrypt/renewal-hooks/deploy/sernuvio ]; then
     system_sources[/etc/letsencrypt/renewal-hooks/deploy/sernuvio]="$work/release/deploy/sernuvio-cert-hook"

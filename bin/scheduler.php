@@ -273,6 +273,7 @@ if (!$dryRun) {
 if (!$dryRun && (int) $now->format('i') % 5 === 0) {
     try {
         \Sernuvio\Core\MailManager::tick();
+        \Sernuvio\Core\MailSetup::tick();
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Mailversand: ' . $fehler->getMessage() . "\n");
     }

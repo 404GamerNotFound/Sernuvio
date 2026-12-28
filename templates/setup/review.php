@@ -20,6 +20,7 @@ $gruppen = [
         'setup.service_dns' => $a['dns'] ? $ja() : $nein,
         'setup.service_mail' => $a['mail'] ? $ja() : $nein,
         'setup.service_webmail' => $a['webmail'] ? $ja() : $nein,
+        'setup.service_calendar' => $a['calendar'] ? $ja() : $nein,
         'setup.service_analytics' => $a['analytics'] ? $ja() : $nein,
         'setup.service_vms' => $a['vms'] ? $ja() : $nein,
         'setup.service_steam' => $a['steam'] ? $ja() : $nein,

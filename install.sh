@@ -217,6 +217,7 @@ Sernuvio — Einrichtung
                            Betriebssystem, PHP, Webserver; keine Domains, keine Kundendaten)
   --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
   --without-mail           ohne Mail (Postfix, Dovecot, OpenDKIM, Rspamd, Sieve)
+  --without-calendar       ohne Kalender und Kontakte zu den Postfächern (Radicale)
   --without-webmail        ohne Webmail (Roundcube unter /webmail/ auf der Adresse der Oberfläche)
   --without-analytics      ohne Statistik (Matomo unter /analytics/; Knoten im Verbund installieren
                            es nie, sie schicken ihre Zugriffsprotokolle an den Hauptserver)
@@ -281,6 +282,7 @@ for arg in "$@"; do
         --without-dns)       MIT_DNS=0 ;;
         --without-mail)      MIT_MAIL=0; MIT_WEBMAIL=0 ;;
         --without-webmail)   MIT_WEBMAIL=0 ;;
+        --without-calendar)  MIT_KALENDER=0 ;;
         --without-analytics) MIT_ANALYTICS=0 ;;
         --with-docker)       MIT_DOCKER=1 ;;
         --hardening-ignore=*) HD_IGNORE="${arg#*=}" ;;
@@ -2641,6 +2643,11 @@ if [ "$MIT_DNS" -eq 1 ] || [ "$MIT_MAIL" -eq 1 ]; then
         webmail_einrichten || true
     fi
     md_dns_info_schreiben || true
+    if [ "$MIT_MAIL" -eq 1 ] && [ "$MIT_KALENDER" -eq 1 ]; then
+        # shellcheck source=deploy/calendar.sh
+        . "$PROJEKT/deploy/calendar.sh"
+        kalender_einrichten || true
+    fi
 fi
 
 # Statistik nach dem vHost der Oberfläche: Matomo hängt sich dort unter /analytics/ ein

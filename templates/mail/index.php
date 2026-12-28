@@ -266,6 +266,10 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                         <dt class="col-sm-4">IMAP</dt><dd class="col-sm-8 sv-mono text-break"><?= e($mailHost) ?>, 993, SSL/TLS</dd>
                                         <dt class="col-sm-4">SMTP</dt><dd class="col-sm-8 sv-mono text-break"><?= e($mailHost) ?>, 587, STARTTLS</dd>
                                     </dl>
+                                    <?php if (isset($kalender[$konto['domain']])): ?>
+                                        <p class="mb-2"><span class="fw-medium"><?= e(t('mail.calendar')) ?></span><br><?= e(t('mail.calendar_hint', ['domain' => (string) $konto['domain']])) ?>
+                                            <a href="https://<?= e((string) $konto['domain']) ?>/.well-known/dav/" target="_blank" rel="noopener"><?= e(t('mail.calendar_manage')) ?></a></p>
+                                    <?php endif; ?>
                                     <a class="btn btn-sm sv-chip" href="/mail/accounts/<?= (int) $konto['id'] ?>/profile"><?= icon('download') ?> <?= e(t('mail.setup_apple')) ?></a>
                                 </div>
                             </details>

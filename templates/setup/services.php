@@ -34,7 +34,7 @@ $schalter = static fn (string $name, string $parent = ''): string => View::parti
 
     <fieldset class="mb-4">
         <legend class="h6"><?= e(t('setup.services_domains')) ?></legend>
-        <?= $schalter('dns') . $schalter('mail') . $schalter('webmail', 'mail') . $schalter('analytics') ?>
+        <?= $schalter('dns') . $schalter('mail') . $schalter('webmail', 'mail') . $schalter('calendar', 'mail') . $schalter('analytics') ?>
     </fieldset>
 
     <fieldset class="mb-4">
