@@ -2150,11 +2150,22 @@ else
     POOL_DIR=""
     FPM_DIENST=""
 
-    # Debian-Layout: /etc/php/<version>/fpm/pool.d, neueste Version gewinnt
-    for kandidat in /etc/php/*/fpm/pool.d; do
-        [ -d "$kandidat" ] || continue
-        POOL_DIR="$kandidat"
-    done
+    # shellcheck source=deploy/fpm-sandbox.sh
+    . "$PROJEKT/deploy/fpm-sandbox.sh"
+    fpm_doppelte | sed 's/^/        /'
+
+    # Debian-Layout: /etc/php/<version>/fpm/pool.d. Ein vorhandener Pool bleibt, wo er ist. Sonst das PHP der Kommandozeile,
+    # dessen Erweiterungen oben geprüft sind; nur ohne das die neueste Version
+    kandidat="$(fpm_pool_version sernuvio-panel)"
+    [ -n "$kandidat" ] || kandidat="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
+    if [ -n "$kandidat" ] && [ -d "/etc/php/$kandidat/fpm/pool.d" ]; then
+        POOL_DIR="/etc/php/$kandidat/fpm/pool.d"
+    else
+        for kandidat in /etc/php/*/fpm/pool.d; do
+            [ -d "$kandidat" ] || continue
+            POOL_DIR="$kandidat"
+        done
+    fi
 
     if [ -n "$POOL_DIR" ]; then
         PHP_VER="$(printf '%s' "$POOL_DIR" | sed -nE 's#^/etc/php/([0-9.]+)/fpm/pool\.d$#\1#p')"

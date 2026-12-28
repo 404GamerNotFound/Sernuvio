@@ -39,6 +39,7 @@ chmod 0755 "$T/bin/"*
 } > "$T/lauf.sh"
 lauf() { env PATH="$T/bin:$PATH" "$@" bash "$T/lauf.sh" 2>&1; }
 
+hat "install.sh ist ausführbar (sonst: Befehl nicht gefunden)" "ja" "$([ -x "$PROJEKT/install.sh" ] && echo ja)"
 echo 20000 > "$T/frei"
 hat "fehlender Dienst bricht nicht ab" "ENDE" "$(lauf)"
 hat "stiller Abbruch nennt die Stelle" "Unerwartet abgebrochen: lauf.sh, Zeile" "$(lauf STURZ=1)"

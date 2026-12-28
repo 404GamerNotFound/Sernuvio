@@ -468,6 +468,8 @@ dasselbe, weil cron nicht abgeschottet ist. `deploy/fpm-sandbox.sh` (`fpm_freige
 per Ergänzung `/etc/systemd/system/<dienst>.d/sernuvio.conf`, und startet ihn neu, sonst gilt sie nicht.
 
 - **Nicht über `nsenter` lösen:** `RestrictNamespaces` verbietet es. `systemd-run` zeigte Kennwörter in den Eigenschaften der Einheit.
+- **Der Pool der Oberfläche liegt in genau einer PHP-Version.** Bis 0.35.0 nahm `install.sh` immer die neueste; kam später eine dazu, lag er doppelt, beide wollten denselben Socket, und ein PHP-Dienst startete nicht mehr
+  samt seiner Webseiten (28.12.2026). `fpm_doppelte()` räumt das beim Einrichten und bei jedem Update auf. Es bleibt die Version des `php` auf der Kommandozeile.
 - Isolierte Webseiten haben eigene Dienste und bleiben abgeschottet. Nicht isolierte im selben Dienst verlieren die Sperren mit, wie auf Debian 12 und Ubuntu.
 - `SystemCheck::checkFpmSandbox()` meldet den Zustand. Test: `bash tests/fpm-sandbox.sh`. **Auf einem echten Debian 13 ungetestet.**
 
