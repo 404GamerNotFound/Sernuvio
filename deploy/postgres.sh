@@ -9,8 +9,19 @@ pg_einrichten() {
         return 0
     fi
     if ! command -v pg_lsclusters >/dev/null 2>&1 || [ -z "$(pg_lsclusters -h 2>/dev/null)" ]; then
-        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql postgresql-client >/dev/null; then
-            fehler "PostgreSQL ließ sich nicht installieren."
+        local versuch meldung=""
+        # Das Einrichten des Pakets bricht ab und zu ab und gelingt beim zweiten Mal
+        for versuch in 1 2; do
+            if meldung="$(DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql postgresql-client 2>&1)"; then
+                versuch=0
+                break
+            fi
+            sleep 3
+            DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true
+        done
+        if [ "$versuch" != 0 ] && [ -z "$(pg_lsclusters -h 2>/dev/null)" ]; then
+            fehler "PostgreSQL ließ sich nicht installieren:"
+            tail -n 12 <<<"$meldung" | sed 's/^/        /' >&2
             return 1
         fi
     fi
