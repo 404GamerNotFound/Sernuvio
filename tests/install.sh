@@ -252,5 +252,17 @@ hat 'Anwendungsschlüssel samt Kennung' '"api_key":"ptla_ABCDEFGHIJKyyyyyyyyyyyy
 MUSTER="$(sed -nE "s/.*preg_match\('(\/\^ptlc_[^']*)'.*/\1/p" "$PROJEKT/src/Core/GameOperations.php")"
 hat 'das Panel nimmt ihn an' 1 "$(php -r 'echo preg_match($argv[1], json_decode($argv[2], true)["client_api_key"]);' "$MUSTER" "$SCHLUESSEL")"
 
+# Doppelt laufendes nginx: 11 ist der alte Rest, 12 gehört systemd, 13 hat eine eigene Konfiguration, 14 ist ein Arbeiter
+nginx_proc() { rm -rf "$T/proc"; for z in "$@"; do mkdir -p "$T/proc/${z%%=*}/ns"; printf '%s' "${z#*=}" > "$T/proc/${z%%=*}/cmdline"; ln -s 'pid:[1]' "$T/proc/${z%%=*}/ns/pid"; done
+    mkdir -p "$T/proc/self/ns"; ln -s 'pid:[1]' "$T/proc/self/ns/pid"; }
+HAUPT='nginx: master process /usr/sbin/nginx -g daemon on; master_process on;'
+nginx_proc "11=$HAUPT" "12=$HAUPT" "13=nginx: master process /usr/sbin/nginx -c /opt/x.conf" '14=nginx: worker process'
+nginx_lauf() { (export NGINX_PROC="$T/proc" NGINX_WARTEN=1; . "$PROJEKT/deploy/nginx-single.sh"
+    systemctl() { echo "systemctl $*" >> "$T/ng"; [ "$1" = stop ] && rm -rf "$T/proc/12"; return 0; }; nginx() { return 0; }
+    kill() { echo "kill $*" >> "$T/ng"; rm -rf "$T/proc/$2"; }; : > "$T/ng"; set -e; nginx_einer; tr '\n' ';' < "$T/ng"); }
+hat 'doppeltes nginx wird aufgeräumt' 'stop nginx;kill -QUIT 11;systemctl start nginx;' "$(nginx_lauf)"
+nginx_proc "12=$HAUPT" '14=nginx: worker process'
+hat 'ein einzelnes nginx bleibt in Ruhe' '[]' "[$(nginx_lauf)]"
+
 [ "$FEHLER" -eq 0 ] && echo "Installer: alles in Ordnung"
 exit "$FEHLER"

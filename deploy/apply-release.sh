@@ -276,6 +276,15 @@ for vhost in /etc/nginx/sites-available/sernuvio.conf /etc/nginx/conf.d/sernuvio
         if nginx -t >/dev/null 2>&1; then "$systemctl_path" reload nginx || true; else cp -p "$vhost.vor-ipv6-tls" "$vhost"; fi
     fi
 done
+. "$work/release/deploy/nginx-single.sh"
+nginx_einer || printf '%s\n' 'Hinweis: nginx läuft doppelt und ließ sich nicht neu starten: systemctl restart nginx' >&2
+# Bis 0.34 kam unter Debian 13 (Dovecot 2.4) keine Mail an: Dessen Vorgaben kürzten die Domain weg und legten den Posteingang nach /var/mail
+dov=/etc/dovecot/conf.d/90-sernuvio.conf
+if grep -qs '(Dovecot 2.4)' "$dov" && ! grep -q '^mail_inbox_path' "$dov"; then
+    cp -p "$dov" "$work/90-sernuvio.conf"
+    printf '%s\n' 'mail_inbox_path =' 'protocol lmtp {' '  auth_username_format = %{user | lower}' '}' >> "$dov"
+    if doveconf -n >/dev/null 2>&1; then "$systemctl_path" reload dovecot || true; else cat "$work/90-sernuvio.conf" > "$dov"; fi
+fi
 # Bis 0.33 konnte OpenDKIM die Schlüssel nicht lesen, und Postfix wies Mails dieser Domains ab
 if id opendkim >/dev/null 2>&1 && [ -d /etc/opendkim/keys ]; then
     find /etc/opendkim/keys -mindepth 1 -maxdepth 1 -type d -exec chgrp opendkim {} + || true

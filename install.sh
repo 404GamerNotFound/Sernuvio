@@ -1019,6 +1019,9 @@ else
 
         PHPBIN="$(command -v php || true)"
         dienste_starten
+        # shellcheck source=deploy/nginx-single.sh
+        . "$PROJEKT/deploy/nginx-single.sh"
+        nginx_einer || hinweis "nginx läuft doppelt und ließ sich nicht neu starten: sudo systemctl restart nginx"
     else
         hinweis "Übersprungen. Ohne sie bleiben Teile von Sernuvio abgeschaltet."
     fi

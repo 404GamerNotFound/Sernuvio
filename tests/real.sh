@@ -56,7 +56,7 @@ anlegen() {
     gleich "$1 angelegt und getrennt" ja "$(panel isoliert "$1")"
     [ "$(panel isoliert "$1")" = ja ] || { meldung "/websites/$(panel site "$1" id)"; journalctl -n 40 --no-pager | grep -v 'systemd\|pam_unix'; }
     gleich "$1 aktiv" active "$(panel site "$1" status)"
-    warte 10 "seite $1 | grep -q $1" || { nein "$1 wird nicht ausgeliefert" "$(ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/apache2/sites-enabled 2>&1; journalctl -t sudo -n 5 --no-pager)"; panel aktiv "$1"; }
+    warte 10 "seite $1 | grep -q $1" || { nein "$1 wird nicht ausgeliefert" "$(ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/apache2/sites-enabled 2>&1; journalctl -t sudo -n 5 --no-pager; ps -eo pid,ppid,lstart,args | grep "[n]ginx: master"; tail -n 5 /var/log/nginx/error.log)"; panel aktiv "$1"; }
 }
 anmelden() { von=/login form /login email=admin@sernuvio.test "password=$1" > /dev/null; hat "Anmeldung" 302 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"; }
 inhalt() { # Domain, Datenbank
@@ -132,12 +132,12 @@ elif [ "$rolle" = erster ]; then
     kn="$(api POST /customers "{\"email\":\"kunde@sernuvio.test\",\"name\":\"Kunde\",\"password\":\"Kunde-$kw\",\"plan\":\"$mysql_plan\"}")"; ki="$(feld data.id <<<"$kn")"
     [[ "$ki" =~ ^[0-9]+$ ]] && ok "Kunde angelegt" || nein "Kunde" "$kn"
     s="$(api POST /websites "{\"customer_id\":$ki,\"domain\":\"k.test\"}")"; gleich "Webseite eingerichtet" 'active|' "$(feld data.status <<<"$s")|$(feld data.problem <<<"$s")"
-    hat "k.test antwortet" k.test "$(seite k.test)"
+    warte 10 "seite k.test | grep -q k.test"; hat "k.test antwortet" k.test "$(seite k.test)"
     s="$(api POST "/websites/$(panel site k.test id)/databases" '{"kind":"mysql","name":"shop"}')"
     gleich "Datenbank samt Zugang" 1 "$(MYSQL_PWD="$(feld data.password <<<"$s")" mysql -h 127.0.0.1 -u "$(feld data.username <<<"$s")" "$(feld data.name <<<"$s")" -Nse 'SELECT 1' 2>&1)"
 
     echo "== PostgreSQL"
-    ai="$(panel site a.test id)"; form "/websites/$ai/postgres" name=pgeins >/dev/null
+    ai="$(panel site a.test id)"; echo "        $(form "/websites/$ai/postgres" name=pgeins) $(meldung "/websites/$ai?tab=databases")"
     pg() { panel pg "$1" "$2"; }
     gleich "Datenbank angelegt" ok "$(pg sv_pgeins "CREATE TABLE t (w text); INSERT INTO t VALUES ('Größe pg');")"
     form "/websites/$(panel site b.test id)/postgres" name=pgzwei >/dev/null
@@ -165,13 +165,13 @@ elif [ "$rolle" = erster ]; then
         gleich "auch für das Panel" nein "$(runuser -u sernuvio -- dd if=/dev/zero of="$rk/panel" bs=1M count=30 >/dev/null 2>&1 && echo ja || echo nein)"
         rm -f "$rk/gross" "$rk/panel"; findmnt --verify >/dev/null 2>&1 && ok "fstab in Ordnung" || nein "fstab" "$(findmnt --verify; cat /etc/fstab)"
     else
-        echo "hinweis Quote nicht eingerichtet: $(grep -A3 'Speicherplatz je Webseite' /var/log/install-test.log | tail -n 2)"
+        echo "hinweis Quote nicht eingerichtet: $(grep -A1 'Speicherplatz je Webseite' /var/log/install-test.log | tail -n 1)"
     fi
 
     echo "== Sperren und löschen"
     gleich "gesperrt" ja "$(api POST "/customers/$ki/suspend" '{"reason":"x"}' | feld data.suspended)"
-    case "$(curl -s -o /dev/null -w '%{http_code}' --resolve k.test:80:127.0.0.1 http://k.test/)" in 200) nein "Webseite läuft trotz Sperre" ;; *) ok "Webseite steht" ;; esac
-    api POST "/customers/$ki/unsuspend" '{}' >/dev/null; hat "wieder da" k.test "$(seite k.test)"
+    sleep 2; case "$(curl -s -o /dev/null -w '%{http_code}' --resolve k.test:80:127.0.0.1 http://k.test/)" in 200) nein "Webseite läuft trotz Sperre" ;; *) ok "Webseite steht" ;; esac
+    api POST "/customers/$ki/unsuspend" '{}' >/dev/null; sleep 2; hat "wieder da" k.test "$(seite k.test)"
     s="$(api POST "/customers/$ki/delete" '{"confirm":"kunde@sernuvio.test","purge":true}')"; gleich "gelöscht" ja "$(feld data.deleted <<<"$s")"
     { id "$kk" >/dev/null 2>&1 || [ -e "$rk" ]; } && nein "Reste der Webseite" "$s; $(ls -la "$rk" 2>&1)" || ok "Konto und Ordner weg"
     systemctl cat "sernuvio-$kk.slice" 2>/dev/null | grep -q CPUQuota && nein "Grenzen bleiben liegen" "$(systemctl cat "sernuvio-$kk.slice")" || ok "Grenzen mit weg"

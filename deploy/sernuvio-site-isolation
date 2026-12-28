@@ -421,7 +421,9 @@ function limits(array $request, string $user): void
     }
     $slice = 'sernuvio-' . $user . '.slice';
     checked(['/usr/bin/systemctl', 'set-property', $slice, 'CPUQuota=' . ($request['cpu'] === 0 ? '' : $request['cpu'] . '%'),
-        'MemoryMax=' . ($request['memory'] === 0 ? 'infinity' : $request['memory'] . 'M'), 'TasksMax=512']);
+        'MemoryMax=' . ($request['memory'] === 0 ? 'infinity' : $request['memory'] . 'M'),
+        // Sonst wiche der Rest in den Auslagerungsspeicher aus, und die Grenze bremste den ganzen Server
+        'MemorySwapMax=' . ($request['memory'] === 0 ? 'infinity' : '0'), 'TasksMax=512']);
     $move = [];
     foreach (siteUnits($user) as $unit) {
         $path = '/etc/systemd/system/' . $unit;

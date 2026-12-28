@@ -30,7 +30,9 @@ kalender_einrichten() {
     chown -R "$KAL_USER:$KAL_USER" "$KAL_DATA"
     install -d -o root -g root -m 0755 /usr/local/lib/sernuvio
     install -o root -g root -m 0644 "$PROJEKT/deploy/sernuvio_radicale.py" /usr/local/lib/sernuvio/sernuvio_radicale.py
-    cat > /etc/sernuvio/radicale.conf <<CONF
+    # Keine Geheimnisse darin; /etc/sernuvio selbst darf der Dienst nicht betreten
+    rm -f /etc/sernuvio/radicale.conf
+    cat > /usr/local/lib/sernuvio/radicale.conf <<CONF
 # Von Sernuvio geschrieben (install.sh). Wird bei jedem Lauf neu geschrieben.
 [server]
 hosts = 127.0.0.1:5232
@@ -46,8 +48,7 @@ filesystem_folder = $KAL_DATA/collections
 [logging]
 level = warning
 CONF
-    chmod 0644 /etc/sernuvio/radicale.conf
-    # Lesbar für den Dienst, obwohl /etc/sernuvio selbst zu sein kann: systemd reicht die Datei hinein
+    chmod 0644 /usr/local/lib/sernuvio/radicale.conf
     local namen=Calendar,Contacts
     case "${LANG:-}" in de*) namen=Kalender,Kontakte ;; es*) namen=Calendario,Contactos ;; fr*) namen=Calendrier,Contacts ;; esac
     cat > /etc/systemd/system/sernuvio-dav.service <<UNIT
@@ -57,9 +58,8 @@ Description=Kalender und Kontakte (Sernuvio)
 After=network.target dovecot.service
 [Service]
 User=$KAL_USER
-LoadCredential=radicale.conf:/etc/sernuvio/radicale.conf
 Environment=PYTHONPATH=/usr/local/lib/sernuvio "SERNUVIO_DAV_NAMES=$namen"
-ExecStart=/usr/bin/python3 -m radicale --config %d/radicale.conf
+ExecStart=/usr/bin/python3 -m radicale --config /usr/local/lib/sernuvio/radicale.conf
 Restart=on-failure
 UMask=0077
 MemoryMax=512M

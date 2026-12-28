@@ -338,6 +338,11 @@ alten Benutzer wird neu gestartet und unter dem neuen Konto geprüft.
 LVM-Platz. Endet es über `set -e`, meldet ein ERR-Trap Datei und Zeile. **Falle:** `systemctl list-unit-files` endet ohne
 Treffer mit 1; mit `pipefail` braucht so eine Zuweisung `|| true`.
 
+**Doppeltes nginx:** Debian und Ubuntu tauschen nginx bei jeder Paketinstallation im laufenden Betrieb aus, und manchmal bleibt der alte Hauptprozess übrig. Er antwortet weiter mit seinem alten Stand („Welcome to nginx“
+statt der neuen Webseite). `deploy/nginx-single.sh` (`nginx_einer`, von `install.sh` und jedem Update) räumt das auf. **Nicht abgedeckt:** ein nginx-Update durch unattended-upgrades dazwischen.
+
+**`befehl | grep -q` mit pipefail** heißt „nicht gefunden“, wenn der Befehl beim Abbruch noch schreibt oder selbst mit 1 endet (`apt-cache policy`, `quotaon -p`). Erst in eine Variable lesen.
+
 **sudo-rs** (Ubuntu ab 25.10) lehnt eine sudoers-Datei mit unbekannter Einstellung ganz ab. `requiretty` in unserer Regel hieß dort: kein
 einziger Helfer lief, gemeldet am 26.12.2026 beim Anlegen einer Webseite. `sudo_regel_bauen` (`deploy/sudo-rule.sh`) lässt die Zeile weg, wenn `visudo` sie nicht
 annimmt. Neue `Defaults` nur, wenn beide sie kennen. Gegen sudo-rs nur am Quelltext (0.2.13) geprüft.
@@ -3968,6 +3973,11 @@ Radicale (`deploy/calendar.sh`, Dienst `sernuvio-dav`, 127.0.0.1:5232), Anmeldun
 - Erreichbar unter `https://<Mail-Domain>/.well-known/dav/` der Webseite, also mit deren Zertifikat; ohne HTTPS bleibt es aus (`MailSetup::dav()`). Geräte finden es über `/.well-known/caldav` selbst.
 - Die Drosselung sitzt im Anmeldemodul, weil Dovecot immer nur 127.0.0.1 sieht.
 - Beim ersten Anmelden entstehen ein Kalender und ein Adressbuch. Ein gelöschtes Postfach nimmt sie mit.
+
+### Dovecot 2.4 (Debian 13)
+
+Debian setzt dort `mail_inbox_path = /var/mail/%{user}` und für `lmtp` `auth_username_format = %{user | username | lower}`. Beides überschreibt `90-sernuvio.conf`; ohne das kam bis 0.34 keine einzige Mail an
+(„User doesn't exist“), obwohl die Anmeldung ging. `apply-release.sh` trägt es auf vorhandenen Servern nach.
 
 ### Mailinglisten
 

@@ -8,10 +8,11 @@
 DQ_ORDNER=/var/lib/sernuvio
 DQ_MARKE=/etc/sernuvio/disk-quota
 
-dq_an() { quotaon -pg "$1" 2>/dev/null | grep -q 'group quota on .* is on'; }
+# quotaon -p endet mit 1, wenn die Quote an ist: nur den Text ansehen (pipefail)
+dq_an() { grep -q 'group quota on .* is on' <<<"$(quotaon -pg "$1" 2>/dev/null)"; }
 
 dq_einrichten() {
-    local ziel typ optionen sicherung zeile
+    local ziel typ optionen sicherung zeile grund
     read -r ziel typ <<<"$(findmnt -n -o TARGET,FSTYPE -T "$DQ_ORDNER" 2>/dev/null)"
     optionen="$(findmnt -n -o OPTIONS -T "$DQ_ORDNER" 2>/dev/null)"
     if [ -z "$ziel" ]; then echo "Dateisystem von $DQ_ORDNER nicht erkannt"; return 1; fi
@@ -31,9 +32,9 @@ dq_einrichten() {
             mount -o remount,grpquota "$ziel" 2>/dev/null || { echo "$ziel nimmt die Option grpquota nicht an"; return 1; }
         fi
         # -m: im laufenden Betrieb zählen. Was sich währenddessen ändert, fehlt höchstens um ein paar Dateien
-        quotacheck -cgm "$ziel" >/dev/null 2>&1 || quotacheck -gm "$ziel" >/dev/null 2>&1
-        quotaon -g "$ziel" >/dev/null 2>&1
-        dq_an "$ziel" || { echo "Die Quote auf $ziel ließ sich nicht einschalten"; return 1; }
+        grund="$(quotacheck -cgm "$ziel" 2>&1 || quotacheck -gm "$ziel" 2>&1 || true)"
+        grund="$grund $(quotaon -g "$ziel" 2>&1 || true)"
+        dq_an "$ziel" || { echo "Die Quote auf $ziel ließ sich nicht einschalten: $(tr '\n' ' ' <<<"$grund" | tail -c 300)"; return 1; }
     fi
     # Damit es einen Neustart übersteht. Erst hier: Eine fstab, die nicht stimmt, hielte den Server beim Start auf
     zeile="$(awk -v z="$ziel" '$1 !~ /^#/ && $2 == z {print NR; exit}' /etc/fstab)"

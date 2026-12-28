@@ -97,6 +97,12 @@ final class PowerDns
     public function setDnssec(string $zone, bool $an): void
     {
         $this->request('PUT', '/zones/' . rawurlencode($zone), $an ? ['dnssec' => true, 'soa_edit' => 'INCEPTION-INCREMENT', 'api_rectify' => true] : ['dnssec' => false]);
+        // Dieselben NS-Einträge noch einmal schreiben erhöht die Seriennummer. Sonst holen die weiteren Nameserver die Unterschriften nicht
+        foreach ($this->zone($zone)['rrsets'] ?? [] as $satz) {
+            if ($satz['type'] === 'NS' && $satz['name'] === $zone) {
+                $this->patch($zone, [['name' => $zone, 'type' => 'NS', 'ttl' => $satz['ttl'], 'changetype' => 'REPLACE', 'records' => $satz['records']]]);
+            }
+        }
         $this->notify($zone);
     }
 

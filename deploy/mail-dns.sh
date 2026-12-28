@@ -854,6 +854,11 @@ DOV
 mail_driver = maildir
 mail_home = /var/vmail/%{user | domain}/%{user | username}
 mail_path = /var/vmail/%{user | domain}/%{user | username}
+# Debian legt den Posteingang sonst nach /var/mail und kürzt bei der Zustellung die Domain weg
+mail_inbox_path =
+protocol lmtp {
+  auth_username_format = %{user | lower}
+}
 service auth {
   unix_listener /var/spool/postfix/private/auth {
     mode = 0660
