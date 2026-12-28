@@ -30,6 +30,10 @@ ohne=--without-webmail; [ "$rolle" != erster ] || ohne=--without-usage-report
 # Die alte Version, von der aus aktualisiert wird, kennt neue Schalter nicht
 pg=--with-postgres; [ "$rolle" != update ] || pg=
 
+# Manche Maschinen von GitHub belegen Port 443 mit einem eigenen Dienst (127.0.0.2). Der Webserver nimmt dann keine neue Konfiguration an
+belegt="$(ss -Hltnp '( sport = :80 or sport = :443 )')"
+[ -z "$belegt" ] || { echo "Diese Prüfmaschine ist ungeeignet, Port 80 oder 443 ist schon belegt. Lauf wiederholen (gh run rerun --failed)."; echo "$belegt"; exit 1; }
+
 echo "== Einrichten"
 mkdir -p "$p"; cp -a "$quelle/." "$p/"; chown -R root:root "$p"; cd "$p" || exit 1
 (composer dump-autoload --quiet || true) 2>/dev/null

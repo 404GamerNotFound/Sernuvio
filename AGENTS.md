@@ -5594,7 +5594,7 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
 **Offen:**
 - `tests/real.sh` (über `.github/workflows/real.yml`, Knopf „Run workflow“ oder Zweig `pruefung/…`) spielt Einrichtung, Mail, FTP, Sicherung und Wiederherstellung auf zwei frischen Servern (Ubuntu 24.04, nginx) durch. **Vor jedem
   Release mit Änderungen an Installer, Helfern, Mail oder Sicherung laufen lassen.** Gleich beim ersten Mal (27.12.2026) fand er, was kein nachgebauter Befehl zeigte: Isolation wurde unter Ubuntu 24.04 nie
-  eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Dazu das Update von der letzten Version (`update`). Offen: Debian 13, Apache.
+  eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Dazu das Update von der letzten Version (`update`). Meldet er „Prüfmaschine ist ungeeignet“, belegt GitHub dort selbst Port 443: `gh run rerun --failed`. Offen: Debian 13, Apache.
 - FTP-Konten und eigene Zertifikate auf Hosting-Servern.
 - Mailinglisten und Übernahme alter Mails in der App.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
