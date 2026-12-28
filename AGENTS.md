@@ -4293,6 +4293,9 @@ neues Zertifikat eines Servers bestätigen (`Core\AppPanelScreens`). `GET /me` n
 Zehnte Runde (27. Dezember 2026): `/steam…` (siehe „Spieleserver mit SteamCMD“), Hinweis `steam:<nr>` bei Absturz; `features` in `GET /me` nennt `steam` und `containers`.
 Die App zeigt damit Spieleserver und Container in eigenen Ansichten.
 
+Elfte Runde (28. Dezember 2026): DNSSEC, Mailinglisten, Übernahme alter Mails, eigenes Zertifikat und Ordner als ZIP über die App-Brücke; Prüfpunkte von WordPress mit Klartext und „Beheben“.
+Feldtyp für Kennwörter ist `secure`: `password` kannte die App bis 1.1 nicht und zeigte es offen an.
+
 Siebte Runde (25. Dezember 2026), Bearbeiten in der App: `POST /dns/zones/{zone}/records/update` (`DnsActions::updateRecord`,
 MCP `update_dns_record`) ersetzt einen Wert in **einem** Schritt; Löschen und Anlegen ließe bei einem Fehler nichts zurück.
 Die TTL gilt für den ganzen Satz aus Name und Typ. TXT darf bis 2000 Zeichen lang sein (`DnsRecords::TXT_MAX`) und wird in
@@ -5598,7 +5601,6 @@ ist das jederzeit selbst umkehrbar und für geplante Umstellungen gedacht.
   Release mit Änderungen an Installer, Helfern, Mail oder Sicherung laufen lassen.** Gleich beim ersten Mal (27.12.2026) fand er, was kein nachgebauter Befehl zeigte: Isolation wurde unter Ubuntu 24.04 nie
   eingerichtet (`/run/sshd` fehlt mit `ssh.socket`), OpenDKIM durfte seine Schlüssel nicht lesen und Postfix wies die Mails ab, die Serversicherung scheiterte am 0700-Ordner, Junk-Lernen blieb aus. Dazu das Update von der letzten Version (`update`). Meldet er „Prüfmaschine ist ungeeignet“, belegt GitHub dort selbst Port 443: `gh run rerun --failed`. Offen: Debian 13, Apache.
 - FTP-Konten und eigene Zertifikate auf Hosting-Servern.
-- Mailinglisten und Übernahme alter Mails in der App.
 - Virtuelle Maschinen: auf einem echten Server prüfen, auf Hosting-Servern, Sicherungen, eigene Images.
 - App: Protokollsuche auf Hosting-Knoten.
 - Node.js: Version je Webseite (nvm/fnm oder mehrere Pakete), Ablaufmeldung bei Absturz,

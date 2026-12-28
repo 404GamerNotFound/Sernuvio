@@ -5980,4 +5980,7 @@ return [
     'mail_list.leave_button' => 'Se désabonner',
     'mail_list.leave_done' => ':address ne reçoit plus d\'e-mails de « :list ».',
     'mail_list.leave_invalid' => 'Ce lien n\'est pas valide ou la liste n\'existe plus.',
+    'app.cert_files' => 'Choisir des fichiers',
+    'app.cert_text' => 'Coller le texte',
+    'app.mail_list_local' => 'La partie avant le @, par exemple equipe.',
 ];

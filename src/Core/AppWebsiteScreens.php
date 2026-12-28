@@ -837,12 +837,21 @@ trait AppWebsiteScreens
         $punkte = array_map(static fn (array $p): array => self::item(t('websec.' . $p['key'] . '_title', $p['params']),
             t('websec.' . $p['key'], $p['params']), t('websec.level_' . $p['level']),
             match ($p['level']) { 'high' => 'bad', 'medium' => 'warn', default => '' }), $d['security'] ?? []);
-        $sperre = $kopf = $auto = null;
+        $sperre = $kopf = $auto = $eigen = null;
         if (!$d['hostedOnly'] && (bool) $w['vhost_managed'] && AutoCertificate::isEnabled() && FeatureAccess::canOperate($w, 'tls')) {
             $an = (int) ($w['auto_ssl'] ?? 0) === 1;
             $auto = self::section(t($an ? 'autossl.title_on' : 'autossl.title_off'),
                 [self::button(self::act(t($an ? 'autossl.turn_off' : 'autossl.turn_on'), $base . '/ssl/auto', ['auto' => $an ? '' : '1']))],
                 ($an ? AutoCertificate::describe((string) $w['auto_ssl_note']) : '') ?: t('autossl.hint'));
+        }
+        if (!$d['hostedOnly'] && is_array($d['cert'] ?? null) && FeatureAccess::canOperate($w, 'tls')) {
+            $da = ($d['cert']['status']['source'] ?? '') === 'custom';
+            $hoch = static fn (string $knopf, string $art, string $endung): ?array => self::button(self::act($knopf, $base . '/ssl/upload', [], array_map(
+                static fn (string $f): array => self::field($f . $endung, t('cert_own.' . $f), $art, required: $f !== 'chain'), ['certificate', 'chain', 'private_key']), icon: 'lock'));
+            $eigen = self::section(t($da ? 'cert_own.replace' : 'cert_own.title'), [
+                $hoch(t('app.cert_files'), 'file', '_file'), $hoch(t('app.cert_text'), 'code_multiline', ''),
+                $da ? self::button(self::act(t('cert_own.remove'), $base . '/ssl/remove-own', confirm: t('cert_own.remove_confirm'), destructive: true, icon: 'delete')) : null,
+            ], t('cert_own.intro') . ' ' . t('cert_own.no_autorenew'));
         }
         if (!$d['hostedOnly'] && FeatureAccess::canOperate($w, 'robots')) {
             $b = BotBlocker::settings($w);
@@ -862,7 +871,7 @@ trait AppWebsiteScreens
 
         return self::screen(t('website.tab_security'), [
             self::section(t('websec.title'), $punkte === [] ? [self::text(t('websec.all_good'), 'ok')] : $punkte),
-            $auto, $sperre, $kopf,
+            $auto, $eigen, $sperre, $kopf,
         ], subtitle: (string) $w['domain']);
     }
 

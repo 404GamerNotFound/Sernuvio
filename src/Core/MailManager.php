@@ -541,6 +541,12 @@ final class MailManager
         return count($teile) <= 2 && Hosting::isValidHostname($teile[0]) && in_array($port, ['993', '143'], true) ? [$teile[0], (int) $port] : null;
     }
 
+    /** Bekannte Fehlerkennung einer Übernahme, sonst „server“; dazu gibt es mail_fetch.error_… */
+    public static function fetchReason(string $kennung): string
+    {
+        return in_array($kennung, ['host', 'private', 'tls', 'auth', 'connect', 'quota', 'lost', 'renumbered', 'interrupted'], true) ? $kennung : 'server';
+    }
+
     /** @return array<string, array<string, mixed>> Stand der Übernahmen je Postfach */
     public static function fetches(): array
     {

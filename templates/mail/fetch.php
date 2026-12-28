@@ -3,7 +3,7 @@
 $u = $uebernahmen[$adresse] ?? null;
 $laeuft = ($u['state'] ?? '') === 'running';
 $werte = $u === null ? [] : ['copied' => (int) ($u['copied'] ?? 0), 'found' => (int) ($u['found'] ?? 0), 'folder' => (string) ($u['folder'] ?? ''), 'source' => (string) ($u['source'] ?? '')];
-$grund = in_array($u['error'] ?? '', ['host', 'private', 'tls', 'auth', 'connect', 'quota', 'lost', 'renumbered', 'interrupted'], true) ? $u['error'] : 'server';
+$grund = \Sernuvio\Core\MailManager::fetchReason((string) ($u['error'] ?? ''));
 ?>
 <details class="mt-2"<?= $laeuft ? ' open data-sv-poll="10"' : '' ?>>
     <summary class="small"><?= e(t('mail_fetch.title')) ?></summary>

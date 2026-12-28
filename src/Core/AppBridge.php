@@ -99,6 +99,7 @@ final class AppBridge
         '/websites/{id}/settings', '/websites/{id}/php-runtime', '/websites/{id}/owner',
         '/websites/{id}/vhost/write', '/websites/{id}/vhost/apply', '/websites/{id}/vhost/manage',
         '/websites/{id}/subdomains', '/websites/{id}/screenshot/refresh', '/websites/{id}/ssl/wildcard', '/websites/{id}/ssl/auto',
+        '/websites/{id}/ssl/upload', '/websites/{id}/ssl/remove-own',
         '/websites/{id}/databases', '/websites/{id}/sqlite-databases', '/websites/{id}/sqlite/{db}/delete',
         '/websites/{id}/sqlite/{db}/query', '/websites/{id}/sqlite/{db}/row', '/websites/{id}/sqlite/{db}/row/delete',
         '/websites/{id}/hosting/databases',
@@ -152,6 +153,7 @@ final class AppBridge
         '/websites/{id}/ftp', '/websites/{id}/ftp/{account}/password', '/websites/{id}/ftp/{account}/delete', '/credentials/ftp-setup',
         '/credentials', '/credentials/{id}/reveal', '/credentials/{id}/update', '/credentials/{id}/delete',
         '/dns/zones', '/dns/zones/delete', '/dns/vorlagen', '/dns/dnssec', '/dns/secondary',
+        '/mail/lists', '/mail/lists/delete', '/mail/accounts/fetch',
         '/mail/domains', '/mail/domains/delete', '/mail/domains/settings', '/mail/accounts/settings',
         '/mail/queue/flush', '/mail/queue/delete', '/settings/server-backup/run',
         '/customers/{id}/suspend', '/users', '/users/{id}/password', '/users/{id}/delete', '/users/{id}/plan', '/users/{id}/features',
@@ -177,7 +179,7 @@ final class AppBridge
 
     /** Dateien zum Herunterladen. */
     public const FILES = [
-        '/websites/{id}/files/download', '/websites/{id}/hosting/download',
+        '/websites/{id}/files/download', '/websites/{id}/files/zip', '/websites/{id}/hosting/download',
         '/websites/{id}/backups/{backup}/download', '/websites/{id}/hosting/backups/{backup}/download',
         '/websites/{id}/logs/rotated', '/websites/{id}/hosting/logs/rotated',
         '/websites/{id}/sqlite/{db}/download', '/databases/{id}/export', '/postgres/{id}/export',
@@ -370,7 +372,7 @@ final class AppBridge
      */
     private static function hostedFiles(string $method, string $path): string
     {
-        if (preg_match('#^/websites/(\d+)/files/(upload|download)$#D', $path, $teile) !== 1) {
+        if (preg_match('#^/websites/(\d+)/files/(upload|download|zip)$#D', $path, $teile) !== 1) {
             return $path;
         }
         $website = (new WebsiteRepository())->find((int) $teile[1]);
@@ -378,6 +380,10 @@ final class AppBridge
             return $path;
         }
         if ($method === 'GET') {
+            if ($teile[2] === 'zip') {
+                $_GET['zip'] = '1';
+            }
+
             return '/websites/' . $teile[1] . '/hosting/download';
         }
         $_POST['operation'] = 'upload';

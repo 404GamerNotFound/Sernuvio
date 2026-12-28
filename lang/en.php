@@ -6168,4 +6168,7 @@ return [
     'mail_list.leave_button' => 'Unsubscribe',
     'mail_list.leave_done' => ':address no longer receives mail from ":list".',
     'mail_list.leave_invalid' => 'This link is invalid, or the list no longer exists.',
+    'app.cert_files' => 'Choose files',
+    'app.cert_text' => 'Paste text',
+    'app.mail_list_local' => 'The part before the @, for example team.',
 ];

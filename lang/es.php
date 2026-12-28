@@ -6168,4 +6168,7 @@ return [
     'mail_list.leave_button' => 'Darse de baja',
     'mail_list.leave_done' => ':address ya no recibirá correos de «:list».',
     'mail_list.leave_invalid' => 'Este enlace no es válido o la lista ya no existe.',
+    'app.cert_files' => 'Elegir archivos',
+    'app.cert_text' => 'Pegar texto',
+    'app.mail_list_local' => 'La parte antes de la @, por ejemplo equipo.',
 ];

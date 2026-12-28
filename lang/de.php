@@ -6178,4 +6178,7 @@ return [
     'mail_list.leave_button' => 'Abmelden',
     'mail_list.leave_done' => ':address bekommt keine Mails mehr von „:list“.',
     'mail_list.leave_invalid' => 'Dieser Link ist ungültig, oder die Liste gibt es nicht mehr.',
+    'app.cert_files' => 'Dateien auswählen',
+    'app.cert_text' => 'Text einfügen',
+    'app.mail_list_local' => 'Der Teil vor dem @, zum Beispiel team.',
 ];

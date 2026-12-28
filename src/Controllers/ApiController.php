@@ -1068,7 +1068,7 @@ final class ApiController
 
         return ['state' => $status['state'], 'domains' => $status['domains'], 'expires_at' => $status['expires_at'],
             'days_left' => $status['days_left'], 'covers' => $manager->covers($status, $needed),
-            'https' => (bool) $site['ssl_enabled'], 'busy' => $manager->hasUnfinishedJob($domain)];
+            'https' => (bool) $site['ssl_enabled'], 'busy' => $manager->hasUnfinishedJob($domain), 'own' => $status['source'] === 'custom'];
     }
 
     /** Zertifikat erneuern, wie der Knopf im Reiter Sicherheit. Anfordern bleibt in der Oberfläche (Prüfung der Erreichbarkeit). */
@@ -1296,12 +1296,15 @@ final class ApiController
         $info = WordPress::info($site);
         $job = WordPress::state($site)['job'] ?? null;
         $einstellungen = $info['settings'];
+        $behebbar = $info['installed'] ? WordPress::fixable($info) : [];
 
         return [
             'installed' => $info['installed'], 'version' => $info['version'], 'scanned_at' => $info['scanned'] ?: null,
             'summary' => WordPress::summary($info),
             'plugins' => $info['scan']['plugins'] ?? [], 'themes' => $info['scan']['themes'] ?? [],
-            'checks' => WordPress::checks($info),
+            'checks' => array_map(static fn (array $p): array => ['title' => t('wordpress.check_' . $p['key'] . '_title'), 'text' => t('wordpress.check_' . $p['key']),
+                'fix' => isset($behebbar[$p['key']]), 'warning' => isset($behebbar[$p['key']]) ? WordPress::fixWarning([$behebbar[$p['key']]]) : ''] + $p, WordPress::checks($info)),
+            'fix_warning' => WordPress::fixWarning($behebbar),
             'settings' => ['harden' => (int) $einstellungen['harden'] === 1, 'xmlrpc' => (int) $einstellungen['xmlrpc'] === 1,
                 'auto_update' => (string) $einstellungen['auto_update'], 'smart' => (int) $einstellungen['smart'] === 1,
                 'cron_by_panel' => WordPress::cronActive($site)],

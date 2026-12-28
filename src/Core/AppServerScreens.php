@@ -308,6 +308,10 @@ trait AppServerScreens
 
     public static function dns(array $d, string $path): array
     {
+        // Mit ?zone=… nur DNSSEC dieser Zone; ihre Einträge zeigt die App mit ihrer eigenen Ansicht
+        if (($d['dnssec'] ?? null) !== null) {
+            return self::dnssec($d['dnssec'], (string) $d['aktiv']);
+        }
         $zonen = array_map(static fn (string $z): string => rtrim($z, '.'), $d['zonen'] ?? []);
         $zeilen = array_map(static fn (string $z): array => self::item($z, actions: [
             self::act(t('dns.apply_templates'), '/dns/vorlagen', ['zone' => $z], icon: 'add'),
@@ -377,9 +381,68 @@ trait AppServerScreens
         ]);
     }
 
+    /** @param array{enabled: bool, ds: list<string>, dnskey: list<string>, state: string} $s */
+    private static function dnssec(array $s, string $zone): array
+    {
+        $werte = [];
+        foreach (['DS' => $s['ds'], 'DNSKEY' => $s['dnskey']] as $art => $liste) {
+            foreach ($liste as $wert) {
+                $werte[] = self::fact($art, $wert, mono: true);
+            }
+        }
+        $wert = ['zone' => rtrim($zone, '.'), 'enable' => $s['enabled'] ? '0' : '1'];
+
+        return self::screen('DNSSEC', [
+            self::section('', [self::text(t('dnssec.state_' . $s['state']), ['pending' => 'warn', 'ok' => 'ok', 'broken' => 'bad'][$s['state']] ?? '')],
+                t('dnssec.text_' . $s['state'])),
+            self::section('', $werte),
+            self::section('', [self::button(self::act(t($s['enabled'] ? 'dnssec.disable' : 'dnssec.enable'), '/dns/dnssec', $wert,
+                confirm: $s['enabled'] ? t('dnssec.disable_confirm') : '', destructive: $s['enabled'], icon: 'shield'))]),
+        ], subtitle: rtrim($zone, '.'));
+    }
+
+    /** Übernahme alter Mails: Stand der letzten und das Formular für eine neue. @param array<string, mixed>|null $u */
+    private static function mailFetch(int $id, string $adresse, ?array $u): array
+    {
+        $stand = (string) ($u['state'] ?? '');
+        $werte = $u === null ? [] : ['copied' => (int) ($u['copied'] ?? 0), 'found' => (int) ($u['found'] ?? 0),
+            'folder' => (string) ($u['folder'] ?? ''), 'source' => (string) ($u['source'] ?? '')];
+        $text = match ($stand) {
+            '' => '',
+            'running' => t('mail_fetch.running', $werte),
+            'done' => t('mail_fetch.done', $werte),
+            default => t('mail_fetch.failed', $werte) . "\n" . t('mail_fetch.error_' . MailManager::fetchReason((string) ($u['error'] ?? ''))),
+        };
+        if ($stand !== 'running' && (int) ($u['skipped'] ?? 0) > 0) {
+            $text .= "\n" . t('mail_fetch.skipped', ['count' => (int) $u['skipped']]);
+        }
+
+        return self::item($adresse, $text, tone: match ($stand) { '' => '', 'running' => 'info', 'done' => 'ok', default => 'warn' }, actions: $stand === 'running' ? [] : [
+            self::act(t('mail_fetch.title'), '/mail/accounts/fetch', ['id' => (string) $id], [
+                self::field('server', t('mail_fetch.server'), 'url', $u['host'] ?? '', 'imap.example.com', required: true),
+                self::field('user', t('mail_fetch.user'), value: $u['source'] ?? $adresse, required: true),
+                self::field('password', t('mail_fetch.password'), 'secure', required: true),
+            ], icon: 'download')], icon: 'mail');
+    }
+
+    /** @param array<string, mixed>|null $l null legt eine an. @param array<int|string, string> $domains */
+    private static function mailList(?array $l, array $domains): array
+    {
+        return self::act(t($l === null ? 'mail_list.create' : 'mail_list.edit'), '/mail/lists', ['id' => (string) (int) ($l['id'] ?? 0)], [
+            $l === null ? self::field('local_part', t('mail.address'), 'url', hint: t('app.mail_list_local'), required: true) : null,
+            $l === null ? self::field('domain_id', t('mail.domain_name'), 'select', (string) array_key_first($domains), options: $domains) : null,
+            self::field('title', t('mail_list.name'), value: $l['title'] ?? ''),
+            self::field('contact', t('mail_list.contact'), 'email', $l['contact'] ?? '', t('mail_list.contact_hint'), required: true),
+            self::field('members', t('mail_list.members'), 'multiline', $l['members'] ?? '', t('mail_list.members_hint', ['max' => MailLists::MAX_MEMBERS])),
+            self::field('post', t('mail_list.post'), 'select', $l['post'] ?? MailLists::POST[0], options: self::choices(MailLists::POST, 'mail_list.post_')),
+            self::field('reply', t('mail_list.reply'), 'select', $l['reply'] ?? MailLists::REPLY[0], options: self::choices(MailLists::REPLY, 'mail_list.reply_')),
+            self::field('posters', t('mail_list.posters'), 'multiline', $l['posters'] ?? ''),
+        ], icon: $l === null ? 'add' : 'edit');
+    }
+
     public static function mail(array $d, string $path): array
     {
-        $domains = $konten = $grenzen = [];
+        $domains = $konten = $grenzen = $holen = [];
         foreach ($d['domains'] ?? [] as $m) {
             $id = ['id' => (string) (int) $m['id']];
             $domains[] = self::item((string) $m['domain'], (string) ($m['forward_to'] ?? '') === '' ? '' : t('mail.badge_forward', ['domain' => (string) $m['forward_to']]),
@@ -396,10 +459,11 @@ trait AppServerScreens
         foreach ($d['konten'] ?? [] as $k) {
             $adresse = (string) $k['local_part'] . '@' . (string) $k['domain'];
             $mb = (int) ($k['quota_mb'] ?? 0);
+            $holen[] = self::mailFetch((int) $k['id'], $adresse, $d['uebernahmen'][$adresse] ?? null);
             $konten[] = self::item($adresse, (string) ($k['forward_to'] ?? '') === '' ? '' : t('mail.badge_mailbox_forward', ['address' => (string) $k['forward_to']]),
                 $mb === 0 ? t('plan.unlimited') : $mb . ' MB', actions: [
                     self::act(t('mail.mailbox_settings'), '/mail/accounts/settings', ['id' => (string) (int) $k['id']], [
-                        self::field('password', t('mail.password_new'), 'password', hint: t('mail.password_keep')),
+                        self::field('password', t('mail.password_new'), 'secure', hint: t('mail.password_keep')),
                         ($d['darfKontingent'] ?? false) ? self::field('quota_mb', t('mail.quota') . ' (MB)', 'number', $mb, t('mail.quota_hint')) : null,
                         self::field('forward_to', t('mail.mailbox_forward'), 'email', $k['forward_to'] ?? ''),
                         self::field('forward_keep', t('mail.forward_keep'), 'toggle', $k['forward_keep'] ?? true),
@@ -411,6 +475,13 @@ trait AppServerScreens
         foreach ($d['kontingent'] ?? [] as $dim => $zeile) {
             $grenzen[] = self::quota(t('mail.quota_' . $dim), $zeile, str_ends_with((string) $dim, '_mb') ? 'MB' : '');
         }
+        $bereit = (bool) ($d['helperVorhanden'] ?? false);
+        $auswahl = array_column($d['domains'] ?? [], 'domain', 'id');
+        $listen = array_map(static fn (array $l): array => self::item($l['local_part'] . '@' . $l['domain'],
+            t('mail_list.count', ['count' => $l['members'] === '' ? 0 : substr_count((string) $l['members'], "\n") + 1]) . ' · ' . t('mail_list.post_' . $l['post']), actions: [
+                self::mailList($l, $auswahl),
+                self::act(t('common.delete'), '/mail/lists/delete', ['id' => (string) (int) $l['id']], confirm: t('mail_list.delete_confirm'), destructive: true, icon: 'delete'),
+            ], icon: 'mail'), $d['listen'] ?? []);
         $vorschlaege = array_map(static fn (string $v): ?array => self::button(self::act($v, '/mail/domains', ['domain' => $v], icon: 'add')), $d['vorschlaege'] ?? []);
 
         return self::screen(t('mail.title'), [
@@ -423,7 +494,9 @@ trait AppServerScreens
             self::section(t('mail.add_other_domain'), [], '', self::act(t('mail.add_domain'), '/mail/domains', [],
                 [self::field('domain', t('mail.domain_name'), 'url', required: true)])),
             self::section(t('mail.accounts'), $konten),
-        ]);
+            $bereit && $holen !== [] ? self::section(t('mail_fetch.title'), $holen, t('mail_fetch.hint')) : null,
+            $bereit && $auswahl !== [] ? self::section(t('mail_list.title'), [...$listen, self::button(self::mailList(null, $auswahl))], t('mail_list.hint')) : null,
+        ], poll: in_array('running', array_column($d['uebernahmen'] ?? [], 'state'), true));
     }
 
     public static function games(array $d, string $path): array

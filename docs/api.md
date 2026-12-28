@@ -89,7 +89,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | GET | `/websites/{id}/backups` | | Sicherungen, Zeitplan, läuft gerade eine? |
 | POST | `/websites/{id}/backups` | ja | Sicherung starten; Text `{"files": true, "databases": true}` |
 | POST | `/websites/{id}/backups/{backup}/restore` | ja | Sicherung einspielen; Text `{"files": true, "databases": true, "clean": false}` |
-| GET | `/websites/{id}/certificate` | | Zertifikat: Zustand, Namen, Ablauf, HTTPS an?, läuft ein Auftrag (`busy`) |
+| GET | `/websites/{id}/certificate` | | Zertifikat: Zustand, Namen, Ablauf, HTTPS an?, läuft ein Auftrag (`busy`), selbst hochgeladen (`own`) |
 | POST | `/websites/{id}/certificate/renew` | ja | Vorhandenes Zertifikat erneuern |
 | POST | `/websites/{id}/certificate/request` | ja | Erstes Zertifikat anfordern, Text `{"email": "…"}` optional; prüft vorher die Erreichbarkeit, bei Fehlschlag `started: false` mit `checks` |
 | POST | `/websites/{id}/certificate/activate` | ja | HTTPS einschalten, sobald ein passendes Zertifikat da ist |
@@ -116,7 +116,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | GET | `/websites/{id}/maintenance` | | Wartungsmodus: an/aus, eigene Adressliste |
 | POST | `/websites/{id}/maintenance` | ja | Wartungsmodus setzen: `{"enabled": true, "ips": ["203.0.113.7"]}`; eine erste eigene 503-Seite entsteht beim ersten Einschalten, falls noch keine vorhanden ist |
 | GET | `/wordpress` | | Alle WordPress-Installationen: Version, offene Aktualisierungen, Prüfpunkte |
-| GET | `/websites/{id}/wordpress` | | WordPress einer Webseite: Plugins, Themes, Prüfpunkte, Einstellungen, Stände, laufender Vorgang |
+| GET | `/websites/{id}/wordpress` | | WordPress einer Webseite: Plugins, Themes, Prüfpunkte (`title`, `text`, `fix` = lässt sich beheben, `warning` = vorher nachfragen), Einstellungen, Stände, laufender Vorgang |
 | POST | `/websites/{id}/wordpress` | ja | Vorgang einreihen: `{"action": "wp-update", "parts": ["core","plugins","themes"], "smart": true, "slugs": []}`; weitere Vorgänge `wp-scan`, `wp-verify`, `wp-plugin-activate`/`-deactivate` (mit `slugs`), `wp-maintenance-on`/`-off`, `wp-harden` (`salts`), `wp-search-replace` (`from`, `to`), `wp-rollback` (`snapshot`), `wp-plugin-install` (`slugs`, `activate`), `wp-plugin-delete`, `wp-theme-install`, `wp-theme-activate`, `wp-theme-delete` (`slugs`), `wp-debug-off`, `wp-index-on`/`-off`, `wp-fix` (`checks`: Prüfpunkte aus `GET`; leer behebt alles Behebbare und löscht dabei auch inaktive Plugins und sperrt `xmlrpc.php`) |
 | GET | `/websites/{id}/malware` | | Ergebnis der letzten Schadcode-Suche |
 | POST | `/websites/{id}/malware` | ja | Schadcode-Suche starten |
