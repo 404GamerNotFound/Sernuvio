@@ -238,6 +238,7 @@ final class SetupServer
             'GET /status' => $this->json($this->report((int) ($r['query']['from'] ?? 0))),
             'POST /step' => $this->step($stand, $r['post']),
             'POST /install' => $this->start($stand),
+            'POST /repair' => $this->repair($stand),
             'POST /again' => $this->again(),
             'POST /check' => $this->recheck(),
             'POST /finish' => $this->finish(),
@@ -289,7 +290,8 @@ final class SetupServer
         if ($fehler !== []) {
             return $this->form($schritt, $stand, $antworten, $fehler, 422);
         }
-        $weiter = WebSetup::STEPS[$nr + 1];
+        // Auf einem eingerichteten Server sind alle Antworten bekannt: gleich zur Übersicht, geändert wird nur, was man dort anklickt
+        $weiter = $schritt === 'check' && $fakten['installed'] ? 'review' : WebSetup::STEPS[$nr + 1];
         $this->update(static function (array $s) use ($antworten, $weiter): array {
             $alt = array_search($s['reached'], WebSetup::STEPS, true);
             $s['answers'] = $antworten;
@@ -307,6 +309,17 @@ final class SetupServer
     {
         return $this->page($schritt, ['step' => $schritt, 'reached' => $stand['reached'], 'a' => $antworten, 'errors' => $fehler, 'checks' => $pruefung,
             'facts' => ['installed' => $this->installed()] + $this->facts, 'csrf' => $stand['csrf']], $status);
+    }
+
+    /** Noch einmal einrichten, was schon da ist, ohne eine Frage. @param array<string, mixed> $stand */
+    private function repair(array $stand): array
+    {
+        if (!$this->installed() || $stand['started']) {
+            return $this->redirect('/');
+        }
+        $this->update(static fn (array $s): array => ['reached' => 'review'] + $s);
+
+        return $this->start(['reached' => 'review'] + $stand);
     }
 
     /** @param array<string, mixed> $stand */
@@ -604,6 +617,12 @@ final class SetupServer
                 $aus[$feld] = $wert;
             }
         }
+        // „Reparieren“ fragt nicht nach: Was sich nicht ablesen lässt, bleibt unberührt, statt geraten zu werden
+        $aus['game_panel'] = $aus['game_panel'] && isset($aus['game_host'], $aus['game_email']);
+        $aus['game_node'] = $aus['game_node'] && $aus['game_panel'] && isset($aus['node_host']);
+        // Eigene Ausnahmen der Sperre blieben sonst nicht erhalten
+        $aus['ignore'] = implode(' ', array_filter(preg_split('/\s+/', $treffer('/^ignoreip\h*=\h*(.+)$/m', $lies('/etc/fail2ban/jail.d/sernuvio.conf'))) ?: [],
+            static fn (string $netz): bool => preg_match('~^[0-9a-fA-F:.]+(/[0-9]{1,3})?$~D', $netz) === 1 && !in_array($netz, ['127.0.0.1/8', '::1'], true)));
         $adresse = [];
         foreach (['/etc/nginx/sites-available/sernuvio.conf', '/etc/nginx/conf.d/sernuvio.conf',
             '/etc/apache2/sites-available/sernuvio.conf', '/etc/httpd/conf.d/sernuvio.conf'] as $datei) {

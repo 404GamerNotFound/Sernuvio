@@ -501,7 +501,7 @@ final class SystemCheck
             return $this->result('mysql', 'MySQL / MariaDB', self::WARN,
                 mb_substr($exception->getMessage(), 0, 160),
                 App::config('mysql.admin_password', '') === ''
-                    ? t('msg.mysql_einrichten', ['repair' => t('setup.health_repair'), 'local' => t('setup.database_local')])
+                    ? t('msg.mysql_einrichten', ['repair' => t('setup.health_change'), 'local' => t('setup.database_local')])
                     : t('msg.zugangsdaten_stehen_im_abschnitt_mysql_der'));
         }
     }

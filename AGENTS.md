@@ -372,7 +372,7 @@ in `templates/setup/`, Texte `setup.*`. Ein Test prüft, dass `install.sh` jeden
   ausgeliefert werden nur CSS und JS aus `public/assets`. Stand und Protokoll liegen in `/run/sernuvio-setup.*` (0700) und
   werden am Ende gelöscht. Passwörter gehen über die Umgebung an `install.sh`, das sie sofort entfernt, nie über Argumente.
 - **Auf einem eingerichteten Server** (`/etc/sernuvio/installed`) kommt zuerst die Systemprüfung (`bin/doctor.php --json`, im
-  Hintergrund, `templates/setup/health.php`). „Reparieren oder ergänzen“ führt in die Fragen; vorgewählt ist dann, was schon
+  Hintergrund, `templates/setup/health.php`). **„Reparieren“ (`/repair`) startet sofort ohne eine Frage**, „Ergänzen oder ändern“ öffnet nur die Übersicht. Vorgewählt ist, was schon
   läuft (`SetupServer::current()`), nicht alles. Webserver und Adresse der Oberfläche bleiben fest (`WebSetup::panelAddress()`);
   steht dort ein selbst geschriebener vHost, geht `--no-panel` mit. Neue Dienste auch in `current()` eintragen.
 - **Der Link gilt begrenzt** (`--web-minutes`, Vorgabe 60): ab Start, letztem Klick eines Angemeldeten oder Ende der

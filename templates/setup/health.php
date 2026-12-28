@@ -45,10 +45,14 @@ usort($offen, static fn (array $a, array $b): int => ($a['state'] === SystemChec
         </details>
     <?php endif; ?>
     <div class="d-flex flex-wrap gap-2 mt-4">
+        <form method="post" action="/repair">
+            <input type="hidden" name="_token" value="<?= e($csrf) ?>">
+            <button class="btn <?= $offen === [] ? 'sv-chip' : 'btn-primary' ?>" type="submit"><?= e(t('setup.health_repair')) ?></button>
+        </form>
         <form method="post" action="/step">
             <input type="hidden" name="_token" value="<?= e($csrf) ?>">
             <input type="hidden" name="step" value="check">
-            <button class="btn <?= $offen === [] ? 'sv-chip' : 'btn-primary' ?>" type="submit"><?= e(t('setup.health_repair')) ?></button>
+            <button class="btn sv-chip" type="submit"><?= e(t('setup.health_change')) ?></button>
         </form>
         <?php foreach (['/check' => 'setup.health_again', '/finish' => 'setup.health_finish'] as $ziel => $text): ?>
             <form method="post" action="<?= e($ziel) ?>">
@@ -57,4 +61,5 @@ usort($offen, static fn (array $a, array $b): int => ($a['state'] === SystemChec
             </form>
         <?php endforeach; ?>
     </div>
+    <p class="small text-secondary mt-3 mb-0"><?= e(t('setup.health_repair_hint')) ?></p>
 <?php endif; ?>

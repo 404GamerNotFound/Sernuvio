@@ -120,7 +120,15 @@ printf '[{"id":"a","label":"Planer","state":"fail","detail":"<b>steht</b>","hint
 SEITE="$(seite abc)"
 hat "Prüfung nennt, was fehlt" "Etwas Wichtiges fehlt" "$SEITE"
 hat "Angaben werden maskiert" "&lt;b&gt;steht" "$SEITE"
-hat "Reparieren angeboten" "Reparieren oder ergänzen" "$SEITE"
+hat "Reparieren angeboten" "„Reparieren“ startet sofort" "$SEITE"
+hat "Ergänzen als zweiter Weg" "Ergänzen oder ändern" "$SEITE"
+# Ergänzen führt gleich zur Übersicht, Reparieren startet ohne Fragen
+sed -e "s/'GET', 'path' => '\/'/'POST', 'path' => \$argv[6]/" -e "s/'post' => \[\]/'post' => ['_token' => 'c', 'step' => 'check']/" -e "s/\['body'\]/['headers']['Location'] ?? ''/" "$T/pruefung.php" > "$T/klick.php"
+pruefe "Ergänzen öffnet die Übersicht" "/?step=review" "$(php "$T/klick.php" "$T/projekt" "$T/pruefung" abc 60 '' /step)"
+php "$T/klick.php" "$T/projekt" "$T/pruefung" abc 60 '' /repair >/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$T/pruefung/exit" ] && break; sleep 0.5; done
+hat "Reparieren startet ohne Fragen" "--no-admin" "$(cat "$T/pruefung/args" 2>/dev/null)"
+printf '{"session":"%s","csrf":"c"}' "$(printf abc | openssl dgst -sha256 | sed 's/.* //')" > "$T/pruefung/state.json"
 pruefe "Prüfung ohne Code nicht zu sehen" 0 "$(seite falsch | grep -c Planer)"
 : > "$T/pruefung/check.json"
 hat "gescheiterte Prüfung" "Die Prüfung ist gescheitert" "$(seite abc)"
