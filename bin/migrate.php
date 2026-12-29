@@ -5,10 +5,11 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 use Sernuvio\Core\App;
 use Sernuvio\Core\Migrator;
+use Sernuvio\Core\Translator;
 
 $arguments = array_slice($argv, 1);
 if ($arguments !== [] && $arguments !== ['--status']) {
-    fwrite(STDERR, "Aufruf: php bin/migrate.php [--status]\n");
+    fwrite(STDERR, Translator::cli('Usage: php bin/migrate.php [--status]', 'Aufruf: php bin/migrate.php [--status]') . "\n");
     exit(2);
 }
 
@@ -19,7 +20,7 @@ if ($arguments === ['--status']) {
     $config = (array) App::config('database', []);
     $dsn = (string) ($config['dsn'] ?? '');
     if (str_starts_with($dsn, 'sqlite:') && !is_file(substr($dsn, strlen('sqlite:')))) {
-        fwrite(STDERR, "Die SQLite-Datenbank wurde noch nicht angelegt.\n");
+        fwrite(STDERR, Translator::cli('The SQLite database has not been created yet.', 'Die SQLite-Datenbank wurde noch nicht angelegt.') . "\n");
         exit(1);
     }
 
@@ -30,21 +31,21 @@ if ($arguments === ['--status']) {
         $connection = new PDO($dsn, $config['user'] ?? null, $config['password'] ?? null, $options);
         $pending = $migrator->pending($connection);
     } catch (PDOException) {
-        fwrite(STDERR, "Datenbankstatus konnte nicht gelesen werden.\n");
+        fwrite(STDERR, Translator::cli('The state of the database could not be read.', 'Datenbankstatus konnte nicht gelesen werden.') . "\n");
         exit(1);
     }
 
-    echo $pending === [] ? "Die Datenbank ist aktuell.\n" : "Offen: " . implode(', ', $pending) . "\n";
+    echo $pending === [] ? Translator::cli('The database is up to date.', 'Die Datenbank ist aktuell.') . "\n" : Translator::cli('Open: ', 'Offen: ') . implode(', ', $pending) . "\n";
     exit(0);
 }
 
 $applied = $migrator->run();
 
 if ($applied === []) {
-    echo "Die Datenbank ist aktuell.\n";
+    echo Translator::cli('The database is up to date.', 'Die Datenbank ist aktuell.') . "\n";
     exit(0);
 }
 
 foreach ($applied as $name) {
-    echo "Angewendet: $name\n";
+    echo Translator::cli('Applied: ', 'Angewendet: '), $name, "\n";
 }

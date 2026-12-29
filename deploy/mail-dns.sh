@@ -41,10 +41,10 @@ md_dienst_starten() {
     systemctl enable "$dienst" >/dev/null 2>&1 || true
     systemctl restart "$dienst" >/dev/null 2>&1 || true
     if md_warte_aktiv "$dienst" 8; then
-        ok "$name läuft"
+        ok "$name is running" "$name läuft"
         return 0
     fi
-    fehler "$name startet nicht. Letzte Meldungen:"
+    fehler "$name does not start. Last messages:" "$name startet nicht. Letzte Meldungen:"
     md_journal "$dienst"
     return 1
 }
@@ -116,9 +116,9 @@ JSON
         chown root:"$(id -gn "$PANELUSER")" "$DNS_INFO"
     fi
     chmod 0640 "$DNS_INFO"
-    ok "Vorgaben für DNS-Vorlagen: IPv4 ${v4:-–}, IPv6 ${v6:-–}, Mailname ${host:-–}"
+    ok "Defaults for DNS templates: IPv4 ${v4:-–}, IPv6 ${v6:-–}, mail name ${host:-–}" "Vorgaben für DNS-Vorlagen: IPv4 ${v4:-–}, IPv6 ${v6:-–}, Mailname ${host:-–}"
     if [ -z "$host" ]; then
-        hinweis "Kein vollständiger Hostname (hostname -f). MX und NS der Vorlagen bleiben leer."
+        hinweis "No full host name (hostname -f). MX and NS of the templates stay empty." "Kein vollständiger Hostname (hostname -f). MX und NS der Vorlagen bleiben leer."
     fi
     return 0
 }
@@ -128,10 +128,10 @@ JSON
 # --------------------------------------------------------------------------
 
 dns_einrichten() {
-    schritt "DNS-Server (PowerDNS)"
+    schritt "DNS server (PowerDNS)" "DNS-Server (PowerDNS)"
 
     if [ "$PM" != apt ]; then
-        hinweis "PowerDNS wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
+        hinweis "PowerDNS is only set up on Debian/Ubuntu. Skipped." "PowerDNS wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
         return 0
     fi
 
@@ -140,7 +140,7 @@ dns_einrichten() {
     belegt="$(md_port53_belegt)"
     fremd="$(printf '%s\n' "$belegt" | awk '$1 ~ /^(0\.0\.0\.0|\*|\[::\]):53$/ {print $2}' | sort -u | tr '\n' ' ')"
     if [ -n "${fremd// /}" ]; then
-        hinweis "Port 53 belegt ein anderer DNS-Dienst (${fremd% }). PowerDNS wird nicht eingerichtet."
+        hinweis "Another DNS service uses port 53 (${fremd% }). PowerDNS is not set up." "Port 53 belegt ein anderer DNS-Dienst (${fremd% }). PowerDNS wird nicht eingerichtet."
         return 0
     fi
 
@@ -148,7 +148,7 @@ dns_einrichten() {
     DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
     if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             pdns-server pdns-backend-sqlite3 sqlite3 openssl curl >/dev/null; then
-        fehler "PowerDNS ließ sich nicht installieren."
+        fehler "PowerDNS could not be installed." "PowerDNS ließ sich nicht installieren."
         return 1
     fi
     if dpkg -s pdns-backend-bind >/dev/null 2>&1; then
@@ -173,7 +173,7 @@ CONF
         # sernuvio-secondary.conf: Dieser Server ist zugleich zweiter Nameserver eines anderen (dns-secondary.sh)
         case "$(basename "$datei")" in sernuvio.conf|sernuvio-secondary.conf) continue ;; esac
         mkdir -p "$PDNS_ABGELEGT"
-        mv "$datei" "$PDNS_ABGELEGT/" && hinweis "Beiseitegelegt: $datei (in $PDNS_ABGELEGT)"
+        mv "$datei" "$PDNS_ABGELEGT/" && hinweis "Put aside: $datei (in $PDNS_ABGELEGT)" "Beiseitegelegt: $datei (in $PDNS_ABGELEGT)"
     done
 
     # Datenbank: Schema aus dem Paket, nur wenn die Tabellen fehlen
@@ -182,14 +182,14 @@ CONF
         local schema
         schema="$(dpkg -L pdns-backend-sqlite3 2>/dev/null | grep -E '/schema\.sqlite3\.sql(\.gz)?$' | head -n1 || true)"
         if [ -z "$schema" ] || [ ! -f "$schema" ]; then
-            fehler "Das Schema des PowerDNS-Backends fehlt (pdns-backend-sqlite3)."
+            fehler "The schema of the PowerDNS backend is missing (pdns-backend-sqlite3)." "Das Schema des PowerDNS-Backends fehlt (pdns-backend-sqlite3)."
             return 1
         fi
         case "$schema" in
             *.gz) zcat "$schema" | sqlite3 "$DNS_DB" ;;
             *)    sqlite3 "$DNS_DB" < "$schema" ;;
-        esac || { fehler "Das Schema ließ sich nicht einspielen."; return 1; }
-        ok "Datenbank angelegt: $DNS_DB"
+        esac || { fehler "The schema could not be imported." "Das Schema ließ sich nicht einspielen."; return 1; }
+        ok "Database created: $DNS_DB" "Datenbank angelegt: $DNS_DB"
     fi
     # SQLite schreibt ein Journal neben die Datei: der Ordner muss pdns gehören
     if id pdns >/dev/null 2>&1; then
@@ -222,14 +222,14 @@ CONF
         lokal="${lokal:+$lokal, }::1"
     fi
     if [ -z "$lokal" ]; then
-        fehler "Keine freie Adresse für Port 53 gefunden."
+        fehler "No free address found for port 53." "Keine freie Adresse für Port 53 gefunden."
         return 1
     fi
-    ok "PowerDNS lauscht auf: $lokal"
+    ok "PowerDNS listens on: $lokal" "PowerDNS lauscht auf: $lokal"
     if [ -n "$belegt" ]; then
-        hinweis "Port 53 nutzt außerdem: $(printf '%s\n' "$belegt" | awk '{print $2}' | sort -u | tr '\n' ' ')"
+        hinweis "Port 53 is also used by: $(printf '%s\n' "$belegt" | awk '{print $2}' | sort -u | tr '\n' ' ')" "Port 53 nutzt außerdem: $(printf '%s\n' "$belegt" | awk '{print $2}' | sort -u | tr '\n' ' ')"
     fi
-    hinweis "Ändert sich eine IP-Adresse des Servers, install.sh noch einmal ausführen."
+    hinweis "If an IP address of this server changes, run install.sh again." "Ändert sich eine IP-Adresse des Servers, install.sh noch einmal ausführen."
 
     {
         echo "# Von Sernuvio geschrieben (install.sh). Wird bei jedem Lauf neu geschrieben."
@@ -263,12 +263,12 @@ dns_pruefen() {
     local key="${1:-$(tr -d '\n' < "$DNS_KEY" 2>/dev/null)}" i
     for ((i = 0; i < 10; i++)); do
         if curl -fsS -m 3 -H "X-API-Key: $key" http://127.0.0.1:8081/api/v1/servers/localhost >/dev/null 2>&1; then
-            ok "PowerDNS-API antwortet auf 127.0.0.1:8081"
+            ok "The PowerDNS API answers on 127.0.0.1:8081" "PowerDNS-API antwortet auf 127.0.0.1:8081"
             return 0
         fi
         sleep 1
     done
-    fehler "PowerDNS läuft, aber die API antwortet nicht. Letzte Meldungen:"
+    fehler "PowerDNS is running, but the API does not answer. Last messages:" "PowerDNS läuft, aber die API antwortet nicht. Letzte Meldungen:"
     md_journal pdns
     return 1
 }
@@ -306,17 +306,17 @@ mail_einrichten() {
     schritt "Mail (Postfix, Dovecot, OpenDKIM)"
 
     if [ "$PM" != apt ]; then
-        hinweis "Mail wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
+        hinweis "Mail is only set up on Debian/Ubuntu. Skipped." "Mail wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
         return 0
     fi
 
     local fremd
     if fremd="$(md_fremder_mailserver)"; then
-        hinweis "Auf Port 25 läuft schon ein anderer Mailserver ($fremd). Mail wird nicht eingerichtet."
+        hinweis "Another mail server is already running on port 25 ($fremd). Mail is not set up." "Auf Port 25 läuft schon ein anderer Mailserver ($fremd). Mail wird nicht eingerichtet."
         return 0
     fi
     if md_fremde_postfix_einrichtung; then
-        hinweis "Postfix hat schon eigene virtuelle Domains. Sernuvio überschreibt sie nicht; Mail übersprungen."
+        hinweis "Postfix already has virtual domains of its own. Sernuvio does not overwrite them; mail skipped." "Postfix hat schon eigene virtuelle Domains. Sernuvio überschreibt sie nicht; Mail übersprungen."
         return 0
     fi
 
@@ -328,7 +328,7 @@ mail_einrichten() {
     fi
     pakete_installieren postfix dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve opendkim opendkim-tools ssl-cert rspamd redis-server
     if ! command -v postconf >/dev/null 2>&1 || ! command -v dovecot >/dev/null 2>&1; then
-        fehler "Postfix oder Dovecot fehlen nach der Installation."
+        fehler "Postfix or Dovecot are missing after the installation." "Postfix oder Dovecot fehlen nach der Installation."
         return 1
     fi
 
@@ -359,8 +359,8 @@ mail_einrichten() {
     if [ -x /usr/local/sbin/sernuvio-mail ] && [ ! -s /etc/postfix/sernuvio_virtual_domains.db ] \
             && [ ! -s /etc/postfix/sernuvio_virtual_domains ]; then
         echo '{"domains":[],"accounts":[],"aliases":[]}' | /usr/local/sbin/sernuvio-mail >/dev/null \
-            && ok "Helfer sernuvio-mail hat den Ausgangszustand geschrieben" \
-            || fehler "sernuvio-mail konnte den Ausgangszustand nicht schreiben"
+            && ok "The helper sernuvio-mail has written the initial state" "Helfer sernuvio-mail hat den Ausgangszustand geschrieben" \
+            || fehler "sernuvio-mail could not write the initial state" "sernuvio-mail konnte den Ausgangszustand nicht schreiben"
     fi
     # Die Maps müssen als .db da sein, sonst verweigert Postfix die Annahme
     local m
@@ -368,7 +368,7 @@ mail_einrichten() {
         [ -f "/etc/postfix/$m.db" ] || postmap "/etc/postfix/$m" 2>/dev/null || true
     done
 
-    postfix check 2>/run/sernuvio-postfix-check || { fehler "postfix check meldet Fehler:"; sed 's/^/        /' /run/sernuvio-postfix-check >&2; alles_gut=1; }
+    postfix check 2>/run/sernuvio-postfix-check || { fehler "postfix check reports errors:" "postfix check meldet Fehler:"; sed 's/^/        /' /run/sernuvio-postfix-check >&2; alles_gut=1; }
     rm -f /run/sernuvio-postfix-check
     md_dienst_starten opendkim "OpenDKIM" || alles_gut=1
     if command -v rspamd >/dev/null 2>&1; then
@@ -377,8 +377,8 @@ mail_einrichten() {
     md_dienst_starten dovecot "Dovecot" || alles_gut=1
     md_dienst_starten postfix "Postfix" || alles_gut=1
 
-    hinweis "Mail braucht die Ports 25, 587 und 993 in der Firewall und einen PTR-Eintrag beim Anbieter"
-    hinweis "(Rückwärtsauflösung der Server-IP auf $(md_hostname))."
+    hinweis "Mail needs ports 25, 587 and 993 in the firewall and a PTR record at your provider" "Mail braucht die Ports 25, 587 und 993 in der Firewall und einen PTR-Eintrag beim Anbieter"
+    hinweis "(reverse lookup of the server IP to $(md_hostname))." "(Rückwärtsauflösung der Server-IP auf $(md_hostname))."
     return "$alles_gut"
 }
 
@@ -393,11 +393,11 @@ mail_tls() {
     fi
     local ausgabe
     ausgabe="$(/usr/local/sbin/sernuvio-mail-tls 2>&1)" || true
-    if printf '%s' "$ausgabe" | grep -q '^Mail nutzt'; then
+    if printf '%s' "$ausgabe" | grep -qE '^Mail (nutzt|uses)'; then
         ok "$ausgabe"
     else
-        hinweis "Mail-TLS: noch selbst ausgestellt. Sobald es ein Let's-Encrypt-Zertifikat für $(md_hostname) gibt"
-        hinweis "(z. B. eine Webseite mit diesem Namen und SSL), stellt der certbot-Hook Postfix und Dovecot um."
+        hinweis "Mail TLS: still self-signed. As soon as there is a Let's Encrypt certificate for $(md_hostname)" "Mail-TLS: noch selbst ausgestellt. Sobald es ein Let's-Encrypt-Zertifikat für $(md_hostname) gibt"
+        hinweis "(e.g. a website with this name and SSL), the certbot hook switches Postfix and Dovecot over." "(z. B. eine Webseite mit diesem Namen und SSL), stellt der certbot-Hook Postfix und Dovecot um."
     fi
     return 0
 }
@@ -445,12 +445,12 @@ mail_postfix() {
     postconf -P 'submission/inet/smtpd_tls_security_level=encrypt' >/dev/null 2>&1
     postconf -P 'submission/inet/smtpd_sasl_auth_enable=yes' >/dev/null 2>&1
     postconf -P 'submission/inet/smtpd_client_restrictions=permit_sasl_authenticated,reject' >/dev/null 2>&1
-    ok "Postfix: virtuelle Domains und Alias-Domains, Einreichung über 587, Milter für DKIM und Spam"
+    ok "Postfix: virtual domains and alias domains, submission on 587, milter for DKIM and spam" "Postfix: virtuelle Domains und Alias-Domains, Einreichung über 587, Milter für DKIM und Spam"
 }
 
 mail_rspamd() {
     if ! command -v rspamd >/dev/null 2>&1; then
-        hinweis "Rspamd fehlt, Spamfilter bleibt aus."
+        hinweis "Rspamd is missing, the spam filter stays off." "Rspamd fehlt, Spamfilter bleibt aus."
         return 0
     fi
     mkdir -p /etc/rspamd/local.d
@@ -486,7 +486,7 @@ RSP
         # Lerndaten lesen und löschen. Setzt auch das Kennwort in redis.conf oben.
         # shellcheck source=deploy/redis-secure.sh
         . "$PROJEKT/deploy/redis-secure.sh"
-        redis_absichern || hinweis "Redis bleibt vorerst ohne Kennwort (siehe oben)."
+        redis_absichern || hinweis "For now Redis stays without a password (see above)." "Redis bleibt vorerst ohne Kennwort (siehe oben)."
         # Bayes lernt von selbst aus eindeutigen Fällen (sehr hohe oder sehr niedrige Punktzahl)
         cat > /etc/rspamd/local.d/classifier-bayes.conf <<'RSP'
 # Von Sernuvio geschrieben
@@ -503,7 +503,7 @@ greylist = 4;
 RSP
     else
         rm -f /etc/rspamd/local.d/redis.conf /etc/rspamd/local.d/classifier-bayes.conf
-        hinweis "Redis läuft nicht: Rspamd ohne Greylisting und ohne Bayes-Lernen."
+        hinweis "Redis is not running: Rspamd without greylisting and Bayes learning." "Redis läuft nicht: Rspamd ohne Greylisting und ohne Bayes-Lernen."
         cat > /etc/rspamd/local.d/actions.conf <<'RSP'
 # Von Sernuvio geschrieben
 reject = 15;
@@ -520,16 +520,16 @@ RSP
     [ -f /etc/rspamd/local.d/settings.conf ] || echo '# Von Sernuvio geschrieben (sernuvio-mail)' > /etc/rspamd/local.d/settings.conf
 
     if ! rspamadm configtest >/run/sernuvio-rspamd-test 2>&1; then
-        fehler "Rspamd-Konfiguration ungültig:"
+        fehler "Invalid Rspamd configuration:" "Rspamd-Konfiguration ungültig:"
         tail -n 8 /run/sernuvio-rspamd-test | sed 's/^/        /' >&2
         rm -f /run/sernuvio-rspamd-test
         return 1
     fi
     rm -f /run/sernuvio-rspamd-test
     if [ "$redis" -eq 1 ]; then
-        ok "Rspamd: Milter auf 127.0.0.1:11332, ablehnen ab 15, Junk ab 6, Greylisting ab 4 Punkten (Redis)"
+        ok "Rspamd: milter on 127.0.0.1:11332, reject at 15, junk at 6, greylisting at 4 points (Redis)" "Rspamd: Milter auf 127.0.0.1:11332, ablehnen ab 15, Junk ab 6, Greylisting ab 4 Punkten (Redis)"
     else
-        ok "Rspamd: Milter auf 127.0.0.1:11332, ablehnen ab 15, Junk ab 6 Punkten"
+        ok "Rspamd: milter on 127.0.0.1:11332, reject at 15, junk at 6 points" "Rspamd: Milter auf 127.0.0.1:11332, ablehnen ab 15, Junk ab 6 Punkten"
     fi
 }
 
@@ -542,7 +542,7 @@ mail_quota() {
     version="$(md_dovecot_version)"
     if [ -n "$version" ] && [ "$version" != "2.3" ]; then
         rm -f "$datei"
-        hinweis "Kontingente je Postfach gibt es bisher nur mit Dovecot 2.3 (hier ${version}). Postfächer laufen ohne Grenze."
+        hinweis "Quotas per mailbox only work with Dovecot 2.3 so far (this is ${version}). Mailboxes have no limit." "Kontingente je Postfach gibt es bisher nur mit Dovecot 2.3 (hier ${version}). Postfächer laufen ohne Grenze."
         return 0
     fi
     cat > "$datei" <<'DOV'
@@ -571,7 +571,7 @@ DOV
     local fehlertext
     fehlertext="$(doveconf -n 2>&1 >/dev/null || true)"
     if printf '%s' "$fehlertext" | grep -qiE 'error|fatal'; then
-        fehler "Kontingent-Konfiguration ungültig, Kontingente bleiben aus:"
+        fehler "Invalid quota configuration, quotas stay off:" "Kontingent-Konfiguration ungültig, Kontingente bleiben aus:"
         printf '%s\n' "$fehlertext" | sed 's/^/        /' >&2
         rm -f "$datei"
         return 1
@@ -581,7 +581,7 @@ DOV
     if ! printf '%s' "$regeln" | grep -q '127.0.0.1:12340'; then
         postconf -e "smtpd_recipient_restrictions = ${regeln:+$regeln, }check_policy_service inet:127.0.0.1:12340"
     fi
-    ok "Kontingente: Zähler count, Ablehnung schon beim Empfang über 127.0.0.1:12340"
+    ok "Quotas: counter count, rejected on receipt through 127.0.0.1:12340" "Kontingente: Zähler count, Ablehnung schon beim Empfang über 127.0.0.1:12340"
 }
 
 # Sieve für Dovecot: Spam in den Ordner Junk und die Abwesenheitsnotizen je Postfach.
@@ -590,7 +590,7 @@ mail_sieve() {
     local version datei=/etc/dovecot/conf.d/91-sernuvio-sieve.conf
     version="$(md_dovecot_version)"
     if ! dpkg -s dovecot-sieve >/dev/null 2>&1; then
-        hinweis "dovecot-sieve fehlt: kein Junk-Ordner und keine Abwesenheitsnotiz."
+        hinweis "dovecot-sieve is missing: no junk folder and no vacation reply." "dovecot-sieve fehlt: kein Junk-Ordner und keine Abwesenheitsnotiz."
         return 0
     fi
 
@@ -651,7 +651,7 @@ DOV
     local fehlertext
     fehlertext="$(doveconf -n 2>&1 >/dev/null || true)"
     if printf '%s' "$fehlertext" | grep -qiE 'error|fatal'; then
-        fehler "Sieve-Konfiguration für Dovecot ${version:-?} ungültig, Sieve bleibt aus:"
+        fehler "Invalid Sieve configuration for Dovecot ${version:-?}, Sieve stays off:" "Sieve-Konfiguration für Dovecot ${version:-?} ungültig, Sieve bleibt aus:"
         printf '%s\n' "$fehlertext" | sed 's/^/        /' >&2
         rm -f "$datei"
         return 1
@@ -659,13 +659,13 @@ DOV
 
     # Das Skript läuft als vmail und darf nicht schreiben: also vorher übersetzen
     if command -v sievec >/dev/null 2>&1 && ! sievec /etc/dovecot/sieve/sernuvio-spam.sieve 2>/run/sernuvio-sievec; then
-        fehler "Das Spam-Skript lässt sich nicht übersetzen:"
+        fehler "The spam script cannot be compiled:" "Das Spam-Skript lässt sich nicht übersetzen:"
         sed 's/^/        /' /run/sernuvio-sievec >&2
         rm -f /run/sernuvio-sievec
         return 1
     fi
     rm -f /run/sernuvio-sievec
-    ok "Sieve: Spam nach Junk, Abwesenheitsnotizen je Postfach"
+    ok "Sieve: spam goes to Junk, vacation replies per mailbox" "Sieve: Spam nach Junk, Abwesenheitsnotizen je Postfach"
 }
 
 # Junk-Lernen: wer eine Mail in den Ordner Junk verschiebt, bringt rspamd bei,
@@ -678,7 +678,7 @@ mail_junk_lernen() {
     version="$(md_dovecot_version)"
     if ! dpkg -s dovecot-sieve >/dev/null 2>&1 || ! command -v rspamc >/dev/null 2>&1; then
         rm -f "$datei"
-        hinweis "Junk-Lernen übersprungen (dovecot-sieve oder rspamc fehlt)."
+        hinweis "Junk learning skipped (dovecot-sieve or rspamc is missing)." "Junk-Lernen übersprungen (dovecot-sieve oder rspamc fehlt)."
         return 0
     fi
 
@@ -780,7 +780,7 @@ DOV
     local fehlertext
     fehlertext="$(doveconf -n 2>&1 >/dev/null || true)"
     if printf '%s' "$fehlertext" | grep -qiE 'error|fatal'; then
-        fehler "Junk-Lernen für Dovecot ${version:-?} ungültig, bleibt aus:"
+        fehler "Junk learning is invalid for Dovecot ${version:-?}, it stays off:" "Junk-Lernen für Dovecot ${version:-?} ungültig, bleibt aus:"
         printf '%s\n' "$fehlertext" | sed 's/^/        /' >&2
         rm -f "$datei"
         return 1
@@ -796,14 +796,14 @@ DOV
     for skript in sernuvio-learn-spam sernuvio-learn-ham; do
         if command -v sievec >/dev/null 2>&1 \
             && ! sievec -x '+vnd.dovecot.pipe +vnd.dovecot.environment' "/etc/dovecot/sieve/$skript.sieve" 2>/run/sernuvio-sievec; then
-            fehler "Das Skript $skript lässt sich nicht übersetzen, Junk-Lernen bleibt aus:"
+            fehler "The script $skript cannot be compiled, junk learning stays off:" "Das Skript $skript lässt sich nicht übersetzen, Junk-Lernen bleibt aus:"
             sed 's/^/        /' /run/sernuvio-sievec >&2
             rm -f /run/sernuvio-sievec "$datei"
             return 1
         fi
     done
     rm -f /run/sernuvio-sievec
-    ok "Junk-Lernen: in Junk verschieben lernt Spam, herausholen lernt kein Spam (rspamd)"
+    ok "Junk learning: moving mail to Junk teaches spam, moving it out teaches no spam (rspamd)" "Junk-Lernen: in Junk verschieben lernt Spam, herausholen lernt kein Spam (rspamd)"
 }
 
 mail_dovecot() {
@@ -910,12 +910,12 @@ DOV
     local fehlertext
     if ! fehlertext="$(doveconf -n 2>&1 >/dev/null)" || [ -n "$fehlertext" ]; then
         if printf '%s' "$fehlertext" | grep -qiE 'error|fatal'; then
-            fehler "Dovecot-Konfiguration ungültig (Version ${version:-?}):"
+            fehler "Invalid Dovecot configuration (version ${version:-?}):" "Dovecot-Konfiguration ungültig (Version ${version:-?}):"
             printf '%s\n' "$fehlertext" | sed 's/^/        /' >&2
             return 1
         fi
     fi
-    ok "Dovecot ${version:-?}: Postfächer unter /var/vmail, Anmeldung über Sernuvio"
+    ok "Dovecot ${version:-?}: mailboxes in /var/vmail, login through Sernuvio" "Dovecot ${version:-?}: Postfächer unter /var/vmail, Anmeldung über Sernuvio"
 }
 
 mail_opendkim() {
@@ -964,11 +964,11 @@ DKIM
     fi
 
     if command -v opendkim >/dev/null 2>&1 && ! opendkim -n >/dev/null 2>&1; then
-        fehler "OpenDKIM-Konfiguration ungültig:"
+        fehler "Invalid OpenDKIM configuration:" "OpenDKIM-Konfiguration ungültig:"
         opendkim -n 2>&1 | sed 's/^/        /' >&2
         return 1
     fi
-    ok "OpenDKIM: Socket im Postfix-Käfig, Tabellen aus Sernuvio"
+    ok "OpenDKIM: socket inside the Postfix chroot, tables from Sernuvio" "OpenDKIM: Socket im Postfix-Käfig, Tabellen aus Sernuvio"
 }
 
 # --------------------------------------------------------------------------
@@ -1019,25 +1019,25 @@ DOV
     local fehlertext
     fehlertext="$(doveconf -n 2>&1 >/dev/null || true)"
     if ! dpkg -s dovecot-managesieved >/dev/null 2>&1 || printf '%s' "$fehlertext" | grep -qiE 'error|fatal'; then
-        hinweis "Filterregeln im Webmail bleiben aus (dovecot-managesieved)."
+        hinweis "Filter rules in webmail stay off (dovecot-managesieved)." "Filterregeln im Webmail bleiben aus (dovecot-managesieved)."
         printf '%s\n' "$fehlertext" | sed 's/^/        /' >&2
         rm -f "$datei"
         [ "$neu" -eq 0 ] || DEBIAN_FRONTEND=noninteractive apt-get remove -y dovecot-managesieved >/dev/null 2>&1 || true
         return 1
     fi
     systemctl restart dovecot >/dev/null 2>&1 || true
-    ok "Filterregeln im Webmail (ManageSieve auf 127.0.0.1)"
+    ok "Filter rules in webmail (ManageSieve on 127.0.0.1)" "Filterregeln im Webmail (ManageSieve auf 127.0.0.1)"
 }
 
 webmail_einrichten() {
     schritt "Webmail (Roundcube $RC_VERSION)"
 
     if [ "$PM" != apt ]; then
-        hinweis "Webmail wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
+        hinweis "Webmail is only set up on Debian/Ubuntu. Skipped." "Webmail wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
         return 0
     fi
     if ! command -v dovecot >/dev/null 2>&1; then
-        hinweis "Ohne Mail kein Webmail. Übersprungen."
+        hinweis "No webmail without mail. Skipped." "Ohne Mail kein Webmail. Übersprungen."
         return 0
     fi
     local v="${PHPVER:-}"
@@ -1045,7 +1045,7 @@ webmail_einrichten() {
         v="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
     fi
     if [ -z "$v" ]; then
-        fehler "PHP-Version unbekannt, Webmail übersprungen."
+        fehler "Unknown PHP version, webmail skipped." "PHP-Version unbekannt, Webmail übersprungen."
         return 1
     fi
     pakete_installieren "php$v-fpm" "php$v-intl" "php$v-mbstring" "php$v-xml" "php$v-sqlite3" "php$v-zip" "php$v-gd" "php$v-curl" sqlite3 curl
@@ -1058,12 +1058,12 @@ webmail_einrichten() {
         local tmp
         tmp="$(mktemp -d)"
         if ! curl -fsSL --max-time 300 -o "$tmp/rc.tar.gz" "$RC_URL"; then
-            fehler "Roundcube ließ sich nicht herunterladen: $RC_URL"
+            fehler "Roundcube could not be downloaded: $RC_URL" "Roundcube ließ sich nicht herunterladen: $RC_URL"
             rm -rf "$tmp"
             return 1
         fi
         if [ "$(sha256sum "$tmp/rc.tar.gz" | cut -d' ' -f1)" != "$RC_SHA256" ]; then
-            fehler "Prüfsumme von Roundcube stimmt nicht. Abbruch, nichts installiert."
+            fehler "The checksum of Roundcube does not match. Stopped, nothing installed." "Prüfsumme von Roundcube stimmt nicht. Abbruch, nichts installiert."
             rm -rf "$tmp"
             return 1
         fi
@@ -1076,7 +1076,7 @@ webmail_einrichten() {
         chmod -R u=rwX,go=rX "$release"
         # Der Installer von Roundcube bleibt außen vor: nicht über den Webserver erreichbar
         rm -rf "$release/installer"
-        ok "Roundcube $RC_VERSION heruntergeladen und geprüft (SHA-256)"
+        ok "Roundcube $RC_VERSION downloaded and checked (SHA-256)" "Roundcube $RC_VERSION heruntergeladen und geprüft (SHA-256)"
     fi
 
     # Daten außerhalb des Programmordners: Datenbank, temporäre Dateien, Protokolle
@@ -1113,7 +1113,7 @@ webmail_einrichten() {
 \$config['ip_check'] = true;
 \$config['login_rate_limit'] = 3;
 RCCONF
-        ok "Konfiguration geschrieben: $RC_CONF/config.inc.php"
+        ok "Configuration written: $RC_CONF/config.inc.php" "Konfiguration geschrieben: $RC_CONF/config.inc.php"
     fi
     # Kennwort und Filter im Webmail. Eigene Datei, bei jedem Lauf neu: config.inc.php gehört dem Betreiber
     local plugins="'password'"
@@ -1144,12 +1144,12 @@ RCEXTRA
     # Datenbank anlegen oder auf den Stand der Version bringen
     if [ ! -s "$RC_DATA/db/roundcube.sqlite" ]; then
         sqlite3 "$RC_DATA/db/roundcube.sqlite" < "$release/SQL/sqlite.initial.sql" \
-            || { fehler "Roundcube-Datenbank ließ sich nicht anlegen."; return 1; }
+            || { fehler "The Roundcube database could not be created." "Roundcube-Datenbank ließ sich nicht anlegen."; return 1; }
         chown "$RC_USER:$RC_USER" "$RC_DATA/db/roundcube.sqlite"
         chmod 0640 "$RC_DATA/db/roundcube.sqlite"
     else
         su -s /bin/sh "$RC_USER" -c "php '$release/bin/updatedb.sh' --package=roundcube --dir='$release/SQL'" >/dev/null 2>&1 \
-            || hinweis "Roundcube-Datenbank: Aktualisierung meldete einen Fehler (bin/updatedb.sh)."
+            || hinweis "Roundcube database: the update reported an error (bin/updatedb.sh)." "Roundcube-Datenbank: Aktualisierung meldete einen Fehler (bin/updatedb.sh)."
     fi
     ln -sfn "$release" "$RC_DIR/current"
 
@@ -1177,16 +1177,16 @@ php_admin_value[error_log] = $RC_DATA/logs/php-error.log
 php_admin_value[session.save_path] = $RC_DATA/temp
 POOL
     if ! "php-fpm$v" -t >/dev/null 2>&1; then
-        fehler "PHP-FPM lehnt den Webmail-Pool ab:"
+        fehler "PHP-FPM rejects the webmail pool:" "PHP-FPM lehnt den Webmail-Pool ab:"
         "php-fpm$v" -t 2>&1 | tail -n 5 | sed 's/^/        /' >&2
         rm -f "$pool"
         return 1
     fi
     systemctl reload "php$v-fpm" >/dev/null 2>&1 || systemctl restart "php$v-fpm" >/dev/null 2>&1 || true
-    ok "PHP-FPM-Pool sernuvio-webmail ($RC_SOCKET)"
+    ok "PHP-FPM pool sernuvio-webmail ($RC_SOCKET)" "PHP-FPM-Pool sernuvio-webmail ($RC_SOCKET)"
 
     webmail_vhost || return 1
-    ok "Webmail erreichbar unter /webmail/ auf der Adresse der Oberfläche"
+    ok "Webmail available under /webmail/ on the address of the panel" "Webmail erreichbar unter /webmail/ auf der Adresse der Oberfläche"
 }
 
 # Bindet /webmail/ in den vHost der Oberfläche ein: eine eigene Datei, im vHost nur eine
@@ -1238,7 +1238,7 @@ NGX
             systemctl reload nginx >/dev/null 2>&1 || true
             return 0
         fi
-        fehler "nginx lehnt die Webmail-Einbindung ab, vHost zurückgesetzt:"
+        fehler "nginx rejects the webmail include, virtual host restored:" "nginx lehnt die Webmail-Einbindung ab, vHost zurückgesetzt:"
         nginx -t 2>&1 | tail -n 4 | sed 's/^/        /' >&2
         [ -f "$vhost.vor-webmail" ] && mv "$vhost.vor-webmail" "$vhost"
         return 1
@@ -1281,12 +1281,12 @@ APA
             systemctl reload apache2 >/dev/null 2>&1 || systemctl reload httpd >/dev/null 2>&1 || true
             return 0
         fi
-        fehler "Apache lehnt die Webmail-Einbindung ab, vHost zurückgesetzt:"
+        fehler "Apache rejects the webmail include, virtual host restored:" "Apache lehnt die Webmail-Einbindung ab, vHost zurückgesetzt:"
         apachectl configtest 2>&1 | tail -n 4 | sed 's/^/        /' >&2
         [ -f "$vhost.vor-webmail" ] && mv "$vhost.vor-webmail" "$vhost"
         return 1
     fi
 
-    hinweis "Kein vHost der Oberfläche gefunden (--no-panel?). Webmail ist installiert, aber nicht eingebunden."
+    hinweis "No virtual host of the panel found (--no-panel?). Webmail is installed but not linked." "Kein vHost der Oberfläche gefunden (--no-panel?). Webmail ist installiert, aber nicht eingebunden."
     return 0
 }

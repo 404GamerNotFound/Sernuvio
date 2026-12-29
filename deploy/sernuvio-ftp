@@ -256,17 +256,23 @@ function occupied(int $port): string
     return '';
 }
 
+/** Ausgabe auf Englisch oder Deutsch, wie in install.sh gewählt. */
+function txt(string $en, string $de): string
+{
+    return str_starts_with(getenv('SERNUVIO_LANG') ?: (string) @file_get_contents('/etc/sernuvio/language'), 'de') ? $de : $en;
+}
+
 function setup(): void
 {
     if (program('apt-get') === null) {
-        throw new RuntimeException('FTP richtet Sernuvio nur unter Debian und Ubuntu ein.');
+        throw new RuntimeException(txt('Sernuvio sets up FTP on Debian and Ubuntu only.', 'FTP richtet Sernuvio nur unter Debian und Ubuntu ein.'));
     }
     foreach ([21, SFTP_PORT] as $port) {
         $wer = occupied($port);
-        $wer === '' || throw new RuntimeException("Auf Port $port läuft schon ein anderes Programm ($wer). Sernuvio ersetzt es nicht.");
+        $wer === '' || throw new RuntimeException(txt("Another program is already using port $port ($wer). Sernuvio does not replace it.", "Auf Port $port läuft schon ein anderes Programm ($wer). Sernuvio ersetzt es nicht."));
     }
     if (is_file(ROOT . '/etc/proftpd/proftpd.conf') && !is_file(SETTINGS) && run('systemctl', 'is-active', '--quiet', 'proftpd')[0] === 0) {
-        throw new RuntimeException('ProFTPD läuft hier schon mit eigenen Einstellungen. Sernuvio überschreibt sie nicht.');
+        throw new RuntimeException(txt('ProFTPD is already running here with its own settings. Sernuvio does not overwrite them.', 'ProFTPD läuft hier schon mit eigenen Einstellungen. Sernuvio überschreibt sie nicht.'));
     }
     run('apt-get', 'update', '-q');
     [$code, $text] = run('apt-get', 'install', '-y', '-q', 'proftpd-core', 'proftpd-mod-crypto', 'openssh-client', 'openssl');
@@ -280,12 +286,12 @@ function setup(): void
     [$code, $text] = run('proftpd', '-t');
     if ($code !== 0) {
         $vorher === null ? @unlink(CONF) : put(CONF, $vorher, 0644);
-        throw new RuntimeException('ProFTPD nimmt die Einstellungen nicht an: ' . substr(trim($text), -1000));
+        throw new RuntimeException(txt('ProFTPD rejects the settings: ', 'ProFTPD nimmt die Einstellungen nicht an: ') . substr(trim($text), -1000));
     }
     run('systemctl', 'enable', 'proftpd');
     [$code, $text] = run('systemctl', 'restart', 'proftpd');
     if ($code !== 0 || run('systemctl', 'is-active', '--quiet', 'proftpd')[0] !== 0) {
-        throw new RuntimeException('ProFTPD startet nicht: ' . substr(trim($text . run('journalctl', '--unit=proftpd', '--lines=15', '--no-pager', '--output=cat')[1]), -1000));
+        throw new RuntimeException(txt('ProFTPD does not start: ', 'ProFTPD startet nicht: ') . substr(trim($text . run('journalctl', '--unit=proftpd', '--lines=15', '--no-pager', '--output=cat')[1]), -1000));
     }
 
     if (program('ufw') !== null && str_contains(run('ufw', 'status')[1], 'Status: active')) {
@@ -345,7 +351,7 @@ if ($argc > 1) {
         exit(1);
     }
     if (setupLogged()) {
-        echo "Fertig. Zugänge legst du im Panel unter „Zugänge“ an.\n";
+        echo txt('Done. Create accounts in the panel under “Access”.', 'Fertig. Zugänge legst du im Panel unter „Zugänge“ an.'), "\n";
         exit(0);
     }
     exit(1);

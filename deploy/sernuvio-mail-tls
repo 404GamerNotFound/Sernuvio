@@ -10,6 +10,9 @@
 # (/etc/letsencrypt/renewal-hooks/deploy/sernuvio-mail-tls) und einmal beim
 # Einrichten. Nimmt keine Argumente entgegen.
 set -u
+
+# Ausgaben auf Englisch oder Deutsch, wie in install.sh gewählt
+txt() { case "${SERNUVIO_LANG:-$(head -c 2 /etc/sernuvio/language 2>/dev/null || true)}" in de*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 command -v postconf >/dev/null 2>&1 || exit 0
@@ -36,7 +39,7 @@ for dir in /etc/letsencrypt/live/*/; do
 done
 
 if [ -z "$cert" ]; then
-    echo "Kein gültiges Zertifikat für $host unter /etc/letsencrypt/live; Mail bleibt beim bisherigen."
+    echo "$(txt "No valid certificate for $host in /etc/letsencrypt/live; mail keeps the current one." "Kein gültiges Zertifikat für $host unter /etc/letsencrypt/live; Mail bleibt beim bisherigen.")"
     exit 0
 fi
 
@@ -66,7 +69,7 @@ ssl_server_key_file = $key"
         printf '%s\n' "$inhalt" > "$datei"
         chmod 0644 "$datei"
         if ! doveconf -n >/dev/null 2>&1; then
-            echo "Dovecot lehnt die TLS-Einstellung ab; zurückgesetzt." >&2
+            echo "$(txt "Dovecot rejects the TLS setting; restored." "Dovecot lehnt die TLS-Einstellung ab; zurückgesetzt.")" >&2
             if [ -n "$alt" ]; then printf '%s\n' "$alt" > "$datei"; else rm -f "$datei"; fi
         else
             geaendert=1
@@ -79,5 +82,5 @@ if [ "$geaendert" -eq 1 ] || [ -n "${RENEWED_LINEAGE:-}" ]; then
     systemctl reload postfix >/dev/null 2>&1 || postfix reload >/dev/null 2>&1 || true
     systemctl reload dovecot >/dev/null 2>&1 || doveadm reload >/dev/null 2>&1 || true
 fi
-echo "Mail nutzt das Zertifikat $cert für $host."
+echo "$(txt "Mail uses the certificate $cert for $host." "Mail nutzt das Zertifikat $cert für $host.")"
 exit 0

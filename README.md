@@ -1,5 +1,7 @@
 # Sernuvio
 
+**Beta – Im Test auf mehreren Systemen.** Es kann noch Fehler geben. Nimm zuerst einen Testserver und sichere deine Daten.
+
 Selbst gehostete Webapp zur Hosting-Verwaltung. Sie verwaltet Webseiten, FTP- und
 SSH-Zugänge samt Zuweisung an Benutzer, erzeugt die Webserver-Konfiguration je Webseite,
 installiert PHP-Versionen und Erweiterungen nach, verwaltet MySQL-Datenbanken, holt
@@ -72,6 +74,7 @@ Die wichtigsten Schalter:
 
 ```bash
 sudo ./install.sh --web                      # im Browser zum Durchklicken, mit Mail, Spieleservern usw.
+sudo ./install.sh --lang=de                  # Ausgaben auf Deutsch (Vorgabe: Englisch, die Wahl wird gemerkt)
 sudo ./install.sh --yes                      # ohne Rückfragen
 sudo ./install.sh --with-ftp                 # dazu SFTP und FTP für Webseiten mit ProFTPD (Debian und Ubuntu)
 sudo ./install.sh --with-steam               # dazu Spieleserver mit SteamCMD, ohne Pterodactyl (Debian und Ubuntu, x86-64)

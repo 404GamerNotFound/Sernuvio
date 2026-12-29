@@ -76,8 +76,10 @@ final class MailActions
     {
         $address = strtolower(trim($address));
         $key = 'mailbox:' . substr($address, 0, 254);
-        // Nur je Postfach gezählt: Der Aufruf kommt immer vom eigenen Server
-        if (LoginGuard::lockedFor($key, false) !== null) {
+        // Vom Webmail auf diesem Server nur je Postfach gezählt. Die Adresse ist aber von überall erreichbar: Von außen zählt auch
+        // der Absender, sonst ließe sich ein Kennwort an allen Postfächern durchprobieren.
+        $fremd = !LoginGuard::fromHere();
+        if (LoginGuard::lockedFor($key, $fremd) !== null) {
             throw new RuntimeException(t('mail.password_locked'));
         }
         $repo = new MailRepository();
@@ -88,7 +90,7 @@ final class MailActions
         $hash = $account === null ? '$6$sernuvio0000000$' : (string) $account['password_hash'];
         $ok = hash_equals($hash, (string) crypt(substr($current, 0, MailManager::MAX_PASSWORD), $hash));
         if ($account === null || !$ok) {
-            LoginGuard::recordFailure($key, false);
+            LoginGuard::recordFailure($key, $fremd, false);
             throw new RuntimeException(t('mail.password_wrong'));
         }
         if (!MailManager::validPassword($new)) {

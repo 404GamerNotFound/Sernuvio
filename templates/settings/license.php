@@ -17,6 +17,7 @@ if ($typ === 'opensource'): ?>
 <div class="card" style="max-width: 44rem">
     <div class="card-body">
         <span class="badge text-bg-success mb-2"><?= e(t('license.type.opensource')) ?></span>
+        <?php if (\Sernuvio\Core\Version::STAGE !== ''): ?><p class="mb-2"><?= e(t('license.beta')) ?></p><?php endif; ?>
         <p><?= e(t('license.text.opensource')) ?></p>
         <p><?= e(t('license.os_modified')) ?></p>
         <p><?= e(t('license.os_author', ['copyright' => \Sernuvio\Core\License::COPYRIGHT])) ?></p>

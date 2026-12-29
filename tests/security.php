@@ -853,6 +853,70 @@ pruefe('Webseite umziehen: Ablauf, Umschalten und Rückweg', static function () 
     }
 });
 
+pruefe('Mail-Domain und DNS-Zone gehen nicht mit dem Namen an den nächsten Kunden', static function () use ($vhosts): void {
+    $konten = new UserRepository();
+    $a = $konten->create('a@namen.test', 'A', 'x', 'user');
+    $b = $konten->create('b@namen.test', 'B', 'x', 'user');
+    $seiten = new WebsiteRepository();
+    $namen = new \Sernuvio\Repositories\OwnershipRepository();
+    $frage = static fn (string $domain, int $wer): bool => \Sernuvio\Core\CustomerAccess::nameProblem($domain, $wer) === null;
+    wahr($frage('frei.test', $b), 'Freier Name');
+
+    $id = $seiten->create('Firma', 'firma.test', $vhosts . '/firma.test/httpdocs');
+    Database::connection()->prepare('UPDATE websites SET owner_id = ?, aliases = ? WHERE id = ?')->execute([$a, 'www.firma.test', $id]);
+    (new \Sernuvio\Repositories\MailRepository())->addDomain('firma.test', 'sernuvio', '', '');
+    $namen->setZoneOwner('firma.test.', 0);
+    wahr($frage('shop.firma.test', $a), 'Unterdomain in der Zone der eigenen Webseite');
+    wahr(!$frage('shop.firma.test', $b), 'Unterdomain in fremder Zone');
+    (new WebsiteRemoval())::forget((array) $seiten->find($id));
+    gleich([$a, $a], [$namen->mailOwner('firma.test'), $namen->zoneOwner('firma.test.')], 'Besitzer gemerkt');
+    wahr($frage('firma.test', $a) && !$frage('firma.test', $b) && !$frage('neu.firma.test', $b), 'Nur der frühere Besitzer');
+
+    (new \Sernuvio\Repositories\MailRepository())->addDomain('verwaltet.test', 'sernuvio', '', '');
+    wahr(!$frage('verwaltet.test', $a), 'Vom Administrator angelegte Mail-Domain');
+});
+
+pruefe('Anmeldesperre zählt bei IPv6 das ganze Netz, das Webmail-Kennwort auch von außen', static function (): void {
+    gleich(['2001:db8:1:2::/64', '192.0.2.7', '192.0.2.7', ''], array_map(LoginGuard::network(...), ['2001:db8:1:2:a:b:c:d', '192.0.2.7', '::ffff:192.0.2.7', '']));
+    $vorher = $_SERVER;
+    Database::connection()->exec('DELETE FROM login_attempts');
+    for ($i = 0; $i < 20; $i++) {
+        $_SERVER['REMOTE_ADDR'] = '2001:db8::' . dechex($i + 1);
+        LoginGuard::recordFailure("opfer$i@x.test", true, false);
+    }
+    wahr(LoginGuard::lockedFor('neu@x.test') !== null, 'Netz nicht gesperrt');
+    $_SERVER['REMOTE_ADDR'] = '2001:db8:0:9::1';
+    gleich(null, LoginGuard::lockedFor('neu@x.test'));
+    Database::connection()->exec('DELETE FROM login_attempts');
+    $_SERVER['REMOTE_ADDR'] = '198.51.100.9';
+    $_SERVER['SERVER_ADDR'] = '198.51.100.1';
+    for ($i = 0; $i < 20; $i++) {
+        wirft(static fn () => \Sernuvio\Core\MailActions::changeOwnPassword("p$i@x.test", 'falsch', 'neu'), 'angenommen');
+    }
+    wahr(LoginGuard::lockedFor('mailbox:p99@x.test') !== null, 'Absender nicht gesperrt');
+    $_SERVER['REMOTE_ADDR'] = '198.51.100.1';
+    wahr(LoginGuard::fromHere(), 'Eigener Server');
+    Database::connection()->exec('DELETE FROM login_attempts');
+    $_SERVER = $vorher;
+});
+
+pruefe('Zwei-Faktor-Pflicht und unbewiesene Adressen', static function (): void {
+    $konten = new UserRepository();
+    $admin = $konten->create('chef@zwei.test', 'Chef', 'x', 'admin');
+    wahr(!\Sernuvio\Core\Router::lacksSecondFactor($konten->find($admin)), 'Ohne Pflicht');
+    \Sernuvio\Core\SecuritySettings::save(['require_admin_2fa' => '1']);
+    wahr(\Sernuvio\Core\Router::lacksSecondFactor($konten->find($admin)), 'Mit Pflicht');
+    wahr(!\Sernuvio\Core\Router::lacksSecondFactor($konten->find($konten->create('kunde@zwei.test', 'K', 'x', 'user'))), 'Kunden nicht');
+    \Sernuvio\Core\SecuritySettings::save(['require_admin_2fa' => '0']);
+
+    $id = $konten->create('alt@zwei.test', 'Alt', 'x', 'user');
+    gleich(0, (int) $konten->find($id)['email_unproven']);
+    $konten->updateEmail($id, 'fremd@zwei.test');
+    gleich(1, (int) $konten->find($id)['email_unproven'], 'Selbst geänderte Adresse');
+    $konten->setEmailProven($id, true);
+    gleich(0, (int) $konten->find($id)['email_unproven']);
+});
+
 foreach ($fehler as $zeile) {
     echo '  FEHLER ' . $zeile . "\n";
 }

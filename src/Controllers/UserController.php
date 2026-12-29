@@ -181,6 +181,7 @@ final class UserController
     {
         $id = (int) $user['id'];
         (new UserRepository())->updatePassword($id, password_hash($neu, PASSWORD_DEFAULT));
+        Auth::isAdmin() && (new UserRepository())->setEmailProven($id, true);
         AuditLog::record('user_password_reset', (string) $user['email']);
         // Ein zurückgesetztes Konto ist auf allen Geräten abgemeldet, auch dem eigenen.
         (new \Sernuvio\Repositories\SessionRepository())->deleteAll($id);

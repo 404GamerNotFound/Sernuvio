@@ -116,6 +116,18 @@ final class Translator
         return null;
     }
 
+    /** Sprache auf der Kommandozeile: SERNUVIO_LANG, sonst die Wahl aus install.sh, sonst Englisch. */
+    public static function cliLocale(): string
+    {
+        return str_starts_with(getenv('SERNUVIO_LANG') ?: (string) @file_get_contents('/etc/sernuvio/language', false, null, 0, 8), 'de') ? 'de' : 'en';
+    }
+
+    /** Text eines Programms unter bin/, ohne Eintrag in den Sprachdateien. */
+    public static function cli(string $en, string $de): string
+    {
+        return self::cliLocale() === 'de' ? $de : $en;
+    }
+
     private static function detect(): string
     {
         foreach ([$_SESSION['_locale'] ?? null, $_COOKIE[self::COOKIE] ?? null] as $candidate) {

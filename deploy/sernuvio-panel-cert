@@ -17,6 +17,9 @@
 # install.sh ruft das ohne --reload (es lädt den Webserver danach selbst neu), der tägliche
 # Cron-Eintrag /etc/cron.daily/sernuvio-panel-cert mit --reload --quiet.
 set -euo pipefail
+
+# Ausgaben auf Englisch oder Deutsch, wie in install.sh gewählt
+txt() { case "${SERNUVIO_LANG:-$(head -c 2 /etc/sernuvio/language 2>/dev/null || true)}" in de*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
 umask 022
 
 CERT=/etc/sernuvio/panel/cert.pem
@@ -32,36 +35,36 @@ while [ "$#" -gt 0 ]; do
         --reload) RELOAD=1; shift ;;
         --quiet) QUIET=1; shift ;;
         --fingerprint)
-            [ -r "$CERT" ] || { echo "Kein lesbares Zertifikat unter $CERT." >&2; exit 1; }
+            [ -r "$CERT" ] || { echo "$(txt "No readable certificate at $CERT." "Kein lesbares Zertifikat unter $CERT.")" >&2; exit 1; }
             openssl x509 -in "$CERT" -noout -fingerprint -sha256 | cut -d= -f2
             exit 0 ;;
-        *) echo "Unbekannte Angabe: $1" >&2; exit 1 ;;
+        *) echo "$(txt "Unknown option: $1" "Unbekannte Angabe: $1")" >&2; exit 1 ;;
     esac
 done
 
-sag() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$*"; }
+sag() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$(txt "$@")"; }
 
-[ "$(id -u)" -eq 0 ] || { echo "Nur als root." >&2; exit 1; }
-command -v openssl >/dev/null 2>&1 || { echo "openssl fehlt." >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "$(txt "Only as root." "Nur als root.")" >&2; exit 1; }
+command -v openssl >/dev/null 2>&1 || { echo "$(txt "openssl is missing." "openssl fehlt.")" >&2; exit 1; }
 
 grund=""
 if [ ! -s "$CERT" ] || [ ! -s "$KEY" ]; then
-    grund="fehlt"
+    grund="$(txt "it was missing" "fehlte")"
 else
     inhaber="$(openssl x509 -in "$CERT" -noout -subject -nameopt RFC2253 2>/dev/null | sed 's/^subject=//' || true)"
     aussteller="$(openssl x509 -in "$CERT" -noout -issuer -nameopt RFC2253 2>/dev/null | sed 's/^issuer=//' || true)"
     if [ -z "$inhaber" ] || [ "$inhaber" != "$aussteller" ]; then
-        sag "Zertifikat einer Zertifizierungsstelle — bleibt unverändert."
+        sag "Certificate of a certificate authority. It stays unchanged." "Zertifikat einer Zertifizierungsstelle — bleibt unverändert."
         exit 0
     fi
     von="$(date -d "$(openssl x509 -in "$CERT" -noout -startdate | cut -d= -f2)" +%s 2>/dev/null || echo 0)"
     bis="$(date -d "$(openssl x509 -in "$CERT" -noout -enddate | cut -d= -f2)" +%s 2>/dev/null || echo 0)"
     if ! openssl x509 -in "$CERT" -noout -checkend 2592000 >/dev/null 2>&1; then
-        grund="läuft in 30 Tagen ab"
+        grund="$(txt "expires within 30 days" "läuft in 30 Tagen ab")"
     elif [ $(( (bis - von) / 86400 )) -gt "$TAGE" ]; then
-        grund="gilt länger als $TAGE Tage"
+        grund="$(txt "valid for more than $TAGE days" "gilt länger als $TAGE Tage")"
     elif ! openssl x509 -in "$CERT" -noout -text 2>/dev/null | grep -q "TLS Web Server Authentication"; then
-        grund="ohne serverAuth"
+        grund="$(txt "without serverAuth" "ohne serverAuth")"
     fi
     # Den bisherigen Namen beibehalten, damit Browser und App denselben Host sehen
     if [ -z "$HOST" ]; then
@@ -70,7 +73,7 @@ else
 fi
 
 if [ -z "$grund" ]; then
-    sag "Selbst ausgestelltes Zertifikat der Oberfläche ist gültig — bleibt unverändert."
+    sag "The self-signed certificate of the panel is valid. It stays unchanged." "Selbst ausgestelltes Zertifikat der Oberfläche ist gültig — bleibt unverändert."
     exit 0
 fi
 
@@ -96,7 +99,7 @@ if [ -s "$KEY" ] && openssl pkey -in "$KEY" -noout -check >/dev/null 2>&1; then
     cp -- "$KEY" "$neu_key"
 else
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$neu_key" >/dev/null 2>&1 \
-        || { echo "Der Schlüssel ließ sich nicht erzeugen." >&2; exit 1; }
+        || { echo "$(txt "The key could not be created." "Der Schlüssel ließ sich nicht erzeugen.")" >&2; exit 1; }
 fi
 if ! openssl req -x509 -new -key "$neu_key" -days "$TAGE" \
         -out "$neu_cert" \
@@ -106,7 +109,7 @@ if ! openssl req -x509 -new -key "$neu_key" -days "$TAGE" \
         -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
         -addext "basicConstraints=critical,CA:FALSE" \
         >/dev/null 2>&1; then
-    echo "Das Zertifikat ließ sich nicht erzeugen." >&2
+    echo "$(txt "The certificate could not be created." "Das Zertifikat ließ sich nicht erzeugen.")" >&2
     exit 1
 fi
 
@@ -123,8 +126,8 @@ mv -f "$neu_cert" "$CERT"
 trap - EXIT
 
 fingerabdruck="$(openssl x509 -in "$CERT" -noout -fingerprint -sha256 | cut -d= -f2)"
-logger -t sernuvio-panel-cert "Zertifikat der Oberfläche neu erzeugt ($grund): $fingerabdruck" 2>/dev/null || true
-sag "Zertifikat der Oberfläche neu erzeugt ($grund), gültig $TAGE Tage für $HOST."
+logger -t sernuvio-panel-cert "$(txt "New panel certificate" "Zertifikat der Oberfläche neu erzeugt") ($grund): $fingerabdruck" 2>/dev/null || true
+sag "Created a new certificate for the panel ($grund), valid for $TAGE days for $HOST." "Zertifikat der Oberfläche neu erzeugt ($grund), gültig $TAGE Tage für $HOST."
 sag "SHA-256: $fingerabdruck"
 
 if [ "$RELOAD" -eq 1 ]; then

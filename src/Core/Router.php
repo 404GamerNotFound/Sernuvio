@@ -172,14 +172,23 @@ final class Router
      */
     private static function secondFactorMissing(string $path): bool
     {
-        if ($path === '/account' || str_starts_with($path, '/account/') || $path === '/logout'
-            || !SecuritySettings::requireAdmin2fa() || !Role::isAdmin((string) (Auth::real()['role'] ?? ''))) {
+        if ($path === '/account' || str_starts_with($path, '/account/') || $path === '/logout') {
             return false;
         }
-        $id = isset(Auth::real()['id']) ? (int) Auth::real()['id'] : null;
 
+        return self::lacksSecondFactor(Auth::real());
+    }
+
+    /**
+     * Auch für die REST-API: Dort gälte die Pflicht sonst nicht.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function lacksSecondFactor(?array $user): bool
+    {
         // Über die Cluster-Anmeldung gibt es kein lokales Konto; geprüft hat das Anmeldepanel.
-        return $id !== null && !(new TwoFactorRepository())->enabled($id);
+        return isset($user['id']) && SecuritySettings::requireAdmin2fa() && Role::isAdmin((string) ($user['role'] ?? ''))
+            && !(new TwoFactorRepository())->enabled((int) $user['id']);
     }
 
     /** @param string $messageKey Übersetzungsschlüssel der Fehlermeldung */

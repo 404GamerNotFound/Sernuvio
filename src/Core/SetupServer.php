@@ -358,7 +358,7 @@ final class SetupServer
             umask 022
             s=''; command -v setsid >/dev/null 2>&1 && s=setsid
             $s /bin/bash -c '/bin/bash "$0" "$@"; echo $? > "$SERNUVIO_SETUP_DIR/exit.tmp"; mv "$SERNUVIO_SETUP_DIR/exit.tmp" "$SERNUVIO_SETUP_DIR/exit"' "$0" "$@" &
-            BASH, $this->root . '/install.sh', ...$schalter];
+            BASH, $this->root . '/install.sh', '--lang=' . (Translator::locale() === 'de' ? 'de' : 'en'), ...$schalter];
         $umgebung = $geheim + ['SERNUVIO_SETUP_DIR' => $this->dir, 'SERNUVIO_SETUP_PORT' => (string) ($this->facts['setup_port'] ?? 0),
             'PATH' => getenv('PATH') ?: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME' => '/root', 'LANG' => 'C.UTF-8',
             'DEBIAN_FRONTEND' => 'noninteractive'];

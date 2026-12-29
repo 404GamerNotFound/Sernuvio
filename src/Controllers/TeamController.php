@@ -90,12 +90,18 @@ final class TeamController
             try {
                 $id = $konten->create($email, mb_substr($email, 0, 80), $hash, Role::USER);
                 $konten->markMember($id);
+                $konten->setEmailProven($id, false);
             } catch (DomainException) {
                 Flash::set('error', t('flash.user_exists'));
                 Response::redirect('/team');
             }
         } else {
             $id = (int) $person['id'];
+            // Sonst legte jemand vorab ein Konto mit fremder Adresse an und säße nach der Einladung mit im Konto
+            if ((int) $person['email_unproven'] === 1 && $mitglieder->level((int) $ich['id'], $id) === null) {
+                Flash::set('error', t('team.unproven', ['email' => $email]));
+                Response::redirect('/team');
+            }
         }
         $mitglieder->put((int) $ich['id'], $id, $stufe);
         AuditLog::record('member_added', $email, $stufe);
@@ -164,6 +170,7 @@ final class TeamController
             $konten = new UserRepository();
             $id = $konten->create($email, $name, password_hash($kennwort, PASSWORD_DEFAULT), Role::USER);
             (new MemberRepository())->assignReseller($id, (int) $ich['id']);
+            $konten->setEmailProven($id, false);
             (new PlanRepository())->assign($id, (int) $plan['id']);
             $konten->setHostingServer($id, $ich['hosting_server_id'] === null ? null : (int) $ich['hosting_server_id']);
             AuditLog::record('user_created', $email);

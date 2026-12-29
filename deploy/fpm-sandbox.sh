@@ -57,7 +57,7 @@ fpm_doppelte() {
             if fpm_laeuft "$v" || systemctl is-enabled --quiet "php$v-fpm.service" 2>/dev/null; then
                 systemctl restart "php$v-fpm.service" 2>/dev/null || printf 'php%s-fpm startet nicht: journalctl -u php%s-fpm\n' "$v" "$v"
             fi
-            printf 'Pool %s lag doppelt vor, jetzt nur noch in PHP %s (nicht mehr in %s).\n' "$name" "$bleibt" "$v"
+            printf '%s\n' "$(txt "Pool $name existed twice, now only in PHP $bleibt (no longer in $v)." "Pool $name lag doppelt vor, jetzt nur noch in PHP $bleibt (nicht mehr in $v).")"
         done
         # Der andere Dienst nimmt den gemeinsamen Socket beim Beenden mit
         if [ "$noetig" -eq 1 ]; then
@@ -98,7 +98,7 @@ EINHEIT
         chmod 0644 "$ordner/sernuvio.conf"
         systemctl daemon-reload
         if systemctl try-restart "$dienst"; then
-            printf 'Abschottung von %s aufgehoben, sonst könnten die Helfer nichts einrichten.\n' "$dienst"
+            printf '%s\n' "$(txt "Removed the sandbox of $dienst, otherwise the helpers could not set anything up." "Abschottung von $dienst aufgehoben, sonst könnten die Helfer nichts einrichten.")"
         else
             rm -f -- "$ordner/sernuvio.conf"
             systemctl daemon-reload

@@ -33,10 +33,12 @@ RS_GP_DIR="/var/www/pterodactyl"
 
 # Helfer aus install.sh nutzen, sonst einfache eigene
 if ! declare -F ok >/dev/null 2>&1; then
-    ok()      { printf '    ✓ %s\n' "$1"; }
-    hinweis() { printf '    • %s\n' "$1"; }
-    fehler()  { printf '    ✗ %s\n' "$1" >&2; }
-    schritt() { printf '\n==> %s\n' "$1"; }
+    . "$(dirname "${BASH_SOURCE[0]}")/lang.sh"
+    sprache_waehlen
+    ok()      { printf '    ✓ %s\n' "$(txt "$@")"; }
+    hinweis() { printf '    • %s\n' "$(txt "$@")"; }
+    fehler()  { printf '    ✗ %s\n' "$(txt "$@")" >&2; }
+    schritt() { printf '\n==> %s\n' "$(txt "$@")"; }
 fi
 
 rs_conf_datei() {
@@ -75,10 +77,10 @@ rs_env_setzen() {
 
 redis_absichern() {
     command -v redis-server >/dev/null 2>&1 || return 0
-    command -v redis-cli >/dev/null 2>&1 || { hinweis "redis-cli fehlt: Redis bleibt ohne Kennwort."; return 0; }
+    command -v redis-cli >/dev/null 2>&1 || { hinweis "redis-cli is missing: Redis stays without a password." "redis-cli fehlt: Redis bleibt ohne Kennwort."; return 0; }
 
     local conf dienst kennwort vorhanden
-    conf="$(rs_conf_datei)" || { fehler "Redis-Konfiguration nicht gefunden: Redis bleibt ohne Kennwort."; return 1; }
+    conf="$(rs_conf_datei)" || { fehler "Redis configuration not found: Redis stays without a password." "Redis-Konfiguration nicht gefunden: Redis bleibt ohne Kennwort."; return 1; }
     dienst="$(rs_dienst)"
     systemctl is-active --quiet "$dienst" 2>/dev/null || systemctl start "$dienst" >/dev/null 2>&1 || true
 
@@ -93,7 +95,7 @@ redis_absichern() {
         kennwort="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
     fi
     if [ -z "$kennwort" ] || ! printf '%s' "$kennwort" | grep -Eq '^[A-Za-z0-9._~+=-]{16,255}$'; then
-        fehler "Das vorhandene Redis-Kennwort hat Zeichen, die hier nicht verarbeitet werden. Bitte von Hand anpassen."
+        fehler "The existing Redis password has characters that cannot be handled here. Please adjust it by hand." "Das vorhandene Redis-Kennwort hat Zeichen, die hier nicht verarbeitet werden. Bitte von Hand anpassen."
         return 1
     fi
     ( umask 077; printf '%s\n' "$kennwort" > "$RS_PASS_FILE" )
@@ -120,7 +122,7 @@ redis_absichern() {
     # 2b. Game-Panel
     local gp_env="$RS_GP_DIR/.env"
     if [ -f "$gp_env" ]; then
-        rs_env_setzen "$gp_env" REDIS_PASSWORD "$kennwort" || fehler "REDIS_PASSWORD im Game-Panel nicht gesetzt."
+        rs_env_setzen "$gp_env" REDIS_PASSWORD "$kennwort" || fehler "REDIS_PASSWORD could not be set in the game panel." "REDIS_PASSWORD im Game-Panel nicht gesetzt."
     fi
 
     # 3. Redis verlangt das Kennwort: dauerhaft in der Datei, sofort per CONFIG SET
@@ -140,7 +142,7 @@ redis_absichern() {
     # 4. Nutzer neu laden
     if [ -f "$RS_RSPAMD_CONF" ] && systemctl is-active --quiet rspamd 2>/dev/null; then
         systemctl reload rspamd >/dev/null 2>&1 || systemctl restart rspamd >/dev/null 2>&1 || true
-        systemctl is-active --quiet rspamd 2>/dev/null || fehler "rspamd läuft nach dem Neuladen nicht: journalctl -u rspamd"
+        systemctl is-active --quiet rspamd 2>/dev/null || fehler "rspamd is not running after the reload: journalctl -u rspamd" "rspamd läuft nach dem Neuladen nicht: journalctl -u rspamd"
     fi
     if [ -f "$gp_env" ]; then
         local php_bin
@@ -156,30 +158,30 @@ redis_absichern() {
         if systemctl cat pteroq.service >/dev/null 2>&1; then
             systemctl restart pteroq >/dev/null 2>&1 || true
             sleep 2
-            systemctl is-active --quiet pteroq 2>/dev/null || fehler "pteroq läuft nach dem Neustart nicht: journalctl -u pteroq"
+            systemctl is-active --quiet pteroq 2>/dev/null || fehler "pteroq is not running after the restart: journalctl -u pteroq" "pteroq läuft nach dem Neustart nicht: journalctl -u pteroq"
         fi
     fi
 
     # Prüfen
     if rs_offen; then
-        fehler "Redis antwortet weiterhin ohne Kennwort."
+        fehler "Redis still answers without a password." "Redis antwortet weiterhin ohne Kennwort."
         return 1
     fi
     if ! rs_mit_kennwort "$kennwort" ping | grep -q '^PONG'; then
-        fehler "Redis antwortet mit dem Kennwort nicht."
+        fehler "Redis does not answer with the password." "Redis antwortet mit dem Kennwort nicht."
         return 1
     fi
-    ok "Redis verlangt ein Kennwort (in $RS_PASS_FILE)$([ -f "$RS_RSPAMD_CONF" ] && printf ', rspamd')$([ -f "$gp_env" ] && printf ', Game-Panel') angepasst."
+    ok "Redis asks for a password (in $RS_PASS_FILE)$([ -f "$RS_RSPAMD_CONF" ] && printf ', rspamd')$([ -f "$gp_env" ] && printf ', game panel') adjusted." "Redis verlangt ein Kennwort (in $RS_PASS_FILE)$([ -f "$RS_RSPAMD_CONF" ] && printf ', rspamd')$([ -f "$gp_env" ] && printf ', Game-Panel') angepasst."
     return 0
 }
 
 # Allein aufgerufen: als root ausführen
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     if [ "$(id -u)" -ne 0 ]; then
-        echo "Bitte als root ausführen: sudo bash $0" >&2
+        echo "$(txt "Please run as root:" "Bitte als root ausführen:") sudo bash $0" >&2
         exit 1
     fi
-    schritt "Redis absichern"
+    schritt "Securing Redis" "Redis absichern"
     redis_absichern
     exit $?
 fi

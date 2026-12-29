@@ -43,7 +43,7 @@ ma_php_version() {
 ma_datenbank() {
     db_vorhanden || pakete_installieren mariadb-server
     if ! db_starten; then
-        fehler "Kein Zugang als root zu MariaDB/MySQL über den lokalen Socket. Statistik übersprungen."
+        fehler "No root access to MariaDB/MySQL through the local socket. Statistics skipped." "Kein Zugang als root zu MariaDB/MySQL über den lokalen Socket. Statistik übersprungen."
         return 1
     fi
     local passwort
@@ -60,20 +60,20 @@ SQL
 }
 
 analytics_einrichten() {
-    schritt "Statistik (Matomo)"
+    schritt "Statistics (Matomo)" "Statistik (Matomo)"
 
     if [ "$PM" != apt ]; then
-        hinweis "Statistik wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
+        hinweis "Statistics are only set up on Debian/Ubuntu. Skipped." "Statistik wird nur auf Debian/Ubuntu eingerichtet. Übersprungen."
         return 0
     fi
     if ma_ist_knoten; then
-        hinweis "Knoten im Verbund: Matomo läuft auf dem Hauptserver. Dieser Server schickt seine Protokolle dorthin."
+        hinweis "Node of a cluster: Matomo runs on the main server. This server sends its logs there." "Knoten im Verbund: Matomo läuft auf dem Hauptserver. Dieser Server schickt seine Protokolle dorthin."
         return 0
     fi
     local v
     v="$(ma_php_version)"
     if [ -z "$v" ]; then
-        fehler "PHP-Version unbekannt, Statistik übersprungen."
+        fehler "Unknown PHP version, statistics skipped." "PHP-Version unbekannt, Statistik übersprungen."
         return 1
     fi
     pakete_installieren "php$v-fpm" "php$v-mysql" "php$v-gd" "php$v-mbstring" "php$v-xml" "php$v-curl" "php$v-intl" "php$v-zip" gnupg curl
@@ -95,11 +95,11 @@ analytics_einrichten() {
     # Neueste Version holen (bzw. aktualisieren: mit Sicherung und core:update)
     "$MA_UPDATE" --php "$v" --fallback "$MA_VERSION" 2>&1 | sed 's/^[0-9-]* [0-9:]* /        /'
     if [ ! -f "$MA_DIR/current/core/Version.php" ]; then
-        fehler "Matomo ist nicht installiert: $(sed -nE 's/.*"message":"([^"]*)".*/\1/p' /etc/sernuvio/analytics-update.json 2>/dev/null)"
+        fehler "Matomo is not installed: $(sed -nE 's/.*"message":"([^"]*)".*/\1/p' /etc/sernuvio/analytics-update.json 2>/dev/null)" "Matomo ist nicht installiert: $(sed -nE 's/.*"message":"([^"]*)".*/\1/p' /etc/sernuvio/analytics-update.json 2>/dev/null)"
         return 1
     fi
     grep -q '"result":"error"' /etc/sernuvio/analytics-update.json 2>/dev/null \
-        && hinweis "Matomo-Aktualisierung: $(sed -nE 's/.*"message":"([^"]*)".*/\1/p' /etc/sernuvio/analytics-update.json)"
+        && hinweis "Matomo update: $(sed -nE 's/.*"message":"([^"]*)".*/\1/p' /etc/sernuvio/analytics-update.json)" "Matomo-Aktualisierung: $(sed -nE 's/.*"message":"([^"]*)".*/\1/p' /etc/sernuvio/analytics-update.json)"
 
     # Eigener PHP-FPM-Pool
     local pool="/etc/php/$v/fpm/pool.d/sernuvio-analytics.conf" web="${WEBUSER:-www-data}"
@@ -124,7 +124,7 @@ php_admin_value[error_log] = $MA_DATA/tmp/php-error.log
 php_admin_value[session.save_path] = $MA_DATA/tmp
 POOL
     if ! "php-fpm$v" -t >/dev/null 2>&1; then
-        fehler "PHP-FPM lehnt den Statistik-Pool ab:"
+        fehler "PHP-FPM rejects the statistics pool:" "PHP-FPM lehnt den Statistik-Pool ab:"
         "php-fpm$v" -t 2>&1 | tail -n 5 | sed 's/^/        /' >&2
         rm -f "$pool"
         return 1
@@ -148,14 +148,14 @@ POOL
             | su -s /bin/sh "$MA_USER" -c "php$v '$MA_DATA/tmp/sernuvio-install.php'" 2>&1 | tail -n 1)"
         rm -f "$MA_DATA/tmp/sernuvio-install.php"
         if ! printf '%s' "$antwort" | grep -q '"ok":true'; then
-            fehler "Matomo ließ sich nicht einrichten: $antwort"
+            fehler "Matomo could not be set up: $antwort" "Matomo ließ sich nicht einrichten: $antwort"
             return 1
         fi
         local token import
         token="$(printf '%s' "$antwort" | sed -nE 's/.*"token":"([a-f0-9]{32})".*/\1/p')"
         import="$(printf '%s' "$antwort" | sed -nE 's/.*"import_token":"([a-f0-9]{32})".*/\1/p')"
         if [ -z "$token" ] || [ -z "$import" ]; then
-            fehler "Matomo hat keine Schlüssel geliefert: $antwort"
+            fehler "Matomo returned no keys: $antwort" "Matomo hat keine Schlüssel geliefert: $antwort"
             return 1
         fi
         mkdir -p /etc/sernuvio
@@ -165,11 +165,11 @@ POOL
         chmod 0640 "$MA_INFO"
         if printf '%s' "$antwort" | grep -q '"installed":false'; then
             umask 077
-            printf 'Matomo unter /analytics/ auf der Adresse der Oberfläche\nBenutzer: admin\nPasswort: %s\n' "$adminpass" > "$MA_ADMIN_FILE"
+            printf '%s\n%s: admin\n%s: %s\n' "$(txt "Matomo under /analytics/ on the address of the panel" "Matomo unter /analytics/ auf der Adresse der Oberfläche")" "$(txt User Benutzer)" "$(txt Password Passwort)" "$adminpass" > "$MA_ADMIN_FILE"
             chmod 0600 "$MA_ADMIN_FILE"
-            ok "Matomo eingerichtet. Zugang für Administratoren: $MA_ADMIN_FILE"
+            ok "Matomo set up. Access for administrators: $MA_ADMIN_FILE" "Matomo eingerichtet. Zugang für Administratoren: $MA_ADMIN_FILE"
         else
-            ok "Matomo war schon eingerichtet, Sernuvio hat neue Schlüssel bekommen"
+            ok "Matomo was already set up, Sernuvio got new keys" "Matomo war schon eingerichtet, Sernuvio hat neue Schlüssel bekommen"
         fi
     fi
 
@@ -178,21 +178,21 @@ POOL
         "php$v" -r '$f = $argv[1]; $d = json_decode((string) file_get_contents($f), true);
             if (!is_array($d)) { exit(1); } $d["sso_secret"] = bin2hex(random_bytes(32));
             file_put_contents($f, json_encode($d, JSON_UNESCAPED_SLASHES) . "\n");' "$MA_INFO" \
-            || hinweis "Schlüssel für die Anmeldung in Matomo ließ sich nicht anlegen."
+            || hinweis "The key for signing in to Matomo could not be created." "Schlüssel für die Anmeldung in Matomo ließ sich nicht anlegen."
     fi
     local sso
     sso="$(sed -nE 's/.*"sso_secret":"([a-f0-9]{64})".*/\1/p' "$MA_INFO")"
 
     # Nach einem Versionswechsel die Datenbank nachziehen; Einstellungen, die Sernuvio braucht
     su -s /bin/sh "$MA_USER" -c "php$v '$MA_DIR/current/console' core:update --yes --no-interaction" >/dev/null 2>&1 \
-        || hinweis "Matomo: core:update meldete einen Fehler."
+        || hinweis "Matomo: core:update reported an error." "Matomo: core:update meldete einen Fehler."
     if [ -n "$sso" ]; then
         su -s /bin/sh "$MA_USER" -c "php$v '$MA_DIR/current/console' config:set --section=SernuvioLogin --key=secret --value=$sso" >/dev/null 2>&1 || true
         su -s /bin/sh "$MA_USER" -c "php$v '$MA_DIR/current/console' config:set --section=SernuvioLogin --key=panel_login --value=/analytics-login" >/dev/null 2>&1 || true
         # Nach dem Abmelden zurück ins Panel statt gleich wieder angemeldet
         su -s /bin/sh "$MA_USER" -c "php$v '$MA_DIR/current/console' config:set --section=General --key=login_logout_url --value='index.php?module=SernuvioLogin&action=loggedOut'" >/dev/null 2>&1 || true
         su -s /bin/sh "$MA_USER" -c "php$v '$MA_DIR/current/console' plugin:activate SernuvioLogin" >/dev/null 2>&1 \
-            || hinweis "Matomo: Das Plugin SernuvioLogin ließ sich nicht aktivieren."
+            || hinweis "Matomo: the SernuvioLogin plugin could not be activated." "Matomo: Das Plugin SernuvioLogin ließ sich nicht aktivieren."
         # Matomo merkt sich die Ereignisse der Plugins; nach neuen Plugin-Dateien leeren
         su -s /bin/sh "$MA_USER" -c "php$v '$MA_DIR/current/console' cache:clear" >/dev/null 2>&1 || true
     fi
@@ -217,7 +217,7 @@ CRON
     chmod 0644 /etc/cron.d/sernuvio-analytics
 
     analytics_vhost || return 1
-    ok "Statistik erreichbar unter /analytics/ auf der Adresse der Oberfläche"
+    ok "Statistics available under /analytics/ on the address of the panel" "Statistik erreichbar unter /analytics/ auf der Adresse der Oberfläche"
     return 0
 }
 
@@ -275,7 +275,7 @@ NGX
             systemctl reload nginx >/dev/null 2>&1 || true
             return 0
         fi
-        fehler "nginx lehnt die Einbindung der Statistik ab, vHost zurückgesetzt:"
+        fehler "nginx rejects the statistics include, virtual host restored:" "nginx lehnt die Einbindung der Statistik ab, vHost zurückgesetzt:"
         nginx -t 2>&1 | tail -n 4 | sed 's/^/        /' >&2
         [ -f "$vhost.vor-analytics" ] && mv "$vhost.vor-analytics" "$vhost"
         return 1
@@ -324,12 +324,12 @@ APA
             systemctl reload apache2 >/dev/null 2>&1 || systemctl reload httpd >/dev/null 2>&1 || true
             return 0
         fi
-        fehler "Apache lehnt die Einbindung der Statistik ab, vHost zurückgesetzt:"
+        fehler "Apache rejects the statistics include, virtual host restored:" "Apache lehnt die Einbindung der Statistik ab, vHost zurückgesetzt:"
         apachectl configtest 2>&1 | tail -n 4 | sed 's/^/        /' >&2
         [ -f "$vhost.vor-analytics" ] && mv "$vhost.vor-analytics" "$vhost"
         return 1
     fi
 
-    hinweis "Kein vHost der Oberfläche gefunden (--no-panel?). Matomo ist installiert, aber nicht eingebunden."
+    hinweis "No virtual host of the panel found (--no-panel?). Matomo is installed but not linked." "Kein vHost der Oberfläche gefunden (--no-panel?). Matomo ist installiert, aber nicht eingebunden."
     return 0
 }

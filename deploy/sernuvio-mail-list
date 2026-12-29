@@ -7,6 +7,7 @@ durch (SPF, DMARC). Wer sie wirklich schrieb, steht im Namen und unter „Antwor
 """
 import email.header
 import email.utils
+import fcntl
 import hashlib
 import hmac
 import json
@@ -21,6 +22,8 @@ LISTS = os.environ.get('SERNUVIO_LISTS', '/etc/postfix/sernuvio_lists.json')
 STATE = os.environ.get('SERNUVIO_LISTS_STATE', '/var/lib/sernuvio-mail')
 SENDMAIL = os.environ.get('SERNUVIO_LISTS_SENDMAIL', '/usr/sbin/sendmail')
 PER_HOUR = 20
+# Empfänger je Stunde über alle Listen einer Domain. Sonst umgingen Listen das Sendelimit der Postfächer.
+PER_DOMAIN = int(os.environ.get('SERNUVIO_LISTS_PER_DOMAIN', '2000'))
 MAX_BYTES = 25 * 1024 * 1024
 EX_UNAVAILABLE, EX_TEMPFAIL, EX_NOPERM = 69, 75, 77
 DROP = {'return-path', 'sender', 'from', 'reply-to', 'dkim-signature', 'arc-seal', 'arc-message-signature', 'arc-authentication-results', 'authentication-results', 'precedence',
@@ -91,20 +94,32 @@ def build(l, kopf, member):
     return b'\n'.join(neu)
 
 
-def throttle(adresse):
-    """Höchstens so viele Mails je Stunde. Schützt vor Schleifen, die niemand vorhersah."""
-    datei = os.path.join(STATE, 'list-' + hashlib.sha256(adresse.encode()).hexdigest()[:20])
+def count(name, menge, grenze):
+    """Zählt menge in der laufenden Stunde dazu, wenn sie noch unter die Grenze passt. Gesperrt, weil zwei Mails zugleich kommen können."""
+    datei = os.path.join(STATE, 'list-' + hashlib.sha256(name.encode()).hexdigest()[:20])
     jetzt = time.time()
-    try:
-        with open(datei) as f:
-            zeiten = [float(z) for z in f.read().split() if jetzt - float(z) < 3600]
-    except (OSError, ValueError):
-        zeiten = []
-    if len(zeiten) >= PER_HOUR:
-        return False
-    with open(datei, 'w') as f:
-        f.write(' '.join(map(str, zeiten + [jetzt])))
+    with open(datei, 'a+') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        eintraege = []
+        for teil in f.read().split():
+            try:
+                wann, _, zahl = teil.partition(':')
+                if jetzt - float(wann) < 3600:
+                    eintraege.append((float(wann), int(zahl or 1)))
+            except ValueError:
+                pass
+        if sum(z for _, z in eintraege) + menge > grenze:
+            return False
+        f.seek(0)
+        f.truncate()
+        f.write(' '.join('%s:%d' % e for e in eintraege + [(jetzt, menge)]))
     return True
+
+
+def throttle(adresse, empfaenger):
+    """Mails je Liste schützen vor Schleifen, die niemand vorhersah, Empfänger je Domain vor Massenversand."""
+    return count('@' + adresse.split('@')[1], empfaenger, PER_DOMAIN) and count(adresse, 1, PER_HOUR)
 
 
 def main(envelope, adresse):
@@ -132,11 +147,11 @@ def main(envelope, adresse):
     if grund:
         print(grund)
         return EX_NOPERM
-    if not throttle(adresse):
-        print('Too many messages to this list, trying again later.')
-        return EX_TEMPFAIL
     # Als Spam markiert: nur der Ansprechpartner sieht sie, nicht die ganze Liste
     ziele = [l['contact']] if value(kopf, 'x-spam').lower() == 'yes' else l['members']
+    if not throttle(adresse, len(ziele)):
+        print('Too many messages to this list, trying again later.')
+        return EX_TEMPFAIL
     geschickt = 0
     for member in ziele:
         r = subprocess.run([SENDMAIL, '-i', '-f', '%s-bounces@%s' % (lokal, domain), '--', member], input=build(l, kopf, member) + b'\n\n' + rest)

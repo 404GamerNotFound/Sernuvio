@@ -22,7 +22,9 @@ done
 DB="${TEST:-/var/lib/powerdns}/pdns.sqlite3"
 CONF_DIR="${TEST:-/etc/powerdns/pdns.d}"
 
-raus() { echo "Fehler: $*" >&2; exit 1; }
+# Läuft für sich, ohne den Rest von Sernuvio: SERNUVIO_LANG=de für deutsche Ausgaben
+txt() { case "${SERNUVIO_LANG:-en}" in de*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
+raus() { echo "$(txt Error Fehler): $(txt "$@")" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || raus "bitte mit sudo starten"
 
 # Zonen, die der Hauptserver nicht mehr kennt. Antwortet er gar nicht, bleibt alles: Genau dafür gibt es diesen Server.
@@ -42,7 +44,7 @@ if [ "$TUN" = aufraeumen ]; then
 fi
 
 [[ "$PRIMARY" =~ ^[0-9a-fA-F.:]{3,45}$ ]] || raus "--primary=<IP-Adresse> fehlt oder ist keine Adresse"
-[[ "$NAME" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || raus "--name=<voller Name> fehlt oder ist ungültig"
+[[ "$NAME" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || raus "--name=<full name> is missing or invalid" "--name=<voller Name> fehlt oder ist ungültig"
 
 if [ -z "$TEST" ]; then
     command -v apt-get >/dev/null 2>&1 || raus "nur Debian und Ubuntu"
@@ -60,7 +62,7 @@ if [ -z "$TEST" ]; then
         find /etc/powerdns/pdns.d -maxdepth 1 -type f ! -name 'sernuvio*' -exec mv -t /etc/powerdns/pdns.d.sernuvio-abgelegt {} +
         # Ausdrücklich, sonst stößt PowerDNS mit systemd-resolved auf 127.0.0.53 zusammen
         adressen="$(ip -o addr show scope global | awk '$2 !~ /^(docker|br-|veth|virbr)/ {sub("/.*","",$4); print $4}' | paste -sd, -)"
-        [ -n "$adressen" ] || raus "keine öffentliche Adresse gefunden"
+        [ -n "$adressen" ] || raus "no public address found" "keine öffentliche Adresse gefunden"
         printf '%s\n' "# Von Sernuvio (dns-secondary.sh)" "launch=gsqlite3" "gsqlite3-database=$DB" "gsqlite3-dnssec=yes" "local-address=$adressen" "local-address-nonexist-fail=no" \
             > /etc/powerdns/pdns.d/sernuvio-base.conf
     fi
@@ -82,5 +84,5 @@ chmod 0755 /etc/cron.daily/sernuvio-dns-secondary
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then ufw allow 53 >/dev/null; fi
 systemctl enable pdns >/dev/null 2>&1 || true
 systemctl restart pdns || { journalctl -u pdns -n 15 --no-pager; raus "PowerDNS startet nicht"; }
-echo "Fertig. Trage jetzt im Panel unter DNS bei Weitere Nameserver ein: $NAME mit der Adresse dieses Servers."
-echo "Danach kommen die Zonen innerhalb einer Minute. Prüfen: pdnsutil list-all-zones"
+echo "$(txt "Done. Now add this in the panel under DNS, More name servers: $NAME with the address of this server." "Fertig. Trage jetzt im Panel unter DNS bei Weitere Nameserver ein: $NAME mit der Adresse dieses Servers.")"
+echo "$(txt "The zones then arrive within a minute. Check:" "Danach kommen die Zonen innerhalb einer Minute. Prüfen:") pdnsutil list-all-zones"

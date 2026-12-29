@@ -7,13 +7,13 @@ KAL_USER=sernuvio-dav
 KAL_DATA=/var/lib/sernuvio-dav
 
 kalender_einrichten() {
-    schritt "Kalender und Kontakte (Radicale)"
+    schritt "Calendar and contacts (Radicale)" "Kalender und Kontakte (Radicale)"
     if [ "$PM" != apt ]; then
-        hinweis "Nur auf Debian und Ubuntu. Übersprungen."
+        hinweis "Debian and Ubuntu only. Skipped." "Nur auf Debian und Ubuntu. Übersprungen."
         return 0
     fi
     if ! command -v doveadm >/dev/null 2>&1; then
-        hinweis "Ohne Mailserver auf diesem Server gibt es keine Postfächer dafür. Übersprungen."
+        hinweis "Without a mail server on this server there are no mailboxes for it. Skipped." "Ohne Mailserver auf diesem Server gibt es keine Postfächer dafür. Übersprungen."
         return 0
     fi
     # Nur die Bibliothek: das Paket „radicale“ brächte einen eigenen Dienst mit
@@ -21,7 +21,7 @@ kalender_einrichten() {
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3-radicale >/dev/null || true
     fi
     if ! python3 -c 'import radicale' >/dev/null 2>&1; then
-        fehler "Radicale ließ sich nicht installieren (Paket python3-radicale)."
+        fehler "Radicale could not be installed (package python3-radicale)." "Radicale ließ sich nicht installieren (Paket python3-radicale)."
         return 1
     fi
     id "$KAL_USER" >/dev/null 2>&1 || useradd --system --user-group --home-dir "$KAL_DATA" --shell /usr/sbin/nologin "$KAL_USER"
@@ -83,12 +83,12 @@ UNIT
         if curl -s -m 3 -o /dev/null http://127.0.0.1:5232/.web/; then
             : > /etc/sernuvio/calendar
             chmod 0644 /etc/sernuvio/calendar
-            ok "Kalender und Kontakte laufen. Erreichbar über jede Webseite mit HTTPS, deren Domain hier Postfächer hat."
+            ok "Calendar and contacts are running. They are available on every website with HTTPS whose domain has mailboxes here." "Kalender und Kontakte laufen. Erreichbar über jede Webseite mit HTTPS, deren Domain hier Postfächer hat."
             return 0
         fi
         sleep 1
     done
-    fehler "Der Kalender-Dienst startet nicht. Letzte Meldungen:"
+    fehler "The calendar service does not start. Last messages:" "Der Kalender-Dienst startet nicht. Letzte Meldungen:"
     journalctl -u sernuvio-dav -n 15 --no-pager 2>/dev/null | sed 's/^/      /'
     return 1
 }

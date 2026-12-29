@@ -2,6 +2,7 @@
 # Prüft deploy/sernuvio-steam mit nachgebauten Befehlen in einem Wegwerfordner.
 # Braucht kein root, kein Netz und ändert nichts am System: bash tests/steam.sh
 set -u
+. "$(cd "$(dirname "$0")/.." && pwd)"/deploy/lang.sh; sprache_waehlen de; export SV_LANG; export -f txt   # geprüft werden die deutschen Meldungen
 hier="$(cd "$(dirname "$0")/.." && pwd)"
 r="$(mktemp -d)"; r="$(cd "$r" && pwd -P)"; trap 'rm -rf "$r"' EXIT
 mkdir -p "$r"/{bin,run,proc} "$r"/etc/{sernuvio,systemd/system} "$r/var/lib"

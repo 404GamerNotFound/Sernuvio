@@ -103,6 +103,7 @@ final class PasswordReset
 
         $userId = (int) $konto['user_id'];
         (new UserRepository())->updatePassword($userId, $passwordHash);
+        (new UserRepository())->setEmailProven($userId, true);
         (new SessionRepository())->deleteAll($userId);
         (new ApiTokenRepository())->deleteAll($userId);
         $repository->invalidateOpen($userId);

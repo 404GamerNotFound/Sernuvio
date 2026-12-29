@@ -298,6 +298,7 @@ bash tests/install.sh                                # Dienste, Platzprüfung un
 php bin/website-move.php --site=<id>                 # Umzug zwischen eigenen Servern (startet die Oberfläche)
 sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster|zweiter <ordner>   # alles mit echten Programmen, NUR auf Wegwerfservern
 php bin/games-connect.php --check|<https-Adresse>    # Spieleserver-Panel verbinden (Schlüssel über stdin, von install.sh)
+sudo ./install.sh --lang=de                          # Ausgaben auf Deutsch (Vorgabe: Englisch)
 sudo ./install.sh --panel-user=sernuvio             # eigener Benutzer samt FPM-Pool für die Oberfläche
 sudo ./install.sh --keep-web-user                   # alter Aufbau: Oberfläche als Webserver-Benutzer
 sudo ./install.sh --move-to=/opt/sernuvio           # Projekt dorthin verschieben und von dort weiterlaufen
@@ -306,6 +307,10 @@ php -l <datei>                                      # Syntaxcheck
 ```
 
 ## Einrichtung
+
+**Zwei Sprachen:** Alle Ausgaben im Terminal gibt es auf Englisch (Vorgabe) und Deutsch, gewählt mit `--lang=de` oder `SERNUVIO_LANG`. Die Wahl steht in `/etc/sernuvio/language`; Helfer, Updates und
+`bin/` lesen sie dort. Jede Meldung steht zweimal da, erst englisch: `ok "Done." "Fertig."`, sonst `txt` (`deploy/lang.sh`, in eigenständigen Helfern eine kleine Kopie), in `bin/` `Translator::cli()`.
+`tests/install.sh` lehnt Meldungen ab, die mit Deutsch beginnen. Die Einrichtung im Browser gibt ihre Sprache mit.
 
 `install.sh` richtet einen Server vollständig ein; `bin/doctor.php` und die Seite **System** in der
 Oberfläche sehen nach, ob das geklappt hat. Beide fragen **dieselbe** Klasse `Core\SystemCheck`,
@@ -430,6 +435,11 @@ Sernuvio ist seit dem 26. Dezember 2026 Open Source unter der **AGPL-3.0** (`LIC
   (Themes beim Hinzufügen und Aktualisieren, die Seite selbst fragt nie im Netz). n8n ist nicht Open Source; die Seite weist darauf hin.
 - **Dieses Repository ist zur Veröffentlichung bestimmt:** keine Hostnamen, IP-Adressen, Namen oder Zugänge echter Server. Betriebsnotizen
   gehören nach `AGENTS.local.md` (nicht im Git).
+
+## Beta
+
+Sernuvio ist seit Dezember 2026 eine Beta („Im Test auf mehreren Systemen“), vorher Early Alpha. Im Panel steht das in `Version::STAGE` und `license.beta`, auf sernuvio.de über `beta` in
+`config/config.php` auf jeder Seite.
 
 ## Neue Versionen des Panels
 
@@ -5210,6 +5220,21 @@ Ordner der Webseiten. Behoben an den Stellen oben (Protokolle, Geplante Aufgaben
 - **Bewusst so gelassen:** Webseiten des Administrators sind nicht von selbst isoliert (Hinweis in der Sicherheitsprüfung). Pterodactyl, Wings und WP-CLI kommen
   ohne feste Version, weil sonst deren Sicherheitsupdates ausblieben. Sicherungen sind nicht verschlüsselt.
 - Geprüft mit `tests/security.php` und nachgebauten Helfern. **Nicht geprüft:** ein Lauf als root auf einem Server, samt Umzug der Protokolle.
+
+### Prüfung vom 29. Dezember 2026
+
+Oberfläche, API, root-Helfer, Installer und die Webseite durchgesehen. Behoben:
+
+- **Mit dem Namen einer Webseite kamen fremde Postfächer und DNS-Zonen mit.** Wer eine Domain anlegen durfte, deren Mail-Domain oder Zone es hier schon gab, bediente sie danach. `CustomerAccess::nameProblem()` prüft das
+  bei Anlage, Umbenennen, API und WHMCS (`HostedWebsiteController::assertOwn()`, auch für Administratoren, die im Namen eines Kunden anlegen). `OwnershipRepository::keepNames()` hält vor dem Löschen oder
+  Umbenennen fest, wem die Mail-Domain gehört (`mail_domains.owner_id`, Migration 080). Neue Wege zu einer Webseite brauchen dieselbe Prüfung.
+- **Einladung ins Konto mit fremder E-Mail-Adresse:** Ein Konto, dessen Adresse niemand bestätigt hat (`users.email_unproven`), lässt sich nicht einladen. Bestätigt ist sie nach „Passwort vergessen“.
+- **Zwei-Faktor-Pflicht gilt auch für die API** (`Router::lacksSecondFactor()`, 403 `second_factor_required_for_admins`), sonst umging sie jeder App-Schlüssel.
+- **Anmeldesperre:** IPv6-Absender zählen je /64, und das Kennwort eines Postfachs zählt auch je Adresse, wenn der Aufruf nicht vom Server selbst kommt.
+- **Mailinglisten:** höchstens 2000 Empfänger je Stunde und Domain, über alle Listen zusammen.
+- **Anmeldedienst (OpenID)** meldet den Menschen an (`Auth::real()`), nicht das Konto, in dem er gerade arbeitet, und lehnt gesperrte Konten ab.
+- Node.js- und Laravel-Dienste sehen auch einen abweichenden Ordner der Webseiten nicht mehr.
+- Nicht im Einzelnen gelesen: `sernuvio-vm`, `sernuvio-docker`, das WHMCS-Modul, `DnsSecondary`, `Dnssec`, `PushSender`.
 
 ### Wartungsmodus (18. Dezember 2026)
 

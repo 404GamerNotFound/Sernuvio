@@ -2,6 +2,7 @@
 # Prüft deploy/sernuvio-vm mit nachgebauten Befehlen in einem Wegwerfordner.
 # Braucht kein root und ändert nichts am System: bash tests/vm.sh
 set -u
+. "$(cd "$(dirname "$0")/.." && pwd)"/deploy/lang.sh; sprache_waehlen de; export SV_LANG; export -f txt   # geprüft werden die deutschen Meldungen
 hier="$(cd "$(dirname "$0")/.." && pwd)"
 r="$(mktemp -d)"; trap 'rm -rf "$r"' EXIT
 mkdir -p "$r"/{bin,run,dev,proc} "$r"/etc/{sernuvio,systemd/system} "$r/var/lib"

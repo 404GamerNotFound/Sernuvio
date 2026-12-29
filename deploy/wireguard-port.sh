@@ -30,6 +30,6 @@ wireguard_nachziehen() {
         else
             continue
         fi
-        printf 'Firewall: %s für die private Verbindung zwischen den Servern freigegeben\n' "$p"
+        printf '%s\n' "$(txt "Firewall: opened $p for the private connection between the servers" "Firewall: $p für die private Verbindung zwischen den Servern freigegeben")"
     done
 }

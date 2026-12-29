@@ -10,6 +10,9 @@
 # Läuft täglich über /etc/cron.d/sernuvio-analytics; Stand in /etc/sernuvio/analytics-update.json.
 set -uo pipefail
 
+# Ausgaben auf Englisch oder Deutsch, wie in install.sh gewählt
+txt() { case "${SERNUVIO_LANG:-$(head -c 2 /etc/sernuvio/language 2>/dev/null || true)}" in de*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
+
 MA_DIR=/opt/sernuvio-analytics
 MA_DATA=/var/lib/sernuvio-analytics
 MA_USER=sernuvio-analytics
@@ -28,7 +31,7 @@ while [ $# -gt 0 ]; do
         --php) PHPV="${2:-}"; shift 2 ;;
         --version) ZIEL="${2:-}"; shift 2 ;;
         --fallback) FALLBACK="${2:-}"; shift 2 ;;
-        *) echo "Unbekannte Option: $1" >&2; exit 2 ;;
+        *) echo "$(txt "Unknown option: $1" "Unbekannte Option: $1")" >&2; exit 2 ;;
     esac
 done
 
@@ -52,7 +55,7 @@ status() {
 }
 
 fail() {
-    log "FEHLER: $1"
+    log "$(txt ERROR FEHLER): $1"
     status error "$1" "${AKTUELL:-}"
     exit 1
 }
@@ -70,7 +73,7 @@ gueltige_version() {
 }
 
 exec 9>"$LOCK"
-flock -n 9 || { log "Läuft bereits."; exit 0; }
+flock -n 9 || { log "$(txt "Already running." "Läuft bereits.")"; exit 0; }
 
 if [ -z "$PHPV" ]; then
     for pool in /etc/php/*/fpm/pool.d/sernuvio-analytics.conf; do
@@ -78,7 +81,7 @@ if [ -z "$PHPV" ]; then
     done
 fi
 [ -n "$PHPV" ] || PHPV="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
-command -v "php$PHPV" >/dev/null 2>&1 || fail "PHP $PHPV nicht gefunden."
+command -v "php$PHPV" >/dev/null 2>&1 || fail "$(txt "PHP $PHPV not found." "PHP $PHPV nicht gefunden.")"
 PHPVOLL="$("php$PHPV" -r 'echo PHP_VERSION;')"
 
 AKTUELL=""
@@ -93,12 +96,12 @@ NETZFEHLER=""
 if ! gueltige_version "$ZIEL"; then
     if [ -n "$AKTUELL" ]; then
         # Trotzdem bootstrap.php und Plugin auffrischen (unten), dann als Fehler melden
-        NETZFEHLER="Neueste Matomo-Version nicht ermittelbar (api.matomo.org, builds.matomo.org). Bleibt bei $AKTUELL."
+        NETZFEHLER="$(txt "The latest Matomo version could not be determined (api.matomo.org, builds.matomo.org). Staying at $AKTUELL." "Neueste Matomo-Version nicht ermittelbar (api.matomo.org, builds.matomo.org). Bleibt bei $AKTUELL.")"
         ZIEL="$AKTUELL"
     fi
 fi
 if ! gueltige_version "$ZIEL"; then
-    gueltige_version "$FALLBACK" || fail "Neueste Matomo-Version nicht ermittelbar und keine Ersatzversion."
+    gueltige_version "$FALLBACK" || fail "$(txt "The latest Matomo version could not be determined and there is no fallback version." "Neueste Matomo-Version nicht ermittelbar und keine Ersatzversion.")"
     ZIEL="$FALLBACK"
 fi
 # Nie zurück auf eine ältere Version
@@ -115,7 +118,7 @@ herunterladen() {
     if ! curl -fsSL --max-time 600 -o "$tmp/matomo.tar.gz" "$url" \
         || ! curl -fsSL --max-time 60 -o "$tmp/matomo.tar.gz.asc" "$url.asc"; then
         rm -rf "$tmp"
-        fail "Matomo $ZIEL ließ sich nicht herunterladen: $url"
+        fail "$(txt "Matomo $ZIEL could not be downloaded: $url" "Matomo $ZIEL ließ sich nicht herunterladen: $url")"
     fi
     export GNUPGHOME="$tmp/gnupg"
     mkdir -p "$GNUPGHOME"
@@ -126,21 +129,21 @@ herunterladen() {
     fi
     if ! gpg --batch --with-colons --fingerprint "$MA_GPG_FPR" 2>/dev/null | grep -q "^fpr:::::::::$MA_GPG_FPR:"; then
         rm -rf "$tmp"
-        fail "Der Signaturschlüssel von Matomo ($MA_GPG_FPR) ließ sich nicht laden."
+        fail "$(txt "The signing key of Matomo ($MA_GPG_FPR) could not be loaded." "Der Signaturschlüssel von Matomo ($MA_GPG_FPR) ließ sich nicht laden.")"
     fi
     if ! gpg --batch --status-fd 1 --verify "$tmp/matomo.tar.gz.asc" "$tmp/matomo.tar.gz" 2>/dev/null \
             | grep -q "^\[GNUPG:\] VALIDSIG $MA_GPG_FPR "; then
         rm -rf "$tmp"
-        fail "Die Signatur von Matomo $ZIEL stimmt nicht. Nichts installiert."
+        fail "$(txt "The signature of Matomo $ZIEL is wrong. Nothing installed." "Die Signatur von Matomo $ZIEL stimmt nicht. Nichts installiert.")"
     fi
     unset GNUPGHOME
-    tar -xzf "$tmp/matomo.tar.gz" -C "$tmp" --no-same-owner || { rm -rf "$tmp"; fail "Paket von Matomo $ZIEL beschädigt."; }
-    [ -f "$tmp/matomo/core/Version.php" ] || { rm -rf "$tmp"; fail "Paket von Matomo $ZIEL unvollständig."; }
+    tar -xzf "$tmp/matomo.tar.gz" -C "$tmp" --no-same-owner || { rm -rf "$tmp"; fail "$(txt "The package of Matomo $ZIEL is damaged." "Paket von Matomo $ZIEL beschädigt.")"; }
+    [ -f "$tmp/matomo/core/Version.php" ] || { rm -rf "$tmp"; fail "$(txt "The package of Matomo $ZIEL is incomplete." "Paket von Matomo $ZIEL unvollständig.")"; }
     mkdir -p "$MA_DIR/releases"
     rm -rf "$RELEASE.neu"
     mv "$tmp/matomo" "$RELEASE.neu"
     rm -rf "$tmp"
-    log "Matomo $ZIEL heruntergeladen, Signatur geprüft"
+    log "$(txt "Matomo $ZIEL downloaded, signature checked" "Matomo $ZIEL heruntergeladen, Signatur geprüft")"
 }
 
 # bootstrap.php und das Anmelde-Plugin in einen Programmordner legen
@@ -180,7 +183,7 @@ plugins_aktivieren() {
     for plugin in "$PLUGINS"/*/; do
         [ -f "$plugin/plugin.json" ] || continue
         als_matomo "php$PHPV '$MA_DIR/current/console' plugin:activate $(basename "$plugin")" >/dev/null 2>&1 \
-            || log "Hinweis: Plugin $(basename "$plugin") ließ sich nicht aktivieren."
+            || log "$(txt "Note: could not activate the plugin" "Hinweis: Plugin nicht aktiviert:") $(basename "$plugin")"
     done
     # Matomo merkt sich die Ereignisse der Plugins im Cache; nach neuen Plugin-Dateien leeren
     als_matomo "php$PHPV '$MA_DIR/current/console' cache:clear" >/dev/null 2>&1 || true
@@ -202,14 +205,14 @@ if [ "$ZIEL" = "$AKTUELL" ]; then
     plugins_aktivieren
     fpm_neu_laden
     [ -z "$NETZFEHLER" ] || fail "$NETZFEHLER"
-    status ok "Matomo $AKTUELL ist aktuell." "$AKTUELL"
-    log "Matomo $AKTUELL ist aktuell."
+    status ok "$(txt "Matomo $AKTUELL is up to date." "Matomo $AKTUELL ist aktuell.")" "$AKTUELL"
+    log "$(txt "Matomo $AKTUELL is up to date." "Matomo $AKTUELL ist aktuell.")"
     exit 0
 fi
 
 if [ ! -f "$RELEASE/core/Version.php" ]; then
     herunterladen
-    php_passt "$RELEASE.neu" || { rm -rf "$RELEASE.neu"; fail "Matomo $ZIEL braucht eine neuere PHP-Version als $PHPVOLL."; }
+    php_passt "$RELEASE.neu" || { rm -rf "$RELEASE.neu"; fail "$(txt "Matomo $ZIEL needs a newer PHP version than $PHPVOLL." "Matomo $ZIEL braucht eine neuere PHP-Version als $PHPVOLL.")"; }
     rm -rf "$RELEASE"
     mv "$RELEASE.neu" "$RELEASE"
 fi
@@ -226,9 +229,9 @@ if [ "$EINGERICHTET" -eq 1 ]; then
     SICHERUNG="$BACKUPS/matomo-$AKTUELL-$(date +%Y%m%d-%H%M%S).sql.gz"
     if ! mysqldump --single-transaction --quick "$MA_DB" 2>/dev/null | gzip > "$SICHERUNG" || [ ! -s "$SICHERUNG" ]; then
         rm -f "$SICHERUNG"
-        fail "Sicherung der Matomo-Datenbank fehlgeschlagen. Update auf $ZIEL nicht ausgeführt."
+        fail "$(txt "The backup of the Matomo database failed. Update to $ZIEL not done." "Sicherung der Matomo-Datenbank fehlgeschlagen. Update auf $ZIEL nicht ausgeführt.")"
     fi
-    log "Datenbank gesichert: $SICHERUNG"
+    log "$(txt "Database backed up: $SICHERUNG" "Datenbank gesichert: $SICHERUNG")"
 fi
 
 ln -sfn "$RELEASE" "$MA_DIR/current.neu"
@@ -237,21 +240,21 @@ fpm_neu_laden
 
 if [ "$EINGERICHTET" -eq 1 ]; then
     if ! ausgabe="$(als_matomo "php$PHPV '$MA_DIR/current/console' core:update --yes --no-interaction" 2>&1)"; then
-        log "core:update scheiterte: $(printf '%s' "$ausgabe" | tail -n 3 | tr '\n' ' ')"
+        log "$(txt "core:update failed:" "core:update scheiterte:") $(printf '%s' "$ausgabe" | tail -n 3 | tr '\n' ' ')"
         if [ -n "$ALT" ] && [ -d "$ALT" ]; then
             ln -sfn "$ALT" "$MA_DIR/current.neu"
             mv -Tf "$MA_DIR/current.neu" "$MA_DIR/current"
         fi
         if [ -n "$SICHERUNG" ]; then
-            gunzip -c "$SICHERUNG" | mysql "$MA_DB" 2>/dev/null || log "Rückspielen der Sicherung fehlgeschlagen: $SICHERUNG"
+            gunzip -c "$SICHERUNG" | mysql "$MA_DB" 2>/dev/null || log "$(txt "Restoring the backup failed: $SICHERUNG" "Rückspielen der Sicherung fehlgeschlagen: $SICHERUNG")"
         fi
         fpm_neu_laden
-        fail "Update auf Matomo $ZIEL gescheitert, zurück auf $AKTUELL. $(printf '%s' "$ausgabe" | tail -n 1)"
+        fail "$(txt "Update to Matomo $ZIEL failed, back to $AKTUELL." "Update auf Matomo $ZIEL gescheitert, zurück auf $AKTUELL.") $(printf '%s' "$ausgabe" | tail -n 1)"
     fi
 fi
 plugins_aktivieren
 alte_aufraeumen "$ALT"
 AKTUELL="$ZIEL"
-status ok "Matomo auf $ZIEL aktualisiert." "$ZIEL"
-log "Matomo auf $ZIEL aktualisiert."
+status ok "$(txt "Matomo updated to $ZIEL." "Matomo auf $ZIEL aktualisiert.")" "$ZIEL"
+log "$(txt "Matomo updated to $ZIEL." "Matomo auf $ZIEL aktualisiert.")"
 exit 0

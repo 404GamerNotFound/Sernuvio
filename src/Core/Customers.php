@@ -300,7 +300,7 @@ final class Customers
         }
         $lock = ClusterHosting::lock();
         Plugins::emit('website.creating', ['name' => $name === '' ? $domain : $name, 'domain' => $domain, 'cms' => $wordpress === null ? 'empty' : 'wordpress', 'user' => Auth::user()]);
-        $id = HostedWebsiteController::reserve($name === '' ? $domain : $name, $domain, $user, $wordpress);
+        $id = HostedWebsiteController::reserve($name === '' ? $domain : $name, $domain, $user, $wordpress, true);
         AuditLog::record('website_created', $domain);
         $problem = '';
         try {

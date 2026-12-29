@@ -44,11 +44,11 @@ dv_fremder_standard_nginx() {
 dv_nginx() {
     local datei=/etc/nginx/conf.d/00-sernuvio-default.conf
     if [ ! -d /etc/nginx/conf.d ]; then
-        hinweis "Auffang-Server: /etc/nginx/conf.d fehlt, übersprungen."
+        hinweis "Fallback server: /etc/nginx/conf.d is missing, skipped." "Auffang-Server: /etc/nginx/conf.d fehlt, übersprungen."
         return 0
     fi
     if dv_fremder_standard_nginx "$datei"; then
-        hinweis "Auffang-Server: ein anderer Server ist schon default_server auf 443. Unverändert gelassen."
+        hinweis "Fallback server: another server is already default_server on 443. Left unchanged." "Auffang-Server: ein anderer Server ist schon default_server auf 443. Unverändert gelassen."
         return 0
     fi
 
@@ -61,7 +61,7 @@ dv_nginx() {
         tls="    ssl_certificate $DV_SNAKEOIL_CERT;
     ssl_certificate_key $DV_SNAKEOIL_KEY;"
     else
-        hinweis "Auffang-Server: nginx ist älter als 1.19.4 und es gibt kein snakeoil-Zertifikat (Paket ssl-cert). Übersprungen."
+        hinweis "Fallback server: nginx is older than 1.19.4 and there is no snakeoil certificate (package ssl-cert). Skipped." "Auffang-Server: nginx ist älter als 1.19.4 und es gibt kein snakeoil-Zertifikat (Paket ssl-cert). Übersprungen."
         return 0
     fi
 
@@ -83,10 +83,10 @@ NGX
 
     if nginx -t >/dev/null 2>&1; then
         systemctl reload nginx >/dev/null 2>&1 || nginx -s reload >/dev/null 2>&1 || true
-        ok "Auffang-Server auf 443: unbekannte Namen bekommen keine fremde Webseite mehr"
+        ok "Fallback server on 443: unknown names no longer show another website" "Auffang-Server auf 443: unbekannte Namen bekommen keine fremde Webseite mehr"
         return 0
     fi
-    fehler "nginx lehnt den Auffang-Server ab, zurückgesetzt:"
+    fehler "nginx rejects the fallback server, restored:" "nginx lehnt den Auffang-Server ab, zurückgesetzt:"
     nginx -t 2>&1 | tail -n 3 | sed 's/^/        /' >&2
     if [ -n "$alt" ]; then printf '%s\n' "$alt" > "$datei"; else rm -f "$datei"; fi
     return 1
@@ -99,18 +99,18 @@ dv_apache() {
     elif [ -d /etc/httpd/conf.d ]; then
         ordner=/etc/httpd/conf.d
     else
-        hinweis "Auffang-Server: kein Konfigurationsordner für Apache gefunden, übersprungen."
+        hinweis "Fallback server: no configuration folder of Apache found, skipped." "Auffang-Server: kein Konfigurationsordner für Apache gefunden, übersprungen."
         return 0
     fi
     # Apache nimmt für unbekannte Namen den ersten VirtualHost des Ports:
     # "000-" sortiert vor jeder Domain.
     datei="$ordner/000-sernuvio-default.conf"
     if ! apachectl -M 2>/dev/null | grep -q 'ssl_module'; then
-        hinweis "Auffang-Server: mod_ssl ist nicht geladen, übersprungen."
+        hinweis "Fallback server: mod_ssl is not loaded, skipped." "Auffang-Server: mod_ssl ist nicht geladen, übersprungen."
         return 0
     fi
     if [ ! -f "$DV_SNAKEOIL_CERT" ] || [ ! -f "$DV_SNAKEOIL_KEY" ]; then
-        hinweis "Auffang-Server: kein snakeoil-Zertifikat (Paket ssl-cert), übersprungen."
+        hinweis "Fallback server: no snakeoil certificate (package ssl-cert), skipped." "Auffang-Server: kein snakeoil-Zertifikat (Paket ssl-cert), übersprungen."
         return 0
     fi
 
@@ -135,10 +135,10 @@ APA
 
     if apachectl configtest >/dev/null 2>&1; then
         systemctl reload apache2 >/dev/null 2>&1 || systemctl reload httpd >/dev/null 2>&1 || true
-        ok "Auffang-Server auf 443: unbekannte Namen bekommen keine fremde Webseite mehr"
+        ok "Fallback server on 443: unknown names no longer show another website" "Auffang-Server auf 443: unbekannte Namen bekommen keine fremde Webseite mehr"
         return 0
     fi
-    fehler "Apache lehnt den Auffang-Server ab, zurückgesetzt:"
+    fehler "Apache rejects the fallback server, restored:" "Apache lehnt den Auffang-Server ab, zurückgesetzt:"
     apachectl configtest 2>&1 | tail -n 3 | sed 's/^/        /' >&2
     if [ -n "$alt" ]; then printf '%s\n' "$alt" > "$datei"; else rm -f "$datei"; fi
     return 1

@@ -74,6 +74,7 @@ use Sernuvio\Core\ScreenshotManager;
 use Sernuvio\Core\Plugins;
 use Sernuvio\Core\Security;
 use Sernuvio\Core\LoginGuard;
+use Sernuvio\Core\Router;
 use Sernuvio\Core\SecondFactor;
 use Sernuvio\Core\SystemMetrics;
 use Sernuvio\Repositories\ApiTokenRepository;
@@ -261,6 +262,9 @@ final class ApiController
         if ($route[3] && $auth['token']['scope'] !== 'write') {
             $this->fail(403, 'read_only_token', 'This token may only read.');
         }
+        if ($route[2] !== 'logout' && Router::lacksSecondFactor($auth['user'])) {
+            $this->fail(403, 'second_factor_required_for_admins', t('security.2fa_required_flash'));
+        }
         Auth::actAs($auth['user']);
         // panelAction prüft der Router der Oberfläche je Adresse
         if ($route[3] && !in_array($route[2], ['panelAction', 'createBackup', 'runUpdate', 'unban', 'pushRegister', 'pushRemove'], true) && !License::usable()) {
@@ -404,6 +408,9 @@ final class ApiController
                 LoginGuard::recordFailure($email);
                 throw new ApiError(401, 'second_factor_invalid', t('auth.second_factor_invalid'));
             }
+        }
+        if (Router::lacksSecondFactor($user)) {
+            throw new ApiError(403, 'second_factor_required_for_admins', t('security.2fa_required_flash'));
         }
         LoginGuard::clear($email);
 

@@ -5,6 +5,7 @@ use Sernuvio\Core\App;
 use Sernuvio\Core\Hosting;
 use Sernuvio\Core\WebsiteDiscovery;
 use Sernuvio\Repositories\WebsiteRepository;
+use Sernuvio\Core\Translator;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -12,7 +13,7 @@ $server = $argv[1] ?? '';
 $mode = $argv[2] ?? '--dry-run';
 $panelHost = strtolower($argv[3] ?? '');
 if (!in_array($server, Hosting::WEBSERVERS, true) || !in_array($mode, ['--dry-run', '--apply'], true)) {
-    fwrite(STDERR, "Aufruf: php bin/import-websites.php apache|nginx [--dry-run|--apply] [panel-host]\n");
+    fwrite(STDERR, Translator::cli('Usage: php bin/import-websites.php apache|nginx [--dry-run|--apply] [panel-host]', 'Aufruf: php bin/import-websites.php apache|nginx [--dry-run|--apply] [panel-host]') . "\n");
     exit(2);
 }
 
@@ -59,8 +60,8 @@ try {
         $new++;
     }
 
-    printf("%d %s Webseite(n), %d aus aktiven vHosts erkannt.\n",
-        $new, $mode === '--apply' ? 'übernommene' : 'neue', count($sites));
+    printf(Translator::cli('%d %s website(s), %d found in active virtual hosts.', '%d %s Webseite(n), %d aus aktiven vHosts erkannt.') . "\n",
+        $new, $mode === '--apply' ? Translator::cli('imported', 'übernommene') : Translator::cli('new', 'neue'), count($sites));
 } catch (RuntimeException $exception) {
     fwrite(STDERR, $exception->getMessage() . "\n");
     exit(1);

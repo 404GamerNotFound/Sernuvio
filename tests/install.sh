@@ -5,6 +5,7 @@
 #   bash tests/install.sh
 #
 set -uo pipefail
+. "$(cd "$(dirname "$0")/.." && pwd)"/deploy/lang.sh; sprache_waehlen de; export SV_LANG; export -f txt   # geprüft werden die deutschen Meldungen
 PROJEKT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/sernuvio-install.XXXXXX")"
 trap 'rm -rf -- "$T"' EXIT
@@ -38,6 +39,16 @@ chmod 0755 "$T/bin/"*
     echo 'echo WEITER; [ -z "${STURZ:-}" ] || { false; }; echo ENDE'
 } > "$T/lauf.sh"
 lauf() { env PATH="$T/bin:$PATH" "$@" bash "$T/lauf.sh" 2>&1; }
+
+# Zwei Sprachen: Englisch ohne Angabe, Deutsch auf Wunsch
+hilfe() { env -u SERNUVIO_LANG -u SV_LANG bash "$PROJEKT/install.sh" --help "$@" 2>&1; }
+hat "ohne Angabe englisch" "do not ask any questions" "$(hilfe)"
+hat "--lang=de" "keine Rückfragen stellen" "$(hilfe --lang=de)"
+hat "Hilfe nennt in beiden Sprachen dieselben Schalter" "$(hilfe | grep -oE '^  --[a-z-]+' | sort)" "$(hilfe --lang=de | grep -oE '^  --[a-z-]+' | sort)"
+hat "unbekannte Sprache wird abgelehnt" "please use en or de" "$(env -u SERNUVIO_LANG bash "$PROJEKT/install.sh" --lang=xx 2>&1 || true)"
+EINSPRACHIG="$(cd "$PROJEKT" && php -r 'foreach (array_slice($argv, 1) as $f) foreach (file($f) as $n => $z)
+    if (preg_match("/(?:^|[ ;{(&|])(?:ok|hinweis|fehler|abbruch|schritt|frage_ja|hd_frage|fail) \"[^\"]*[äöüßÄÖÜ]/u", $z)) echo $f, ":", $n + 1, " ";' install.sh deploy/*.sh)"
+hat "jede Meldung beginnt mit Englisch" "x${EINSPRACHIG}x" "xx"
 
 hat "install.sh ist ausführbar (sonst: Befehl nicht gefunden)" "ja" "$([ -x "$PROJEKT/install.sh" ] && echo ja)"
 echo 20000 > "$T/frei"
@@ -100,7 +111,7 @@ printf '#!/bin/sh\nexit 1\n' > "$C/bin/hostname"; chmod 0755 "$C/bin/"*
 sed "s#/etc/sernuvio/panel#$C/panel#g" "$PROJEKT/deploy/sernuvio-panel-cert" > "$C/lauf.sh"
 zert() { PATH="$C/bin:$PATH" bash "$C/lauf.sh" "$@" 2>&1; }
 pin() { openssl x509 -in "$C/panel/cert.pem" -noout -pubkey | openssl dgst -sha256; }
-hat "Zertifikat entsteht" "neu erzeugt (fehlt)" "$(zert --host knoten.test)"
+hat "Zertifikat entsteht" "neu erzeugt (fehlte)" "$(zert --host knoten.test)"
 P="$(pin)"; S="$(openssl x509 -in "$C/panel/cert.pem" -noout -serial)"
 openssl req -x509 -new -key "$C/panel/key.pem" -days 3 -subj /CN=knoten.test -out "$C/panel/cert.pem" 2>/dev/null
 hat "ablaufendes Zertifikat wird erneuert" "läuft in 30 Tagen ab" "$(zert)"
@@ -208,7 +219,7 @@ redis_lauf() { # requirepass in der Datei, wirkliches Kennwort
     printf 'APP_KEY=x\nREDIS_PASSWORD=null\n' > "$T/r/gp/.env"
     AUS="$(T="$T" PATH="$T/r/bin:$PATH" PROJEKT="$T/r/projekt" bash -c '
         set -euo pipefail
-        ok() { echo "ok $1"; }; hinweis() { echo "hinweis $1"; }; fehler() { echo "fehler $1"; }; schritt() { :; }; abbruch() { echo "abbruch $1"; exit 1; }
+        ok() { echo "ok $(txt "$@")"; }; hinweis() { echo "hinweis $(txt "$@")"; }; fehler() { echo "fehler $(txt "$@")"; }; schritt() { :; }; abbruch() { echo "abbruch $(txt "$@")"; exit 1; }
         '"$(sed -n '/^gp_redis() {/,/^}/p' "$PROJEKT/deploy/game-panel.sh")"'
         gp_redis; echo weiter' 2>&1)"
     ENVDATEI="$(cat "$T/r/gp/.env")"

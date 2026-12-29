@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Sernuvio\Core;
 
+use RuntimeException;
 use Sernuvio\Repositories\OwnershipRepository;
 
 /**
@@ -37,6 +38,39 @@ final class CustomerAccess
         $name = strtolower(rtrim(trim($domain), '.'));
 
         return $name !== '' && in_array($name, (new OwnershipRepository())->domainsOf(self::userId()), true);
+    }
+
+    /**
+     * Darf dieses Konto eine Webseite so nennen? Mit dem Namen kämen die Postfächer und die DNS-Zone, die es dazu hier schon
+     * gibt: vom Administrator angelegt oder übrig von der Webseite eines anderen Kunden. Auch eine Unterdomain in einer
+     * fremden Zone geht nicht, ihre eigene Zone hätte Vorrang vor den Einträgen des Besitzers.
+     */
+    public static function nameProblem(string $domain, int $ownerId): ?string
+    {
+        $namen = new OwnershipRepository();
+        $eigene = $namen->domainsOf($ownerId);
+        $post = $namen->mailOwner($domain);
+        if ($post !== null && $post !== $ownerId && !in_array($domain, $eigene, true)) {
+            return t('hosting.name_taken', ['domain' => $domain]);
+        }
+        try {
+            $zonen = PowerDns::fromConfig()?->zones() ?? [];
+        } catch (RuntimeException $fehler) {
+            // Zonen, die dieses Panel angelegt hat, stehen auch in der eigenen Tabelle
+            error_log('Sernuvio: Zonen nicht prüfbar: ' . $fehler->getMessage());
+            $zonen = [];
+        }
+        for ($name = $domain; str_contains($name, '.'); $name = substr($name, strpos($name, '.') + 1)) {
+            $besitzer = $namen->zoneOwner($name . '.');
+            if ($besitzer === null && !in_array($name . '.', $zonen, true)) {
+                continue;
+            }
+            if ((int) $besitzer > 0 ? $besitzer !== $ownerId : !in_array($name, $eigene, true)) {
+                return t('hosting.name_taken', ['domain' => $name]);
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -50,13 +50,16 @@ DATEI="$SSHD_ORDNER/10-sernuvio.conf"
 VPN_DATEI="$SSHD_ORDNER/11-sernuvio-vpn.conf"
 SFTP_GRUPPE=sernuvio-sftp
 
-# abbruch KENNUNG "Text": die Oberfläche bekommt die Kennung und übersetzt selbst
+# Ausgaben auf Englisch oder Deutsch, wie in install.sh gewählt
+txt() { case "${SERNUVIO_LANG:-$(head -c 2 /etc/sernuvio/language 2>/dev/null || true)}" in de*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
+
+# abbruch KENNUNG "English" "Deutsch": die Oberfläche bekommt die Kennung und übersetzt selbst
 abbruch() {
-    if [ "$PANEL" -eq 1 ]; then printf '{"error":"%s"}\n' "$1"; else printf 'ABBRUCH: %s\n' "$2" >&2; fi
+    if [ "$PANEL" -eq 1 ]; then printf '{"error":"%s"}\n' "$1"; else printf '%s: %s\n' "$(txt STOPPED ABBRUCH)" "$(txt "$2" "${3:-$2}")" >&2; fi
     exit 2
 }
-ok()      { [ "$PANEL" -eq 1 ] || printf '    ✓ %s\n' "$*"; }
-hinweis() { [ "$PANEL" -eq 1 ] || printf '    • %s\n' "$*"; }
+ok()      { [ "$PANEL" -eq 1 ] || printf '    ✓ %s\n' "$(txt "$1" "${2:-$1}")"; }
+hinweis() { [ "$PANEL" -eq 1 ] || printf '    • %s\n' "$(txt "$1" "${2:-$1}")"; }
 wahrheit() { if "$@" >/dev/null 2>&1; then echo true; else echo false; fi; }
 
 # --- Stand -------------------------------------------------------------------
@@ -210,8 +213,8 @@ neue_anmeldungen() {
 probe_wert() { sed -n "s/^$1=\([a-z0-9]*\)\$/\1/p" "$PROBE" 2>/dev/null | sed -n 1p; }
 
 probe_beginnen() {
-    [ ! -f "$PROBE" ] || abbruch probe_running "Es läuft schon eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
-    cron_laeuft || abbruch no_cron "Der cron-Dienst läuft nicht. Ohne ihn gäbe es keine automatische Rücknahme."
+    [ ! -f "$PROBE" ] || abbruch probe_running "A change is already on trial. First run: sernuvio-ssh --confirm or --undo" "Es läuft schon eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
+    cron_laeuft || abbruch no_cron "The cron service is not running. Without it the change could not be undone automatically." "Der cron-Dienst läuft nicht. Ohne ihn gäbe es keine automatische Rücknahme."
     rm -f "$VORHER"
     if [ "$1" = keys ] && [ -f "$DATEI" ]; then cp -p "$DATEI" "$VORHER"; fi
     probe_schreiben "$1"
@@ -229,32 +232,32 @@ probe_schreiben() {
 probe_beenden() { rm -f "$CRON" "$PROBE" "$VORHER"; }
 
 probe_melden() {
-    ok "Gilt jetzt für $((PROBE_SEKUNDEN / 60)) Minuten auf Probe"
-    hinweis "In einem ZWEITEN Fenster neu per SSH anmelden${1:+ ($1)} und offen lassen. Dann: sudo sernuvio-ssh --confirm"
-    hinweis "Ohne Bestätigung gilt danach von selbst wieder der vorige Stand."
+    ok "Now active on trial for $((PROBE_SEKUNDEN / 60)) minutes" "Gilt jetzt für $((PROBE_SEKUNDEN / 60)) Minuten auf Probe"
+    hinweis "Sign in again by SSH in a SECOND window${1:+ ($1)} and keep it open. Then run: sudo sernuvio-ssh --confirm" "In einem ZWEITEN Fenster neu per SSH anmelden${1:+ ($1)} und offen lassen. Dann: sudo sernuvio-ssh --confirm"
+    hinweis "Without confirmation the previous state returns by itself afterwards." "Ohne Bestätigung gilt danach von selbst wieder der vorige Stand."
     [ "$PANEL" -eq 1 ] || exit 3
 }
 
 bestaetigen() {
     local art seit
-    [ -f "$PROBE" ] || abbruch no_probe "Es läuft keine Änderung auf Probe (vielleicht schon abgelaufen)."
+    [ -f "$PROBE" ] || abbruch no_probe "No change is on trial (it may have expired already)." "Es läuft keine Änderung auf Probe (vielleicht schon abgelaufen)."
     art="$(probe_wert kind)"; seit="$(probe_wert since)"
     if [ -z "$(neue_anmeldungen "${seit:-9999999999}" "$art")" ]; then
-        abbruch no_login "Noch keine neue SSH-Sitzung$([ "$art" != vpn ] || echo " über das VPN") gefunden. In einem zweiten Fenster anmelden, offen lassen und noch einmal bestätigen."
+        abbruch no_login "No new SSH session found yet$([ "$art" != vpn ] || echo " through the VPN"). Sign in in a second window, keep it open and confirm again." "Noch keine neue SSH-Sitzung$([ "$art" != vpn ] || echo " über das VPN") gefunden. In einem zweiten Fenster anmelden, offen lassen und noch einmal bestätigen."
     fi
     probe_beenden
-    ok "Bestätigt, die Änderung bleibt"
+    ok "Confirmed, the change stays" "Bestätigt, die Änderung bleibt"
 }
 
 zuruecknehmen() {
-    [ -f "$PROBE" ] || abbruch no_probe "Es läuft keine Änderung auf Probe."
+    [ -f "$PROBE" ] || abbruch no_probe "No change is on trial." "Es läuft keine Änderung auf Probe."
     # Erst zurücknehmen, dann aufräumen: scheitert es, versucht cron es in einer Minute wieder
     case "$(probe_wert kind)" in
         vpn) oeffnen ;;
-        *) schluessel_zurueck || abbruch reload "SSH ließ sich nicht neu laden." ;;
+        *) schluessel_zurueck || abbruch reload "SSH could not be reloaded." "SSH ließ sich nicht neu laden." ;;
     esac
     probe_beenden
-    ok "Zurückgenommen, der vorige Stand gilt wieder"
+    ok "Undone, the previous state applies again" "Zurückgenommen, der vorige Stand gilt wieder"
 }
 
 tick() {
@@ -282,8 +285,8 @@ schluessel_zurueck() {
 
 nur_schluessel_an() {
     local zeile bewiesen=0 falsch
-    if nur_schluessel; then ok "SSH geht schon jetzt nur mit Schlüssel"; return 0; fi
-    schluessel_da || abbruch no_key "Kein SSH-Schlüssel hinterlegt. Ohne ihn käme danach niemand mehr herein."
+    if nur_schluessel; then ok "SSH already works with a key only" "SSH geht schon jetzt nur mit Schlüssel"; return 0; fi
+    schluessel_da || abbruch no_key "No SSH key is stored. Without one nobody could get in afterwards." "Kein SSH-Schlüssel hinterlegt. Ohne ihn käme danach niemand mehr herein."
     liest_ordner || abbruch no_include "sshd liest $SSHD_ORDNER nicht. Bitte von Hand einstellen."
     if zeile="$(eigene_verbindung)" && mit_schluessel_angemeldet "$zeile"; then bewiesen=1; fi
 
@@ -295,23 +298,23 @@ nur_schluessel_an() {
     if [ -n "$falsch" ] || ! ssh_neu_laden; then
         schluessel_zurueck || true
         probe_beenden
-        abbruch not_effective "Nur mit Schlüssel wäre nicht wirksam (${falsch:-SSH ließ sich nicht neu laden}). Der vorige Stand gilt wieder. Dieselben Werte setzen: $(grep -lisE '^[[:space:]]*(PasswordAuthentication|KbdInteractiveAuthentication|ChallengeResponseAuthentication|PermitRootLogin|PubkeyAuthentication|Match)[[:space:]]' "$SSHD_HAUPT" "$SSHD_ORDNER"/*.conf | tr '\n' ' ')"
+        abbruch not_effective "Keys only would not take effect (${falsch:-SSH could not be reloaded}). The previous state applies again. The same values are set in: $(grep -lisE '^[[:space:]]*(PasswordAuthentication|KbdInteractiveAuthentication|ChallengeResponseAuthentication|PermitRootLogin|PubkeyAuthentication|Match)[[:space:]]' "$SSHD_HAUPT" "$SSHD_ORDNER"/*.conf | tr '\n' ' ')" "Nur mit Schlüssel wäre nicht wirksam (${falsch:-SSH ließ sich nicht neu laden}). Der vorige Stand gilt wieder. Dieselben Werte setzen: $(grep -lisE '^[[:space:]]*(PasswordAuthentication|KbdInteractiveAuthentication|ChallengeResponseAuthentication|PermitRootLogin|PubkeyAuthentication|Match)[[:space:]]' "$SSHD_HAUPT" "$SSHD_ORDNER"/*.conf | tr '\n' ' ')"
     fi
     if [ "$bewiesen" -eq 1 ]; then
         probe_beenden
-        ok "SSH nur noch mit Schlüssel (diese Sitzung ist mit Schlüssel angemeldet)"
+        ok "SSH now works with a key only (this session is signed in with a key)" "SSH nur noch mit Schlüssel (diese Sitzung ist mit Schlüssel angemeldet)"
     else
         probe_schreiben keys
-        probe_melden "mit Schlüssel"
+        probe_melden "$(txt "with a key" "mit Schlüssel")"
     fi
 }
 
 nur_schluessel_aus() {
-    [ ! -f "$PROBE" ] || abbruch probe_running "Es läuft eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
-    [ -f "$DATEI" ] || abbruch not_managed "Diese Beschränkung stammt nicht von Sernuvio."
+    [ ! -f "$PROBE" ] || abbruch probe_running "A change is on trial. First run: sernuvio-ssh --confirm or --undo" "Es läuft eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
+    [ -f "$DATEI" ] || abbruch not_managed "This restriction was not set by Sernuvio." "Diese Beschränkung stammt nicht von Sernuvio."
     rm -f "$DATEI"
-    ssh_neu_laden || abbruch reload "SSH ließ sich nicht neu laden."
-    ok "Die Beschränkung auf Schlüssel ist aufgehoben"
+    ssh_neu_laden || abbruch reload "SSH could not be reloaded." "SSH ließ sich nicht neu laden."
+    ok "The restriction to keys has been removed" "Die Beschränkung auf Schlüssel ist aufgehoben"
 }
 
 # --- Nur über VPN ------------------------------------------------------------
@@ -456,21 +459,21 @@ vpn_port_oeffnen() {
     local port
     [ "$1" != tailscale0 ] || return 0
     port="$(wg show "$1" listen-port 2>/dev/null || true)"
-    [[ "$port" =~ ^[1-9][0-9]*$ ]] || abbruch wg_port "Der WireGuard-Port von $1 ließ sich nicht lesen (wg show $1 listen-port)."
+    [[ "$port" =~ ^[1-9][0-9]*$ ]] || abbruch wg_port "The WireGuard port of $1 could not be read (wg show $1 listen-port)." "Der WireGuard-Port von $1 ließ sich nicht lesen (wg show $1 listen-port)."
     ufw allow "$port/udp" comment "WireGuard $1" >/dev/null
-    ok "WireGuard-Port $port/udp ist freigegeben"
+    ok "WireGuard port $port/udp is open" "WireGuard-Port $port/udp ist freigegeben"
 }
 
 schliessen() {
     local art="$1" zeile bewiesen=0 schnittstellen ports wg
-    [ ! -f "$MARKE" ] || abbruch already_closed "SSH ist schon auf das VPN beschränkt."
+    [ ! -f "$MARKE" ] || abbruch already_closed "SSH is already restricted to the VPN." "SSH ist schon auf das VPN beschränkt."
     ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv. Nur mit ufw unterstützt (Debian/Ubuntu), firewalld nicht."
     if v6_ungefiltert; then
         abbruch ipv6 "ufw filtert kein IPv6 (IPV6=no in $UFW_VORGABE), der Server hat aber eine IPv6-Adresse. SSH bliebe darüber offen."
     fi
     schnittstellen="$(brauchbare_vpn | tr '\n' ' ')"
     [ -n "${schnittstellen// /}" ] \
-        || abbruch no_vpn "Kein WireGuard oder Tailscale gefunden, das nach einem Neustart von selbst startet (systemctl enable wg-quick@wg0 bzw. tailscaled)."
+        || abbruch no_vpn "No WireGuard or Tailscale found that starts by itself after a restart (systemctl enable wg-quick@wg0 or tailscaled)." "Kein WireGuard oder Tailscale gefunden, das nach einem Neustart von selbst startet (systemctl enable wg-quick@wg0 bzw. tailscaled)."
     if [ -z "$art" ]; then
         if kunden_sftp; then art=sftp; else art=full; fi
     fi
@@ -484,7 +487,7 @@ schliessen() {
         zeile="$(awk '{print $3}' <<<"$zeile")"
         ports="$({ tr ' ' '\n' <<<"$ports"; echo "${zeile##*:}"; } | awk NF | sort -un | tr '\n' ' ')"
     fi
-    [ -n "${ports// /}" ] || abbruch no_port "Die SSH-Ports ließen sich nicht lesen."
+    [ -n "${ports// /}" ] || abbruch no_port "The SSH ports could not be read." "Die SSH-Ports ließen sich nicht lesen."
 
     probe_beginnen vpn
     for wg in $schnittstellen; do
@@ -493,41 +496,41 @@ schliessen() {
     if ! vpn_anwenden "$art" "$schnittstellen" "$ports"; then
         vpn_abbauen
         probe_beenden
-        abbruch rules "Die Regeln für sshd oder ufw ließen sich nicht wirksam setzen. Der vorige Stand gilt wieder."
+        abbruch rules "The rules for sshd or ufw did not take effect. The previous state applies again." "Die Regeln für sshd oder ufw ließen sich nicht wirksam setzen. Der vorige Stand gilt wieder."
     fi
     if [ "$art" = sftp ]; then
-        ok "Von außen geht nur noch das SFTP der Webseiten, alles andere über ${schnittstellen% } (Port ${ports% })"
+        ok "From outside only SFTP of the websites works, everything else goes through ${schnittstellen% } (port ${ports% })" "Von außen geht nur noch das SFTP der Webseiten, alles andere über ${schnittstellen% } (Port ${ports% })"
     else
-        ok "SSH (Port ${ports% }) ist nur noch über ${schnittstellen% } erreichbar"
+        ok "SSH (port ${ports% }) can now only be reached through ${schnittstellen% }" "SSH (Port ${ports% }) ist nur noch über ${schnittstellen% } erreichbar"
     fi
-    hinweis "Alles andere, was sich per SSH anmeldet (rollout.sh, Sicherungen, Verwaltungsprogramme, übrige SSH-Konten), braucht jetzt die VPN-Adresse."
-    hinweis "Rückweg: sernuvio-ssh --open, notfalls über die Konsole des Anbieters."
+    hinweis "Everything else that signs in by SSH (rollout.sh, backups, administration tools, other SSH accounts) now needs the VPN address." "Alles andere, was sich per SSH anmeldet (rollout.sh, Sicherungen, Verwaltungsprogramme, übrige SSH-Konten), braucht jetzt die VPN-Adresse."
+    hinweis "Way back: sernuvio-ssh --open, if necessary through the console of your provider." "Rückweg: sernuvio-ssh --open, notfalls über die Konsole des Anbieters."
     if [ "$bewiesen" -eq 1 ]; then
         probe_beenden
-        ok "Gilt sofort, denn diese Sitzung läuft über das VPN"
+        ok "Active immediately because this session runs through the VPN" "Gilt sofort, denn diese Sitzung läuft über das VPN"
     else
         probe_schreiben vpn
-        probe_melden "über die VPN-Adresse des Servers"
+        probe_melden "$(txt "through the VPN address of the server" "über die VPN-Adresse des Servers")"
     fi
 }
 
 # Von "Port zu" auf "von außen nur SFTP": für Zugänge, die später dazukommen
 sftp_erlauben() {
-    [ -f "$MARKE" ] || abbruch not_closed "SSH ist nicht auf das VPN beschränkt."
-    [ "$(marke_wert mode)" = full ] || { ok "Das SFTP der Webseiten geht schon von außen"; return 0; }
+    [ -f "$MARKE" ] || abbruch not_closed "SSH is not restricted to the VPN." "SSH ist nicht auf das VPN beschränkt."
+    [ "$(marke_wert mode)" = full ] || { ok "SFTP of the websites already works from outside" "Das SFTP der Webseiten geht schon von außen"; return 0; }
     ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv."
     liest_ordner || abbruch no_include "sshd liest $SSHD_ORDNER nicht. Bitte von Hand einstellen."
     # Die sshd-Regel steht, bevor der Port aufgeht
     if ! vpn_anwenden sftp "$(marke_wert interfaces)" "$(marke_wert ports)"; then
         vpn_anwenden full "$(marke_wert interfaces)" "$(marke_wert ports)" || vpn_abbauen
-        abbruch rules "Die Regeln für sshd oder ufw ließen sich nicht wirksam setzen."
+        abbruch rules "The rules for sshd or ufw did not take effect." "Die Regeln für sshd oder ufw ließen sich nicht wirksam setzen."
     fi
-    ok "Das SFTP der Webseiten geht wieder von außen, alles andere weiter nur über das VPN"
+    ok "SFTP of the websites works from outside again, everything else still only through the VPN" "Das SFTP der Webseiten geht wieder von außen, alles andere weiter nur über das VPN"
 }
 
 erneut() {
     local art wg ports
-    [ -f "$MARKE" ] || abbruch not_closed "SSH ist nicht auf das VPN beschränkt."
+    [ -f "$MARKE" ] || abbruch not_closed "SSH is not restricted to the VPN." "SSH ist nicht auf das VPN beschränkt."
     ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv."
     art="$(marke_wert mode)"; wg="$(marke_wert interfaces)"
     ports="$(ssh_ports | tr '\n' ' ')"
@@ -536,9 +539,9 @@ erneut() {
     if ! vpn_anwenden "$art" "$wg" "$ports"; then
         # Halb gesetzte Regeln könnten aussperren: eine Sperre ohne die Freigabe davor
         vpn_abbauen
-        abbruch rules "Die Regeln ließen sich nicht setzen. Die Beschränkung auf das VPN ist aufgehoben."
+        abbruch rules "The rules could not be set. The restriction to the VPN has been removed." "Die Regeln ließen sich nicht setzen. Die Beschränkung auf das VPN ist aufgehoben."
     fi
-    ok "SSH bleibt auf $wg beschränkt"
+    ok "SSH stays restricted to $wg" "SSH bleibt auf $wg beschränkt"
 }
 
 # Läuft alle fünf Minuten, solange die sshd-Regel die VPN-Adresse nennt
@@ -553,17 +556,17 @@ auffrischen() {
 
 oeffnen() {
     local ports
-    sftp_regel_entfernen || abbruch reload "SSH ließ sich nicht neu laden."
+    sftp_regel_entfernen || abbruch reload "SSH could not be reloaded." "SSH ließ sich nicht neu laden."
     ufw_aktiv || abbruch no_ufw "ufw ist nicht aktiv."
     ports="$(ssh_ports)"
     [ -n "$ports" ] || ports="$(marke_wert ports)"
-    [ -n "$ports" ] || abbruch no_port "Die SSH-Ports ließen sich nicht lesen."
+    [ -n "$ports" ] || abbruch no_port "The SSH ports could not be read." "Die SSH-Ports ließen sich nicht lesen."
     # Erst die Freigabe, dann die Sperre weg: so bleibt immer ein Weg offen
-    freigeben "$ports" || abbruch rules "SSH ließ sich in ufw nicht freigeben."
-    regeln_entfernen || abbruch rules "Die Sperren ließen sich nicht entfernen. Prüfen: ufw status numbered"
+    freigeben "$ports" || abbruch rules "SSH could not be opened in ufw." "SSH ließ sich in ufw nicht freigeben."
+    regeln_entfernen || abbruch rules "The blocks could not be removed. Check: ufw status numbered" "Die Sperren ließen sich nicht entfernen. Prüfen: ufw status numbered"
     rm -f "$MARKE" "$CRON_VPN"
     if [ "$(probe_wert kind)" = vpn ]; then probe_beenden; fi
-    ok "Die Beschränkung auf das VPN ist aufgehoben"
+    ok "The restriction to the VPN has been removed" "Die Beschränkung auf das VPN ist aufgehoben"
 }
 
 # --- Stand für Oberfläche und Installer --------------------------------------
@@ -672,35 +675,35 @@ schluessel_stand() {
 
 schluessel_entfernen() {
     local konto="$1" kenn="$2" stand datei zeile rest='' gefunden=''
-    [[ "$konto" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$kenn" =~ ^[0-9a-f]{32}$ ]] || abbruch request "Ungültige Angabe."
-    [ ! -f "$PROBE" ] || abbruch probe_running "Es läuft eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
+    [[ "$konto" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$kenn" =~ ^[0-9a-f]{32}$ ]] || abbruch request "Invalid value." "Ungültige Angabe."
+    [ ! -f "$PROBE" ] || abbruch probe_running "A change is on trial. First run: sernuvio-ssh --confirm or --undo" "Es läuft eine Änderung auf Probe. Erst: sernuvio-ssh --confirm oder --undo"
     stand="$(schluessel_liste | grep -E "^$konto $kenn " | sed -n 1p)" || true
-    [ -n "$stand" ] || abbruch key_gone "Diesen Schlüssel gibt es nicht mehr."
+    [ -n "$stand" ] || abbruch key_gone "This key no longer exists." "Diesen Schlüssel gibt es nicht mehr."
     if ! schluessel_stand | grep -F "\"id\":\"$kenn\"" | sed -E "s/.*\"id\":\"$kenn\"([^}]*)\}.*/\1/" | grep -F '"removable":true' >/dev/null; then
-        abbruch key_last "Mit keinem anderen Schlüssel eines Verwalterkontos gab es laut Protokoll schon eine Anmeldung. Zuerst mit einem anderen Schlüssel anmelden."
+        abbruch key_last "According to the log, no other key of an administrator account has been used yet. Sign in with another key first." "Mit keinem anderen Schlüssel eines Verwalterkontos gab es laut Protokoll schon eine Anmeldung. Zuerst mit einem anderen Schlüssel anmelden."
     fi
     datei="$(cut -d' ' -f5- <<<"$stand")"; datei="${datei%%|*}"
     while IFS= read -r zeile || [ -n "$zeile" ]; do
         if [ -z "$gefunden" ] && [ "$(kennung "$konto" "$datei" "$zeile")" = "$kenn" ]; then gefunden="$zeile"; else rest="$rest$zeile"$'\n'; fi
     done < <(als "$konto" cat "$datei")
-    [ -n "$gefunden" ] || abbruch key_gone "Diesen Schlüssel gibt es nicht mehr."
+    [ -n "$gefunden" ] || abbruch key_gone "This key no longer exists." "Diesen Schlüssel gibt es nicht mehr."
     # Zum Zurückholen von Hand
     (umask 077; printf '# %s %s %s\n%s\n' "$(date '+%Y-%m-%d %H:%M')" "$konto" "$datei" "$gefunden" >> "$ENTFERNT")
     # shellcheck disable=SC2016  # $1 gehört der inneren Shell
     printf '%s' "$rest" | als "$konto" sh -c 'umask 077; cat > "$1.sernuvio" && mv "$1.sernuvio" "$1"' sh "$datei" \
-        || abbruch key_write "Die Datei ließ sich nicht schreiben: $datei"
-    ok "Schlüssel von $konto entfernt (Kopie in $ENTFERNT)"
+        || abbruch key_write "The file could not be written: $datei" "Die Datei ließ sich nicht schreiben: $datei"
+    ok "Key of $konto removed (copy in $ENTFERNT)" "Schlüssel von $konto entfernt (Kopie in $ENTFERNT)"
 }
 
 # --- Aufruf ------------------------------------------------------------------
 
-[ "$(id -u)" -eq 0 ] || abbruch root "Bitte als root ausführen."
+[ "$(id -u)" -eq 0 ] || abbruch root "Please run this as root." "Bitte als root ausführen."
 if [ $# -eq 0 ] && [ -n "${SERNUVIO_SSH:-}" ]; then
     PANEL=1
     case "$SERNUVIO_SSH" in
         key-remove:*) IFS=: read -r _ konto_arg kenn_arg <<<"$SERNUVIO_SSH"; set -- --key-remove "$konto_arg" "$kenn_arg" ;;
         keys|status|keys-only|keys-off|close|close-sftp|allow-sftp|open|confirm|undo) set -- "--$SERNUVIO_SSH" ;;
-        *) abbruch request "Ungültiger Auftrag." ;;
+        *) abbruch request "Invalid request." "Ungültiger Auftrag." ;;
     esac
 fi
 unset SERNUVIO_SSH
@@ -710,7 +713,7 @@ if [ "${1:-}" = --close-sftp ]; then set -- --close --include-sftp; fi
 install -d -m 0755 /run/sshd 2>/dev/null || true
 if [ "${1:-}" != --status ] && [ "${1:-}" != --keys ]; then
     exec 9>"$SPERRE"
-    flock -w 30 9 || abbruch busy "Ein anderer Lauf ist noch nicht fertig."
+    flock -w 30 9 || abbruch busy "Another run has not finished yet." "Ein anderer Lauf ist noch nicht fertig."
 fi
 
 case "${1:-}" in
@@ -720,7 +723,7 @@ case "${1:-}" in
         case "${2:-}" in
             '') schliessen '' ;;
             --include-sftp) schliessen full ;;
-            *) abbruch request "Unbekannter Schalter: $2" ;;
+            *) abbruch request "Unknown option: $2" "Unbekannter Schalter: $2" ;;
         esac ;;
     --allow-sftp) sftp_erlauben ;;
     --open) oeffnen ;;

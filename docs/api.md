@@ -51,6 +51,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | Status | Code | Bedeutung |
 |---|---|---|
 | 401 | `unauthorized` | Schlüssel fehlt, ist falsch oder abgelaufen |
+| 403 | `second_factor_required_for_admins` | Das Panel verlangt von Administratoren einen zweiten Faktor, das Konto hat keinen |
 | 403 | `read_only_token` | Schreibender Aufruf mit einem Schlüssel „Nur lesen" |
 | 403 | `forbidden` | Das Konto darf das nicht (Paket, Rolle) |
 | 404 | `not_found` | Unbekannt oder nicht sichtbar — beides sieht gleich aus |

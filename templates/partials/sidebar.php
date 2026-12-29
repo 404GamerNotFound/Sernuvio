@@ -94,7 +94,7 @@ $siteNav = WebsiteNav::forPath($currentPath);
 
 <div class="sv-sidebar-footer">
     <?= \Sernuvio\Core\Plugins::slot('footer') ?>
-    <?= e(App::config('name', 'Sernuvio')) ?> <?= e(App::config('version', '')) ?>
+    <?= e(App::config('name', 'Sernuvio')) ?> <?= e(App::config('version', '')) ?> <?php if (\Sernuvio\Core\Version::STAGE !== ''): ?><span title="<?= e(t('license.beta')) ?>"><?= e(\Sernuvio\Core\Version::STAGE) ?></span><?php endif; ?>
     <br><a class="link-secondary" href="<?= e(\Sernuvio\Core\License::source()) ?>" target="_blank" rel="noopener"><?= e(t('license.source')) ?></a> · AGPL-3.0
     <br><?= e(\Sernuvio\Core\License::COPYRIGHT) ?>
 </div>

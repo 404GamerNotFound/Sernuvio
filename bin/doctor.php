@@ -31,7 +31,7 @@ if (function_exists('posix_geteuid') && posix_geteuid() === 0
         $process = proc_open([...$switch, $panel[1], '--', App::phpCli(), __FILE__, ...array_slice($argv, 1)],
             [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
         if (!is_resource($process)) {
-            fwrite(STDERR, "Systemprüfung konnte nicht als Panel-Benutzer gestartet werden.\n");
+            fwrite(STDERR, Translator::cli('The system check could not be started as the panel user.', 'Systemprüfung konnte nicht als Panel-Benutzer gestartet werden.') . "\n");
             exit(1);
         }
         exit(proc_close($process));
@@ -42,6 +42,7 @@ App::init(dirname(__DIR__));
 
 $leise = in_array('--quiet', $argv, true);
 $pruefung = new SystemCheck();
+Translator::use(Translator::cliLocale());
 foreach ($argv as $arg) {
     if (str_starts_with($arg, '--lang=')) {
         Translator::use(substr($arg, 7));
@@ -57,11 +58,11 @@ if (in_array('--json', $argv, true)) {
 
 $zeichen = [
     SystemCheck::OK => '  ok  ',
-    SystemCheck::WARN => ' fehlt',
-    SystemCheck::FAIL => ' FEHLT',
+    SystemCheck::WARN => Translator::cli(' warn ', ' fehlt'),
+    SystemCheck::FAIL => Translator::cli(' FAIL ', ' FEHLT'),
 ];
 
-echo "Sernuvio " . App::config('version', '') . " — Systemprüfung\n";
+echo "Sernuvio " . App::config('version', '') . Translator::cli(': system check', ' — Systemprüfung') . "\n";
 echo str_repeat('-', 72), "\n";
 
 foreach ($punkte as $punkt) {
@@ -79,11 +80,11 @@ foreach ($punkte as $punkt) {
 
 $zahl = $pruefung->summary($punkte);
 echo str_repeat('-', 72), "\n";
-printf("%d in Ordnung, %d eingeschränkt, %d fehlt zwingend.\n",
+printf(Translator::cli('%d fine, %d limited, %d required but missing.', '%d in Ordnung, %d eingeschränkt, %d fehlt zwingend.') . "\n",
     $zahl[SystemCheck::OK], $zahl[SystemCheck::WARN], $zahl[SystemCheck::FAIL]);
 
 if (!SystemCheck::installed()) {
-    echo "\nDas Installationsskript ist hier noch nicht gelaufen: sudo ./install.sh\n";
+    echo "\n" . Translator::cli('The installer has not run here yet: ', 'Das Installationsskript ist hier noch nicht gelaufen: ') . "sudo ./install.sh\n";
 }
 
 exit($zahl[SystemCheck::FAIL] > 0 ? 1 : 0);

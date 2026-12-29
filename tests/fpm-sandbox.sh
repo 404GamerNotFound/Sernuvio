@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prüft deploy/fpm-sandbox.sh mit nachgebautem systemctl. Ändert nichts am System.
 set -uo pipefail
+. "$(cd "$(dirname "$0")/.." && pwd)"/deploy/lang.sh; sprache_waehlen de; export SV_LANG; export -f txt   # geprüft werden die deutschen Meldungen
 cd "$(dirname "$0")/.." || exit 1
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 gut=0; schlecht=0

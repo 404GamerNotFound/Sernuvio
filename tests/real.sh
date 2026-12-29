@@ -169,7 +169,7 @@ elif [ "$rolle" = erster ]; then
         gleich "auch für das Panel" nein "$(runuser -u sernuvio -- dd if=/dev/zero of="$rk/panel" bs=1M count=30 >/dev/null 2>&1 && echo ja || echo nein)"
         rm -f "$rk/gross" "$rk/panel"; findmnt --verify 2>&1 | awk '/^[^ ]/{z=$1} /\[E\]/ && z == "/"{f=1} END{exit f}' && ok "fstab in Ordnung" || nein "fstab" "$(findmnt --verify; cat /etc/fstab)"
     else
-        echo "hinweis Quote nicht eingerichtet: $(grep -A1 'Speicherplatz je Webseite' /var/log/install-test.log | tail -n 1)"
+        echo "hinweis Quote nicht eingerichtet: $(grep -EA1 'Disk space per website|Speicherplatz je Webseite' /var/log/install-test.log | tail -n 1)"
     fi
 
     echo "== Sperren und löschen"

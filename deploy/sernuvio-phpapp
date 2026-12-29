@@ -193,7 +193,7 @@ function hardening(string $jail, string $home): array
         'LockPersonality=yes',
         'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
         'ReadWritePaths=' . $jail . ' ' . $home,
-        'InaccessiblePaths=-/etc/sernuvio -' . AUTH . ' -/var/www/vhosts',
+        'InaccessiblePaths=-/etc/sernuvio -' . AUTH . ' ' . otherSites($jail),
     ];
 }
 
@@ -253,6 +253,14 @@ function runAsSite(array $schritte, string $arbeit, string $home, string $user, 
     echo "\n" . MARKER . json_encode($ergebnis + ['steps' => $schrittErgebnisse, 'exit' => $code],
         JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
     exit($code);
+}
+
+/** Ordner der übrigen Webseiten: Auch ein Dienst mit eigenem Konto soll dort nichts lesen. Wie in sernuvio-site-isolation. */
+function otherSites(string $jail): string
+{
+    $base = trim((string) ((@parse_ini_file('/etc/sernuvio/apply.conf', false, INI_SCANNER_RAW) ?: [])['document_root_base'] ?? ''));
+
+    return '-/var/www/vhosts' . (preg_match('#^/[A-Za-z0-9._/-]+$#D', $base) === 1 && $base !== '/var/www/vhosts' && !str_starts_with($jail . '/', $base . '/') ? ' -' . $base : '');
 }
 
 try {

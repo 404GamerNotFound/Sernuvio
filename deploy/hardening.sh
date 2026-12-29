@@ -66,33 +66,33 @@ hd_firewall_ufw() {
     ufw default allow outgoing >/dev/null
 
     for p in $ports; do
-        ufw allow "$p" >/dev/null || hinweis "Port $p ließ sich nicht freigeben"
+        ufw allow "$p" >/dev/null || hinweis "Could not open port $p" "Port $p ließ sich nicht freigeben"
     done
 
     if ufw status | grep -q '^Status: active'; then
-        ok "ufw war schon aktiv, Regeln ergänzt"
+        ok "ufw was already active, rules added" "ufw war schon aktiv, Regeln ergänzt"
     else
-        ufw --force enable >/dev/null && ok "ufw aktiviert"
+        ufw --force enable >/dev/null && ok "ufw activated" "ufw aktiviert"
     fi
 }
 
 hd_firewall_firewalld() {
     local ports="$1" p
     pakete_installieren firewalld
-    systemctl enable --now firewalld >/dev/null 2>&1 || { hinweis "firewalld startet nicht"; return 1; }
+    systemctl enable --now firewalld >/dev/null 2>&1 || { hinweis "firewalld does not start" "firewalld startet nicht"; return 1; }
 
     for p in $ports; do
         if [[ "$p" == *:* ]]; then
             # firewalld schreibt Bereiche mit Bindestrich: 25565-25665/tcp
             firewall-cmd --permanent --add-port="${p//:/-}" >/dev/null 2>&1 \
-                || hinweis "Portbereich $p ließ sich nicht freigeben"
+                || hinweis "Could not open the port range $p" "Portbereich $p ließ sich nicht freigeben"
         else
             firewall-cmd --permanent --add-port="$p" >/dev/null 2>&1 \
-                || hinweis "Port $p ließ sich nicht freigeben"
+                || hinweis "Could not open port $p" "Port $p ließ sich nicht freigeben"
         fi
     done
 
-    firewall-cmd --reload >/dev/null 2>&1 && ok "firewalld: Regeln geladen"
+    firewall-cmd --reload >/dev/null 2>&1 && ok "firewalld: rules loaded" "firewalld: Regeln geladen"
 }
 
 hd_firewall() {
@@ -154,12 +154,12 @@ hd_firewall() {
             # Lieber offen als ausgesperrt
             for p in $ssh_ports; do ufw allow "$p/tcp" >/dev/null || true; done
             rm -f "$HD_SSH_VPN_MARKE"
-            fehler "SSH ließ sich nicht auf das VPN beschränken und ist jetzt wieder von außen freigegeben. Prüfen: ufw status numbered"
+            fehler "SSH could not be restricted to the VPN and is open from outside again. Check: ufw status numbered" "SSH ließ sich nicht auf das VPN beschränken und ist jetzt wieder von außen freigegeben. Prüfen: ufw status numbered"
         fi
     fi
 
-    hinweis "Offen: $ports"
-    hinweis "Datenbanken bleiben zu. Neue Dienste muss man selbst freigeben."
+    hinweis "Open: $ports" "Offen: $ports"
+    hinweis "Databases stay closed. New services have to be opened by yourself." "Datenbanken bleiben zu. Neue Dienste muss man selbst freigeben."
 }
 
 # rpcbind verrät nach außen, welche RPC-Dienste laufen, und taugt als Verstärker
@@ -180,12 +180,12 @@ hd_rpcbind() {
         return 0
     fi
     if hd_rpcbind_gebraucht; then
-        hinweis "rpcbind bleibt an, weil NFS oder ein anderer RPC-Dienst es braucht. Port 111 wird nicht freigegeben; eine frühere Freigabe bitte selbst prüfen."
+        hinweis "rpcbind stays on because NFS or another RPC service needs it. Port 111 is not opened; please check earlier rules yourself." "rpcbind bleibt an, weil NFS oder ein anderer RPC-Dienst es braucht. Port 111 wird nicht freigegeben; eine frühere Freigabe bitte selbst prüfen."
         return 0
     fi
     systemctl disable --now rpcbind.socket rpcbind.service >/dev/null 2>&1 || true
     if systemctl is-active --quiet rpcbind.socket 2>/dev/null || systemctl is-active --quiet rpcbind.service 2>/dev/null; then
-        hinweis "rpcbind ließ sich nicht abschalten. Prüfen: systemctl status rpcbind.socket"
+        hinweis "Could not switch off rpcbind. Check: systemctl status rpcbind.socket" "rpcbind ließ sich nicht abschalten. Prüfen: systemctl status rpcbind.socket"
         return 0
     fi
     # Frühere Fassungen haben Port 111 freigegeben, wenn er beim Einrichten lauschte
@@ -194,7 +194,7 @@ hd_rpcbind() {
     elif command -v firewall-cmd >/dev/null 2>&1; then
         firewall-cmd --permanent --remove-port=111/tcp >/dev/null 2>&1 || true
     fi
-    ok "rpcbind abgeschaltet (nichts auf diesem Server braucht es)"
+    ok "rpcbind switched off (nothing on this server needs it)" "rpcbind abgeschaltet (nichts auf diesem Server braucht es)"
 }
 
 # Netze von WireGuard und Tailscale: ein paar Tippfehler sollen den Betreiber nicht
@@ -245,9 +245,9 @@ JAIL
         sleep 1
     done
     if fail2ban-client status sshd >/dev/null 2>&1; then
-        ok "Fail2ban schützt SSH (Ports: $ssh_ports)"
+        ok "Fail2ban protects SSH (ports: $ssh_ports)" "Fail2ban schützt SSH (Ports: $ssh_ports)"
     else
-        hinweis "Fail2ban läuft, die sshd-Jail ist noch nicht aktiv. Prüfen: fail2ban-client status"
+        hinweis "Fail2ban is running, but the sshd jail is not active yet. Check: fail2ban-client status" "Fail2ban läuft, die sshd-Jail ist noch nicht aktiv. Prüfen: fail2ban-client status"
     fi
 }
 
@@ -265,9 +265,9 @@ enabled = true
 port = ftp,ftp-data,ftps,ftps-data
 logpath = /var/log/vsftpd.log
 JAIL
-            ok "Fail2ban schützt vsftpd"
+            ok "Fail2ban protects vsftpd" "Fail2ban schützt vsftpd"
         else
-            hinweis "vsftpd ist eingerichtet, aber /var/log/vsftpd.log fehlt. Die vsftpd-Jail wird übersprungen."
+            hinweis "vsftpd is set up, but /var/log/vsftpd.log is missing. The vsftpd jail is skipped." "vsftpd ist eingerichtet, aber /var/log/vsftpd.log fehlt. Die vsftpd-Jail wird übersprungen."
         fi
     fi
 
@@ -279,7 +279,7 @@ enabled = true
 port = ftp,ftp-data,ftps,ftps-data
 backend = systemd
 JAIL
-        ok "Fail2ban schützt Pure-FTPd"
+        ok "Fail2ban protects Pure-FTPd" "Fail2ban schützt Pure-FTPd"
     fi
 
     if command -v postfix >/dev/null 2>&1; then
@@ -295,7 +295,7 @@ enabled = true
 port = smtp,submission,smtps,imap,imaps,pop3,pop3s
 backend = systemd
 JAIL
-        ok "Fail2ban schützt Postfix"
+        ok "Fail2ban protects Postfix" "Fail2ban schützt Postfix"
     fi
 
     if command -v dovecot >/dev/null 2>&1; then
@@ -306,7 +306,7 @@ enabled = true
 port = imap,imaps,pop3,pop3s,submission
 backend = systemd
 JAIL
-        ok "Fail2ban schützt Dovecot"
+        ok "Fail2ban protects Dovecot" "Fail2ban schützt Dovecot"
     fi
 
     hd_fail2ban_sernuvio "$jail"
@@ -342,7 +342,7 @@ filter = sernuvio-panel
 backend = systemd
 maxretry = 10
 JAIL
-    ok "Fail2ban schützt die Anmeldung der Oberfläche"
+    ok "Fail2ban protects the panel login" "Fail2ban schützt die Anmeldung der Oberfläche"
 
     local rc_log=/var/lib/sernuvio-webmail/logs/errors.log
     if [ -d /var/lib/sernuvio-webmail/logs ] && [ -f /etc/fail2ban/filter.d/roundcube-auth.conf ]; then
@@ -360,7 +360,7 @@ port = $ports
 logpath = $rc_log
 backend = auto
 JAIL
-        ok "Fail2ban schützt die Webmail-Anmeldung"
+        ok "Fail2ban protects the webmail login" "Fail2ban schützt die Webmail-Anmeldung"
     fi
 
     # Wer immer wieder gesperrt wird, bleibt eine Woche draußen
@@ -380,11 +380,11 @@ JAIL
 # Sicherheitsupdates des Systems automatisch einspielen
 hd_auto_updates() {
     if [ "${HD_AUTO_UPDATES:-1}" -ne 1 ]; then
-        hinweis "Automatische Sicherheitsupdates: übersprungen (--without-auto-updates)"
+        hinweis "Automatic security updates: skipped (--without-auto-updates)" "Automatische Sicherheitsupdates: übersprungen (--without-auto-updates)"
         return 0
     fi
     if [ -e /etc/sernuvio/auto-updates-off ]; then
-        hinweis "Automatische Sicherheitsupdates sind in der Oberfläche abgeschaltet und bleiben es."
+        hinweis "Automatic security updates are switched off in the panel and stay off." "Automatische Sicherheitsupdates sind in der Oberfläche abgeschaltet und bleiben es."
         return 0
     fi
     if [ "$PM" = apt ]; then
@@ -398,7 +398,7 @@ APT::Periodic::AutocleanInterval "7";
 APT
         chmod 0644 /etc/apt/apt.conf.d/52sernuvio-auto-upgrades
         systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
-        ok "Sicherheitsupdates laufen täglich automatisch (unattended-upgrades)"
+        ok "Security updates run automatically every day (unattended-upgrades)" "Sicherheitsupdates laufen täglich automatisch (unattended-upgrades)"
     else
         pakete_installieren dnf-automatic
         local conf=/etc/dnf/automatic.conf
@@ -406,19 +406,19 @@ APT
             sed -i -E 's/^upgrade_type *=.*/upgrade_type = security/; s/^apply_updates *=.*/apply_updates = yes/' "$conf"
         fi
         if systemctl enable --now dnf-automatic.timer >/dev/null 2>&1; then
-            ok "Sicherheitsupdates laufen täglich automatisch (dnf-automatic)"
+            ok "Security updates run automatically every day (dnf-automatic)" "Sicherheitsupdates laufen täglich automatisch (dnf-automatic)"
         else
-            hinweis "dnf-automatic ließ sich nicht einschalten. Prüfen: systemctl status dnf-automatic.timer"
+            hinweis "Could not switch on dnf-automatic. Check: systemctl status dnf-automatic.timer" "dnf-automatic ließ sich nicht einschalten. Prüfen: systemctl status dnf-automatic.timer"
         fi
     fi
-    hinweis "Roundcube ist auf eine Version festgelegt und kommt nicht über Systemupdates (siehe AGENTS.md)."
+    hinweis "Roundcube is pinned to one version and does not come with system updates (see AGENTS.md)." "Roundcube ist auf eine Version festgelegt und kommt nicht über Systemupdates (siehe AGENTS.md)."
 }
 
 # Eine Frage, auf die ohne Eingabe Nein gilt. Mit --yes und ohne Terminal: Nein.
 hd_frage() {
     local antwort
     [ "$JA" -eq 0 ] && { : </dev/tty; } 2>/dev/null || return 1
-    printf '    %s [j/N] ' "$1" >/dev/tty
+    printf '    %s [%s] ' "$(txt "$@")" "$(txt y/N j/N)" >/dev/tty
     read -r antwort </dev/tty || return 1
     [[ "$antwort" =~ ^[jJyY] ]]
 }
@@ -428,19 +428,19 @@ hd_frage() {
 hd_ssh_probe() {
     local antwort
     if [ "$JA" -eq 1 ] || ! { : </dev/tty; } 2>/dev/null; then
-        hinweis "Nicht vergessen: neu anmelden und mit sudo sernuvio-ssh --confirm bestätigen."
+        hinweis "Do not forget: sign in again and confirm with sudo sernuvio-ssh --confirm." "Nicht vergessen: neu anmelden und mit sudo sernuvio-ssh --confirm bestätigen."
         return 0
     fi
     while [ -f "$HD_SSH_PROBE" ]; do
-        printf '    Im zweiten Fenster angemeldet? Enter = prüfen und behalten, z = zurücknehmen: ' >/dev/tty
+        printf '    %s: ' "$(txt "Signed in in the second window? Enter = check and keep, u = undo" "Im zweiten Fenster angemeldet? Enter = prüfen und behalten, z = zurücknehmen")" >/dev/tty
         read -r antwort </dev/tty || return 0
-        if [[ "$antwort" =~ ^[zZ] ]]; then
+        if [[ "$antwort" =~ ^[zZuU] ]]; then
             "$HD_SSH" --undo || true
             return 0
         fi
         "$HD_SSH" --confirm && return 0
     done
-    hinweis "Die Frist ist abgelaufen, der vorige Stand gilt wieder."
+    hinweis "The time is up, the previous state applies again." "Die Frist ist abgelaufen, der vorige Stand gilt wieder."
 }
 
 hd_ssh_ausfuehren() {
@@ -449,7 +449,7 @@ hd_ssh_ausfuehren() {
     case "$code" in
         0) ;;
         3) hd_ssh_probe ;;
-        *) fehler "SSH bleibt, wie es war." ;;
+        *) fehler "SSH stays as it was." "SSH bleibt, wie es war." ;;
     esac
 }
 
@@ -457,27 +457,27 @@ hd_ssh_ausfuehren() {
 # wird über sernuvio-ssh, das vor dem Aussperren schützt.
 hd_ssh() {
     local stand
-    stand="$("$HD_SSH" --status)" || { hinweis "Der SSH-Stand ließ sich nicht lesen."; return 1; }
+    stand="$("$HD_SSH" --status)" || { hinweis "The SSH state could not be read." "Der SSH-Stand ließ sich nicht lesen."; return 1; }
 
     if [ -f "$HD_SSH_PROBE" ]; then
-        hinweis "Eine SSH-Änderung läuft noch auf Probe. Erst bestätigen (sernuvio-ssh --confirm) oder zurücknehmen (--undo)."
+        hinweis "An SSH change is still on trial. Confirm it first (sernuvio-ssh --confirm) or undo it (--undo)." "Eine SSH-Änderung läuft noch auf Probe. Erst bestätigen (sernuvio-ssh --confirm) oder zurücknehmen (--undo)."
         return 0
     fi
     if [ "$HD_SSH_KEYS_ONLY" -eq 1 ] \
         || { [[ "$stand" == *'"keys_only":false'*'"has_key":true'*'"reads_dir":true'* ]] \
-            && hd_frage "SSH-Anmeldung nur noch mit Schlüssel erlauben? (Mit Absicherung gegen Aussperren)"; }; then
+            && hd_frage "Allow SSH logins only with a key? (With protection against locking yourself out)" "SSH-Anmeldung nur noch mit Schlüssel erlauben? (Mit Absicherung gegen Aussperren)"; }; then
         hd_ssh_ausfuehren --keys-only
     fi
 
     if [ -f "$HD_SSH_VPN_MARKE" ]; then return 0; fi
     if [ -f "$HD_SSH_PROBE" ]; then
-        [ "$HD_SSH_VPN_ONLY" -eq 0 ] || hinweis "--ssh-vpn-only übersprungen: erst die laufende SSH-Änderung bestätigen, dann sudo sernuvio-ssh --close"
+        [ "$HD_SSH_VPN_ONLY" -eq 0 ] || hinweis "--ssh-vpn-only skipped: confirm the running SSH change first, then sudo sernuvio-ssh --close" "--ssh-vpn-only übersprungen: erst die laufende SSH-Änderung bestätigen, dann sudo sernuvio-ssh --close"
         return 0
     fi
     if [ "$HD_SSH_VPN_ONLY" -eq 1 ]; then
         if [ "$HD_SSH_SFTP" -eq 1 ]; then hd_ssh_ausfuehren --close --include-sftp; else hd_ssh_ausfuehren --close; fi
     elif [[ "$stand" == *'"ufw":true'*'"ipv6_gap":false'*'"autostart":true'* ]] \
-        && hd_frage "SSH nur noch über das VPN erlauben? Das SFTP der Webseiten geht weiter von außen. (Mit Absicherung gegen Aussperren)"; then
+        && hd_frage "Allow SSH only through the VPN? SFTP of the websites still works from outside. (With protection against locking yourself out)" "SSH nur noch über das VPN erlauben? Das SFTP der Webseiten geht weiter von außen. (Mit Absicherung gegen Aussperren)"; then
         hd_ssh_ausfuehren --close
     fi
 }
@@ -492,7 +492,7 @@ hd_waf() {
     local pakete=(modsecurity-crs)
 
     if [ "$PM" != apt ]; then
-        hinweis "ModSecurity wird nur auf Debian/Ubuntu eingerichtet. Die Webseitenschalter bleiben ohne Wirkung."
+        hinweis "ModSecurity is only set up on Debian/Ubuntu. The switches per website have no effect." "ModSecurity wird nur auf Debian/Ubuntu eingerichtet. Die Webseitenschalter bleiben ohne Wirkung."
         return 0
     fi
 
@@ -501,7 +501,7 @@ hd_waf() {
     pakete_installieren "${pakete[@]}"
 
     if [ ! -f /usr/share/modsecurity-crs/owasp-crs.load ]; then
-        hinweis "Die OWASP-Regeln fehlen (/usr/share/modsecurity-crs). ModSecurity bleibt aus."
+        hinweis "The OWASP rules are missing (/usr/share/modsecurity-crs). ModSecurity stays off." "Die OWASP-Regeln fehlen (/usr/share/modsecurity-crs). ModSecurity bleibt aus."
         return 0
     fi
 
@@ -537,7 +537,7 @@ hd_waf() {
         a2enmod security2 >/dev/null 2>&1
     fi
 
-    ok "ModSecurity mit OWASP-Regeln eingerichtet (je Webseite: protokollieren oder blockieren)"
+    ok "ModSecurity set up with the OWASP rules (per website: log or block)" "ModSecurity mit OWASP-Regeln eingerichtet (je Webseite: protokollieren oder blockieren)"
 }
 
 # Die Regeln aus owasp-crs.load, aber ohne IncludeOptional: das kennt nur
@@ -555,10 +555,10 @@ hd_waf_regeln() {
 }
 
 hd_installieren() {
-    schritt "Serverschutz einrichten"
+    schritt "Hardening the server" "Serverschutz einrichten"
 
     if [ "$PM" != apt ] && [ "$PM" != dnf ] && [ "$PM" != yum ]; then
-        hinweis "Kein unterstützter Paketmanager, der Serverschutz wird übersprungen."
+        hinweis "No supported package manager, hardening is skipped." "Kein unterstützter Paketmanager, der Serverschutz wird übersprungen."
         return 0
     fi
 

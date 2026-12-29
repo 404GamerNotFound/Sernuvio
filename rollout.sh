@@ -71,7 +71,7 @@ build() {
     temp="$(mktemp "$(dirname "$output")/.sernuvio-release.XXXXXX")"
     {
         printf '#!/usr/bin/env bash\nrelease_sha256=%s\n' "$hash"
-        cat "$root/deploy/release-paths.sh"
+        cat "$root/deploy/release-paths.sh" "$root/deploy/lang.sh"
         tail -n +2 "$root/deploy/apply-release.sh"
         printf '\n__SERNUVIO_RELEASE_ARCHIVE__\n'
         cat "$work/payload"

@@ -12,7 +12,7 @@ final class UserRepository extends Repository
 {
     private const PUBLIC_COLUMNS = 'id, email, name, role, created_at, session_version, plan_id, hosting_server_id,
         reseller, reseller_id, member_only, notices, locale, suspended_at, suspend_reason, max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent, max_vms, max_vm_cpu, max_vm_memory_mb, max_vm_disk_gb,
-        max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb';
+        max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb, email_unproven';
 
     /** @param array<string, ?int> $limits NULL übernimmt den Wert aus dem Paket */
     public function setMailLimits(int $id, array $limits): void
@@ -160,10 +160,16 @@ final class UserRepository extends Repository
     public function updateEmail(int $id, string $email): bool
     {
         return $this->execute(
-            'UPDATE users SET email = ? WHERE id = ?
+            'UPDATE users SET email = ?, email_unproven = 1 WHERE id = ?
                AND NOT EXISTS (SELECT 1 FROM users o WHERE LOWER(o.email) = LOWER(?) AND o.id <> ?)',
             [$email, $id, $email, $id]
         ) > 0;
+    }
+
+    /** Gehört die Adresse wirklich dem, der das Konto benutzt? Bewiesen hat es, wer den Link aus einer E-Mail öffnet. */
+    public function setEmailProven(int $id, bool $proven): void
+    {
+        $this->execute('UPDATE users SET email_unproven = ? WHERE id = ?', [$proven ? 0 : 1, $id]);
     }
 
     /** Dieses Konto gibt es nur als Zugang zu einem anderen (account_members). */

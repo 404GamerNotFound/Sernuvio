@@ -44,6 +44,26 @@ final class LoginGuard
         return filter_var($ip, FILTER_VALIDATE_IP) !== false ? $ip : '';
     }
 
+    /** Bei IPv6 gehört ein ganzes /64 zu einem Anschluss. Je Adresse gezählt, hätte jeder beliebig viele Versuche. */
+    public static function network(string $ip): string
+    {
+        $roh = @inet_pton($ip);
+        if ($roh === false || strlen($roh) !== 16) {
+            return $ip;
+        }
+
+        return str_starts_with($roh, str_repeat("\0", 10) . "\xff\xff") ? (string) inet_ntop(substr($roh, 12))
+            : inet_ntop(substr($roh, 0, 8) . str_repeat("\0", 8)) . '/64';
+    }
+
+    /** Kommt die Anfrage von diesem Server selbst, etwa vom Webmail? */
+    public static function fromHere(): bool
+    {
+        $ip = self::clientIp();
+
+        return $ip !== '' && (in_array($ip, ['127.0.0.1', '::1'], true) || $ip === trim((string) ($_SERVER['SERVER_ADDR'] ?? ''), '[]'));
+    }
+
     /**
      * Ist die Anmeldung gerade gesperrt? Liefert die Sekunden bis zum Ablauf,
      * oder null, wenn nichts im Weg steht.
@@ -57,7 +77,7 @@ final class LoginGuard
         $proIp = max(1, (int) App::config('auth.max_per_ip', 20));
 
         $email = self::normalize($email);
-        $ip = $byAddress ? self::clientIp() : '';
+        $ip = $byAddress ? self::network(self::clientIp()) : '';
 
         try {
             $db = Database::connection();
@@ -112,17 +132,17 @@ final class LoginGuard
      * Hält einen Fehlversuch fest. Ohne $byAddress nur je Konto: Kommt der Aufruf vom eigenen Server, träfe eine Sperre
      * der Adresse alle, und Fail2ban sperrte den Server aus.
      */
-    public static function recordFailure(string $email, bool $byAddress = true): void
+    public static function recordFailure(string $email, bool $byAddress = true, bool $report = true): void
     {
         try {
             Database::connection()
                 ->prepare('INSERT INTO login_attempts (ip, email, created_at) VALUES (?, ?, ?)')
-                ->execute([$byAddress ? self::clientIp() : '', self::normalize($email), self::stamp(time())]);
+                ->execute([$byAddress ? self::network(self::clientIp()) : '', self::normalize($email), self::stamp(time())]);
         } catch (PDOException) {
             // Siehe oben
         }
 
-        if ($byAddress) {
+        if ($byAddress && $report) {
             self::report();
         }
         self::prune();

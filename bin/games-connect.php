@@ -12,8 +12,10 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 use Sernuvio\Core\App;
 use Sernuvio\Core\GameServerManager;
+use Sernuvio\Core\Translator;
 
 App::init(dirname(__DIR__));
+Translator::use(Translator::cliLocale());
 $spiele = new GameServerManager();
 $adresse = (string) ($argv[1] ?? '');
 
@@ -24,7 +26,7 @@ try {
     }
     $daten = json_decode((string) stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
     if (preg_match('~^https://[a-z0-9.-]+(:\d{1,5})?$~D', $adresse) !== 1 || !is_array($daten)) {
-        throw new RuntimeException('Adresse oder Daten ungültig');
+        throw new RuntimeException(Translator::cli('Invalid address or data', 'Adresse oder Daten ungültig'));
     }
     $spiele->saveSettings([
         'enabled' => true, 'base_url' => $adresse, 'api_key' => (string) $daten['api_key'],

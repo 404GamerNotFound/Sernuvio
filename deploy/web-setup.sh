@@ -10,7 +10,7 @@ WS_DIR=""
 
 # Nur, was die Seite selbst braucht. Alles andere kommt nach der Auswahl.
 ws_vorbereiten() {
-    schritt "Web-Einrichtung vorbereiten"
+    schritt "Preparing the web setup" "Web-Einrichtung vorbereiten"
     local fehlend=()
     command -v php >/dev/null 2>&1 || fehlend+=(php-cli)
     command -v openssl >/dev/null 2>&1 || fehlend+=(openssl)
@@ -19,14 +19,14 @@ ws_vorbereiten() {
         fehlend+=(php-process)
     fi
     if [ "${#fehlend[@]}" -gt 0 ]; then
-        [ "$OHNE_PAKETE" -eq 0 ] || abbruch "Für die Web-Einrichtung fehlen: ${fehlend[*]}"
-        hinweis "Wird installiert: ${fehlend[*]}"
-        pakete_installieren "${fehlend[@]}" || abbruch "Nicht installiert: ${FEHLGESCHLAGENE_PAKETE[*]}"
+        [ "$OHNE_PAKETE" -eq 0 ] || abbruch "The web setup needs: ${fehlend[*]}" "Für die Web-Einrichtung fehlen: ${fehlend[*]}"
+        hinweis "Installing: ${fehlend[*]}" "Wird installiert: ${fehlend[*]}"
+        pakete_installieren "${fehlend[@]}" || abbruch "Not installed: ${FEHLGESCHLAGENE_PAKETE[*]}" "Nicht installiert: ${FEHLGESCHLAGENE_PAKETE[*]}"
     fi
     php -r 'exit(PHP_VERSION_ID >= 80200 ? 0 : 1);' \
-        || abbruch "Gebraucht wird PHP 8.2 oder neuer, dieses System liefert $(php -r 'echo PHP_VERSION;')."
+        || abbruch "PHP 8.2 or newer is required, this system provides $(php -r 'echo PHP_VERSION;')." "Gebraucht wird PHP 8.2 oder neuer, dieses System liefert $(php -r 'echo PHP_VERSION;')."
     if ss -H -tln 2>/dev/null | awk '{print $4}' | grep -qE ":$WEB_PORT\$"; then
-        abbruch "Port $WEB_PORT ist schon belegt. Einen anderen wählen: sudo ./install.sh --web --web-port=8445"
+        abbruch "Port $WEB_PORT is already in use. Choose another one: sudo ./install.sh --web --web-port=8445" "Port $WEB_PORT ist schon belegt. Einen anderen wählen: sudo ./install.sh --web --web-port=8445"
     fi
 }
 
@@ -50,7 +50,7 @@ ws_dateien() {
         # 80 Bit, ohne Zeichen, die sich verwechseln lassen
         php -r '$z = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; $c = "";
             for ($i = 0; $i < 16; $i++) { $c .= ($i && $i % 4 === 0 ? "-" : "") . $z[random_int(0, 31)]; } echo $c;' > "$WS_DIR/code"
-    ) || abbruch "Das Zertifikat für die Web-Einrichtung ließ sich nicht erzeugen."
+    ) || abbruch "The certificate for the web setup could not be created." "Das Zertifikat für die Web-Einrichtung ließ sich nicht erzeugen."
 }
 
 # Läuft schon eine Firewall, muss der Port hinein. Nur für die Dauer der Einrichtung.
@@ -75,7 +75,7 @@ ws_starten() {
     ws_port_auf
     trap ws_aufraeumen EXIT
 
-    local code ip pid
+    local code ip pid bis
     code="$(cat "$WS_DIR/code")"
     # Ein geschlossenes Terminal soll die Einrichtung im Browser nicht abbrechen
     trap '' HUP
@@ -83,31 +83,32 @@ ws_starten() {
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' INT TERM
     sleep 1
-    kill -0 "$pid" 2>/dev/null || abbruch "Die Web-Einrichtung ist nicht gestartet."
+    kill -0 "$pid" 2>/dev/null || abbruch "The web setup did not start." "Die Web-Einrichtung ist nicht gestartet."
 
-    printf '\n    %sIm Browser öffnen:%s\n' "$F_FETT" "$F_AUS"
+    printf '\n    %s%s:%s\n' "$F_FETT" "$(txt "Open in your browser" "Im Browser öffnen")" "$F_AUS"
     for ip in $(ws_adressen); do printf '      https://%s:%s/#%s\n' "$ip" "$WEB_PORT" "$code"; done
-    printf '\n    Gültig bis %s Uhr, wenn der Link nicht benutzt wird. Jeder Klick verlängert um %s Minuten.\n' \
-        "$(date -d "+$WEB_MINUTEN minutes" +%H:%M 2>/dev/null || date -v "+${WEB_MINUTEN}M" +%H:%M)" "$WEB_MINUTEN"
+    bis="$(date -d "+$WEB_MINUTEN minutes" +%H:%M 2>/dev/null || date -v "+${WEB_MINUTEN}M" +%H:%M)"
+    printf '\n    %s\n' "$(txt "Valid until $bis if the link is not used. Every click extends it by $WEB_MINUTEN minutes." \
+        "Gültig bis $bis Uhr, wenn der Link nicht benutzt wird. Jeder Klick verlängert um $WEB_MINUTEN Minuten.")"
     printf '\n    %sCode:%s %s\n' "$F_FETT" "$F_AUS" "$code"
-    printf '    Fingerabdruck des Zertifikats: %s\n\n' \
+    printf '    %s: %s\n\n' "$(txt "Fingerprint of the certificate" "Fingerabdruck des Zertifikats")" \
         "$(openssl x509 -in "$WS_DIR/cert.pem" -noout -fingerprint -sha256 | cut -d= -f2)"
-    hinweis "Der Browser warnt einmal, weil das Zertifikat selbst ausgestellt ist."
-    hinweis "Antwortet die Seite nicht, sperrt meist die Firewall des Anbieters Port $WEB_PORT."
-    hinweis "Abbrechen mit Strg+C. Eine schon laufende Installation läuft dann zu Ende."
+    hinweis "The browser warns once because the certificate is self-signed." "Der Browser warnt einmal, weil das Zertifikat selbst ausgestellt ist."
+    hinweis "If the page does not answer, the firewall of your provider usually blocks port $WEB_PORT." "Antwortet die Seite nicht, sperrt meist die Firewall des Anbieters Port $WEB_PORT."
+    hinweis "Cancel with Ctrl+C. An installation that is already running will finish." "Abbrechen mit Strg+C. Eine schon laufende Installation läuft dann zu Ende."
 
     # wait endet auch bei einem Signal; erst weiter, wenn der Server wirklich weg ist
     while kill -0 "$pid" 2>/dev/null; do wait "$pid" 2>/dev/null || true; done
     local beendet=0
     [ -f "$WS_DIR/stop" ] && beendet=1
     if [ -f "$WS_DIR/exit" ] && install -m 0600 "$WS_DIR/install.log" /var/log/sernuvio-setup.log 2>/dev/null; then
-        hinweis "Protokoll der Einrichtung: /var/log/sernuvio-setup.log"
+        hinweis "Log of the setup: /var/log/sernuvio-setup.log" "Protokoll der Einrichtung: /var/log/sernuvio-setup.log"
     fi
     ws_aufraeumen
     trap - EXIT
     if [ "$beendet" -eq 1 ]; then
-        ok "Beendet, Port $WEB_PORT ist wieder zu."
+        ok "Finished, port $WEB_PORT is closed again." "Beendet, Port $WEB_PORT ist wieder zu."
     else
-        hinweis "Die Zeit ist abgelaufen oder es wurde abgebrochen. Port $WEB_PORT ist wieder zu. Neuer Link: sudo ./install.sh --web"
+        hinweis "The time is up or it was cancelled. Port $WEB_PORT is closed again. New link: sudo ./install.sh --web" "Die Zeit ist abgelaufen oder es wurde abgebrochen. Port $WEB_PORT ist wieder zu. Neuer Link: sudo ./install.sh --web"
     fi
 }

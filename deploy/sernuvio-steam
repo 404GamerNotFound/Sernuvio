@@ -589,6 +589,12 @@ function files(int $id, array $r): never
 
 // --- Einrichten ------------------------------------------------------------
 
+/** Ausgabe auf Englisch oder Deutsch, wie in install.sh gewählt. */
+function txt(string $en, string $de): string
+{
+    return str_starts_with(getenv('SERNUVIO_LANG') ?: (string) @file_get_contents('/etc/sernuvio/language'), 'de') ? $de : $en;
+}
+
 function setup(): never
 {
     $stopp = static function (string $text): never {
@@ -596,9 +602,9 @@ function setup(): never
         exit(1);
     };
     if (command(['apt-get']) === [] || (ROOT === '' && php_uname('m') !== 'x86_64')) {
-        $stopp('Steam-Spieleserver gibt es nur unter Debian und Ubuntu auf Prozessoren mit x86-64.');
+        $stopp(txt('Steam game servers only work on Debian and Ubuntu with x86-64 processors.', 'Steam-Spieleserver gibt es nur unter Debian und Ubuntu auf Prozessoren mit x86-64.'));
     }
-    echo "Pakete werden installiert.\n";
+    echo txt('Installing packages.', 'Pakete werden installiert.'), "\n";
     run(['apt-get', 'update', '-q']);
     // SteamCMD ist ein 32-Bit-Programm
     [$code, $text] = run(['apt-get', 'install', '-y', '-q', 'lib32gcc-s1', 'lib32stdc++6', 'ca-certificates', 'curl', 'tar']);
@@ -607,25 +613,25 @@ function setup(): never
     }
     // Bibliotheken einzelner Spiele. Fehlt eine in den Paketquellen, laufen die anderen Spiele trotzdem
     foreach (['lib32z1', 'libatomic1', 'libpulse0', 'libsdl2-2.0-0', 'libcurl4', 'lib32tinfo6'] as $paket) {
-        ok('apt-get', 'install', '-y', '-q', $paket) || print("Nicht verfügbar: $paket\n");
+        ok('apt-get', 'install', '-y', '-q', $paket) || print(txt('Not available: ', 'Nicht verfügbar: ') . $paket . "\n");
     }
     foreach ([ROOT . '/var/lib/sernuvio' => 0755, STATE => 0700, DATA => 0755] as $ordner => $rechte) {
         if (!is_dir($ordner) && !mkdir($ordner, $rechte, true)) {
-            $stopp('Ordner fehlt: ' . $ordner);
+            $stopp(txt('Missing folder: ', 'Ordner fehlt: ') . $ordner);
         }
     }
     chmod(DATA, 0755);
-    echo "SteamCMD wird von Valve geladen.\n";
+    echo txt('Downloading SteamCMD from Valve.', 'SteamCMD wird von Valve geladen.'), "\n";
     $neu = ARCHIVE . '.neu';
     [$code, $text] = run(['curl', '-fsS', '--proto', '=https', '--max-time', '120', '--max-filesize', '104857600', '-o', $neu, STEAMCMD_URL]);
     if ($code !== 0 || !str_contains(run(['tar', '-tzf', $neu])[1], 'steamcmd.sh')) {
         @unlink($neu);
-        $stopp("SteamCMD ließ sich nicht laden.\n" . $text);
+        $stopp(txt('SteamCMD could not be downloaded.', 'SteamCMD ließ sich nicht laden.') . "\n" . $text);
     }
     chmod($neu, 0644);
     rename($neu, ARCHIVE);
     put(SETTINGS, "; Steam-Spieleserver. Gehört root; das Panel kann hier nichts ändern.\nenabled = 1\n", 0644);
-    echo "Fertig. Server legst du im Panel unter „Spieleserver“ → „Steam“ an.\n";
+    echo txt('Done. Create servers in the panel under “Game servers” → “Steam”.', 'Fertig. Server legst du im Panel unter „Spieleserver“ → „Steam“ an.'), "\n";
     exit(0);
 }
 

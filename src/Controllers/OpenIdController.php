@@ -91,7 +91,7 @@ final class OpenIdController
 
         $repository = new WebsiteLoginRepository();
         $client = $repository->findByClientId($anfrage['client_id']);
-        $user = Auth::user();
+        $user = Auth::real(); // Nie das Konto, in dem gerade gearbeitet wird: Mit „nur ansehen“ käme man sonst als dessen Besitzer in die Webseite
         if ($client === null || $user === null) {
             $this->page('error');
 
@@ -129,7 +129,7 @@ final class OpenIdController
 
         $repository = new WebsiteLoginRepository();
         $client = $repository->findByClientId((string) $anfrage['client_id']);
-        $user = Auth::user();
+        $user = Auth::real(); // Nie das Konto, in dem gerade gearbeitet wird: Mit „nur ansehen“ käme man sonst als dessen Besitzer in die Webseite
 
         if ($client === null || $user === null || !WebsiteLogin::canIssue()
             || !WebsiteLogin::isValidChallenge((string) $anfrage['challenge'])
@@ -202,7 +202,7 @@ final class OpenIdController
         }
 
         $user = (new UserRepository())->find((int) $eintrag['user_id']);
-        if ($user === null || (int) $user['session_version'] !== (int) $eintrag['user_version']) {
+        if ($user === null || $user['suspended_at'] !== null || (int) $user['session_version'] !== (int) $eintrag['user_version']) {
             $this->json(['error' => 'invalid_grant'], 400);
 
             return;
@@ -273,7 +273,7 @@ final class OpenIdController
         $eintrag = $repository->findToken(WebsiteLogin::hashToken($merkmal));
         $user = $eintrag === null ? null : (new UserRepository())->find((int) $eintrag['user_id']);
 
-        if ($eintrag === null || $user === null || (int) $eintrag['enabled'] !== 1
+        if ($eintrag === null || $user === null || $user['suspended_at'] !== null || (int) $eintrag['enabled'] !== 1
             || (int) $user['session_version'] !== (int) $eintrag['user_version']) {
             header('WWW-Authenticate: Bearer realm="Sernuvio", error="invalid_token"');
             $this->json(['error' => 'invalid_token'], 401);

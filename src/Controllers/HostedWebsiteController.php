@@ -8,6 +8,7 @@ use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\ClusterHosting;
 use Sernuvio\Core\CmsInstaller;
+use Sernuvio\Core\CustomerAccess;
 use Sernuvio\Core\Database;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\HostedDatabases;
@@ -50,8 +51,9 @@ final class HostedWebsiteController
      * Der Aufrufer hält ClusterHosting::lock().
      *
      * @param array<string, mixed> $owner
+     * @param bool $ordered Den Namen hat ein Kunde bestellt (API, WHMCS), auch wenn ein Administrator den Auftrag schickt
      */
-    public static function reserve(string $name, string $domain, array $owner, ?array $wordpress = null): int
+    public static function reserve(string $name, string $domain, array $owner, ?array $wordpress = null, bool $ordered = false): int
     {
         // WebsiteController holds the account/website placement lock.
         $owner = (new UserRepository())->find((int) ($owner['id'] ?? 0));
@@ -79,7 +81,7 @@ final class HostedWebsiteController
             throw new RuntimeException($limit);
         }
         HostedSite::assertDomainAvailable($domain);
-        self::assertParent($domain, (int) $owner['id']);
+        Auth::isAdmin() && !$ordered || self::assertOwn($domain, (int) $owner['id']);
         $key = bin2hex(random_bytes(32));
         $capabilities = $placement > 0
             ? ClusterHosting::request(['hosting_server_id' => $placement, 'hosting_key' => $key],
@@ -117,13 +119,17 @@ final class HostedWebsiteController
         return $id;
     }
 
-    /** Eine Unterdomain gehört dem, dem die Domain darüber gehört. */
-    private static function assertParent(string $domain, int $ownerId): void
+    /** Eine Unterdomain gehört dem, dem die Domain darüber gehört, E-Mail und DNS-Zone dem, der sie schon hat. */
+    public static function assertOwn(string $domain, int $ownerId): void
     {
         $namen = new OwnershipRepository();
         $eltern = Subdomains::closestParent($domain, $namen->websiteNames(null));
-        if (!Auth::isAdmin() && $eltern !== null && !in_array($eltern, $namen->domainsOf($ownerId), true)) {
+        if ($eltern !== null && !in_array($eltern, $namen->domainsOf($ownerId), true)) {
             throw new RuntimeException(t('hosting.parent_taken', ['domain' => $eltern]));
+        }
+        $problem = CustomerAccess::nameProblem($domain, $ownerId);
+        if ($problem !== null) {
+            throw new RuntimeException($problem);
         }
     }
 
@@ -141,7 +147,7 @@ final class HostedWebsiteController
         $alias = Input::text('alias') === '1';
         $cmsLock = CmsInstaller::lockWebsite($id);
         try {
-            self::assertParent($neu, (int) ($site['owner_id'] ?? 0));
+            Auth::isAdmin() || self::assertOwn($neu, (int) ($site['owner_id'] ?? 0));
             if ($site['hosting_server_id'] === null) {
                 $hinweise = WebsiteRename::run($site, $neu, $alias);
             } else {
@@ -153,6 +159,7 @@ final class HostedWebsiteController
                 $zeile = WebsiteRename::renamed($site, $neu, $alias);
                 (new WebsiteRepository())->rename($id, $zeile);
             }
+            (new OwnershipRepository())->keepNames($site);
             unset($_SESSION['website_nav']);
             AuditLog::record('website_renamed', (string) $site['domain'], $neu);
             Flash::set('success', t('rename.done', ['domain' => $neu]));

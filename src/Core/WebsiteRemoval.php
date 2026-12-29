@@ -6,6 +6,7 @@ namespace Sernuvio\Core;
 use Sernuvio\Repositories\DatabaseRepository;
 use Sernuvio\Repositories\GitRepository;
 use Sernuvio\Repositories\NotificationRepository;
+use Sernuvio\Repositories\OwnershipRepository;
 use Sernuvio\Repositories\WebsiteRepository;
 use RuntimeException;
 use Throwable;
@@ -115,6 +116,7 @@ final class WebsiteRemoval
 
         // Jeder Schritt für sich: Eine abgeschaltete Funktion darf die übrigen nicht aufhalten
         foreach ([
+            static fn () => (new OwnershipRepository())->keepNames($site),
             static fn () => (new ScreenshotManager())->forget($id),
             static fn () => (new BackupManager())->removeAll($id),
             static fn () => (new QuotaManager())->forget($id),

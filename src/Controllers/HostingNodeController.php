@@ -595,7 +595,7 @@ final class HostingNodeController
                 foreach (['smart', 'minor', 'salts', 'activate', 'auto'] as $schalter) {
                     $extra[$schalter] = ($input[$schalter] ?? false) === true;
                 }
-                foreach (['from' => 20, 'to' => 20, 'snapshot' => 20, 'user' => 60] as $feld => $laenge) {
+                foreach (['from' => 253, 'to' => 253, 'snapshot' => 20, 'user' => 60] as $feld => $laenge) {
                     $extra[$feld] = $this->text($input, $feld, $laenge);
                 }
             } else {

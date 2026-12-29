@@ -26,18 +26,19 @@ use Sernuvio\Core\GitManager;
 use Sernuvio\Core\Hosting;
 use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Repositories\WebsiteRepository;
+use Sernuvio\Core\Translator;
 
 App::init(dirname(__DIR__));
 
 $trocken = in_array('--dry-run', $argv, true);
 $gruppe = Hosting::webGroup();
 
-echo 'Sernuvio ' . App::config('version', '') . " — Dateien der Webseiten freigeben\n";
-echo "Gruppe: " . ($gruppe === '' ? '(keine)' : $gruppe)
-    . sprintf(", Verzeichnisse %04o, Dateien %04o\n", Hosting::dirMode(), Hosting::fileMode());
+echo 'Sernuvio ' . App::config('version', '') . Translator::cli(': sharing the files of the websites', ' — Dateien der Webseiten freigeben') . "\n";
+echo Translator::cli('Group: ', 'Gruppe: ') . ($gruppe === '' ? Translator::cli('(none)', '(keine)') : $gruppe)
+    . sprintf(Translator::cli(', folders %04o, files %04o', ', Verzeichnisse %04o, Dateien %04o') . "\n", Hosting::dirMode(), Hosting::fileMode());
 
 if ($gruppe === '') {
-    echo "hosting.web_group ist leer — nichts zu tun.\n";
+    echo Translator::cli('hosting.web_group is empty, nothing to do.', 'hosting.web_group ist leer — nichts zu tun.') . "\n";
     exit(0);
 }
 
@@ -88,31 +89,31 @@ foreach ($webseiten as $webseite) {
         $wem = $eigner($pfad);
 
         if ($wem !== null && !in_array($wem, $erlaubt, true)) {
-            printf("  übersprungen  %-40s gehört %s\n", $pfad, $wem);
+            printf(Translator::cli('  skipped     %-40s belongs to %s', '  übersprungen  %-40s gehört %s') . "\n", $pfad, $wem);
             $uebersprungen++;
             continue;
         }
 
         if ($trocken) {
-            printf("  anstehend     %s\n", $pfad);
+            printf(Translator::cli('  pending     %s', '  anstehend     %s') . "\n", $pfad);
             continue;
         }
 
         if (Hosting::shareTree($pfad)) {
-            printf("  freigegeben   %s\n", $pfad);
+            printf(Translator::cli('  shared      %s', '  freigegeben   %s') . "\n", $pfad);
             $gemacht++;
         } else {
-            printf("  unvollständig %s (einzelne Dateien gehören einem anderen Benutzer)\n", $pfad);
+            printf(Translator::cli('  incomplete  %s (some files belong to another user)', '  unvollständig %s (einzelne Dateien gehören einem anderen Benutzer)') . "\n", $pfad);
             $gemacht++;
         }
     }
 }
 
 printf(
-    "\n%d Webseite(n), %d Verzeichnis(se) %s, %d übersprungen.\n",
+    "\n" . Translator::cli('%d website(s), %d folder(s) %s, %d skipped.', '%d Webseite(n), %d Verzeichnis(se) %s, %d übersprungen.') . "\n",
     count($webseiten),
     $gemacht,
-    $trocken ? 'anstehend' : 'bearbeitet',
+    $trocken ? Translator::cli('pending', 'anstehend') : Translator::cli('processed', 'bearbeitet'),
     $uebersprungen
 );
 

@@ -1493,6 +1493,12 @@ function say(string $text): void
     fwrite(STDOUT, $text . "\n");
 }
 
+/** Ausgabe auf Englisch oder Deutsch, wie in install.sh gewählt. */
+function txt(string $en, string $de): string
+{
+    return str_starts_with(getenv('SERNUVIO_LANG') ?: (string) @file_get_contents('/etc/sernuvio/language'), 'de') ? $de : $en;
+}
+
 function setup(int $size): never
 {
     $stopp = static function (string $text): never {
@@ -1500,36 +1506,36 @@ function setup(int $size): never
         exit(1);
     };
     if (command(['apt-get']) === []) {
-        $stopp('Das geht nur unter Debian ab 13 und Ubuntu ab 24.04.');
+        $stopp(txt('This only works on Debian 13 or newer and Ubuntu 24.04 or newer.', 'Das geht nur unter Debian ab 13 und Ubuntu ab 24.04.'));
     }
     if (file_exists(ROOT . '/run/systemd/container')) {
-        $stopp('Dieser Server ist selbst ein Container. Darin lassen sich keine Maschinen betreiben.');
+        $stopp(txt('This server is a container itself. It cannot run machines.', 'Dieser Server ist selbst ein Container. Darin lassen sich keine Maschinen betreiben.'));
     }
     if (command(['incus']) === []) {
         run(['apt-get', 'update', '-q']);
         if (preg_match('/Candidate: \d/', run(['apt-cache', 'policy', 'incus'])[1]) !== 1) {
-            $stopp('Die Paketquellen dieses Servers kennen Incus nicht. Nötig ist Debian ab 13 oder Ubuntu ab 24.04.');
+            $stopp(txt('The package sources of this server do not offer Incus. Debian 13 or Ubuntu 24.04 or newer is required.', 'Die Paketquellen dieses Servers kennen Incus nicht. Nötig ist Debian ab 13 oder Ubuntu ab 24.04.'));
         }
     }
-    say('Pakete werden installiert.');
+    say(txt('Installing packages.', 'Pakete werden installiert.'));
     [$code, $text] = run(['apt-get', 'install', '-y', '-q', 'incus', ...vmPackages(), 'lvm2', 'thin-provisioning-tools', 'iptables', 'dnsmasq-base']);
     if ($code !== 0) {
         $stopp(substr($text, -2000));
     }
     foreach ([ROOT . '/var/lib/sernuvio' => 0755, STATE => 0700, STATE . '/client' => 0700] as $ordner => $rechte) {
         if (!is_dir($ordner) && !mkdir($ordner, $rechte, true)) {
-            $stopp('Ordner fehlt: ' . $ordner);
+            $stopp(txt('Missing folder: ', 'Ordner fehlt: ') . $ordner);
         }
     }
     ok('systemctl', 'enable', '--now', 'incus.socket');
     ok('systemctl', 'enable', '--now', 'incus.service');
     [$code, $text] = run(['incus', 'admin', 'waitready', '--timeout=120']);
     if ($code !== 0) {
-        $stopp("Incus antwortet nicht. Näheres: journalctl -u incus\n" . $text);
+        $stopp(txt('Incus does not answer. Details: journalctl -u incus', 'Incus antwortet nicht. Näheres: journalctl -u incus') . "\n" . $text);
     }
     if (!file_exists(ROOT . '/dev/kvm')) {
         ok('modprobe', 'kvm_intel') || ok('modprobe', 'kvm_amd');
-        say(file_exists(ROOT . '/dev/kvm') ? 'KVM ist eingeschaltet.' : 'Dieser Server unterstützt keine virtuellen Maschinen (/dev/kvm fehlt). Container funktionieren trotzdem.');
+        say(file_exists(ROOT . '/dev/kvm') ? txt('KVM is switched on.', 'KVM ist eingeschaltet.') : txt('This server does not support virtual machines (/dev/kvm is missing). Containers work anyway.', 'Dieser Server unterstützt keine virtuellen Maschinen (/dev/kvm fehlt). Container funktionieren trotzdem.'));
     }
 
     $ini = settings();
@@ -1537,12 +1543,12 @@ function setup(int $size): never
         $frei = freeGb();
         $size = $size > 0 ? $size : (int) floor($frei * .6);
         if ($size < 10 || $size > $frei - 5) {
-            $stopp('Zu wenig Platz: ' . $frei . ' GB sind frei. Nötig sind mindestens 10 GB für die Maschinen, und 5 GB müssen übrig bleiben.');
+            $stopp(txt('Not enough space: ' . $frei . ' GB are free. The machines need at least 10 GB, and 5 GB have to remain.', 'Zu wenig Platz: ' . $frei . ' GB sind frei. Nötig sind mindestens 10 GB für die Maschinen, und 5 GB müssen übrig bleiben.'));
         }
-        say('Speicher wird angelegt: ' . $size . ' GB.');
+        say(txt('Creating the storage: ', 'Speicher wird angelegt: ') . $size . ' GB.');
         [$code, $text] = run(['incus', 'storage', 'create', POOL, 'lvm', 'size=' . $size . 'GiB']);
         if ($code !== 0) {
-            $stopp("Der Speicher ließ sich nicht anlegen.\n" . $text);
+            $stopp(txt('The storage could not be created.', 'Der Speicher ließ sich nicht anlegen.') . "\n" . $text);
         }
         $ini['pool_gb'] = (string) $size;
     }
@@ -1551,12 +1557,12 @@ function setup(int $size): never
         $frei = array_values(array_filter(SUBNETS, static fn (string $n): bool => !str_contains($routen, $n . '.')
             && !str_contains($routen, explode('.', $n)[0] . '.' . explode('.', $n)[1] . '.0.0/16')));
         if ($frei === []) {
-            $stopp('Kein freies Netz für die Maschinen gefunden.');
+            $stopp(txt('No free network found for the machines.', 'Kein freies Netz für die Maschinen gefunden.'));
         }
         [$code, $text] = run(['incus', 'network', 'create', BRIDGE, '--type=bridge', 'ipv4.address=' . $frei[0] . '.1/24', 'ipv4.nat=true', 'ipv6.address=none',
             'ipv4.dhcp.ranges=' . $frei[0] . '.250-' . $frei[0] . '.254']);
         if ($code !== 0) {
-            $stopp("Das Netz ließ sich nicht anlegen.\n" . $text);
+            $stopp(txt('The network could not be created.', 'Das Netz ließ sich nicht anlegen.') . "\n" . $text);
         }
         $ini['subnet'] = $frei[0];
     }
@@ -1578,10 +1584,10 @@ function setup(int $size): never
     ok('systemctl', 'daemon-reload');
     ok('systemctl', 'enable', 'sernuvio-vm-net.service');
     if (!applyNet()) {
-        $stopp('Die Regeln für das Netz ließen sich nicht setzen.');
+        $stopp(txt('The rules for the network could not be set.', 'Die Regeln für das Netz ließen sich nicht setzen.'));
     }
     syncForwards();
-    say('Fertig. Maschinen legst du im Panel unter „Virtuelle Maschinen“ an.');
+    say(txt('Done. Create machines in the panel under “Virtual machines”.', 'Fertig. Maschinen legst du im Panel unter „Virtuelle Maschinen“ an.'));
     exit(0);
 }
 
@@ -1623,19 +1629,19 @@ if ($argc > 1) {
     }
     if ($argc === 2 && preg_match('/^--iso=(\/.+)$/D', $argv[1], $m) === 1) {
         if (settings() === [] || !is_file($m[1])) {
-            fwrite(STDERR, "Die Datei fehlt, oder virtuelle Maschinen sind noch nicht eingerichtet.\n");
+            fwrite(STDERR, txt('The file is missing, or virtual machines are not set up yet.', 'Die Datei fehlt, oder virtuelle Maschinen sind noch nicht eingerichtet.') . "\n");
             exit(1);
         }
-        say('Die Datei wird kopiert.');
+        say(txt('Copying the file.', 'Die Datei wird kopiert.'));
         isoFolder();
         if (!copy($m[1], ISOS . '/upload.iso')) {
-            fwrite(STDERR, "Die Datei ließ sich nicht kopieren.\n");
+            fwrite(STDERR, txt('The file could not be copied.', 'Die Datei ließ sich nicht kopieren.') . "\n");
             exit(1);
         }
         saveWindowsJob('running', 'prepare');
         prepareWindows();
         $j = windowsJob();
-        say($j['state'] === 'done' ? 'Fertig. Windows Server steht im Panel zur Auswahl.' : 'Gescheitert: ' . $j['error']);
+        say($j['state'] === 'done' ? txt('Done. Windows Server can now be chosen in the panel.', 'Fertig. Windows Server steht im Panel zur Auswahl.') : txt('Failed: ', 'Gescheitert: ') . $j['error']);
         exit($j['state'] === 'done' ? 0 : 1);
     }
     if ($argc === 3 && $argv[1] === '--job' && preg_match('/^sv\d{1,9}$/D', $argv[2]) === 1) {

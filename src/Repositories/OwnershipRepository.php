@@ -95,6 +95,30 @@ final class OwnershipRepository extends Repository
         $this->execute('INSERT OR REPLACE INTO dns_zones (zone, owner_id) VALUES (?, ?)', [$zone, $ownerId]);
     }
 
+    /** Mail-Domain dieses Namens: null, wenn es keine gibt, sonst ihr letzter Besitzer (0 = unbekannt). */
+    public function mailOwner(string $domain): ?int
+    {
+        $zeile = $this->fetchOne('SELECT owner_id FROM mail_domains WHERE domain = ?', [$domain]);
+
+        return $zeile === null ? null : (int) $zeile['owner_id'];
+    }
+
+    /**
+     * Die Webseite verschwindet oder heißt künftig anders, ihre E-Mail und DNS-Zone bleiben. Merken, wem sie gehören: Sonst
+     * bekäme sie, wer als Nächster eine Webseite dieses Namens anlegt.
+     *
+     * @param array<string, mixed> $site
+     */
+    public function keepNames(array $site): void
+    {
+        $besitzer = (int) ($site['owner_id'] ?? 0);
+        $domain = strtolower((string) $site['domain']);
+        foreach ([$domain, ...Hosting::parseAliases((string) ($site['aliases'] ?? ''), $domain)] as $name) {
+            $this->execute('UPDATE mail_domains SET owner_id = ? WHERE domain = ?', [$besitzer ?: null, $name]);
+            $besitzer > 0 && $this->execute('UPDATE dns_zones SET owner_id = ? WHERE zone = ? AND owner_id = 0', [$besitzer, $name . '.']);
+        }
+    }
+
     public function deleteZoneOwner(string $zone): void
     {
         $this->execute('DELETE FROM dns_zones WHERE zone = ?', [$zone]);

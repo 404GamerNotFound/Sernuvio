@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 use Sernuvio\Core\App;
 use Sernuvio\Core\SetupServer;
+use Sernuvio\Core\Translator;
 
 $root = dirname(__DIR__);
 spl_autoload_register(static function (string $class) use ($root): void {
@@ -37,7 +38,7 @@ $ordner = rtrim((string) ($argv[1] ?? ''), '/');
 $port = (int) ($argv[2] ?? 0);
 $stat = $ordner === '' ? false : @lstat($ordner);
 if ($port < 1 || $port > 65535 || $stat === false || ($stat['mode'] & 0170777) !== 0040700 || $stat['uid'] !== getmyuid_real()) {
-    fwrite(STDERR, "Bitte sudo ./install.sh --web benutzen.\n");
+    fwrite(STDERR, Translator::cli('Please use sudo ./install.sh --web.', 'Bitte sudo ./install.sh --web benutzen.') . "\n");
     exit(1);
 }
 

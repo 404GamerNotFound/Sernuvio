@@ -11,4 +11,7 @@ namespace Sernuvio\Core;
 final class Version
 {
     public const NUMBER = '0.15.0';
+
+    /** Steht neben der Version. Leer, sobald Sernuvio keine Beta mehr ist. */
+    public const STAGE = 'Beta';
 }
