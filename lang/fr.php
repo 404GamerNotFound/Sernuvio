@@ -4632,6 +4632,8 @@ return [
     'msg.das_zielverzeichnis_liegt_ausserhalb_des_o' => 'Le répertoire cible se trouve en dehors du dossier du site web : :v1',
     'msg.den_branch_gibt_es_im_klon_nicht_bitte_neu' => 'La branche « :v1 » n\'existe pas dans le clone. Récupérez-la à nouveau.',
     'msg.im_repository_geloeschte_datei_en_im_ziel' => ":v1 fichier(s) supprimé(s) dans le dépôt retiré(s) de la cible.\n",
+    'msg.git_ordner_ausgelassen' => "Ignoré : :v1. Le site web a verrouillé ces dossiers pour lui-même et rien n'y a changé dans le dépôt.",
+    'msg.git_ordner_gesperrt' => "Le panneau ne peut pas écrire dans ces dossiers : :v1. Transférez leurs fichiers à la main ou modifiez les droits des dossiers.",
     'msg.hinweis_nicht_alle_dateien_liessen_sich_d' => ":v1\nRemarque : tous les fichiers n'ont pas pu être attribués au groupe du serveur web.",
     'msg.veroeffentlicht_nach' => 'Publié : :v1 vers :v2',
     'msg.veroeffentlicht_nach_2' => ":v1\nPublié : :v2 vers :v3",

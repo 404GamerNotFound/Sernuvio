@@ -417,6 +417,56 @@ pruefe('Git: Verknüpfung als Ziel, Klon im storage', static function () use ($t
     unlink($root . '/ziel');
 });
 
+pruefe('Git: Ordner, den die Webseite für sich gesperrt hat', static function () use ($tmp, $root, $website): void {
+    $quelle = $tmp . '/quelle2';
+    $git = 'git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main ';
+    $manager = new GitManager();
+    $dir = $manager->repoDir($website);
+    $lauf = static function (string $befehl) use ($quelle, $git): void {
+        exec("cd $quelle && ($befehl) && {$git}add -A && {$git}commit -qm x 2>&1", $aus, $code);
+        gleich(0, $code, implode(' ', $aus));
+    };
+    $holen = static fn (): string => (string) shell_exec('git -C ' . escapeshellarg($dir) . " fetch -q --force $quelle main:main 2>&1");
+    mkdir($quelle);
+    exec("cd $quelle && {$git}init -q");
+    $lauf('mkdir -p ablage/tief zzz && touch ablage/.gitkeep ablage/tief/x && echo eins > zzz/a.txt');
+    $holen();
+    $repo = ['id' => 1, 'branch' => 'main', 'target_path' => '', 'last_commit' => '', 'cloned_at' => 'x'];
+    $eins = $manager->deploy($repo, $website);
+    gleich(0, $eins['code'], $eins['output']);
+    file_put_contents($root . '/ablage/schluessel', 'GEHEIM');
+    foreach ([0000, 0500] as $modus) {
+        chmod($root . '/ablage', $modus);
+        try {
+            $lauf("echo $modus > zzz/a.txt");
+            $holen();
+            $zwei = $manager->deploy(['last_commit' => $eins['commit']] + $repo, $website);
+            gleich(0, $zwei['code'], $zwei['output']);
+            wahr($zwei['commit'] !== '' && $zwei['commit'] !== $eins['commit'], 'neuer Stand gemerkt');
+            wahr(str_contains($zwei['output'], 'ablage') && !str_contains($zwei['output'], 'tief'), 'ausgelassener Ordner steht im Protokoll: ' . $zwei['output']);
+            gleich("$modus\n", file_get_contents($root . '/zzz/a.txt'), 'der Rest kommt an');
+            clearstatcache();
+            gleich($modus === 0 ? 0 : 0770, fileperms($root . '/ablage') & 0777, 'nicht betretbar bleibt gesperrt; eigene Ordner bekommt die Gruppe');
+        } finally {
+            chmod($root . '/ablage', 0700);
+        }
+    }
+    // Ändert sich darin etwas, darf es nicht als veröffentlicht gelten
+    chmod($root . '/ablage', 0000);
+    try {
+        $lauf('echo neu > ablage/neu.txt && echo drei > zzz/a.txt');
+        $holen();
+        $drei = $manager->deploy(['last_commit' => $zwei['commit']] + $repo, $website);
+        wahr($drei['code'] !== 0 && $drei['commit'] === '' && str_contains($drei['output'], t('msg.git_ordner_gesperrt', ['v1' => 'ablage'])), 'gescheitert mit Grund: ' . $drei['output']);
+    } finally {
+        chmod($root . '/ablage', 0700);
+    }
+    gleich('GEHEIM', file_get_contents($root . '/ablage/schluessel'), 'Inhalt unberührt');
+    $vier = $manager->deploy(['last_commit' => $zwei['commit']] + $repo, $website);
+    gleich([0, "neu\n"], [$vier['code'], file_get_contents($root . '/ablage/neu.txt')], 'nach dem Freigeben');
+    exec('rm -rf ' . escapeshellarg($root . '/ablage') . ' ' . escapeshellarg($root . '/zzz'));
+});
+
 pruefe('Sicherung einspielen folgt keiner Verknüpfung', static function () use ($tmp, $root, $panel, $geheim): void {
     $arbeit = $tmp . '/restore';
     mkdir($arbeit . '/httpdocs/sub', 0755, true);

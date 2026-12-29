@@ -4820,6 +4820,8 @@ return [
     'msg.das_zielverzeichnis_liegt_ausserhalb_des_o' => 'The target directory is outside the website\'s folder: :v1',
     'msg.den_branch_gibt_es_im_klon_nicht_bitte_neu' => 'The branch ":v1" does not exist in the clone. Please fetch again.',
     'msg.im_repository_geloeschte_datei_en_im_ziel' => ":v1 file(s) deleted in the repository removed from the target.\n",
+    'msg.git_ordner_ausgelassen' => "Skipped: :v1. The website has locked these folders for itself, and nothing in them has changed in the repository.",
+    'msg.git_ordner_gesperrt' => "The panel may not write to these folders: :v1. Transfer the files in them by hand or change the permissions of the folders.",
     'msg.hinweis_nicht_alle_dateien_liessen_sich_d' => ":v1\nNote: Not all files could be handed over to the web server group.",
     'msg.veroeffentlicht_nach' => 'Published: :v1 to :v2',
     'msg.veroeffentlicht_nach_2' => ":v1\nPublished: :v2 to :v3",

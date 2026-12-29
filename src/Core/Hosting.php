@@ -184,6 +184,11 @@ final class Hosting
                     return;
                 }
                 if (is_dir('./' . $name)) {
+                    // Von der Webseite gesperrt, etwa mit 0700: auslassen statt alles Weitere abzubrechen
+                    if (!is_executable('./' . $name)) {
+                        $ok = false;
+                        continue;
+                    }
                     SafeFiles::at('./' . $name, $wurzel, static fn () => $durchgang(false));
                     continue;
                 }

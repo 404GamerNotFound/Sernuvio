@@ -2209,6 +2209,10 @@ neuen Commit gelesen und genau diese Pfade werden im Ziel entfernt. Dateien, die
 standen — Uploads, `.env` — bleiben liegen. Jeder Pfad wird vor dem Löschen geprüft: relativ, ohne
 `..`, nach dem Auflösen noch im Ziel; symbolische Verweise werden gelöscht, nicht verfolgt.
 
+**Gesperrte Ordner:** Darf das Panel in einen Ordner nicht schreiben (die Webseite hält ihn etwa mit 0700 für sich), lässt `deploy()` ihn aus, wenn sich darin seit dem letzten
+veröffentlichten Commit nichts geändert hat (`lockedFolders()`). Bis 0.36 galt dann jede Veröffentlichung als gescheitert, obwohl der Rest ankam, und `last_commit` blieb stehen. Hat sich darin etwas geändert, scheitert sie
+weiterhin und nennt den Ordner. Rechte solcher Ordner nie von selbst lockern: Dort liegen oft Schlüssel.
+
 **Rechte**: alles läuft mit den Rechten des Webserver-Benutzers, wie der Dateimanager. Kein sudo,
 kein Helfer: Git braucht hier keine Sonderrechte. Der Arbeiter ist `bin/git-worker.php`, die
 Oberfläche startet ihn abgekoppelt; er lässt sich auch aus einem Cronjob aufrufen.

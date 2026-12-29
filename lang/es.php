@@ -4820,6 +4820,8 @@ return [
     'msg.das_zielverzeichnis_liegt_ausserhalb_des_o' => 'El directorio de destino está fuera de la carpeta del sitio web: :v1',
     'msg.den_branch_gibt_es_im_klon_nicht_bitte_neu' => 'La rama ":v1" no existe en el clon. Vuelve a descargarla.',
     'msg.im_repository_geloeschte_datei_en_im_ziel' => ":v1 archivo(s) borrado(s) en el repositorio eliminado(s) del destino.\n",
+    'msg.git_ordner_ausgelassen' => "Omitido: :v1. El sitio web ha bloqueado estas carpetas para sí mismo y en el repositorio no ha cambiado nada en ellas.",
+    'msg.git_ordner_gesperrt' => "El panel no puede escribir en estas carpetas: :v1. Transfiere sus archivos a mano o cambia los permisos de las carpetas.",
     'msg.hinweis_nicht_alle_dateien_liessen_sich_d' => ":v1\nNota: No todos los archivos se han podido asignar al grupo del servidor web.",
     'msg.veroeffentlicht_nach' => 'Publicado: :v1 en :v2',
     'msg.veroeffentlicht_nach_2' => ":v1\nPublicado: :v2 en :v3",

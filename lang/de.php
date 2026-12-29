@@ -4830,6 +4830,8 @@ return [
     'msg.das_zielverzeichnis_liegt_ausserhalb_des_o' => 'Das Zielverzeichnis liegt außerhalb des Ordners der Webseite: :v1',
     'msg.den_branch_gibt_es_im_klon_nicht_bitte_neu' => 'Den Branch ":v1" gibt es im Klon nicht. Bitte neu holen.',
     'msg.im_repository_geloeschte_datei_en_im_ziel' => ":v1 im Repository gelöschte Datei(en) im Ziel entfernt.\n",
+    'msg.git_ordner_ausgelassen' => "Ausgelassen: :v1. Diese Ordner hat die Webseite für sich gesperrt, und im Repository hat sich darin nichts geändert.",
+    'msg.git_ordner_gesperrt' => "Das Panel darf in diese Ordner nicht schreiben: :v1. Übertrage die Dateien darin von Hand oder ändere die Rechte der Ordner.",
     'msg.hinweis_nicht_alle_dateien_liessen_sich_d' => ":v1\nHinweis: Nicht alle Dateien ließen sich der Gruppe des Webservers übergeben.",
     'msg.veroeffentlicht_nach' => 'Veröffentlicht: :v1 nach :v2',
     'msg.veroeffentlicht_nach_2' => ":v1\nVeröffentlicht: :v2 nach :v3",

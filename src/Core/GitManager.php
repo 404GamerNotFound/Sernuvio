@@ -749,22 +749,33 @@ final class GitManager
         $docroot = rtrim((string) $website['document_root'], '/');
         $basis = $target === $docroot || str_starts_with($target, $docroot . '/') ? $docroot : $this->targetBase($website);
         $log = '';
+        $gesperrt = [];
         try {
             if (!is_dir($basis)) {
                 @mkdir($basis, 0755, true);
             }
             $wurzel = SafeFiles::root($basis);
             [$result, $geteilt] = SafeFiles::enter($wurzel, substr($target, strlen($basis)),
-                function (string $hier) use ($repository, $dir, $commit, $wurzel, &$log): array {
+                function (string $hier) use ($repository, $dir, $commit, $wurzel, &$log, &$gesperrt): array {
                     // Erst entfernen, was im Repository gelöscht wurde, dann schreiben.
                     $previous = (string) ($repository['last_commit'] ?? '');
                     if ($previous !== '' && $previous !== $commit && $this->hasCommit($dir, $previous)) {
                         $count = $this->removeFromTarget($hier, $this->removedPaths($dir, $previous, $commit));
                         $log = $count > 0 ? t('msg.im_repository_geloeschte_datei_en_im_ziel', ['v1' => $count]) : '';
                     }
+                    // Ordner, die die Webseite für sich gesperrt hat (etwa storage mit 0700): Hat sich dort seit dem letzten
+                    // Mal nichts geändert, gibt es nichts zu schreiben. Sonst gälte jede Veröffentlichung als gescheitert.
+                    $gesperrt = $this->lockedFolders($dir, $commit);
+                    $auslassen = $previous === '' || !$this->hasCommit($dir, $previous) ? []
+                        : array_values(array_filter($gesperrt, fn (string $o): bool => $this->unchanged($dir, $previous, $commit, $o)));
+                    $gesperrt = array_values(array_diff($gesperrt, $auslassen));
+                    if ($auslassen !== []) {
+                        $log .= ($log === '' ? '' : "\n") . t('msg.git_ordner_ausgelassen', ['v1' => implode(', ', $auslassen)]) . "\n";
+                    }
                     // Ohne eigenes Arbeitsverzeichnis erbt Git das gerade geprüfte
                     $result = $this->exec(
-                        array_merge($this->base(), ['--git-dir=' . $dir, '--work-tree=.', 'checkout', '--force', $commit, '--', '.']),
+                        array_merge($this->base(), ['--git-dir=' . $dir, '--work-tree=.', 'checkout', '--force', $commit, '--', '.'],
+                            array_map(static fn (string $o): string => ':(exclude,literal)' . $o, $auslassen)),
                         [],
                         null,
                         max(30, (int) App::config('git.job_timeout', 600))
@@ -780,6 +791,9 @@ final class GitManager
         }
 
         $output = $log . $this->scrub($result['output']);
+        if ($result['code'] !== 0 && $gesperrt !== []) {
+            $output = rtrim($output) . "\n" . t('msg.git_ordner_gesperrt', ['v1' => implode(', ', $gesperrt)]);
+        }
 
         if ($result['code'] === 0) {
             if (!$geteilt) {
@@ -820,6 +834,34 @@ final class GitManager
         } catch (RuntimeException $fehler) {
             return t('msg.composer_install_nicht_eingereiht', ['v1' => $fehler->getMessage()]);
         }
+    }
+
+    /**
+     * Ordner des Repositorys, in die das Panel im gerade betretenen Ziel nicht schreiben darf, jeweils der oberste.
+     *
+     * @return list<string>
+     */
+    private function lockedFolders(string $gitDir, string $commit): array
+    {
+        $result = $this->exec(array_merge($this->base(), ['--git-dir=' . $gitDir, 'ls-tree', '-r', '-d', '-z', '--name-only', $commit]), [], null, 60);
+        $aus = [];
+        foreach ($result['code'] === 0 ? explode("\0", $result['output']) : [] as $ordner) {
+            foreach ($aus as $oben) {
+                if (str_starts_with($ordner, $oben . '/')) {
+                    continue 2;
+                }
+            }
+            if ($ordner !== '' && !is_link('./' . $ordner) && is_dir('./' . $ordner) && !(is_executable('./' . $ordner) && is_writable('./' . $ordner))) {
+                $aus[] = $ordner;
+            }
+        }
+
+        return $aus;
+    }
+
+    private function unchanged(string $gitDir, string $from, string $to, string $folder): bool
+    {
+        return $this->exec(array_merge($this->base(), ['--git-dir=' . $gitDir, 'diff', '--quiet', $from, $to, '--', ':(literal)' . $folder]), [], null, 60)['code'] === 0;
     }
 
     /** Auflösen eines Refs in einen Commit. */
