@@ -1,4 +1,4 @@
-# Sernuvio
+# Sernuvio (Panel)
 
 **Beta – Im Test auf mehreren Systemen.** Es kann noch Fehler geben. Nimm zuerst einen Testserver und sichere deine Daten.
 
