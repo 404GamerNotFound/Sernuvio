@@ -842,6 +842,14 @@ pruefe('Sicherung: Mail-Domains einer Webseite', static function (): void {
 });
 
 // --- Wildcard-Zertifikate ---
+pruefe('Webseiten-Link: HTTPS nur bei lokal verwalteten Webseiten ohne SSL vermeiden', static function (): void {
+    $site = ['domain' => 'example.com', 'vhost_managed' => 1, 'ssl_enabled' => 0, 'hosting_server_id' => null];
+    $url = \Sernuvio\Core\Hosting::websiteUrl(...);
+    gleich('http://example.com', $url($site));
+    gleich('https://example.com', $url(array_replace($site, ['ssl_enabled' => 1])));
+    gleich('https://example.com', $url(array_replace($site, ['vhost_managed' => 0])));
+    gleich('https://example.com', $url(array_replace($site, ['hosting_server_id' => 2])));
+});
 pruefe('Zertifikate: Wildcard deckt genau eine Ebene', static function (): void {
     $z = ['example.com', '*.example.com'];
     wahr(\Sernuvio\Core\CertManager::nameCovered('www.example.com', $z), 'www');

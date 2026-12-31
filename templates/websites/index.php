@@ -1,6 +1,7 @@
 <?php
 use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Core\Auth;
+use Sernuvio\Core\Hosting;
 use Sernuvio\Core\View;
 ?>
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
@@ -117,7 +118,7 @@ use Sernuvio\Core\View;
                             <?= icon('settings') ?><span><?= e(t('websites.manage')) ?></span>
                         </a>
                         <a class="btn btn-sm sv-chip d-inline-flex align-items-center gap-1"
-                           href="https://<?= e($website['domain']) ?>" target="_blank" rel="noopener noreferrer">
+                           href="<?= e(Hosting::websiteUrl($website)) ?>" target="_blank" rel="noopener noreferrer">
                             <?= icon('external') ?><span><?= e(t('websites.open')) ?></span>
                         </a>
                     </div>

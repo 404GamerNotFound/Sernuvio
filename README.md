@@ -9,6 +9,9 @@ Let's-Encrypt-Zertifikate und bringt einen Dateimanager mit.
 
 Die Oberfläche gibt es auf Deutsch, Englisch, Spanisch und Französisch, in hell und dunkel.
 
+Für eine öffentliche Vorschau gibt es eine [isolierte Demo](docs/demo.md), die ohne Anmeldung
+mit Beispieldaten läuft und Aktionen nur simuliert. Sie lässt sich per CLI ein- und ausschalten.
+
 Projektdetails, Konventionen und der aktuelle Stand stehen in [AGENTS.md](AGENTS.md).
 
 ## Voraussetzungen

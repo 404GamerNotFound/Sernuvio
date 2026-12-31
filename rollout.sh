@@ -39,7 +39,7 @@ build() {
     (
         cd "$root"
         find bin database deploy lang public resources src templates -type f -print
-        printf '%s\n' install.sh composer.json config/routes.php README.md
+        printf '%s\n' install.sh composer.json config/routes.php README.md docs/demo.md
         # Braucht nur, wer entwickelt; steckt im Quellarchiv
         if [ -z "${oeffentlich:-}" ]; then printf '%s\n' rollout.sh AGENTS.md; fi
         for file in LICENSE NOTICE composer.lock; do

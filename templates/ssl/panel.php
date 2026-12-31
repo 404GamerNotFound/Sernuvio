@@ -40,6 +40,10 @@ $actionBase ??= '/websites/' . $id . '/ssl';
 $lokal = $actionBase === '/websites/' . $id . '/ssl';
 $eigenes = ($cert['source'] ?? '') === 'custom';
 $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], true);
+$https = (bool) $website['ssl_enabled'];
+$aktivierbar = $managed && $covers && in_array($cert['state'], ['valid', 'expiring'], true) && !$https;
+$autoVerfuegbar = $lokal && $managed && !$eigenes && AutoCertificate::isEnabled();
+$auto = $autoVerfuegbar && (int) ($website['auto_ssl'] ?? 0) === 1;
 ?>
 <div class="card mb-3"<?= $busy ? ' data-sv-poll="5"' : '' ?>>
     <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -47,6 +51,9 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
             <?= icon('ssl', 'text-secondary') ?>
             <span class="fw-medium"><?= e(t($eigenes ? 'cert_own.certificate' : 'cert.title')) ?></span>
             <span class="badge text-bg-<?= e($tone) ?>"><?= e(t($label)) ?></span>
+            <?php if ($managed): ?>
+                <span class="badge text-bg-<?= $https ? 'success' : 'warning' ?>"><?= e(t($https ? 'cert.https_on' : 'cert.https_off')) ?></span>
+            <?php endif; ?>
             <?php if ($istWildcard): ?>
                 <span class="badge text-bg-info"><?= e(t('cert.wildcard_badge')) ?></span>
             <?php endif; ?>
@@ -60,14 +67,34 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
     </div>
 
     <div class="card-body">
-        <?php if ($lokal && $managed && !$eigenes && AutoCertificate::isEnabled()): ?>
-            <?php $auto = (int) ($website['auto_ssl'] ?? 0) === 1; $stand = $auto ? AutoCertificate::describe((string) ($website['auto_ssl_note'] ?? '')) : ''; ?>
+        <?php if ($aktivierbar): ?>
+            <div class="alert alert-warning d-flex flex-wrap align-items-start justify-content-between gap-3" role="alert">
+                <div class="d-flex align-items-start gap-2">
+                    <?= icon('warn', 'mt-1 flex-shrink-0') ?>
+                    <div>
+                        <div class="fw-semibold mb-1"><?= e(t('cert.https_pending_title')) ?></div>
+                        <div class="small"><?= e(t('cert.https_pending_hint')) ?></div>
+                        <?php if ($auto && $website['status'] === 'active'): ?>
+                            <div class="small mt-1"><?= e(t('cert.https_pending_auto')) ?></div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+                <form method="post" action="<?= e($actionBase) ?>/activate">
+                    <?= csrf_field() ?>
+                    <button type="submit" class="btn btn-success d-inline-flex align-items-center gap-2" <?= $busy ? 'disabled' : '' ?>>
+                        <?= icon('check') ?><span><?= e(t('cert.activate')) ?></span>
+                    </button>
+                </form>
+            </div>
+        <?php endif; ?>
+        <?php if ($autoVerfuegbar): ?>
+            <?php $stand = $auto ? AutoCertificate::describe((string) ($website['auto_ssl_note'] ?? '')) : ''; ?>
             <form method="post" action="<?= e($actionBase) ?>/auto" class="d-flex flex-wrap align-items-start justify-content-between gap-2 border-bottom pb-3 mb-3">
                 <?= csrf_field() ?>
                 <input type="hidden" name="auto" value="<?= $auto ? '' : '1' ?>">
                 <div class="min-w-0">
                     <div class="fw-medium"><?= e(t($auto ? 'autossl.title_on' : 'autossl.title_off')) ?></div>
-                    <div class="small text-secondary"><?= e($stand !== '' ? $stand : t('autossl.hint')) ?></div>
+                    <div class="small text-secondary"><?= e($stand !== '' ? $stand : t($auto ? 'autossl.hint' : 'autossl.hint_off')) ?></div>
                     <?php if ($stand !== '' && (int) $website['auto_ssl_next'] > time()): ?>
                         <div class="small text-secondary"><?= e(t('autossl.next', ['time' => date('d.m.Y H:i', (int) $website['auto_ssl_next'])])) ?></div>
                     <?php endif; ?>
@@ -233,14 +260,6 @@ $istWildcard = in_array('*.' . (string) $website['domain'], $cert['domains'], tr
                 </form>
             <?php endif; ?>
 
-            <?php if ($managed && $covers && in_array($cert['state'], ['valid', 'expiring'], true) && !(bool) $website['ssl_enabled']): ?>
-                <form method="post" action="<?= e($actionBase) ?>/activate">
-                    <?= csrf_field() ?>
-                    <button type="submit" class="btn btn-success d-inline-flex align-items-center gap-2">
-                        <?= icon('check') ?><span><?= e(t('cert.activate')) ?></span>
-                    </button>
-                </form>
-            <?php endif; ?>
         </div>
 
         <?php if ((bool) $website['ssl_enabled'] && $covers && in_array($cert['state'], ['valid', 'expiring'], true)): ?>

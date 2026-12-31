@@ -216,6 +216,39 @@ pruefe('HTTPS von selbst', static function () use ($id): void {
     $repo->setVhostManaged($id, false);
 });
 
+pruefe('SSL-Reiter: Zertifikat bereit ist nicht HTTPS aktiv', static function (): void {
+    $site = ['id' => 27, 'domain' => 'example.com', 'vhost_managed' => 1, 'ssl_enabled' => 0,
+        'status' => 'active', 'auto_ssl' => 0, 'auto_ssl_note' => '', 'auto_ssl_next' => 0];
+    $cert = ['state' => 'valid', 'domains' => ['example.com'], 'expires_at' => '2027-03-30',
+        'days_left' => 88, 'issuer' => 'YE1', 'source' => 'letsencrypt'];
+    $rendern = static fn (array $site, array $cert, array $extra = []): string => \Sernuvio\Core\View::partial('ssl/panel', $extra + [
+        'website' => $site, 'cert' => $cert, 'covers' => true, 'needed' => ['example.com'],
+        'jobs' => [], 'busy' => false, 'rootAllowed' => true, 'httpChecks' => [],
+        'vhostReady' => true, 'documentRootExists' => true,
+    ]);
+    $aktion = 'action="/websites/27/ssl/activate"';
+    $hinweis = e(t('cert.https_pending_title'));
+    $html = $rendern($site, $cert);
+    gleich(1, substr_count($html, $aktion), 'genau ein Aktivierungsknopf');
+    wahr(str_contains($html, $hinweis) && str_contains($html, e(t('cert.https_off'))), 'Zertifikat und HTTPS sind getrennte Zustände');
+    wahr(strpos($html, $aktion) < strpos($html, 'action="/websites/27/ssl/request"'), 'Aktivieren ist vor erneutem Anfordern sichtbar');
+    wahr(str_contains($html, e(t('autossl.hint_off'))), 'Automatik aus wird korrekt erklärt');
+    $html = $rendern(array_replace($site, ['auto_ssl' => 1]), $cert);
+    wahr(str_contains($html, e(t('cert.https_pending_auto'))), 'Automatik an wird erklärt');
+    $html = $rendern(array_replace($site, ['ssl_enabled' => 1]), $cert);
+    wahr(!str_contains($html, $aktion) && !str_contains($html, $hinweis) && str_contains($html, e(t('cert.https_on'))), 'HTTPS aktiv');
+    foreach (['expired', 'none'] as $state) {
+        wahr(!str_contains($rendern($site, array_replace($cert, ['state' => $state])), $aktion), 'kein Aktivieren bei ' . $state);
+    }
+    wahr(!str_contains($rendern($site, $cert, ['covers' => false]), $aktion), 'Zertifikat deckt nicht alle Namen ab');
+    wahr(!str_contains($rendern(array_replace($site, ['vhost_managed' => 0]), $cert), $aktion), 'externe Webserver-Konfiguration');
+    $html = $rendern($site, $cert, ['actionBase' => '/websites/27/hosting/ssl']);
+    wahr(str_contains($html, 'action="/websites/27/hosting/ssl/activate"') && !str_contains($html, $aktion), 'gleicher Ablauf auf dem Hosting-Knoten');
+    $html = $rendern($site, $cert, ['busy' => true]);
+    wahr(str_contains($html, 'data-sv-poll="5"'), 'laufender Auftrag aktualisiert sich');
+    wahr((bool) preg_match('~action="/websites/27/ssl/activate">.*?<button[^>]+disabled~s', $html), 'kein paralleles Aktivieren während eines Auftrags');
+});
+
 pruefe('Warnungen an Kunden', static function () use ($tmp, $id): void {
     // Ein Mailserver, der annimmt und aufschreibt
     file_put_contents($tmp . '/smtp.php', <<<'S'

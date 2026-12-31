@@ -157,6 +157,16 @@ storage/moves/            Umzüge zwischen eigenen Servern: Stand je Webseite, P
 
 ## Gemeinsame Bausteine
 
+**Öffentliche Demo:** `php bin/demo.php build NEUES_VERZEICHNIS` baut ein separates Paket aus
+`resources/demo/`, den vier Sprachdateien, Symbolen und lokalen Bootstrap-/Sernuvio-Assets.
+Das DocumentRoot ist ausschließlich dessen `public/`; `php manage.php on|off|status` schaltet
+die Demo über eine Marke außerhalb des DocumentRoot. **Nie** die produktive Anwendung unter
+einer öffentlichen Demo-Domain automatisch anmelden: Die Demo besitzt absichtlich keinen
+Autoloader des Panels, keine Datenbank, keine Helfer, keinen API-/Plugin-Router, keine Sitzungen
+und keine Serverabfragen. Neue Demo-Ansichten verwenden nur die festen Beispieldaten in
+`DemoData.php`. Alle Nicht-GET/HEAD-Anfragen werden abgewiesen, auch direkt gesendete API-Aufrufe.
+Siehe `docs/demo.md` und `php tests/demo.php`.
+
 Stellen, an denen dasselbe Verfahren mehrfach gebraucht wird. Wer eine
 fünfte Stelle baut, die eines davon braucht, nimmt den Baustein — und nicht
 eine Kopie, denn eine Kopie bekommt die nächste Korrektur nicht mit. Genau
@@ -1488,6 +1498,10 @@ also denselben Weg wie die Knöpfe. Schalter oben im Reiter SSL (`websites.auto_
 - Vor jedem Antrag wird geprüft, ob alle Namen hierher führen. Scheitert etwas, wachsen die Abstände (`delay()`), sonst sperrte Let's Encrypt den Server. Warum es noch nicht ging, steht im Reiter.
 - WordPress bekommt beim Einschalten `https` in seine Adressen (`WordPress::useHttps()`, Vorgang `wp-fix`, Schritt `https`).
 - Hosting-Server machen es mit ihrem eigenen Planer. Einen Schalter dafür gibt es im Hauptpanel nicht.
+- Zertifikat und HTTPS sind zwei Zustände: Der SSL-Reiter zeigt ein verwendbares Zertifikat bei noch
+  ausgeschaltetem HTTPS mit einer Warnung und dem Aktivierungsknopf ganz oben. Die Automatik bleibt optional.
+  Webseitenliste und Detailseite verlinken lokal verwaltete Webseiten ohne HTTPS über HTTP
+  (`Hosting::websiteUrl()`), statt auf den Auffang-vHost auf Port 443.
 - Geprüft mit nachgebauter Prüfung und in `tests/real.sh` bis zur Absage (die Testdomain gibt es nicht). **Nicht geprüft:** ein echtes Zertifikat.
 
 ### Eigene Zertifikate

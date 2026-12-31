@@ -13,6 +13,20 @@ final class Hosting
 {
     public const WEBSERVERS = ['nginx', 'apache'];
 
+    /** Lokale, verwaltete Webseiten ohne HTTPS haben noch keinen SSL-vHost.
+     * Bei fremder oder entfernter Konfiguration sagt der lokale SSL-Schalter
+     * nicht sicher aus, ob HTTPS angeboten wird — dort bleibt HTTPS bevorzugt.
+     * @param array<string, mixed> $website
+     */
+    public static function websiteUrl(array $website): string
+    {
+        $http = (bool) ($website['vhost_managed'] ?? false)
+            && ($website['hosting_server_id'] ?? null) === null
+            && !(bool) ($website['ssl_enabled'] ?? false);
+
+        return ($http ? 'http://' : 'https://') . (string) $website['domain'];
+    }
+
     /** Uses the server's own endpoint, never the client-supplied Host header. */
     public static function accessHost(): ?string
     {

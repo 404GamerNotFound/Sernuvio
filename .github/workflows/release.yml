@@ -27,6 +27,7 @@ jobs:
           php bin/check-translations.php | tail -n 1
           php tests/run.php
           php tests/security.php
+          php tests/demo.php
           bash tests/update.sh
           bash tests/steam.sh
       - name: Paket bauen und unterschreiben

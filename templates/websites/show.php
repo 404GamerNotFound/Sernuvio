@@ -1,6 +1,7 @@
 <?php
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\FeatureAccess;
+use Sernuvio\Core\Hosting;
 use Sernuvio\Core\Input;
 use Sernuvio\Core\SiteIsolation;
 use Sernuvio\Core\SyncStatus;
@@ -194,6 +195,8 @@ $groups = [
             // Auf einem Hosting-Knoten lädt der Reiter seinen Stand erst beim Aufruf
             'url' => ($remoteTabs['ssl'] ?? false) ? $url . '?tab=ssl' : null,
             'note' => $cert !== null ? t('cert.state_' . $cert['status']['state'])
+                . ($managed && !(bool) $website['ssl_enabled'] && ($cert['covers'] ?? false)
+                    && in_array($cert['status']['state'], ['valid', 'expiring'], true) ? ' · ' . t('cert.https_off') : '')
                 : t($website['ssl_enabled'] ? 'tile.ssl_on' : 'tile.ssl_off'),
             'detail' => $expiry === null ? null : t('tile.ssl_expiry', ['date' => substr($expiry, 0, 10)]),
             'reason' => !$isAdmin && !$darf('tls') ? t('tile.package_access') : t('tile.ssl_unavailable')],
@@ -242,7 +245,7 @@ unset($group);
             <h1 class="h3 mb-1 text-break"><?= e($website['name']) ?></h1>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <?php if ($hosted === null || ($website['status'] === 'active' && (bool) $website['ssl_enabled'])): ?>
-                    <a class="text-decoration-none small" href="https://<?= e($website['domain']) ?>"
+                    <a class="text-decoration-none small" href="<?= e(Hosting::websiteUrl($website)) ?>"
                        target="_blank" rel="noopener noreferrer">
                         <?= e($website['domain']) ?> <?= icon('external') ?>
                     </a>
