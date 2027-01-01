@@ -372,7 +372,7 @@ if [ "$rolle" = zweiter ]; then
     echo "== Eigene Docker-Container"
     form /containers/setup > /dev/null
     warte 240 "curl -ks -b '$k' https://127.0.0.1:8443/containers | grep -q 'href=\"/containers/new\"'" && ok "Docker per Knopf eingerichtet" || nein "Docker einrichten" "$(meldung /containers; tail -n 20 storage/update-jobs/*.log)"
-    ct() { curl -s --max-time 5 "http://127.0.0.1:$1/$2"; }
+    ct() { curl -s --max-time 5 "http://127.0.0.1:$1/${2:-}"; }
     container() { form "$1" name=shop "image=$2" "ports=$3" volumes=/usr/share/nginx/html "env=GRUSS=Hallo Welt" memory=128 cpus=0.5 autostart=1 group=laden; }
     hat "Container angelegt" /containers/1 "$(von=/containers/new container /containers nginx:stable-alpine 8090:80)"
     warte 120 "ct 8090 | grep -q 'Welcome to nginx'" && ok "Container antwortet" || nein "Container antwortet nicht" "$(meldung /containers/1; cat /var/lib/sernuvio/containers/1.job; docker ps -a; docker logs svc-1 2>&1 | tail)"
