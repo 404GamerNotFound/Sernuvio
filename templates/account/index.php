@@ -81,7 +81,7 @@
     </div>
 
     <div class="col-12 col-xl-6">
-        <div class="card h-100">
+        <div class="card h-100" id="sv-password">
             <div class="card-header bg-transparent d-flex align-items-center gap-2">
                 <?= icon('key', 'text-secondary') ?>
                 <span class="fw-medium"><?= e(t('account.password')) ?></span>
@@ -220,7 +220,7 @@
 
 <div class="row g-4 mt-1">
     <div class="col-12">
-        <div class="card">
+        <div class="card" id="sv-sessions">
             <div class="card-header bg-transparent d-flex align-items-center gap-2">
                 <?= icon('security', 'text-secondary') ?>
                 <span class="fw-medium"><?= e(t('account.sessions')) ?></span>

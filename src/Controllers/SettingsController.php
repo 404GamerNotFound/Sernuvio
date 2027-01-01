@@ -14,6 +14,7 @@ use Sernuvio\Core\PanelOptions;
 use Sernuvio\Core\PhpManager;
 use Sernuvio\Core\PhpReleases;
 use Sernuvio\Core\SecuritySettings;
+use Sernuvio\Core\SettingsSearch;
 use Sernuvio\Core\SystemCheck;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\View;
@@ -23,7 +24,12 @@ final class SettingsController
     /** Einstieg: alle Einstellungsseiten auf einen Blick, nach Aufgabe sortiert. */
     public function index(array $params = []): void
     {
+        $alles = SettingsSearch::all();
+        $suche = mb_substr(Input::query('q'), 0, 100);
         View::render('settings/index', [
+            'entries' => $alles,
+            'found' => SettingsSearch::find($alles, $suche),
+            'query' => $suche,
             'title' => t('nav.settings'),
             'breadcrumb' => [['label' => t('nav.settings')]],
             'changed' => count(array_filter(array_keys(SecuritySettings::all()),

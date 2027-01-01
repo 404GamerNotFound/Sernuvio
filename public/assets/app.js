@@ -619,3 +619,39 @@ document.addEventListener('input', function (ereignis) {
     var haken = ereignis.target.closest('[data-sv-sets]');
     if (haken) { document.getElementById(haken.getAttribute('data-sv-sets')).checked = true; }
 });
+
+// Suche in den Einstellungen: filtert beim Tippen, was die Seite schon mitbringt.
+(function () {
+    var form = document.querySelector('[data-sv-settings-search]');
+    if (!form) { return; }
+
+    var feld = form.querySelector('input');
+    var liste = document.getElementById('sv-settings-found');
+    var leer = document.getElementById('sv-settings-none');
+    var treffer = [];
+    // Wie SettingsSearch::plain()
+    var schlicht = function (text) {
+        return text.toLowerCase().replace(/ß/g, 'ss').replace(/œ/g, 'oe').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/-/g, '').replace(/’/g, "'");
+    };
+    var suchen = function () {
+        var worte = schlicht(feld.value).split(/\s+/).filter(Boolean);
+        var alle = Array.from(liste.querySelectorAll('a'));
+        treffer = worte.length === 0 ? [] : alle.filter(function (a) {
+            return worte.every(function (w) { return a.getAttribute('data-words').indexOf(w) !== -1; });
+        });
+        var imTitel = function (a) { return worte.every(function (w) { return a.getAttribute('data-title').indexOf(w) !== -1; }) ? 0 : 1; };
+        treffer.sort(function (a, b) { return imTitel(a) - imTitel(b); });
+        alle.forEach(function (a) { a.classList.add('d-none'); a.classList.remove('d-flex'); });
+        treffer.forEach(function (a) { a.classList.add('d-flex'); a.classList.remove('d-none'); liste.querySelector('.list-group').insertBefore(a, leer); });
+        leer.hidden = treffer.length > 0;
+        liste.hidden = worte.length === 0;
+        document.getElementById('sv-settings-all').hidden = worte.length > 0;
+    };
+    feld.addEventListener('input', suchen);
+    // Auch nach „Zurück“, wenn der Browser das Feld wieder füllt
+    window.addEventListener('pageshow', function () { if (feld.value !== '') { suchen(); } });
+    form.addEventListener('submit', function (ereignis) {
+        ereignis.preventDefault();
+        if (treffer.length > 0) { window.location.href = treffer[0].href; }
+    });
+})();

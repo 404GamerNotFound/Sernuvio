@@ -146,6 +146,11 @@ final class PanelOptions
     ];
 
     /** @return array<string, mixed>|null */
+    public static function anchor(string $key): string
+    {
+        return 'sv-o-' . str_replace(['.', '_'], '-', $key);
+    }
+
     public static function definition(string $key): ?array
     {
         foreach (self::GROUPS as $felder) {

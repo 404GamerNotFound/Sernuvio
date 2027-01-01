@@ -3,47 +3,50 @@
  * Einstieg in die Einstellungen.
  *
  * @var int $changed Zahl der Betriebseinstellungen, die von der Vorgabe abweichen
+ * @var list<array{url: string, icon: string, title: string, text: string, words: string}> $entries
+ * @var list<array{url: string, icon: string, title: string, text: string, words: string}> $found
+ * @var string $query
  */
-$bereiche = [
-    'settings.hub_panel' => [
-        ['/settings/license', 'ok', 'license.title', 'license.hub'],
-        ['/settings/licenses', 'file', 'licenses.title', 'licenses.intro'],
-        ['/settings/options', 'settings', 'options.title', 'settings.hub_options'],
-        ['/settings/system/security', 'security', 'security.title', 'settings.hub_security'],
-        ['/settings/system/notifications', 'info', 'notifications.title', 'notifications.subtitle'],
-        ['/settings/themes', 'theme-light', 'themes.title', 'themes.hub'],
-        ['/settings/system/plugins', 'package', 'plugins.title', 'plugins.intro'],
-        ['/settings/system/extras', 'link', 'extras.title', 'extras.intro'],
-        ['/settings/system/analytics', 'activity', 'analytics.title', 'settings.hub_analytics'],
-    ],
-    'settings.hub_protection' => [
-        ['/settings/protection', 'shield', 'protect.title', 'protect.intro'],
-        ['/settings/system/ssh', 'ssh', 'ssh.title', 'settings.hub_ssh'],
-        ['/settings/system/vpn', 'link', 'vpn.title', 'settings.hub_vpn'],
-        ['/settings/system/firewall', 'protected', 'firewall.title', 'settings.hub_firewall'],
-        ['/settings/system/ports', 'external', 'ports.title', 'ports.intro'],
-    ],
-    'settings.hub_server' => [
-        ['/settings/system', 'ok', 'settings.system_title', 'settings.hub_system'],
-        ['/settings/server-backup', 'disk', 'server_backup.title', 'server_backup.hub'],
-        ['/settings/php', 'php', 'settings.php_title', 'settings.hub_php'],
-        ['/settings/update', 'refresh', 'update.title', 'update.subtitle'],
-        ['/settings/system/docker', 'stack', 'docker.title', 'docker.server_intro'],
-        ['/settings/system/sync', 'copy', 'website_sync.server_setup', 'settings.hub_sync'],
-        ['/settings/system/cluster', 'stack', 'cluster_setup.title', 'settings.hub_cluster'],
-        ['/vms', 'server', 'nav.vms', 'vms.hub'],
-        ['/games', 'stack', 'nav.games', 'settings.hub_games'],
-        ['/steam', 'play', 'steam.title', 'steam.hub'],
-        ['/import/plesk', 'upload', 'plesk.title', 'plesk.subtitle'],
-    ],
-];
+use Sernuvio\Core\SettingsSearch;
+
 ?>
 <div class="mb-4">
     <h1 class="h4 mb-1"><?= e(t('nav.settings')) ?></h1>
     <p class="text-secondary mb-0"><?= e(t('settings.hub_intro')) ?></p>
 </div>
 
-<?php foreach ($bereiche as $ueberschrift => $eintraege): ?>
+<?php // Mit JavaScript filtert app.js beim Tippen, ohne lädt das Formular die Treffer ?>
+<form method="get" action="/settings" role="search" class="mb-4" data-sv-settings-search>
+    <label class="visually-hidden" for="sv-settings-q"><?= e(t('settings.search')) ?></label>
+    <div class="input-group">
+        <span class="input-group-text"><?= icon('search') ?></span>
+        <input type="search" class="form-control" id="sv-settings-q" name="q" value="<?= e($query) ?>" maxlength="100"
+               placeholder="<?= e(t('settings.search_placeholder')) ?>" autocomplete="off" spellcheck="false">
+    </div>
+</form>
+
+<section class="mb-4" id="sv-settings-found" aria-live="polite" <?= $query === '' ? 'hidden' : '' ?>>
+    <div class="card">
+        <div class="list-group list-group-flush">
+            <?php $treffer = array_flip(array_column($found, 'url')); ?>
+            <?php foreach ([...$found, ...array_filter($entries, static fn (array $x): bool => !isset($treffer[$x['url']]))] as $x): ?>
+                <a class="list-group-item list-group-item-action align-items-center gap-3 py-2 <?= isset($treffer[$x['url']]) ? 'd-flex' : 'd-none' ?>"
+                   href="<?= e($x['url']) ?>" data-words="<?= e($x['words']) ?>" data-title="<?= e(SettingsSearch::plain($x['title'])) ?>">
+                    <?= icon($x['icon'], 'text-secondary flex-shrink-0') ?>
+                    <span class="min-w-0 flex-grow-1">
+                        <span class="fw-medium d-block"><?= e($x['title']) ?></span>
+                        <span class="small text-secondary d-block"><?= e($x['text']) ?></span>
+                    </span>
+                    <?= icon('chevron', 'text-secondary flex-shrink-0') ?>
+                </a>
+            <?php endforeach; ?>
+            <p class="list-group-item text-secondary mb-0 py-3" id="sv-settings-none" <?= $found === [] ? '' : 'hidden' ?>><?= e(t('settings.search_none')) ?></p>
+        </div>
+    </div>
+</section>
+
+<div id="sv-settings-all" <?= $query === '' ? '' : 'hidden' ?>>
+<?php foreach (SettingsSearch::PAGES as $ueberschrift => $eintraege): ?>
     <section class="mb-4">
         <h2 class="h6 text-secondary mb-2"><?= e(t($ueberschrift)) ?></h2>
         <div class="card">
@@ -65,3 +68,4 @@ $bereiche = [
         </div>
     </section>
 <?php endforeach; ?>
+</div>

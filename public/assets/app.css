@@ -1183,3 +1183,7 @@ a.sv-flow-label:hover strong { text-decoration: underline; }
 .sv-recent .card:hover { border-color: var(--sv-brand); }
 .sv-recent-shot { display: grid; place-items: center; flex: 0 0 4.5rem; height: 2.75rem; overflow: hidden; border-radius: var(--bs-border-radius-sm); background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); }
 .sv-recent-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+/* Aus der Suche angesprungen: die Zeile des Werts hervorheben */
+.list-group-item:has(:target) { background: color-mix(in srgb, var(--bs-primary) 10%, transparent); }
+:target { scroll-margin-top: 6rem; }

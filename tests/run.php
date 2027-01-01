@@ -2285,6 +2285,27 @@ pruefe('Webseiten finden: Übergangenes mit Grund', static function (): void {
         array_map(static fn (array $s): array => [$s['name'], $s['reason']], $w::skipped($bloecke, $gefunden, '/opt/s/public', '')));
 });
 
+pruefe('Suche in den Einstellungen', static function (): void {
+    $s = \Sernuvio\Core\SettingsSearch::class;
+    $alles = $s::all();
+    $urls = array_column($alles, 'url');
+    gleich(count($urls), count(array_unique($urls)), 'jeder Eintrag einmal, sonst verschwinden Treffer');
+    wahr(count($alles) > 80, 'auch die einzelnen Werte');
+    $finde = static fn (string $q): array => array_column($s::find($alles, $q), 'url');
+    foreach (['2fa' => '/account#sv-2fa', 'FAIL2BAN' => '/settings/protection', 'docker' => '/settings/system/docker', 'passwort mindest' => '/settings/options?group=login#sv-o-auth-min-password-length'] as $q => $ziel) {
+        wahr(in_array($ziel, $finde((string) $q), true), $q);
+    }
+    gleich([[], [], []], [$finde(''), $finde('   '), $finde('gibtesnicht')]);
+    gleich('/settings/themes', $finde('themes')[0], 'Titel zuerst');
+    gleich($finde('schlüssel'), $finde('schlussel'), 'ohne Umlaut');
+    $router = (string) file_get_contents(__DIR__ . '/../config/routes.php');
+    $konto = (string) file_get_contents(__DIR__ . '/../templates/account/index.php');
+    foreach ($urls as $u) {
+        wahr(str_contains($router, "'" . strtok(strtok($u, '?'), '#') . "'"), 'Route ' . $u);
+        wahr(!str_starts_with($u, '/account#') || str_contains($konto, 'id="' . substr($u, 9) . '"'), 'Karte ' . $u);
+    }
+});
+
 pruefe('Ansicht: ein Wert namens content verdrängt die Seite nicht', static function (): void {
     $alt = (new ReflectionProperty(\Sernuvio\Core\View::class, 'root'))->getValue();
     $ordner = sys_get_temp_dir() . '/sernuvio-view-' . bin2hex(random_bytes(4));

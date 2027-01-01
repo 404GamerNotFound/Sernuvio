@@ -45,7 +45,7 @@ $anzeige = static function (string $key, array $form, string $wert) use ($auswah
         <?php foreach ($fields as $key => $feld): ?>
             <?php
             $form = $feld['form'];
-            $id = 'sv-o-' . str_replace(['.', '_'], '-', $key);
+            $id = PanelOptions::anchor($key);
             $gesperrt = $feld['fixed'] !== '';
             $fehler = in_array($key, $invalid, true);
             $klasse = $fehler ? ' is-invalid' : '';
