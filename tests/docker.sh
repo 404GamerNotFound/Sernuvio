@@ -71,7 +71,7 @@ S
 cat > "$T/bin/systemctl" <<'S'
 #!/bin/sh
 echo "systemctl $*" >> "$T/protokoll"
-case "$*" in "show sernuvio-docker-pull-"*) echo ActiveState=inactive ;; show*) printf 'LoadState=loaded\nActiveState=active\n' ;; esac
+case "$*" in "show sernuvio-docker-pull-"*|"show sernuvio-container-"*) echo ActiveState=inactive ;; show*) printf 'LoadState=loaded\nActiveState=active\n' ;; esac
 S
 printf '#!/bin/sh\necho "systemd-run $*" >> "$T/protokoll"\n' > "$T/bin/systemd-run"
 printf '#!/bin/sh\necho "runuser $*" >> "$T/protokoll"\n' > "$T/bin/runuser"
@@ -152,5 +152,65 @@ rm "$T/var/site-jails/$KONTO/site/.docker-data"
 hat "fremde Domain" "Unexpected website identity\|unavailable" "$(auftrag "$(start start n8nio/n8n:stable | sed 's/"id":7/"id":8/')" | sed 's/.*unavailable.*/Unexpected website identity\\|unavailable/')"
 hat "Entfernen" "Container removed" "$(auftrag '{"action":"disable","id":7,"domain":"app.example.de"}')"
 hat "räumt auf" "weg" "$([ -e "$U" ] || echo weg)"
+
+echo 'Eigene Container'
+cat > "$T/bin/docker" <<'S'
+#!/bin/bash
+echo "docker $*" >> "$T/protokoll"; d="$T/c"; mkdir -p "$d"
+letztes="${@: -1}"
+case "$1 $2" in
+    "info "*) ;;
+    "network inspect") [ -e "$T/netz-$3" ] || exit 1 ;;
+    "network create") touch "$T/netz-$letztes" ;;
+    "network rm") rm -f "$T/netz-$3" ;;
+    "image inspect") case "$*" in *--format*) echo '{"Volumes":{"/var/lib/extra":{}},"ExposedPorts":{"8080/tcp":{}}}' ;; *) [ -e "$T/image" ] ;; esac ;;
+    "pull "*) [ -e "$T/kein-image" ] && { echo 'manifest unknown'; exit 1; }; touch "$T/image" ;;
+    "inspect "*) [ -e "$d/$letztes" ] && cat "$d/$letztes" || exit 1 ;;
+    "run "*) [ -e "$T/port-belegt" ] && { echo 'port is already allocated'; exit 125; }; cp "$T"/var/containers/*.env "$T/env-gesehen"; if [ -e "$T/stuerzt" ]; then echo 'exited 1'; else echo 'running 0'; fi > "$d/$4" ;;
+    "rename "*) mv "$d/$2" "$d/$3" ;;
+    "rm "*) for x in "${@:2}"; do rm -f "$d/$x"; done ;;
+    "stop "*) echo 'exited 0' > "$d/$letztes" ;;
+    "start "*) echo 'running 0' > "$d/$letztes" ;;
+    "volume ls") printf 'svc5-0123456789ab\nsvc55-0123456789ab\n' ;;
+    "logs "*) echo 'Hallo aus dem Container' ;;
+esac
+exit 0
+S
+printf '#!/bin/bash\necho "systemd-run $*" >> "$T/protokoll"; echo "${@: -1}" > "$T/job"\n' > "$T/bin/systemd-run"
+sed -i.bak 's/sleep(8)/sleep(0)/' "$T/helfer"; rm -f "$T/helfer.bak"; chmod 0755 "$T/helfer"
+job() { h "$(cat "$T/job")"; }
+neu() { printf '{"action":"c-save","id":5,"name":"shop","image":"%s","env":{"GEHEIM":"a b=c"},"ports":[{"host":%s,"container":8080,"proto":"tcp","public":%s}],"volumes":["/data"],"memory":256,"cpus":1,"autostart":true%s}' "${1:-nginx:1}" "${2:-8090}" "${3:-true}" "${4:-}"; }
+: > "$T/protokoll"
+hat "angenommen" '"ok":true' "$(auftrag "$(neu)")"
+hat "läuft im Hintergrund" "--unit=sernuvio-container-5" "$(cat "$T/protokoll")"
+job >/dev/null; L="$(grep '^docker run' "$T/protokoll")"
+hat "gestartet" "running" "$(cat "$T/c/svc-5" 2>&1)"
+hat "ohne Sonderrechte" "--cap-drop ALL" "$L"; hat "keine neuen Rechte" "no-new-privileges" "$L"
+hat_nicht "nie privilegiert" "--privileged" "$L"; hat_nicht "kein Ordner des Servers" "type=bind" "$L"; hat_nicht "nicht im Netz des Servers" "--network host" "$L"
+hat "Port" "--publish 8090:8080/tcp" "$L"; hat "Datenordner" "target=/data" "$L"; hat "auch der aus dem Image" "target=/var/lib/extra" "$L"
+hat_nicht "Umgebung nicht im Befehl" "a b=c" "$L"; hat "sondern in einer Datei" "GEHEIM=a b=c" "$(cat "$T/env-gesehen")"
+hat "die danach weg ist" "weg" "$([ -e "$T/var/containers/5.env" ] || echo weg)"
+hat "Stand" '"state":"done"' "$(cat "$T/var/containers/5.job")"
+auftrag "$(neu nginx:1 8091 false ',"group":"laden","command":["a","b c"]')" >/dev/null; : > "$T/protokoll"; job >/dev/null; L="$(grep '^docker run' "$T/protokoll")"
+hat "geändert, nur lokal" "--publish 127.0.0.1:8091:8080/tcp" "$L"; hat "gemeinsames Netz" "--network svg-laden --network-alias shop" "$L"; hat "Befehl" "nginx:1 a b c" "$L"
+hat "alte Fassung weggeräumt" "weg" "$([ -e "$T/c/svc-5-old" ] || echo weg)"
+touch "$T/port-belegt"; auftrag "$(neu nginx:1 8092)" >/dev/null; job >/dev/null; rm "$T/port-belegt"
+hat "gescheiterte Änderung: alte Fassung läuft weiter" "running" "$(cat "$T/c/svc-5")"; hat "mit Grund" "already allocated" "$(cat "$T/var/containers/5.job")"; hat "und Hinweis" '"kept":true' "$(cat "$T/var/containers/5.job")"
+touch "$T/stuerzt"; auftrag '{"action":"c-update","id":5}' >/dev/null; job >/dev/null; rm "$T/stuerzt"
+hat "abstürzendes Update: zurück" "running" "$(cat "$T/c/svc-5")"; hat "zeigt die Ausgabe" "Hallo aus dem Container" "$(cat "$T/var/containers/5.job")"
+touch "$T/kein-image"; auftrag '{"action":"c-update","id":5}' >/dev/null; job >/dev/null; rm "$T/kein-image"
+hat "Image nicht gefunden" "manifest unknown" "$(cat "$T/var/containers/5.job")"; hat "Container unberührt" "running" "$(cat "$T/c/svc-5")"
+for schlecht in "$(neu --privileged)" "$(neu nginx:1 80)" "$(neu nginx:1 31005)" "$(neu nginx:1 22 | sed 's/22/"8090:80 -v \/:\/x"/')" "$(neu | sed 's#"/data"#"/data,readonly"#')" "$(neu | sed 's#"/data"#"/../x"#')" "$(neu | sed 's#"/data"#"/proc/x"#')" \
+    "$(neu | sed 's/"shop"/"--pid=host"/')" "$(neu nginx:1 8090 true ',"group":"host --x"')" "$(neu | sed 's/"GEHEIM"/"A B"/')" "$(neu nginx:1 8090 true ',"command":["a\nb"]')" '{"action":"c-power","power":"kill","id":5}' '{"action":"c-power","power":"stop","name":"sernuvio-svs_1"}' \
+    '{"action":"c-power","power":"stop","name":"12345678-1234-1234-1234-123456789abc"}' '{"action":"c-logs","name":"--help"}' '{"action":"c-update","id":99}' '{"action":"c-exec","id":5}'; do
+    : > "$T/protokoll"; auftrag "$schlecht" >/dev/null && { ZAHL=$((ZAHL+1)); FEHLER=$((FEHLER+1)); echo "  FEHLER angenommen: $schlecht"; } || { ZAHL=$((ZAHL+1)); echo "  ok     abgewiesen"; }
+    hat_nicht "nichts gestartet" "docker " "$(grep -v 'docker info' "$T/protokoll")"
+done
+hat "fremden Container stoppen" '"ok":true' "$(auftrag '{"action":"c-power","power":"stop","name":"fremd"}')"
+hat "Ausgabe lesen" "Hallo" "$(auftrag '{"action":"c-logs","id":5}')"
+: > "$T/protokoll"; hat "löschen" '"ok":true' "$(auftrag '{"action":"c-delete","id":5}')"
+hat "mit Daten" "volume rm svc5-0123456789ab" "$(cat "$T/protokoll")"; hat_nicht "nicht die eines anderen" "volume rm svc55" "$(cat "$T/protokoll")"
+hat "Stand weg" "weg" "$(ls "$T/var/containers" | grep -q . || echo weg)"
+echo 'allow_containers = 0' >> "$T/etc/docker.ini"; hat "abschaltbar" "switched off" "$(auftrag "$(neu)")"
 printf '%s Prüfungen, %s fehlgeschlagen\n' "$ZAHL" "$FEHLER"
 exit "$((FEHLER > 0))"

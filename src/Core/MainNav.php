@@ -161,6 +161,7 @@ final class MainNav
         $seiten[] = $seite('servers', '/servers', 'nav.servers', 'database');
         $seiten[] = $seite('servers', '/monitor', 'nav.monitor', 'activity');
         $seiten[] = $seite('servers', '/settings/system', 'settings.system_title', 'ok', ['match' => 'exact']);
+        $seiten[] = $seite('servers', '/containers', 'docker.title', 'package', ['also' => ['/settings/system/docker']]);
         // Die Servershell gehört keiner Webseite und läuft ohne Jail
         if (Terminal::available() || Terminal::adminAccount() === '') {
             $seiten[] = $seite('servers', '/terminal', 'nav.terminal', 'ssh');

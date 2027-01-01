@@ -111,6 +111,7 @@ Proxy oder im WireGuard-Netz). Antworten sind JSON, entweder `{"data": …}` ode
 | POST | `/steam/{id}/{start\|stop\|restart\|update}` | ja | Spieleserver schalten oder aktualisieren |
 | POST | `/steam/{id}/command` | ja | Eine Zeile an das Spiel: `{"line": "save"}` |
 | GET | `/containers` | | Docker-Container der eigenen Webseiten, für Administratoren alle des Servers: Zustand (`running`, `exited`, `loading` …), CPU, Arbeitsspeicher, `website_id` (`null` bei fremden wie Spieleservern) |
+| POST | `/containers/{nummer}/{start\|stop\|restart\|update}` | ja | Eigenen Container schalten, nur Administratoren (`container-<nummer>` in `/containers`) |
 | POST | `/websites/{id}/docker/{start\|stop\|restart}` | ja | Container der Webseite schalten |
 | GET | `/websites/{id}/nodejs` | | Node.js-Anwendung: Einstellungen, Port, Zustand (Umgebung nur mit Namen) |
 | POST | `/websites/{id}/nodejs/{start\|restart\|stop}` | ja | Node.js-Anwendung schalten |

@@ -2285,6 +2285,36 @@ pruefe('Webseiten finden: Übergangenes mit Grund', static function (): void {
         array_map(static fn (array $s): array => [$s['name'], $s['reason']], $w::skipped($bloecke, $gefunden, '/opt/s/public', '')));
 });
 
+pruefe('Eigene Container: Formular und Stand', static function (): void {
+    $c = \Sernuvio\Core\Containers::class;
+    $f = static fn (array $x = []): array => $x + ['name' => 'shop', 'image' => 'nginx:stable'] + $c::blank();
+    $s = $c::spec($f(['ports' => "8090:80\r\n127.0.0.1:5433:5432\n\n53000:53/udp", 'volumes' => "/data\n# Kommentar", 'env' => "A=b=c\nB=", 'command' => 'sh -c "echo \\"a b\\"" \'x y\'', 'cpus' => '0,5']));
+    gleich([['host' => 8090, 'container' => 80, 'proto' => 'tcp', 'public' => true], ['host' => 5433, 'container' => 5432, 'proto' => 'tcp', 'public' => false], ['host' => 53000, 'container' => 53, 'proto' => 'udp', 'public' => true]], $s['ports']);
+    gleich([['/data'], ['A' => 'b=c', 'B' => ''], ['sh', '-c', 'echo "a b"', 'x y'], 0.5], [$s['volumes'], $s['env'], $s['command'], $s['cpus']]);
+    foreach ([['name' => 'A'], ['name' => '--x'], ['image' => '--privileged'], ['ports' => '80:80'], ['ports' => '0.0.0.0:8080:80'], ['ports' => '8080'], ['volumes' => '/etc:/etc'], ['volumes' => '/../x'], ['volumes' => '/proc/x'],
+        ['volumes' => '/data,readonly'], ['env' => 'geheim'], ['group' => 'A B']] as $falsch) {
+        try {
+            $c::spec($f($falsch));
+        } catch (RuntimeException $e) {
+            wahr(!str_starts_with($e->getMessage(), 'ct.'), 'Text zu ' . json_encode($falsch));
+            continue;
+        }
+        throw new RuntimeException('angenommen: ' . json_encode($falsch));
+    }
+    foreach (array_keys($c::PRESETS) as $k) {
+        $b = $c::blank($k);
+        $c::spec($b);
+        wahr(!str_contains(json_encode($b), '{password}') && $c::PRESETS[$k]['license'] !== '' && str_starts_with($c::PRESETS[$k]['url'], 'https://'), $k);
+    }
+    $zeile = ['id' => 5];
+    $stand = static fn (array $job, bool $busy, array $container): array => ['own' => [['id' => 5, 'busy' => $busy, 'job' => $job]], 'containers' => $container];
+    $an = [['own' => 5, 'state' => 'running']];
+    gleich(['unknown', 'loading', 'updating', 'running', 'failed', 'missing', 'stopped'], array_map(static fn (?array $x): string => $c::state($zeile, $x)['state'], [null, $stand(['action' => 'save', 'state' => 'running'], true, []), $stand(['action' => 'update'], true, $an),
+        $stand(['state' => 'done'], false, $an), $stand(['state' => 'failed', 'error' => 'x'], false, []), $stand([], false, [['own' => 6, 'state' => 'running']]), $stand([], false, [['own' => 5, 'state' => 'exited']])]));
+    $z = $c::state($zeile, $stand(['state' => 'failed', 'error' => 'belegt', 'kept' => true], false, $an));
+    gleich(['running', 'belegt', true], [$z['state'], $z['error'], $z['kept']], 'alte Fassung läuft, der Fehler bleibt sichtbar');
+});
+
 pruefe('Suche in den Einstellungen', static function (): void {
     $s = \Sernuvio\Core\SettingsSearch::class;
     $alles = $s::all();
@@ -2292,7 +2322,7 @@ pruefe('Suche in den Einstellungen', static function (): void {
     gleich(count($urls), count(array_unique($urls)), 'jeder Eintrag einmal, sonst verschwinden Treffer');
     wahr(count($alles) > 80, 'auch die einzelnen Werte');
     $finde = static fn (string $q): array => array_column($s::find($alles, $q), 'url');
-    foreach (['2fa' => '/account#sv-2fa', 'FAIL2BAN' => '/settings/protection', 'docker' => '/settings/system/docker', 'passwort mindest' => '/settings/options?group=login#sv-o-auth-min-password-length'] as $q => $ziel) {
+    foreach (['2fa' => '/account#sv-2fa', 'FAIL2BAN' => '/settings/protection', 'docker' => '/containers', 'passwort mindest' => '/settings/options?group=login#sv-o-auth-min-password-length'] as $q => $ziel) {
         wahr(in_array($ziel, $finde((string) $q), true), $q);
     }
     gleich([[], [], []], [$finde(''), $finde('   '), $finde('gibtesnicht')]);
@@ -2349,7 +2379,7 @@ pruefe('ClamAV: nur bei genug Arbeitsspeicher', static function (): void {
     wahr(str_contains((string) file_get_contents(__DIR__ . '/../deploy/clamav.sh'), '-lt ' . $m::CLAM_MEMORY_MB . ' '), 'gleiche Grenze im Skript');
     preg_match("/const TOOLS = \[(.*?)\];/", (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-update'), $t);
     preg_match_all("/'([a-z]+)' => '([a-z-]+\.sh)'/", $t[1], $n);
-    $hier = array_values(\Sernuvio\Core\SecurityAudit::TOOLS);
+    $hier = [...array_values(\Sernuvio\Core\SecurityAudit::TOOLS), 'docker'];
     sort($hier);
     gleich($hier, $n[1], 'Panel und Helfer');
     foreach ($n[2] as $skript) {

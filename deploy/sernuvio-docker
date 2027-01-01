@@ -40,6 +40,13 @@ declare(strict_types=1);
  *   thaw              let it continue
  *   list              every container on this server, for the overview
  *
+ * CONTAINERS OF THE ADMINISTRATOR (actions c-…) are a second, separate thing: any
+ * image, not tied to a website. The image may be anything, so what it can reach is
+ * fixed here instead: no directory of the host, only named volumes of its own; no
+ * privileged mode, no devices, no host network, no Docker socket; a short list of
+ * capabilities, no-new-privileges, and limits for processes, memory and CPU.
+ * allow_containers = 0 in docker.ini switches them off.
+ *
  * FOR THE ADMINISTRATOR, on the command line as root. The panel cannot use
  * these: the sudo rule allows the call without arguments only.
  *
@@ -62,6 +69,10 @@ const REQUEST = 'SERNUVIO_DOCKER';
 const NETWORK = 'sernuvio';
 
 const ACTIONS = ['start', 'restart', 'stop', 'disable', 'pull', 'status', 'logs', 'freeze', 'thaw'];
+const CONTAINERS = BASE . '/containers';
+const VM_SETTINGS = '/etc/sernuvio/vm.ini';
+/** Was die üblichen Images brauchen, um Ordner zu übereignen und danach die Rechte abzugeben. Ohne NET_RAW und MKNOD. */
+const CAPABILITIES = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'NET_BIND_SERVICE', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT'];
 const ISOLATION = '/etc/sernuvio/site-isolation.ini';
 
 /**
@@ -286,15 +297,360 @@ function overview(string $docker): array
     $container = [];
     foreach (array_slice(dockerJson([$docker, 'ps', '--all']), 0, 200) as $c) {
         $name = (string) ($c['Names'] ?? '');
-        $container[] = ['name' => $name, 'image' => (string) ($c['Image'] ?? ''), 'state' => (string) ($c['State'] ?? ''),
+        if (preg_match('/^svc-\d+-old$/D', $name) === 1) {
+            continue;
+        }
+        $container[] = ['own' => preg_match('/^svc-(\d+)$/D', $name, $m) === 1 ? (int) $m[1] : 0, 'manage' => foreignContainer($name), 'ports' => (string) ($c['Ports'] ?? ''), 'name' => $name, 'image' => (string) ($c['Image'] ?? ''), 'state' => (string) ($c['State'] ?? ''),
             'status' => (string) ($c['Status'] ?? ''), 'cpu' => (string) ($verbrauch[$name]['CPUPerc'] ?? ''),
             'memory' => (string) ($verbrauch[$name]['MemUsage'] ?? ''),
             'website' => (int) ($seiten[$name]['id'] ?? 0), 'domain' => (string) ($seiten[$name]['domain'] ?? '')];
     }
     $platz = array_column(dockerJson([$docker, 'system', 'df']), null, 'Type')['Images'] ?? [];
 
-    return ['containers' => $container, 'images' => (string) ($platz['TotalCount'] ?? ''), 'size' => (string) ($platz['Size'] ?? ''),
+    $eigene = [];
+    foreach (array_keys(ownContainers()) as $id) {
+        $job = json_decode((string) @file_get_contents(CONTAINERS . '/' . $id . '.job'), true) ?: [];
+        $arbeitet = containerBusy($id);
+        if (($job['state'] ?? '') === 'running' && !$arbeitet && time() - (int) ($job['at'] ?? 0) > 20) {
+            $job = ['state' => 'failed', 'error' => ''] + $job;
+        }
+        $eigene[] = ['id' => $id, 'busy' => $arbeitet || ($job['state'] ?? '') === 'running', 'job' => $job];
+    }
+
+    return ['own' => $eigene, 'memory' => serverMemory(), 'containers' => $container, 'images' => (string) ($platz['TotalCount'] ?? ''), 'size' => (string) ($platz['Size'] ?? ''),
         'reclaimable' => (string) ($platz['Reclaimable'] ?? '')];
+}
+
+/** Ausgabe und Rückgabewert, ohne etwas anzuzeigen. @param list<string> $args @return array{0: int, 1: string} */
+function output(array $args): array
+{
+    $zeilen = [];
+    exec(implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $zeilen, $code);
+
+    return [$code, trim(implode("\n", $zeilen))];
+}
+
+/**
+ * Die Angaben zu einem eigenen Container prüfen. Alles hier Zurückgegebene landet in „docker run“.
+ *
+ * @param array<string, mixed> $r
+ * @param array<string, mixed> $settings
+ * @return array<string, mixed>
+ */
+function containerSpec(array $r, array $settings): array
+{
+    $id = $r['id'] ?? null;
+    $name = $r['name'] ?? null;
+    $gruppe = $r['group'] ?? '';
+    if (!is_int($id) || $id < 1 || $id > 999999 || !is_string($name) || preg_match('/^[a-z][a-z0-9-]{1,39}$/D', $name) !== 1
+        || !is_string($r['image'] ?? null) || !validImage($r['image'])
+        || !is_string($gruppe) || ($gruppe !== '' && preg_match('/^[a-z][a-z0-9-]{1,19}$/D', $gruppe) !== 1)) {
+        fail('Invalid request.');
+    }
+    $liste = static function (string $feld, int $hoechstens) use ($r): array {
+        $w = $r[$feld] ?? [];
+        if (!is_array($w) || count($w) > $hoechstens) {
+            fail('Invalid request: ' . $feld);
+        }
+
+        return $w;
+    };
+    $befehl = array_values($liste('command', 40));
+    foreach ($befehl as $teil) {
+        if (!is_string($teil) || strlen($teil) > 1000 || preg_match('/[\x00\r\n]/', $teil) === 1) {
+            fail('Invalid command.');
+        }
+    }
+    $env = $liste('env', 100);
+    foreach ($env as $k => $v) {
+        if (!is_string($k) || preg_match('/^[A-Za-z_][A-Za-z0-9_.]{0,99}$/D', $k) !== 1 || !is_string($v) || strlen($v) > 8192 || preg_match('/[\x00\r\n]/', $v) === 1) {
+            fail('Invalid environment variable.');
+        }
+    }
+    $ordner = array_values(array_unique($liste('volumes', 10)));
+    foreach ($ordner as $o) {
+        if (!is_string($o) || strlen($o) > 200 || preg_match('#^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$#D', $o) !== 1 || preg_match('#^/(proc|sys|dev)(/|$)#', $o) === 1) {
+            fail('Invalid folder: ' . (is_string($o) ? $o : ''));
+        }
+    }
+
+    // Bereiche, in denen andere Teile von Sernuvio ihre Ports vergeben
+    $gesperrt = [[(int) ($settings['port_min'] ?? 31000), (int) ($settings['port_max'] ?? 31999)]];
+    if (trusted(VM_SETTINGS)) {
+        $vm = parse_ini_file(VM_SETTINGS, false, INI_SCANNER_RAW) ?: [];
+        $gesperrt[] = [(int) ($vm['port_min'] ?? 20000), (int) ($vm['port_max'] ?? 24999)];
+    }
+    $belegt = [];
+    foreach (ownContainers() as $andere => $c) {
+        foreach ($andere === $id ? [] : $c['ports'] as $p) {
+            $belegt[$p['host'] . '/' . $p['proto']] = $c['name'];
+        }
+        if ($andere !== $id && $c['name'] === $name) {
+            fail('This name is already taken.');
+        }
+    }
+    $ports = [];
+    foreach ($liste('ports', 20) as $p) {
+        $host = $p['host'] ?? null;
+        $innen = $p['container'] ?? null;
+        $art = $p['proto'] ?? 'tcp';
+        if (!is_int($host) || $host < 1024 || $host > 65535 || !is_int($innen) || $innen < 1 || $innen > 65535 || !in_array($art, ['tcp', 'udp'], true)) {
+            fail('Invalid port. On the server, 1024 to 65535 are possible.');
+        }
+        foreach ($gesperrt as [$von, $bis]) {
+            if ($host >= $von && $host <= $bis) {
+                fail('Ports ' . $von . '-' . $bis . ' are reserved by Sernuvio.');
+            }
+        }
+        $s = $host . '/' . $art;
+        if (isset($belegt[$s])) {
+            fail('Port ' . $s . ' already belongs to ' . $belegt[$s] . '.');
+        }
+        $belegt[$s] = $name;
+        $ports[] = ['host' => $host, 'container' => $innen, 'proto' => $art, 'public' => ($p['public'] ?? false) === true];
+    }
+
+    return ['id' => $id, 'name' => $name, 'image' => $r['image'], 'group' => $gruppe, 'command' => $befehl, 'env' => $env, 'volumes' => $ordner, 'ports' => $ports,
+        'memory' => max(32, min(serverMemory(), is_int($r['memory'] ?? null) ? $r['memory'] : 256)),
+        'cpus' => max(0.1, min(64.0, is_numeric($r['cpus'] ?? null) ? round((float) $r['cpus'], 2) : 1.0)),
+        'autostart' => ($r['autostart'] ?? true) === true];
+}
+
+function serverMemory(): int
+{
+    return preg_match('/^MemTotal:\s+(\d+) kB/m', (string) @file_get_contents('/proc/meminfo'), $m) === 1 ? max(64, intdiv((int) $m[1], 1024)) : 65536;
+}
+
+/** @return array<int, array<string, mixed>> Nummer → Angaben */
+function ownContainers(): array
+{
+    $aus = [];
+    foreach (glob(CONTAINERS . '/*.json') ?: [] as $datei) {
+        $d = preg_match('#/(\d+)\.json$#D', $datei, $m) === 1 && trusted($datei) ? json_decode((string) file_get_contents($datei), true) : null;
+        if (is_array($d)) {
+            $aus[(int) $m[1]] = $d;
+        }
+    }
+
+    return $aus;
+}
+
+function containerBusy(int $id): bool
+{
+    return in_array(unitState('sernuvio-container-' . $id . '.service', null)['active'], ['active', 'activating', 'deactivating'], true);
+}
+
+/** @param array<string, mixed> $stand */
+function containerJobState(int $id, array $stand): void
+{
+    writeRootFile(CONTAINERS . '/' . $id . '.job', json_encode($stand + ['at' => time()], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n", 0600);
+}
+
+/** Im Hintergrund, weil das Laden eines Images länger dauert, als eine Seite warten darf. */
+function startContainerJob(int $id, string $aktion): void
+{
+    containerJobState($id, ['action' => $aktion, 'state' => 'running', 'error' => '']);
+    if (run(['/usr/bin/systemd-run', '--quiet', '--collect', '--no-block', '--unit=sernuvio-container-' . $id, '--property=Type=oneshot',
+        '--property=TimeoutStartSec=3600', realpath(__FILE__), '--container=' . $id]) !== 0) {
+        containerJobState($id, ['action' => $aktion, 'state' => 'failed', 'error' => 'systemd-run']);
+        fail('The job could not be started.');
+    }
+}
+
+/** Image holen und den Container gegen die neue Fassung tauschen. Startet sie nicht, läuft die alte weiter. */
+function containerJob(string $docker, int $id): never
+{
+    $c = ownContainers()[$id] ?? null;
+    $job = json_decode((string) @file_get_contents(CONTAINERS . '/' . $id . '.job'), true);
+    if ($c === null || !is_array($job)) {
+        fail('Unknown container.');
+    }
+    $aktion = (string) $job['action'];
+    $ende = static function (string $fehler, array $mehr = []) use ($id, $aktion, $job): never {
+        containerJobState($id, $mehr + ['action' => $aktion, 'state' => $fehler === '' ? 'done' : 'failed', 'error' => mb_strcut($fehler, max(0, strlen($fehler) - 1500)),
+            'exposes' => $job['exposes'] ?? []]);
+        exit($fehler === '' ? 0 : 1);
+    };
+
+    if ($aktion === 'update' || output([$docker, 'image', 'inspect', $c['image']])[0] !== 0) {
+        [$code, $text] = output([$docker, 'pull', '--quiet', $c['image']]);
+        if ($code !== 0) {
+            $ende($text);
+        }
+    }
+    $bild = json_decode(output([$docker, 'image', 'inspect', '--format', '{{json .Config}}', $c['image']])[1], true);
+    $bild = is_array($bild) ? $bild : [];
+    // Datenordner, die das Image nennt, aber niemand eingetragen hat: Ohne eigenen Ordner wären die Daten beim nächsten Ändern weg
+    $ordner = $c['volumes'];
+    foreach (array_keys((array) ($bild['Volumes'] ?? [])) as $o) {
+        if (is_string($o) && count($ordner) < 20 && !in_array($o, $ordner, true) && preg_match('#^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$#D', $o) === 1) {
+            $ordner[] = $o;
+        }
+    }
+    $mehr = ['exposes' => array_slice(array_map('strval', array_keys((array) ($bild['ExposedPorts'] ?? []))), 0, 20), 'volumes' => $ordner];
+
+    $name = 'svc-' . $id;
+    $netz = NETWORK;
+    ensureNetwork($docker);
+    if ($c['group'] !== '') {
+        $netz = 'svg-' . $c['group'];
+        if (output([$docker, 'network', 'inspect', $netz])[0] !== 0 && ($neu = output([$docker, 'network', 'create', '--driver', 'bridge', $netz]))[0] !== 0) {
+            $ende($neu[1], $mehr);
+        }
+    }
+    $umgebung = CONTAINERS . '/' . $id . '.env';
+    writeRootFile($umgebung, implode('', array_map(static fn (string $k, string $v): string => $k . '=' . $v . "\n", array_keys($c['env']), $c['env'])), 0600);
+    $lauf = [$docker, 'run', '--detach', '--name', $name, '--hostname', $c['name'], '--label', 'sernuvio.container=' . $id,
+        '--network', $netz, ...($c['group'] !== '' ? ['--network-alias', $c['name']] : []),
+        '--cap-drop', 'ALL', ...array_merge(...array_map(static fn (string $x): array => ['--cap-add', $x], CAPABILITIES)),
+        '--security-opt', 'no-new-privileges', '--pids-limit', '1024', '--memory', $c['memory'] . 'm', '--cpus', (string) $c['cpus'],
+        '--restart', $c['autostart'] ? 'unless-stopped' : 'no', '--log-driver', 'json-file', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=3',
+        '--env-file', $umgebung,
+        ...array_merge(...array_map(static fn (array $p): array => ['--publish', ($p['public'] ? '' : '127.0.0.1:') . $p['host'] . ':' . $p['container'] . '/' . $p['proto']], $c['ports'])),
+        ...array_merge(...array_map(static fn (string $o): array => ['--mount', 'type=volume,source=' . volumeName($id, $o) . ',target=' . $o], $ordner)),
+        $c['image'], ...$c['command']];
+
+    $alt = $name . '-old';
+    $zustand = static fn (string $n): string => ($s = output([$docker, 'inspect', '--format', '{{.State.Status}} {{.State.ExitCode}}', $n]))[0] === 0 ? $s[1] : '';
+    // Von einem abgebrochenen Lauf: Es gibt nur noch die beiseitegelegte Fassung
+    if ($zustand($name) === '' && $zustand($alt) !== '') {
+        output([$docker, 'rename', $alt, $name]);
+    }
+    output([$docker, 'rm', '--force', $alt]);
+    $vorher = $zustand($name);
+    if ($vorher !== '') {
+        output([$docker, 'stop', '--time', '30', $name]);
+        [$code, $text] = output([$docker, 'rename', $name, $alt]);
+        if ($code !== 0) {
+            output([$docker, 'start', $name]);
+            @unlink($umgebung);
+            $ende($text, $mehr);
+        }
+    }
+    [$code, $text] = output($lauf);
+    @unlink($umgebung);
+    $fehler = $code === 0 ? '' : ($text ?: 'docker run');
+    if ($fehler === '' && $aktion === 'update' && str_starts_with($vorher, 'running')) {
+        sleep(8);
+        if (!str_starts_with($zustand($name), 'running')) {
+            $fehler = output([$docker, 'logs', '--tail', '15', $name])[1] ?: 'The new version stopped right away.';
+        }
+    }
+    if ($fehler !== '') {
+        output([$docker, 'rm', '--force', $name]);
+        if ($vorher !== '') {
+            output([$docker, 'rename', $alt, $name]);
+            if (str_starts_with($vorher, 'running')) {
+                output([$docker, 'start', $name]);
+            }
+            $mehr['kept'] = true;
+        }
+        $ende($fehler, $mehr);
+    }
+    output([$docker, 'rm', '--force', $alt]);
+    $ende('', $mehr);
+}
+
+/** Der Name hängt am Pfad im Container: Wer Ports oder Umgebung ändert, behält seine Daten. */
+function volumeName(int $id, string $ordner): string
+{
+    return 'svc' . $id . '-' . substr(hash('sha256', $ordner), 0, 12);
+}
+
+/**
+ * Den Container zu einem Auftrag: einen eigenen über die Nummer, einen fremden über den Namen. Container der Webseiten und
+ * der Spieleserver gehören anderen Teilen und werden dort bedient.
+ *
+ * @param array<string, mixed> $r
+ */
+function containerTarget(array $r): string
+{
+    if (is_int($r['id'] ?? null) && $r['id'] > 0) {
+        return 'svc-' . $r['id'];
+    }
+    $name = $r['name'] ?? null;
+    if (!is_string($name) || !foreignContainer($name)) {
+        fail('This container cannot be managed here.');
+    }
+
+    return $name;
+}
+
+function foreignContainer(string $name): bool
+{
+    return preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/D', $name) === 1 && preg_match('/^(sernuvio-|svc-\d)/', $name) !== 1
+        && preg_match('/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/', $name) !== 1;
+}
+
+/** @param array<string, mixed> $r @param array<string, mixed> $settings */
+function manageContainers(string $docker, string $aktion, array $r, array $settings): never
+{
+    if (($settings['allow_containers'] ?? '1') === '0') {
+        fail('Containers are switched off in docker.ini.');
+    }
+    if (!is_dir(CONTAINERS) && !mkdir(CONTAINERS, 0700, true)) {
+        fail('Cannot create ' . CONTAINERS);
+    }
+    $id = is_int($r['id'] ?? null) ? $r['id'] : 0;
+    if (in_array($aktion, ['c-save', 'c-update', 'c-delete', 'c-power'], true) && $id > 0 && containerBusy($id)) {
+        fail('This container is being changed right now.');
+    }
+    switch ($aktion) {
+        case 'c-save':
+            $c = containerSpec($r, $settings);
+            if (!isset(ownContainers()[$id]) && count(ownContainers()) >= 100) {
+                fail('Too many containers.');
+            }
+            writeRootFile(CONTAINERS . '/' . $id . '.json', json_encode(['env' => (object) $c['env']] + $c, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", 0600);
+            startContainerJob($id, 'save');
+            break;
+        case 'c-update':
+            isset(ownContainers()[$id]) || fail('Unknown container.');
+            startContainerJob($id, 'update');
+            break;
+        case 'c-delete':
+            if ($id < 1) {
+                fail('Unknown container.');
+            }
+            output([$docker, 'rm', '--force', '--volumes', 'svc-' . $id, 'svc-' . $id . '-old']);
+            foreach (explode("\n", output([$docker, 'volume', 'ls', '--quiet', '--filter', 'name=^svc' . $id . '-'])[1]) as $v) {
+                if (preg_match('/^svc' . $id . '-[0-9a-f]{12}$/D', $v) === 1 && ($weg = output([$docker, 'volume', 'rm', $v]))[0] !== 0) {
+                    fail($weg[1]);
+                }
+            }
+            $gruppe = (string) (ownContainers()[$id]['group'] ?? '');
+            foreach (['json', 'job', 'env'] as $endung) {
+                @unlink(CONTAINERS . '/' . $id . '.' . $endung);
+            }
+            if ($gruppe !== '') {
+                // Scheitert, solange noch jemand darin ist; genau so ist es gemeint
+                output([$docker, 'network', 'rm', 'svg-' . $gruppe]);
+            }
+            break;
+        case 'c-power':
+            $was = $r['power'] ?? '';
+            if (!in_array($was, ['start', 'stop', 'restart'], true)) {
+                fail('Invalid request.');
+            }
+            [$code, $text] = output([$docker, $was, containerTarget($r)]);
+            if ($code !== 0) {
+                fail($text);
+            }
+            break;
+        case 'c-logs':
+            fwrite(STDOUT, output([$docker, 'logs', '--timestamps', '--tail', '300', containerTarget($r)])[1]);
+            exit(0);
+        case 'c-prune':
+            [$code, $text] = output([$docker, 'image', 'prune', '--all', '--force']);
+            if ($code !== 0) {
+                fail($text);
+            }
+            break;
+        default:
+            fail('Invalid request.');
+    }
+    fwrite(STDOUT, "{\"ok\":true}\n");
+    exit(0);
 }
 
 function validImage(string $bild): bool
@@ -334,6 +690,12 @@ try {
         fail('Docker support is not installed.');
     }
     if ($argc > 1) {
+        if ($argc === 2 && preg_match('/^--container=(\d{1,6})$/D', $argv[1], $m) === 1) {
+            $docker = (string) ((parse_ini_file(SETTINGS, false, INI_SCANNER_RAW) ?: [])['docker'] ?? '');
+            trusted($docker) || fail('Docker is missing, or not owned by root.');
+            umask(0077);
+            containerJob($docker, (int) $m[1]);
+        }
         administer(array_slice($argv, 1));
     }
 
@@ -354,7 +716,7 @@ try {
     }
 
     $raw = (string) getenv(REQUEST);
-    if ($raw === '' || strlen($raw) > 65536) {
+    if ($raw === '' || strlen($raw) > 131072) {
         fail('Missing request.');
     }
     $request = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
@@ -367,6 +729,9 @@ try {
     if ($action === 'list') {
         fwrite(STDOUT, json_encode(overview($docker), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
         exit(0);
+    }
+    if (is_string($action) && str_starts_with($action, 'c-')) {
+        manageContainers($docker, $action, $request, $settings);
     }
     $id = $request['id'] ?? null;
     $domain = $request['domain'] ?? null;

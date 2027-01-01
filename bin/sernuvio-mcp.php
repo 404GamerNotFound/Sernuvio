@@ -113,6 +113,10 @@ function tools(): array
         'control_container' => ['Start, stop or restart the Docker container of a website. While it runs, the web server passes all requests to it.', $site + [
             'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart'], 'description' => 'What to do'],
         ], ['website_id', 'action'], 'POST', '/websites/{website_id}/docker/{action}', true],
+        'control_server_container' => ['Start, stop, restart or update a Docker container of the administrator. The number comes from list_containers (key "container-<number>"). An update loads the image again in the background.', [
+            'container_id' => ['type' => 'integer', 'description' => 'Number of the container'],
+            'action' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart', 'update'], 'description' => 'What to do'],
+        ], ['container_id', 'action'], 'POST', '/containers/{container_id}/{action}', true],
         'get_nodejs_app' => ['Show the Node.js application of a website: settings, port and whether it runs (environment variable names only, never their values).', $site, ['website_id'], 'GET', '/websites/{website_id}/nodejs', false],
         'control_nodejs_app' => ['Start, restart or stop the Node.js application of a website. While it runs, the web server passes all requests to it.', $site + [
             'action' => ['type' => 'string', 'enum' => ['start', 'restart', 'stop'], 'description' => 'What to do'],

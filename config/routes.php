@@ -7,6 +7,7 @@ use Sernuvio\Controllers\PasswordResetController;
 use Sernuvio\Controllers\AuthController;
 use Sernuvio\Controllers\BackupController;
 use Sernuvio\Controllers\BillingController;
+use Sernuvio\Controllers\ContainerController;
 use Sernuvio\Controllers\CheckoutController;
 use Sernuvio\Controllers\AuditController;
 use Sernuvio\Controllers\BlockingController;
@@ -410,6 +411,17 @@ $router->get('/settings/system', [SettingsController::class, 'system'], admin: t
 $router->get('/settings/system/cluster', [ClusterSetupController::class, 'show'], admin: true);
 $router->post('/settings/system/cluster', [ClusterSetupController::class, 'save'], admin: true);
 $router->get('/settings/system/sync', [WebsiteSyncController::class, 'show'], admin: true);
+$router->get('/containers', [ContainerController::class, 'index'], admin: true);
+$router->post('/containers', [ContainerController::class, 'store'], admin: true);
+$router->post('/containers/setup', [ContainerController::class, 'setup'], admin: true);
+$router->post('/containers/prune', [ContainerController::class, 'prune'], admin: true);
+$router->get('/containers/new', [ContainerController::class, 'create'], admin: true);
+$router->get('/containers/other', [ContainerController::class, 'other'], admin: true);
+$router->post('/containers/other', [ContainerController::class, 'otherPower'], admin: true);
+$router->get('/containers/{id}', [ContainerController::class, 'show'], admin: true);
+$router->post('/containers/{id}', [ContainerController::class, 'save'], admin: true);
+$router->post('/containers/{id}/power', [ContainerController::class, 'power'], admin: true);
+$router->post('/containers/{id}/delete', [ContainerController::class, 'destroy'], admin: true);
 $router->get('/steam', [SteamController::class, 'index'], admin: true);
 $router->post('/steam', [SteamController::class, 'store'], admin: true);
 $router->post('/steam/setup', [SteamController::class, 'setup'], admin: true);
@@ -506,7 +518,8 @@ $router->get('/settings/system/plugins/{plugin}', [PluginController::class, 'set
 $router->post('/settings/system/plugins/{plugin}', [PluginController::class, 'save'], admin: true);
 $router->post('/settings/system/plugins/{plugin}/toggle', [PluginController::class, 'toggle'], admin: true);
 $router->get('/p/{plugin}/assets/{file}', [PluginController::class, 'asset'], auth: false);
-$router->get('/settings/system/docker', [DockerController::class, 'overview'], admin: true);
+// Frühere Adresse
+$router->get('/settings/system/docker', [ContainerController::class, 'index'], admin: true);
 $router->post('/settings/update/panel', [UpdateController::class, 'panelUpgrade'], admin: true);
 $router->post('/settings/update/nodes', [UpdateController::class, 'nodesUpgrade'], admin: true);
 $router->post('/settings/update/panel/check', [UpdateController::class, 'panelCheck'], admin: true);

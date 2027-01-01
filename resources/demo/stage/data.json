@@ -279,6 +279,11 @@
   {"id":3,"name":"buchhaltung","type":"vm","image":"windows-2025","cpu":4,"memory_mb":8192,"disk_gb":80,"created_at":"2026-09-30 20:15:14"},
   {"id":4,"owner_id":4,"name":"testumgebung","type":"container","image":"debian-13","cpu":1,"memory_mb":1024,"disk_gb":20,"created_at":"2026-08-31 20:15:14"}
 ],
+"containers": [
+  {"id":1,"name":"gitea","image":"gitea/gitea:1","settings":{"enc":"{\"command\":\"\",\"group\":\"werkstatt\",\"cpus\":\"1\",\"autostart\":true,\"ports\":\"3010:3000\\n2223:22\",\"volumes\":\"/data\",\"env\":\"GITEA__database__DB_TYPE=postgres\\nGITEA__database__HOST=postgres:5432\",\"memory\":512,\"name\":\"gitea\",\"image\":\"gitea/gitea:1\"}"},"created_at":"2026-12-20 20:15:14"},
+  {"id":2,"name":"postgres","image":"postgres:17-alpine","settings":{"enc":"{\"command\":\"\",\"group\":\"werkstatt\",\"cpus\":\"1\",\"autostart\":true,\"ports\":\"127.0.0.1:5433:5432\",\"volumes\":\"/var/lib/postgresql/data\",\"env\":\"POSTGRES_DB=gitea\\nPOSTGRES_USER=gitea\\nPOSTGRES_PASSWORD=nur-ein-beispiel\",\"memory\":512,\"name\":\"postgres\",\"image\":\"postgres:17-alpine\"}"},"created_at":"2026-12-20 20:15:14"},
+  {"id":3,"name":"grafana","image":"grafana/grafana:latest","settings":{"enc":"{\"command\":\"\",\"group\":\"\",\"cpus\":\"1\",\"autostart\":true,\"ports\":\"3011:3000\",\"volumes\":\"/var/lib/grafana\",\"env\":\"\",\"memory\":512,\"name\":\"grafana\",\"image\":\"grafana/grafana:latest\"}"},"created_at":"2026-12-20 20:15:14"}
+],
 "steam_servers": [
   {"id":1,"name":"Midgard","game":"valheim","memory_mb":4096,"settings":{"enc":"{\"auto_update\":true}"},"created_at":"2026-12-09 20:15:14"},
   {"id":2,"name":"Werk 7","game":"satisfactory","memory_mb":12288,"settings":{"enc":"{\"auto_update\":true}"},"created_at":"2026-12-09 20:15:14"},

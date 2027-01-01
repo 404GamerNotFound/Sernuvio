@@ -126,7 +126,7 @@ final class Licenses
         foreach (CmsCatalog::ENTRIES as $cms) {
             $gruppen['apps'][] = self::entry($cms['name'], $cms['license'], $cms['url'], 'CMS');
         }
-        foreach (DockerCatalog::APPS as $app) {
+        foreach ([...array_values(DockerCatalog::APPS), ...array_values(Containers::PRESETS)] as $app) {
             $gruppen['apps'][] = self::entry($app['name'], $app['license'], $app['url'], 'Docker');
         }
 

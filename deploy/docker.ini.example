@@ -15,6 +15,10 @@ apps = *
 ; festgenagelt. Bequemer: sudo sernuvio-docker --allow IMAGE
 images =
 
+; Eigene Container des Administrators (Seite „Docker“, beliebige Images, aber ohne Ordner und
+; Sonderrechte dieses Servers). 0 schaltet sie ab.
+allow_containers = 1
+
 ; Ports auf 127.0.0.1, derselbe Bereich wie für Node.js (node.ini). Beide teilen ihn sich;
 ; sernuvio-apply lässt Weitergaben nur dorthin zu.
 port_min = 31000

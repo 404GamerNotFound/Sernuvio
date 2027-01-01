@@ -62,29 +62,6 @@ final class DockerController
         ]);
     }
 
-    /** Alle Container des Servers und was freigegeben ist (nur Administratoren). */
-    public function overview(array $params = []): void
-    {
-        $bereit = DockerApps::available();
-        $stand = null;
-        $fehler = '';
-        if ($bereit) {
-            try {
-                $stand = DockerApps::overview();
-            } catch (RuntimeException $e) {
-                $fehler = $e->getMessage();
-            }
-        }
-        View::render('settings/docker', [
-            'title' => t('docker.title'),
-            'breadcrumb' => [['label' => t('nav.settings'), 'url' => '/settings'], ['label' => t('docker.title')]],
-            'ready' => $bereit,
-            'images' => DockerApps::images(),
-            'overview' => $stand,
-            'error' => $fehler,
-        ]);
-    }
-
     /** Eine fertige App einrichten und starten. */
     public function install(array $params = []): void
     {

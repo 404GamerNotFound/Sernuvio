@@ -84,10 +84,11 @@ final class DockerApps
      *
      * @param list<array<string, mixed>> $container aus overview()
      * @param array<int, array<string, mixed>> $apps Zeilen aus docker_apps, Schlüssel ist die Webseite
+     * @param array<int, string> $own Namen der eigenen Container, Schlüssel ist die Nummer
      * @param array<int, array<string, mixed>> $websites Webseiten, die das Konto sehen darf, Schlüssel ist die Nummer
      * @return list<array<string, mixed>>
      */
-    public static function inventory(array $container, array $apps, array $websites, bool $admin): array
+    public static function inventory(array $container, array $apps, array $websites, bool $admin, array $own = []): array
     {
         $aus = [];
         $offen = array_intersect_key($apps, $websites);
@@ -98,8 +99,10 @@ final class DockerApps
                 continue;
             }
             unset($offen[$id]);
-            $aus[] = self::inventoryRow($eigen ? 'website-' . $id : (string) $c['name'], $eigen ? $websites[$id] : null,
-                (string) $c['name'], (string) $c['image'], (string) $c['state'])
+            // Eigene Container heißen für Docker svc-<Nummer>
+            $nummer = $admin ? (int) ($c['own'] ?? 0) : 0;
+            $aus[] = self::inventoryRow($eigen ? 'website-' . $id : ($nummer > 0 ? 'container-' . $nummer : (string) $c['name']), $eigen ? $websites[$id] : null,
+                $own[$nummer] ?? (string) $c['name'], (string) $c['image'], (string) $c['state'])
                 + ['cpu_percent' => is_numeric($cpu = rtrim((string) $c['cpu'], '%')) ? (float) $cpu : null,
                     'memory_used' => self::bytes(explode('/', (string) $c['memory'])[0]), 'memory_limit' => self::bytes(explode('/', (string) $c['memory'])[1] ?? '')];
         }
@@ -445,6 +448,12 @@ final class DockerApps
     private static function call(array $website, string $aktion, array $extra, int $timeout): array
     {
         return self::run($extra + ['action' => $aktion, 'id' => (int) $website['id'], 'domain' => SiteIsolation::origin($website)], $timeout);
+    }
+
+    /** Für Core\Containers. @param array<string, mixed> $request @return array{code: int, output: string} */
+    public static function request(array $request, int $timeout): array
+    {
+        return self::run($request, $timeout);
     }
 
     /** @param array<string, mixed> $request @return array{code: int, output: string} */

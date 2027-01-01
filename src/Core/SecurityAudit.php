@@ -66,11 +66,13 @@ final class SecurityAudit
 
     /** Hinweise, die ein Knopf behebt: Schlüssel => Werkzeug in sernuvio-update */
     public const TOOLS = ['clamav_missing' => 'clamav', 'wpcli_missing' => 'wpcli', 'redis_no_password' => 'redis'];
+    /** Dazu Docker, angestoßen von der Seite „Docker“. */
+    private const EXTRA_TOOLS = ['docker'];
 
     /** Ein fehlendes Werkzeug nachrüsten. */
     public static function install(string $tool): void
     {
-        if (!in_array($tool, self::TOOLS, true)) {
+        if (!in_array($tool, [...self::TOOLS, ...self::EXTRA_TOOLS], true)) {
             throw new RuntimeException(t('hosting.invalid_request'));
         }
         $updates = new UpdateManager();
@@ -79,10 +81,11 @@ final class SecurityAudit
     }
 
     /** @return array<string, mixed>|null der letzte Lauf, solange er neu ist */
-    public static function toolJob(): ?array
+    public static function toolJob(string $tool = ''): ?array
     {
         foreach ((new UpdateManager())->jobs(10) as $job) {
-            if ($job['action'] === UpdateManager::ACTION_TOOLS) {
+            $welches = (string) ($job['data']['tool'] ?? '');
+            if ($job['action'] === UpdateManager::ACTION_TOOLS && ($tool === '' ? !in_array($welches, self::EXTRA_TOOLS, true) : $welches === $tool)) {
                 return time() - (int) strtotime((string) $job['created_at']) < 86400 ? $job : null;
             }
         }

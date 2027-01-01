@@ -3865,8 +3865,9 @@ Server brauchen keine Änderung.
 
 ## Einstellungen in der Oberfläche
 
-`/settings` ist der Einstieg und verlinkt alle Einstellungsseiten (`templates/settings/index.php`; neue Seiten
-dort eintragen). **Server → Systemprüfung** zeigt nur noch die Systemprüfung.
+`/settings` ist der Einstieg und verlinkt alle Einstellungsseiten (`Core\SettingsSearch::PAGES`; neue Seiten dort eintragen).
+Die Suche darüber findet Seiten, jeden Wert unter „Betrieb“ und die Karten von „Mein Konto“; weitere Suchwörter stehen je Sprache unter `settings.words.<adresse mit Punkten>`. app.js filtert beim Tippen, ohne JavaScript
+liefert `?q=` dasselbe. Nicht in der App. **Server → Systemprüfung** zeigt nur noch die Systemprüfung.
 
 **Betrieb** (`/settings/options`, `OptionsController`, `Core\PanelOptions`): rund 80 Werte aus `config/app.php`.
 
@@ -4869,8 +4870,7 @@ Administratoren). Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.in
 
 - **Einrichten:** `sudo sernuvio-docker --setup` installiert Docker (apt), gibt den Katalog frei (`apps = *`) und legt das Netz an. `install.sh
   --with-docker` und der Schalter in der Web-Einrichtung (Vorgabe aus) rufen dasselbe auf. Dazu `--allow IMAGE`, `--deny IMAGE`, `--list`.
-  Das Panel kann das nicht: Die sudo-Regel erlaubt nur den Aufruf ohne Argumente. **Bewusst kein Knopf dafür**, sonst könnte ein
-  übernommenes Panel jedes Image starten.
+  Das Panel kann das nicht: Die sudo-Regel erlaubt nur den Aufruf ohne Argumente. Die Freigabe einzelner Images für Webseiten hat bewusst keinen Knopf.
 - **Fertige Apps:** `CATALOG` im Helfer (Image, Datenordner, flüchtige Ordner) und `DockerCatalog::APPS` im Panel (Name, Port, Umgebung);
   ein Test vergleicht. Aufnehmen nur, was unter einem fremden Konto, ohne Sonderrechte und schreibgeschützt läuft **und** nicht ohne Anmeldung
   offen im Netz steht (Node-RED deshalb nicht). Texte `docker.app_<kennung>` und `…_after`. Neue App zuerst mit
@@ -4891,6 +4891,22 @@ Administratoren). Root-Helfer `deploy/sernuvio-docker` (`/etc/sernuvio/docker.in
   Webseite nur eins von beiden. Umgebung verschlüsselt (`Crypto`).
 - Geprüft: `bash tests/docker.sh` (nachgebautes Docker). **Nicht geprüft:** die Apps mit einem echten Docker (`--real`), die Startskripte der Images
   nur gelesen; ein echter Lauf mit systemd und apt.
+
+## Eigene Docker-Container
+
+`/containers` (nur Administratoren, `Core\Containers`, `ContainerController`, `ContainerRepository`, Migration 082, `templates/containers/`): beliebige Images anlegen, ändern, aktualisieren, schalten und löschen, unabhängig von
+Webseiten. Die Liste zeigt auch fremde Container; die lassen sich nur schalten und lesen. Die frühere Seite `/settings/system/docker` führt hierher.
+
+- **Anderes Schutzkonzept als bei Webseiten:** Dort entscheidet `docker.ini`, welches Image läuft. Hier ist das Image frei, dafür legt der Helfer fest, was ein Container erreicht (`containerSpec()`, `containerJob()`): **nie** ein Ordner
+  des Servers, nur eigene Volumes, kein `--privileged`, kein Netz des Servers, kurze Liste von Capabilities, Grenzen für Speicher, Prozessor und Prozesse. Neue Felder nur mit fester Form. Abschalten: `allow_containers = 0` in `docker.ini`.
+- **Gebaut wird im Hintergrund** (`sernuvio-container-<nr>`, `sernuvio-docker --container=<nr>`), der Stand liegt in `/var/lib/sernuvio/containers/<nr>.job`. Die bisherige Fassung heißt solange `svc-<nr>-old`; startet die neue nicht, kommt sie zurück.
+- Ordner, die das Image als Volume nennt, bekommen von selbst ein eigenes Volume, sonst wären die Daten nach jeder Änderung weg. Der Name des Volumes hängt am Pfad.
+- Ports ab 1024, nicht aus den Bereichen von Node.js und der virtuellen Maschinen. Öffentliche Ports gehen an ufw vorbei; das Formular sagt das.
+- **Gemeinsames Netz** (`svg-<name>`): Container mit demselben Namen erreichen sich. Alle anderen sehen sich nicht.
+- **Einrichten** per Knopf: Auftrag `tools` mit `docker` (`deploy/docker-setup.sh`), derselbe Weg wie ClamAV.
+- Vorlagen in `Containers::PRESETS` (Lizenz und Adresse Pflicht). Datenbanken darin nur auf 127.0.0.1.
+- **Grenzen:** nur der Server mit dem Panel, keine Sicherung der Daten, kein Compose, keine privaten Registrys, kein HTTPS davor (dafür der Container einer Webseite).
+- Geprüft: `bash tests/docker.sh` mit nachgebautem Docker, im Browser über die Demo.
 
 ## Virtuelle Maschinen
 

@@ -786,7 +786,7 @@ function installSteam(int $timeout, callable $log, ?callable $live = null): bool
 }
 
 /** Was sich über „Sicherheit“ nachrüsten lässt: Kennung => Skript im Projekt. Der Auftrag nennt nur die Kennung. */
-const TOOLS = ['clamav' => 'clamav.sh', 'redis' => 'redis-secure.sh', 'wpcli' => 'wp-cli.sh'];
+const TOOLS = ['clamav' => 'clamav.sh', 'docker' => 'docker-setup.sh', 'redis' => 'redis-secure.sh', 'wpcli' => 'wp-cli.sh'];
 
 /**
  * @param array<string, mixed> $auftrag

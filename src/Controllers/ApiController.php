@@ -12,6 +12,7 @@ use Sernuvio\Core\Translator;
 use Sernuvio\Core\Terminal;
 use Sernuvio\Core\PushSender;
 use Sernuvio\Core\LogSearch;
+use Sernuvio\Core\Containers;
 use Sernuvio\Core\Crypto;
 use Sernuvio\Core\Customers;
 use Sernuvio\Core\HostedDatabases;
@@ -84,6 +85,7 @@ use Sernuvio\Repositories\BackupRepository;
 use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Repositories\CronRepository;
 use Sernuvio\Repositories\DatabaseRepository;
+use Sernuvio\Repositories\ContainerRepository;
 use Sernuvio\Repositories\DockerAppRepository;
 use Sernuvio\Repositories\GitRepository;
 use Sernuvio\Repositories\MailRepository;
@@ -139,6 +141,7 @@ final class ApiController
         ['POST', '/steam/(?<id>\d+)/(?<action>start|stop|restart|update)', 'steamPower', true],
         ['POST', '/steam/(?<id>\d+)/command', 'steamCommand', true],
         ['GET', '/containers', 'containers', false],
+        ['POST', '/containers/(?<id>\d+)/(?<action>start|stop|restart|update)', 'containerService', true],
         ['POST', '/websites/(?<id>\d+)/docker/(?<action>start|stop|restart)', 'dockerService', true],
         ['GET', '/plans', 'plans', false],
         ['GET', '/customers', 'customers', false],
@@ -569,7 +572,20 @@ final class ApiController
             return [];
         }
 
-        return DockerApps::inventory(DockerApps::overview()['containers'], $apps, $seiten, $admin);
+        return DockerApps::inventory(DockerApps::overview()['containers'], $apps, $seiten, $admin,
+            $admin ? array_column((new ContainerRepository())->all(), 'name', 'id') : []);
+    }
+
+    /** Eigene Container des Administrators. @return array<string, mixed> */
+    private function containerService(array $params): array
+    {
+        $c = Auth::isAdmin() ? Containers::find((int) $params['id']) : null;
+        if ($c === null) {
+            throw new ApiError(404, 'not_found', t('ct.unknown'));
+        }
+        $params['action'] === 'update' ? Containers::update($c) : Containers::power($c, (string) $params['action']);
+
+        return ['ok' => true];
     }
 
     /** @return array<string, mixed> */
