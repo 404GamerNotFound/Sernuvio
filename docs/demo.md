@@ -1,86 +1,69 @@
 # Öffentliche Sernuvio-Demo / Public demo
 
-Die Demo ist eine **eigenständige, schreibgeschützte Vorschau** des Panels. Sie verwendet dessen
-mitgelieferte Oberfläche, Symbole und vier Sprachen. Besucher benötigen kein Konto und können
-Beispiel-Webseiten und ihre Funktionen erkunden, Formulare ausfüllen und Aktionen simulieren.
-Es werden keine Angaben übertragen, wenn JavaScript aktiv ist; Formulare enthalten bewusst keine
-Namen für Eingabefelder und der Server verweigert alle schreibenden HTTP-Methoden (auch ohne JavaScript).
-Die Demo zeigt nur erfundene Daten, keine echten Server, Zugangsdaten, Datenbanken oder Protokolle.
+Die Demo zeigt die **echten Seiten** des Panels mit erfundenen Daten: rund 600 Ansichten in vier Sprachen, als
+Administrator, als Kunde und die Anmeldung. Ausgeliefert wird nur fertiges HTML. Im Paket stecken kein Code des
+Panels, keine Datenbank, keine Einstellungen, kein Schlüssel und keine Helfer.
 
-## Bauen und ein-/ausschalten
+## So entsteht sie
 
-Im Sernuvio-Quellverzeichnis (oder einer aktualisierten Installation):
+`php bin/demo.php build NEUES_VERZEICHNIS` (30 bis 60 Sekunden):
+
+1. Eine Kopie des Panels kommt in einen Wegwerfordner, die „Bühne“, mit erfundener Datenbank und erfundenem Server.
+2. Dort läuft das Panel in eigenen Prozessen ohne Netz, ohne fremde Programme, ohne geerbte Umgebung und nur mit
+   Zugriff auf diesen Ordner. Der Bau folgt jedem Link und speichert jede Seite.
+3. Jede Seite wird bereinigt: keine Formularziele, keine Merkmale, kein eingebetteter Code, keine Abrufe.
+   Danach wird die Bühne gelöscht.
+
+Der Bau bricht ab, sobald eine Seite einen PHP-Fehler meldet oder die Kontrolle etwas Unerwartetes findet.
+
+**Neue Seite im Panel:** Sie kommt von selbst mit, sobald ein Link auf sie zeigt. Fragt sie den Server oder ein Programm,
+gehört die erfundene Antwort nach `resources/demo/stage/answers.php` und `patches.php`, neue Beispieldaten nach `data.json`
+oder `fixtures.php`. Erlaubt sind nur erfundene Namen, die Domains `.example`, `.test` und `.invalid` und Adressen, die für Beispiele reserviert sind.
+
+## Voraussetzungen
+
+- **Bauen:** PHP 8.2 oder neuer auf der Kommandozeile mit `pdo_sqlite`, `sqlite3`, `sodium`, `mbstring` und `proc_open`, rund 1 GB Arbeitsspeicher.
+  Mit `pcntl` geht es schneller. Gebaut wird aus dem Quellcode oder dem Quellarchiv, nicht aus einem installierten Panel.
+- **Ausliefern:** nur PHP 8.2 oder neuer. Keine Datenbank, keine Erweiterungen, kein Schreibzugriff.
+
+## Ein- und ausschalten
+
+Das Paket startet **ausgeschaltet**.
 
 ```bash
-# NEUES, noch nicht existierendes Verzeichnis wählen; kein bestehendes Panel überschreiben.
-php bin/demo.php build /var/www/vhosts/demo.sernuvio.de/demo-release
+php /pfad/zur/demo/manage.php on
+php /pfad/zur/demo/manage.php status
+php /pfad/zur/demo/manage.php off
 ```
 
-Das Paket startet **deaktiviert**. Es benötigt PHP 8.2 oder neuer, aber weder Composer, SQLite,
-einen Sernuvio-Schlüssel noch root-Helfer. Der Webserver muss ausschließlich auf den Ordner `public/`
-innerhalb des erzeugten Pakets zeigen. Der übrige Ordner ist nicht öffentlich zugänglich.
+Ausgeschaltet antwortet jede Seite mit HTTP 503. Für eine neue Fassung ein neues Verzeichnis bauen und danach umstellen.
 
-```bash
-php /var/www/vhosts/demo.sernuvio.de/demo-release/manage.php on
-php /var/www/vhosts/demo.sernuvio.de/demo-release/manage.php status
-php /var/www/vhosts/demo.sernuvio.de/demo-release/manage.php off
-```
+## Betrieb
 
-Mit `SERNUVIO_LANG=de` sind die CLI-Ausgaben auf Deutsch. Die Deaktivierung liefert HTTP 503, auch
-wenn man einen direkten Link zu einer Demo-Unterseite aufruft. Die Schaltung ist wiederholbar;
-sie ändert **nie** das produktive Panel. Für aktualisierte Demo-Dateien ein neues Release-Verzeichnis
-bauen und den vHost erst nach einer Prüfung auf das neue `public/` umstellen. Die alte Demo kann
-als Rückfall bereitliegen. Kein `install.sh`, keine Migration und kein Planer für die Demo nötig.
+1. Eigene Webseite mit eigenem Zertifikat und eigenem, unprivilegiertem PHP-Konto. Kein sudo, kein Zugriff auf `/etc/sernuvio` oder ein Panel.
+2. DocumentRoot ist ausschließlich `public/` im Paket. PHP braucht Lesezugriff auf den Paketordner (`open_basedir`), aber keinen Schreibzugriff.
+3. Apache: `public/.htaccess` liegt bei. Mit `AllowOverride None` braucht der vHost `FallbackResource /index.php`.
+   nginx: `try_files $uri /index.php?$query_string;`.
+4. Die Seiten lassen sich im Alltag nur mit `manage.php` ausschalten, nie über eine Anfrage.
 
-## Betrieb auf demo.sernuvio.de
+## Was sie schützt
 
-1. Eigene Website, eigenes Zertifikat, eigener PHP-FPM-Dienst bzw. eigener isolierter Website-Benutzer.
-   Die Demo darf **nicht** mit dem privilegierten Panel-Konto laufen, keinen sudo-Zugang erhalten
-   und keinen Zugriff auf die Panel-Konfiguration oder `/etc/sernuvio` haben.
-2. Das Paket getrennt vom produktiven Panel und dessen `storage/` ablegen. Es ist empfehlenswert,
-   den Paketordner und die Aktivierungsmarke als Administrator zu besitzen und PHP nur Lesezugriff
-   zu geben. Bei einem isolierten Dateisystem müssen die Dateien im erlaubten Website-Verzeichnis liegen.
-3. DocumentRoot auf `.../demo-release/public` beschränken, den Bundle-Ordner selbst **nie** als
-   Webroot verwenden. Ein vorhandenes `open_basedir` muss den Demo-Bundle-Ordner (mit den privaten
-   Demo-Vorlagen) umfassen, ohne andere Webseiten oder das echte Panel freizugeben. Bei einer
-   isolierten Sernuvio-Webseite kann dafür der Webstamm `public/` verwendet werden, während das
-   Basisverzeichnis der Website das Demo-Paket enthält. Bei einem eigenen FPM-Pool den Webroot
-   und die PHP-Lesebasis getrennt konfigurieren; keine Sicherheitsgrenzen pauschal deaktivieren.
-4. Apache: Das Paket enthält `public/.htaccess` mit Frontcontroller-Rewrite (mod_rewrite, AllowOverride
-   FileInfo bzw. dieselbe Regel im vHost; `DirectoryIndex index.php` im vHost). Bei isolierten
-   Apache-Webseiten mit `AllowOverride None` muss der vHost `FallbackResource /index.php`
-   oder eine gleichwertige Rewrite-Regel enthalten. nginx: die übliche Regel
-   `try_files $uri $uri/ /index.php?$query_string;` in `location /`. Zusätzlich die übliche sichere
-   PHP-FPM-Konfiguration der Website verwenden. Keine Alias-Regel auf das produktive Panel setzen.
-5. Demo aktivieren und `https://demo.sernuvio.de/` aufrufen. Kontrollieren, dass die Demo-Warnung
-   erscheint. Direkte GET-Aufrufe von `/api/v1/websites` oder `/phpmyadmin` müssen HTTP 404 liefern,
-   POST/PUT/PATCH/DELETE HTTP 403. Nach `manage.php off` muss auch `/websites/1/ssl` HTTP 503 liefern.
-
-Die Skizze der Demo ist bewusst nicht der produktive Router: Neue produktive Funktionen sind nicht
-automatisch öffentlich zugänglich und müssen mit ausdrücklich erfundenen Daten unter
-`resources/demo/DemoData.php` ergänzt werden. Es gibt keinen Gastzugang zum realen Panel, keinen
-Terminalzugriff, keine Datei-Uploads, keine Plugins und keine API. Der Demo-Terminalreiter ist eine
-statische Vorschau. Die lokale Sprache und Darstellung können Besucher ändern; es gibt keine
-serverseitigen Sessions. Das Paket enthält keine Produktionskonfiguration, keine Datenbank, keine
-privilegierten Helfer und keinen echten Controller.
+- Nur GET und HEAD. Alles andere bekommt 403, und die gesendeten Daten werden nicht gelesen.
+- Eine Anfrage wird zu einer Prüfsumme. Gibt es dazu keine Seite, kommt 404. Ein Pfad aus der Anfrage erreicht das Dateisystem nie.
+- Kein Cookie, keine Sitzung, keine Anmeldung. Die Kundenansicht ist nur ein anderer Satz Seiten (`?view=customer`).
+- Die Inhaltsregel (CSP) sperrt Abrufe und Formulare im Browser (`connect-src 'none'`, `form-action 'none'`). Was jemand eintippt, verlässt seinen Rechner nicht.
+  Kennwortfelder nehmen nichts an, Dateien lassen sich nicht auswählen.
+- Das Terminal ist nachgebaut: ein paar feste Antworten im Browser, keine Shell.
+- HSTS, sobald die Seite über HTTPS läuft.
 
 ## Test
 
 ```bash
-php tests/demo.php
+php tests/demo.php            # baut und prüft jede Seite
+php tests/demo.php ORDNER     # prüft ein schon gebautes Paket (an einer Kopie)
 ```
 
-Der Test baut eine frische temporäre Demo, prüft die vier Sprachen, alle Vorschauseiten,
-Aktivierung/Deaktivierung, verbotene Methoden, API-Pfade und dass keine echten Daten geladen werden.
-Für einen lokalen Browser-Test auf einem Entwicklungsrechner:
+Zum Ansehen: bauen, mit `manage.php on` einschalten und `php -S 127.0.0.1:8081 -t ORDNER/public` starten.
 
-```bash
-php bin/demo.php build /tmp/sernuvio-demo
-php /tmp/sernuvio-demo/manage.php on
-php -S 127.0.0.1:8081 -t /tmp/sernuvio-demo/public
-```
-
-English: Build an isolated bundle with `php bin/demo.php build NEW_DIRECTORY`. Serve only its
-`public/` directory, with a read-only dedicated PHP runtime that cannot access the production panel.
-Enable or disable with `php NEW_DIRECTORY/manage.php on|off|status`. All examples are fictional,
-all actions are simulated and no production services are connected.
+English: `php bin/demo.php build NEW_DIRECTORY` renders the real panel pages once, offline, with invented data, and stores
+plain HTML only. Serve nothing but `public/`. Turn it on or off with `php NEW_DIRECTORY/manage.php on|off|status`.

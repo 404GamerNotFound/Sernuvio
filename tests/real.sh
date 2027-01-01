@@ -86,7 +86,7 @@ if [ "$rolle" = update ]; then
     gleich "Keine offene Migration" 0 "$(cd "$p" && runuser -u sernuvio -- php bin/migrate.php --status 2>&1 | grep -c '\.sql')"
     rm -f "$k"; anmelden "$kw"
     hat "Alte Webseite läuft weiter" "a.test" "$(seite a.test)"
-    [ -x /usr/local/bin/sernuvio-sendmail ] && [ -x /usr/local/sbin/sernuvio-mail-guard ] && ok "Neue Helfer da" || nein "Neue Helfer fehlen"
+    [ -x /usr/local/bin/sernuvio-sendmail ] && [ -x /usr/local/sbin/sernuvio-mail-guard ] && runuser -u sernuvio -- sudo -n /usr/local/sbin/sernuvio-usage | grep -q . && ok "Neue Helfer da" || nein "Neue Helfer fehlen"
     gleich "OpenDKIM darf den Schlüssel lesen" opendkim "$(stat -c %U /etc/opendkim/keys/a.test/sernuvio.private)"
     for s in / /websites "/websites/$(panel site a.test id)" /mail /mail/queue /mail/log /users /import/plesk /settings/options /settings/system; do
         gleich "Seite $s" 200 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' "https://127.0.0.1:8443$s")"
@@ -300,6 +300,13 @@ except Exception: print('offen')"; }
     hat "neu.test antwortet" 'Inhalt von alt.test' "$(seite neu.test)"
     gleich "Konto bleibt" "$ko" "$(panel site neu.test konto)"; [ "$(panel site neu.test id)" -gt 0 ] 2>/dev/null || nein "Umbenennen" "$u"
     gleich "PHP läuft weiter" "$(id -u "$ko")" "$(seite neu.test /wer.php | awk '{print $NF}')"
+
+    echo "== Wohin die Ressourcen gehen"
+    hat "sernuvio-usage über sudo" '"mail":{"dev"' "$(runuser -u sernuvio -- sudo -n /usr/local/sbin/sernuvio-usage 2>&1)"
+    runuser -u sernuvio -- sudo -n /usr/local/sbin/sernuvio-usage /etc >/dev/null 2>&1 && nein "sernuvio-usage nimmt Argumente an" || ok "sernuvio-usage ohne Argumente"
+    (cd "$p" && runuser -u sernuvio -- php bin/monitor.php --flow); hat "Stand des Platzes" '"areas"' "$(cat "$p/storage/monitor/flow-disk.json" 2>&1)"
+    s="$(cd "$p" && runuser -u sernuvio -- php -r 'require "vendor/autoload.php"; Sernuvio\Core\App::init(getcwd()); Sernuvio\Core\ResourceFlow::measureLoad(); $m = (new Sernuvio\Core\MonitorManager())->metrics()->memory(); foreach (Sernuvio\Core\ResourceFlow::views(["mem_used" => $m["used"], "disk_used" => 9e10]) as $k => $v) { echo $k, ":", implode(",", array_map(fn ($g) => $g["key"] . "=" . (int) ($g["value"] / 1048576), $v["groups"])), "\n"; }' 2>&1)"
+    case "$s" in *disk:*websites=*memory:*databases=*) ok "Flussbild: $(tr '\n' ' ' <<<"$s")" ;; *) nein "Flussbild" "$s" ;; esac
 
     echo "== Sicherung"
     panel sichern "$ueber/ablage" > "$ueber/wiederherstellung.json"

@@ -217,6 +217,12 @@ if (MonitorManager::isEnabled() && !$dryRun) {
             (new NotificationManager())->checkServer($zeile);
         }
 
+        // Wohin Arbeitsspeicher, Prozessor und Platz gehen, für das Flussbild der Übersicht
+        if ((int) $now->format('i') % 5 === 0) {
+            \Sernuvio\Core\ResourceFlow::measureLoad();
+            \Sernuvio\Core\ResourceFlow::startDisk((int) $now->format('i'));
+        }
+
         // Einmal am Tag, kurz nach Mitternacht, fällt der alte Verlauf weg
         if ((int) $now->format('G') === 0 && (int) $now->format('i') < $abstand) {
             $monitor->prune();

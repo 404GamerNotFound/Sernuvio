@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Build a separate public, read-only Sernuvio demo. Never copy a panel database, config or helper. */
+/** Build a separate public, read-only Sernuvio demo. No panel code, database, configuration or helper ends up in it. */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $de = str_starts_with(getenv('SERNUVIO_LANG') ?: 'en', 'de');
 function demoText(string $en, string $deText): string { global $de; return $de ? $deText : $en; }
@@ -21,27 +21,26 @@ $destination = rtrim($parent, '/') . '/' . $name;
 if (file_exists($destination) || is_link($destination)) {
     demoFail('Destination already exists. Choose a new directory.', 'Das Ziel existiert bereits. Wähle ein neues Verzeichnis.');
 }
+// Auf einem eingerichteten Server stünden dessen Einstellungen neben dem Code
+if (is_file('/etc/sernuvio/installed') && is_file($project . '/storage/sernuvio.sqlite')) {
+    demoFail('This is a running panel. Build the demo from the source archive (sernuvio.de/quellcode).', 'Das ist ein laufendes Panel. Baue die Demo aus dem Quellarchiv (sernuvio.de/quellcode).');
+}
 umask(0022);
 if (!mkdir($destination, 0755)) { demoFail('Cannot create destination.', 'Ziel kann nicht angelegt werden.'); }
 
-// Closed list, not a recursive copy of the productive panel. No symlinks are shipped.
+// Geschlossene Liste: Vom Panel kommt nichts mit, was läuft. Die Seiten selbst baut DemoBuild.
 $files = [
     'resources/demo/DemoPanel.php' => 'DemoPanel.php',
-    'resources/demo/DemoData.php' => 'DemoData.php',
-    'resources/demo/layout.php' => 'layout.php',
-    'resources/demo/content.php' => 'content.php',
     'resources/demo/manage.php' => 'manage.php',
     'resources/demo/index.php' => 'public/index.php',
     'resources/demo/htaccess.txt' => 'public/.htaccess',
-    'resources/demo/demo.js' => 'public/assets/demo.js',
-    'resources/icons.php' => 'icons.php',
+    'resources/demo/demo-theme.js' => 'public/assets/demo-theme.js',
     'public/assets/app.css' => 'public/assets/app.css',
     'public/assets/vendor/bootstrap.min.css' => 'public/assets/vendor/bootstrap.min.css',
-    'public/assets/vendor/bootstrap.bundle.min.js' => 'public/assets/vendor/bootstrap.bundle.min.js',
     'public/assets/vendor/bootstrap-LICENSE.txt' => 'public/assets/vendor/bootstrap-LICENSE.txt',
+    'public/assets/vendor/xterm-LICENSE.txt' => 'public/assets/vendor/xterm-LICENSE.txt',
     'LICENSE' => 'LICENSE', 'NOTICE' => 'NOTICE',
 ];
-foreach (['de', 'en', 'es', 'fr'] as $lang) { $files['lang/' . $lang . '.php'] = 'lang/' . $lang . '.php'; }
 foreach ($files as $source => $target) {
     $from = $project . '/' . $source;
     $to = $destination . '/' . $target;
@@ -54,6 +53,15 @@ require $project . '/src/Core/Version.php';
 if (file_put_contents($destination . '/version.txt', \Sernuvio\Core\Version::NUMBER . "\n") === false) {
     demoFail('Could not write version; the bundle remains disabled.', 'Version konnte nicht geschrieben werden; das Paket bleibt deaktiviert.');
 }
+require $project . '/resources/demo/stage/build.php';
+ini_set('memory_limit', '1G');
+try {
+    $count = (new DemoBuild($project, $destination, \Sernuvio\Core\Version::NUMBER))->run();
+} catch (Throwable $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
+    demoFail('The pages could not be built; the bundle remains disabled and is incomplete.', 'Die Seiten ließen sich nicht bauen; das Paket bleibt deaktiviert und ist unvollständig.');
+}
+echo demoText('Pages: ', 'Seiten: ') . $count . "\n";
 echo demoText('Demo bundle built (disabled): ', 'Demo-Paket gebaut (deaktiviert): ') . $destination . "\n";
 echo demoText('Web document root: ', 'Dokumentenverzeichnis: ') . $destination . "/public\n";
 echo 'php ' . escapeshellarg($destination . '/manage.php') . " on\n";

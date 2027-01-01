@@ -1,0 +1,85 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Wie viel Platz belegen Mail, Datenbanken, Spieleserver, Maschinen und Container?
+ *
+ * Diese Ordner gehören anderen Konten; das Panel sieht sie nicht. Der Helfer liest nur Größen, nie Inhalte, und ändert
+ * nichts. Er nimmt weder Argumente noch Eingaben: Welche Ordner er zählt, steht hier. Aufgerufen einmal je Stunde vom
+ * Planer (bin/monitor.php --flow), mit niedrigster Priorität.
+ *
+ * Antwort: {"<bereich>": {"dev": Dateisystem, "bytes": n, "items": {"<name>": n}}}
+ */
+
+/** Bereich => [Ordner, Muster der einzeln gezählten Unterordner] */
+const AREAS = [
+    'mail' => ['/var/vmail', null],
+    'mysql' => ['/var/lib/mysql', null],
+    'postgresql' => ['/var/lib/postgresql', null],
+    'steam' => ['/var/lib/sernuvio-steam', '/^\d{1,9}$/D'],
+    'pterodactyl' => ['/var/lib/pterodactyl/volumes', '/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/D'],
+    'vms' => ['/var/lib/incus', null],
+    'docker' => ['/var/lib/docker', null],
+    'containerd' => ['/var/lib/containerd', null],
+];
+
+$root = function_exists('posix_geteuid') && posix_geteuid() === 0 ? '' : (string) getenv('SERNUVIO_USAGE_TEST');
+if (count($argv) > 1) {
+    fwrite(STDERR, "sernuvio-usage takes no arguments.\n");
+    exit(2);
+}
+
+/**
+ * du zählt belegte Blöcke, also auch Dateien mit Lücken richtig, folgt keiner Verknüpfung und bleibt auf einem Dateisystem.
+ *
+ * @param list<string> $paths
+ * @return array<string, int> Pfad => Bytes
+ */
+function sizes(array $paths): array
+{
+    if ($paths === []) {
+        return [];
+    }
+    $nice = is_executable('/usr/bin/nice') ? ['/usr/bin/nice', '-n', '19'] : [];
+    $idle = is_executable('/usr/bin/ionice') ? ['/usr/bin/ionice', '-c', '3'] : [];
+    $process = proc_open([...$nice, ...$idle, '/usr/bin/du', '-s', '-k', '-x', '--', ...$paths], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes, '/',
+        ['PATH' => '/usr/bin:/bin', 'LC_ALL' => 'C']);
+    if (!is_resource($process)) {
+        return [];
+    }
+    $out = (string) stream_get_contents($pipes[1]);
+    proc_close($process);
+    $found = [];
+    foreach (explode("\n", $out) as $line) {
+        if (preg_match('/^(\d+)\t(.+)$/D', $line, $m) === 1) {
+            $found[$m[2]] = (int) $m[1] * 1024;
+        }
+    }
+
+    return $found;
+}
+
+$answer = [];
+foreach (AREAS as $area => [$path, $pattern]) {
+    $path = $root . $path;
+    if (!is_dir($path) || is_link($path)) {
+        continue;
+    }
+    $names = [];
+    if ($pattern !== null) {
+        foreach (@scandir($path) ?: [] as $name) {
+            if (preg_match($pattern, $name) === 1 && is_dir($path . '/' . $name) && !is_link($path . '/' . $name)) {
+                $names[] = $name;
+            }
+        }
+    }
+    // Entweder die Unterordner oder der ganze Ordner, nie beides: Ob du Doppeltes zählt, hängt von der Fassung ab
+    $found = sizes($pattern === null ? [$path] : array_map(static fn (string $n): string => $path . '/' . $n, $names));
+    $items = [];
+    foreach ($names as $name) {
+        $items[$name] = $found[$path . '/' . $name] ?? 0;
+    }
+    $answer[$area] = ['dev' => (int) (@stat($path)['dev'] ?? 0), 'bytes' => array_sum($found), 'items' => (object) $items];
+}
+echo json_encode($answer === [] ? (object) [] : $answer, JSON_THROW_ON_ERROR), "\n";

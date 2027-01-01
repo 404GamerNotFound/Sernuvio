@@ -1319,7 +1319,7 @@ if [ -n "$WEBUSER" ]; then
     chmod 0644 /etc/sernuvio/web-user
 fi
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp)
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-usage)
 # Diese ruft nie das Panel auf, sondern ein anderer Helfer oder Postfix: ohne sudo-Regel
 HELFER_INTERN=(sernuvio-mail-fetch sernuvio-mail-list)
 for helfer in "${HELFER[@]}" "${HELFER_INTERN[@]}"; do

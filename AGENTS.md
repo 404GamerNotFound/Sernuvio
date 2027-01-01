@@ -101,6 +101,7 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           HostedLogs, HostedProtection, HostedRouting, HostedGit
                           Übersicht aller Server: ClusterOverview · Web-Einrichtung: WebSetup, SetupServer
                           Hinweise: Alerts, PushSender (Push an die App) · LogSearch
+                          Startseite: ResourceFlow, Sankey
                           Git: GitManager, GitActions, GitWebhook
                           Oberfläche: WebsiteNav (Bereiche der Webseite in der Hauptleiste)
                           Pakete: PhpReleases, UpdateManager
@@ -157,15 +158,15 @@ storage/moves/            Umzüge zwischen eigenen Servern: Stand je Webseite, P
 
 ## Gemeinsame Bausteine
 
-**Öffentliche Demo:** `php bin/demo.php build NEUES_VERZEICHNIS` baut ein separates Paket aus
-`resources/demo/`, den vier Sprachdateien, Symbolen und lokalen Bootstrap-/Sernuvio-Assets.
-Das DocumentRoot ist ausschließlich dessen `public/`; `php manage.php on|off|status` schaltet
-die Demo über eine Marke außerhalb des DocumentRoot. **Nie** die produktive Anwendung unter
-einer öffentlichen Demo-Domain automatisch anmelden: Die Demo besitzt absichtlich keinen
-Autoloader des Panels, keine Datenbank, keine Helfer, keinen API-/Plugin-Router, keine Sitzungen
-und keine Serverabfragen. Neue Demo-Ansichten verwenden nur die festen Beispieldaten in
-`DemoData.php`. Alle Nicht-GET/HEAD-Anfragen werden abgewiesen, auch direkt gesendete API-Aufrufe.
-Siehe `docs/demo.md` und `php tests/demo.php`.
+**Öffentliche Demo:** `php bin/demo.php build NEUES_VERZEICHNIS` startet das **echte Panel** einmal in einem Wegwerfordner (`resources/demo/stage/`, erfundene Datenbank,
+ohne Netz und Programme), folgt allen Links und speichert die Seiten als fertiges HTML: Administrator, Kunde und Anmeldung in vier Sprachen. Siehe `docs/demo.md`.
+
+- **Nie** die produktive Anwendung unter einer öffentlichen Demo-Domain anmelden. Ausgeliefert wird nur `DemoPanel.php`, das Dateien zu Prüfsummen ausgibt: kein Autoloader, keine
+  Datenbank, keine Sitzung, kein Cookie, nur GET und HEAD.
+- Neue Seiten kommen von selbst mit. Ein PHP-Fehler auf irgendeiner Seite bricht den Bau ab; er findet so auch echte Fehler des Panels (erster Fund: ein Knopf auf der Benutzerseite, der nie erschien).
+- Neue Abfragen an Server oder Programme brauchen eine erfundene Antwort (`answers.php`, `patches.php`), neue Abrufe aus dem Browser einen Eintrag in `DemoBuild::ANSWERS` oder `demo.js`.
+- Nur erfundene Namen und reservierte Domains und Adressen; `php tests/demo.php` prüft das auf jeder Seite, dazu jeden Link.
+- Steckt nur im Quellarchiv, nicht in den Paketen für Panels. Auf demo.sernuvio.de baut `bin/demo-update.py` (Repository der Webseite) sie nach jedem Release selbst.
 
 Stellen, an denen dasselbe Verfahren mehrfach gebraucht wird. Wer eine
 fünfte Stelle baut, die eines davon braucht, nimmt den Baustein — und nicht
@@ -278,6 +279,7 @@ php tests/firewall-ports.php                         # Port-Übersicht des Firew
 sudo php bin/plugin.php install|remove|off|on …; php bin/plugin.php list|check|new|run   # Plugins, siehe docs/plugins.md
 bash tests/fpm-sandbox.sh                            # Freigabe des PHP-Dienstes prüfen (ändert nichts)
 bash tests/serverbackup.sh                           # Sicherung des Servers prüfen (ändert nichts)
+php bin/monitor.php --flow                           # Platz je Bereich messen, für das Flussbild der Übersicht
 sudo sernuvio-serverbackup --run                     # jetzt sichern (auf dem Server)
 sudo sernuvio-serverbackup --restore=DATEI [--snapshot=ID]   # auf einem neuen Server zurückspielen
 python3 tests/mail_fetch.py; python3 tests/mail_list.py   # Übernahme alter Mails und Mailinglisten, nachgebaut (ändert nichts)
@@ -475,7 +477,7 @@ GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hi
   kommt der alte Code zurück, die Datenbank nie. Antwortet das Panel nicht auf 8443, prüft es ohne HTTP (`cli`).
 - **Grenze:** Ausgetauscht werden nur Helfer, die schon installiert sind. Die sudo-Regel erneuert jedes Update, auch `get.sh`; so lässt sich ein Server
   reparieren, dessen Panel keinen Helfer starten darf. Neue Helfer und Pakete bringt erst `sudo ./install.sh --web`.
-  Ausnahme: `sernuvio-serverbackup`, `sernuvio-ftp` und `sernuvio-mail-policy` legt schon das Update an, weil sie sich beim Einrichten selbst holen, was fehlt.
+  Ausnahme: `sernuvio-serverbackup`, `sernuvio-ftp`, `sernuvio-usage` und `sernuvio-mail-policy` legt schon das Update an, weil sie sich beim Einrichten selbst holen, was fehlt.
   Neue Helfer in `HELFER` (install.sh, mit Zeile in `sernuvio.sudoers`; was das Panel nie aufruft, in `HELFER_INTERN`) und in der Liste von `apply-release.sh` eintragen; ein Test vergleicht.
 - Abschalten: `allow_panel_update = 0` in `/etc/sernuvio/update.conf`.
 - Geprüft: Paketbau, Abruf, Unterschrift, falsches Paket, ältere Version, Anzeige. **Nicht geprüft:** der Lauf auf GitHub und das Einspielen als root.
@@ -5116,6 +5118,17 @@ Unterpunkte auf der Liste der Webseiten.
   für die feste Leiste ab Desktop-Breite. Das Offcanvas darf `.sv-sidebar` **nicht** bekommen,
   sonst überschreibt `position: sticky` Bootstraps `position: fixed` und das Menü bleibt im
   Textfluss stehen.
+
+### Startseite und Flussbild
+
+`templates/dashboard.php`, `dashboard-flow.php`, `Core\ResourceFlow` (messen, zuordnen), `Core\Sankey` (zeichnen). Das Bild zeigt für diesen Server, wohin Speicherplatz, Arbeitsspeicher und
+Prozessor gehen: Bereiche, dann die größten Verbraucher. Kunden sehen nur den Platz ihrer eigenen Webseiten.
+
+- **Gemessen wird nur im Planer**, die Seite liest gespeicherte Stände (`storage/monitor/flow-*.json`). Arbeitsspeicher und Prozessor kommen ohne Sonderrechte aus den cgroups (alle fünf Minuten, ohne Dateicache),
+  Platz je Webseite aus `website_usage`, fremde Ordner (Mail, Datenbankserver, Steam, Pterodactyl, Incus, Docker) einmal je Stunde über den root-Helfer `sernuvio-usage`. Der nimmt weder Argumente noch Eingaben und gibt nur Größen heraus.
+- Was sich nicht zuordnen lässt, steht als „System und Übriges“ da. Ordner auf einer anderen Platte als die Webseiten zählen nicht mit.
+- **Neuer Dienst:** Zeile in `classify()`, neuer Ordner in `AREAS` im Helfer und in `disk()`. Neuer Bereich: `GROUPS`, Text `flow.group_*` und zwei Farben in `app.css` (hell und dunkel, auf Farbenblindheit geprüft).
+- Container von Pterodactyl und Docker lassen sich ohne root nicht einzeln benennen. Andere Server des Verbunds sind nicht dabei. Nicht in der App.
 
 ### Schnelle Seiten
 

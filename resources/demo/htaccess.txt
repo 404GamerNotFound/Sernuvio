@@ -1,3 +1,13 @@
+Options -Indexes
 RewriteEngine On
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^ index.php [L]
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js|png|txt)$">
+        Header set X-Content-Type-Options "nosniff"
+        Header set Cross-Origin-Resource-Policy "same-origin"
+        Header set X-Robots-Tag "noindex, nofollow"
+        # Die Adresse trägt eine Marke (?v=…), die sich mit dem Inhalt ändert
+        Header set Cache-Control "public, max-age=604800"
+    </FilesMatch>
+</IfModule>

@@ -12,6 +12,7 @@ declare(strict_types=1);
  *   php bin/monitor.php --now          nur die aktuellen Werte zeigen, nichts speichern
  *   php bin/monitor.php --traffic      nur den Traffic zählen
  *   php bin/monitor.php --website=<domain>  Zugriffsprotokoll prüfen und Traffic dieser Domain zählen
+ *   php bin/monitor.php --flow         Platz je Bereich messen (Mail, Datenbanken, Spiele …), für das Flussbild
  *   php bin/monitor.php --prune        alte Messwerte wegräumen
  */
 
@@ -72,6 +73,14 @@ if (in_array('--now', $argv, true)) {
         printf("  %-11s %s\n", $dienst['name'], $dienst['running'] ? 'läuft' : 'läuft nicht');
     }
 
+    exit(0);
+}
+
+if (in_array('--flow', $argv, true)) {
+    $sperre = fopen($monitor->runDir() . '/flow.lock', 'c');
+    if ($sperre !== false && flock($sperre, LOCK_EX | LOCK_NB)) {
+        \Sernuvio\Core\ResourceFlow::measureDisk();
+    }
     exit(0);
 }
 

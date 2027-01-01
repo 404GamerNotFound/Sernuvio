@@ -3207,6 +3207,8 @@ pruefe('Paket: jede Datei aus deploy/ kommt mit', static function (): void {
     exec('bash -c ' . escapeshellarg('. "$0"; for f in "$@"; do release_path "$f" || echo "$f"; done') . ' ' . escapeshellarg($wurzel . '/deploy/release-paths.sh') . ' '
         . implode(' ', array_map(static fn (string $d): string => escapeshellarg('deploy/' . basename($d)), $dateien)), $fehlt);
     gleich([], $fehlt);
+    exec('bash -c ' . escapeshellarg('. "$0"; release_path bin/demo.php || release_path resources/demo/stage/stage.php || release_path resources/demo/demo.js || echo draussen') . ' ' . escapeshellarg($wurzel . '/deploy/release-paths.sh'), $demo);
+    gleich(['draussen'], $demo, 'Die Demo gehört nicht auf ein Panel');
 });
 pruefe('Spieleserver: kein Platz bei Pterodactyl wird erklärt, Fehler sind rot', static function (): void {
     $f = \Sernuvio\Core\GameServerManager::deploymentProblem(...);
@@ -3554,6 +3556,89 @@ pruefe('Panel-Update von selbst: einmal je Nacht, höchstens dreimal, mit Meldun
         rmdir($tmp . '/storage');
         rmdir($tmp);
         $root->setValue(null, $alt ?? dirname(__DIR__));
+    }
+});
+pruefe('Flussbild: Dienste zuordnen, Platz verteilen, nichts doppelt', static function (): void {
+    $f = \Sernuvio\Core\ResourceFlow::class;
+    $konto = 'svs_' . str_repeat('a1', 10);
+    foreach (["sernuvio-$konto.slice" => ['websites', "account:$konto"], "sernuvio-site-$konto.service" => ['websites', "account:$konto"], 'php8.4-fpm.service' => ['websites', 'php'],
+        'mariadb.service' => ['databases', 'MySQL / MariaDB'], 'postgresql@17-main.service' => ['databases', 'PostgreSQL'], 'postfix@-.service' => ['mail', 'Postfix'],
+        'sernuvio-steam-7.service' => ['games', 'steam:7'], 'lxc.payload.sv3' => ['vms', 'vm:3'], 'incus.service' => ['vms', 'Incus'], 'docker-ab12.scope' => ['containers', 'containers'],
+        'nginx.service' => ['panel', 'nginx'], 'ssh.service' => ['system', '']] as $dienst => $soll) {
+        gleich($soll, $f::classify($dienst), $dienst);
+    }
+    gleich(['games', 'containers'], $f::classify('docker-ab12.scope', true), 'Container auf einem Spielhost');
+
+    $sites = [['id' => 1, 'hosting_server_id' => null, 'disk_bytes' => 100, 'db_bytes' => 40, 'backup_bytes' => 300], ['id' => 2, 'hosting_server_id' => 5, 'disk_bytes' => 999, 'db_bytes' => 999, 'backup_bytes' => 999]];
+    $platz = $f::disk($sites, ['mail' => ['dev' => 7, 'bytes' => 50], 'mysql' => ['dev' => 7, 'bytes' => 60], 'vms' => ['dev' => 8, 'bytes' => 1000], 'steam' => ['dev' => 7, 'bytes' => 30, 'items' => ['3' => 30]]], 7);
+    gleich(['site:1' => 40.0, 'other' => 20.0], $platz['databases'], 'Datenbanken der Webseiten stecken schon im Ordner');
+    wahr(!isset($platz['vms']), 'andere Platte zählt hier nicht');
+    gleich(['site:1' => 100.0], $platz['websites'], 'Webseite auf einem Knoten zählt hier nicht');
+    $b = $f::build($platz, 600, ['site:1' => ['Café', '/websites/1']]);
+    gleich(600.0, $b['total']);
+    gleich(['backups', 'websites', 'databases', 'mail', 'games', 'system'], array_column($b['groups'], 'key'));
+    gleich(60.0, end($b['groups'])['value'], 'Rest');
+    gleich(600.0, (float) array_sum(array_column($b['groups'], 'value')));
+    gleich(540.0, $f::build($platz, 100, [])['total'], 'Messungen verschiedener Zeit: nie ein negativer Rest');
+    $viele = $f::build(['websites' => array_fill_keys(array_map(static fn (int $i): string => "site:$i", range(1, 9)), 10.0)], 0, []);
+    gleich([5, 50.0], [count($viele['groups'][0]['items']), $viele['groups'][0]['items'][4]['value']], 'vier einzeln, der Rest gebündelt');
+
+    foreach ([true, false] as $rechts) {
+        $l = \Sernuvio\Core\Sankey::layout([...$b['groups'], ...$viele['groups']], 690, 300, 24, $rechts);
+        $mitte = $seite = -1.0;
+        foreach ($l['groups'] as $g) {
+            wahr($g['y'] + $g['h'] / 2 - 12 >= $mitte - 0.01, 'Schrift der Bereiche überlappt');
+            $mitte = $g['y'] + $g['h'] / 2 + 12;
+            foreach ($g['rows'] as $r) {
+                wahr($r['y'] + $r['h'] / 2 - 12 >= $seite - 0.01, 'Schrift der Verbraucher überlappt');
+                $seite = $r['y'] + $r['h'] / 2 + 12;
+            }
+        }
+        wahr(max($mitte, $seite) <= $l['height'] + 0.01, 'passt in das Bild');
+    }
+    $html = \Sernuvio\Core\Sankey::render([['key' => 'mail', 'value' => 1.0, 'items' => [['name' => '<b>x', 'url' => '/a"b', 'value' => 1.0]]]], 1.0, static fn (float $v): string => '1');
+    gleich([[], ['x']], array_map(static fn (string $url): array => array_column($f::build(['vms' => ['Incus' => 5.0]], 0, ['Incus' => ['x', $url]])['groups'][0]['items'], 'name'), ['', '/vms/1']), 'ein Eintrag ohne Seite');
+    wahr(!str_contains($html, '<b>x') && str_contains($html, '&lt;b&gt;x') && !str_contains($html, '/a"b'), 'Namen werden maskiert');
+    $texte = require __DIR__ . '/../lang/de.php';
+    $css = (string) file_get_contents(__DIR__ . '/../public/assets/app.css');
+    foreach ($f::GROUPS as $g) {
+        wahr(isset($texte['flow.group_' . $g]) && substr_count($css, '.sv-flow-' . $g . ' {') === 2, 'Text und Farben ' . $g);
+    }
+});
+pruefe('Flussbild: Messung aus cgroups und Helfer', static function (): void {
+    $f = \Sernuvio\Core\ResourceFlow::class;
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/sv-flow-' . bin2hex(random_bytes(4));
+    $leg = static function (string $pfad, string $inhalt) use ($tmp): void {
+        is_dir(dirname($tmp . $pfad)) || mkdir(dirname($tmp . $pfad), 0755, true);
+        file_put_contents($tmp . $pfad, $inhalt);
+    };
+    try {
+        $leg('/cg/system.slice/nginx.service/memory.stat', "anon 1000\nfile 99999\nshmem 24\n");
+        $leg('/cg/system.slice/nginx.service/cpu.stat', "usage_usec 5000000\n");
+        $leg('/cg/system.slice/system-postfix.slice/postfix@-.service/memory.stat', "anon 7\n");
+        $konto = 'sernuvio-svs_' . str_repeat('0f', 10) . '.slice';
+        $leg('/cg/sernuvio.slice/' . $konto . '/memory.stat', "anon 50\n");
+        $leg('/cg/sernuvio.slice/' . $konto . '/sernuvio-node-x.service/memory.stat', "anon 50\n");
+        $u = $f::units($tmp . '/cg');
+        gleich(['memory' => 1024, 'cpu' => 5000000], $u['nginx.service'], 'ohne Dateicache');
+        gleich([7, 50, 3], [$u['postfix@-.service']['memory'], $u[$konto]['memory'], count($u)], 'Dienste einer Webseite zählen nur einmal');
+        gleich([], $f::units($tmp . '/fehlt'));
+
+        $leg('/r/var/vmail/a/mail', str_repeat('x', 50000));
+        $leg('/r/var/lib/sernuvio-steam/3/spiel', str_repeat('x', 90000));
+        $leg('/r/var/lib/sernuvio-steam/fremd/spiel', str_repeat('x', 90000));
+        $helfer = dirname(__DIR__) . '/deploy/sernuvio-usage';
+        $p = proc_open([PHP_BINARY, $helfer], [1 => ['pipe', 'w']], $r, null, ['SERNUVIO_USAGE_TEST' => $tmp . '/r']);
+        $d = json_decode((string) stream_get_contents($r[1]), true);
+        proc_close($p);
+        gleich(['mail', 'steam'], array_keys($d));
+        gleich([3], array_keys($d['steam']['items']), 'nur Nummern');
+        wahr($d['mail']['bytes'] >= 49152 && $d['mail']['bytes'] < 200000 && $d['steam']['bytes'] === $d['steam']['items'][3], 'Größen');
+        $p = proc_open([PHP_BINARY, $helfer, '/etc'], [2 => ['pipe', 'w']], $r);
+        stream_get_contents($r[2]);
+        gleich(2, proc_close($p), 'keine Argumente');
+    } finally {
+        exec('rm -rf ' . escapeshellarg($tmp));
     }
 });
 pruefe('Paket tauscht jeden installierten Helfer aus', static function (): void {

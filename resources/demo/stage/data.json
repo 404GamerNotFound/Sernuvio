@@ -1,0 +1,294 @@
+{
+"users": [
+  {"id":1,"email":"mira@example.test","name":"Mira Lindner","password_hash":"x","created_at":"2026-12-29 20:03:28","role":"admin","plan_id":null,"totp_secret":{"enc":"JBSWY3DPEHPK3PXP"},"locale":"de"},
+  {"id":2,"email":"post@cafe-morgenrot.example","name":"Café Morgenrot","password_hash":"x","created_at":"2026-06-12 20:15:14","plan_id":1,"totp_secret":{"enc":"JBSWY3DPEHPK3PXP"},"reseller":1,"locale":"de"},
+  {"id":3,"email":"werkstatt@tischlerei-brandt.example","name":"Tischlerei Brandt","password_hash":"x","created_at":"2026-06-12 20:15:14","plan_id":2,"totp_secret":{"enc":"JBSWY3DPEHPK3PXP"}},
+  {"id":4,"email":"vorstand@radverein-elbe.example","name":"Radverein Elbe","password_hash":"x","created_at":"2026-06-12 20:15:14","plan_id":2,"totp_secret":{"enc":"x"}},
+  {"id":5,"email":"hallo@hofladen-weidenbach.example","name":"Hofladen Weidenbach","password_hash":"x","created_at":"2026-10-30 20:15:14","plan_id":1,"reseller_id":2},
+  {"id":6,"email":"kontakt@yoga-am-kanal.example","name":"Yoga am Kanal","password_hash":"x","created_at":"2026-10-30 20:15:14","plan_id":1,"reseller_id":2},
+  {"id":7,"email":"lea@example.net","name":"Lea Hoffmann","password_hash":"x","created_at":"2026-10-30 20:15:14","plan_id":null,"member_only":1}
+],
+"websites": [
+  {"id":4,"name":"Café Morgenrot","domain":"cafe-morgenrot.example","document_root":"/var/www/vhosts/cafe-morgenrot.example/httpdocs","created_at":"2026-05-23 20:15:14","php_version":"8.4","ssl_enabled":1,"aliases":"www.cafe-morgenrot.example","vhost_managed":1,"backup_schedule":"daily","quota_disk_mb":5000,"quota_db_mb":1000,"quota_traffic_mb":50000,"quota_databases":5,"quota_credentials":5,"quota_tasks":5,"owner_id":2,"hosting_key":null,"hosted_cms":null,"waf_mode":"block","fpm_pool":1,"analytics_site_id":4,"origin_domain":"cafe-morgenrot.example"},
+  {"id":5,"name":"Tischlerei Brandt","domain":"tischlerei-brandt.example","document_root":"/var/www/vhosts/tischlerei-brandt.example/httpdocs","created_at":"2026-06-12 20:15:14","php_version":"8.4","ssl_enabled":1,"aliases":"www.tischlerei-brandt.example","vhost_managed":1,"backup_schedule":"daily","quota_disk_mb":5000,"quota_db_mb":1000,"quota_traffic_mb":50000,"quota_databases":5,"quota_credentials":5,"quota_tasks":5,"owner_id":3,"hosting_key":null,"hosted_cms":null,"waf_mode":"block","fpm_pool":1,"analytics_site_id":5,"origin_domain":"tischlerei-brandt.example"},
+  {"id":6,"name":"Studio Nord","domain":"studio-nord.example","document_root":"/var/www/vhosts/studio-nord.example/httpdocs","created_at":"2026-07-02 20:15:14","php_version":"8.4","ssl_enabled":1,"aliases":"www.studio-nord.example","vhost_managed":1,"backup_schedule":"daily","quota_disk_mb":5000,"quota_db_mb":1000,"quota_traffic_mb":50000,"quota_databases":5,"quota_credentials":5,"quota_tasks":5,"owner_id":null,"hosting_key":null,"hosted_cms":null,"waf_mode":"block","fpm_pool":1,"analytics_site_id":6,"origin_domain":"studio-nord.example"},
+  {"id":7,"name":"Radverein Elbe","domain":"radverein-elbe.example","document_root":"/var/www/vhosts/radverein-elbe.example/httpdocs","created_at":"2026-07-22 20:15:14","php_version":"8.4","ssl_enabled":1,"aliases":"www.radverein-elbe.example","vhost_managed":1,"backup_schedule":"daily","quota_disk_mb":5000,"quota_db_mb":1000,"quota_traffic_mb":50000,"quota_databases":5,"quota_credentials":5,"quota_tasks":5,"owner_id":4,"hosting_key":null,"hosted_cms":null,"waf_mode":"block","fpm_pool":1,"analytics_site_id":7,"origin_domain":"radverein-elbe.example"},
+  {"id":8,"name":"Shop Leinen & Garn","domain":"leinen-garn.example","document_root":"/var/www/vhosts/leinen-garn.example/httpdocs","created_at":"2026-08-11 20:15:14","php_version":"8.4","ssl_enabled":1,"aliases":"www.leinen-garn.example","vhost_managed":1,"backup_schedule":"daily","quota_disk_mb":5000,"quota_db_mb":1000,"quota_traffic_mb":50000,"quota_databases":5,"quota_credentials":5,"quota_tasks":5,"owner_id":null,"hosting_key":null,"hosted_cms":null,"waf_mode":"block","fpm_pool":1,"analytics_site_id":8,"origin_domain":"leinen-garn.example"},
+  {"id":9,"name":"Werkstatt-App","domain":"app.tischlerei-brandt.example","document_root":"/var/lib/sernuvio/site-jails/svs_48106afc77ed74f13a8d/site","created_at":"2026-12-07 20:15:14","php_version":"8.4","ssl_enabled":1,"vhost_managed":1,"backup_schedule":"weekly","owner_id":3,"hosting_key":null,"hosted_cms":null,"waf_mode":"detect","analytics_site_id":null,"origin_domain":"app.tischlerei-brandt.example"},
+  {"id":10,"name":"Kursbuchung","domain":"kurse.radverein-elbe.example","document_root":"/var/lib/sernuvio/site-jails/svs_91e5aaf1b140ba4f95f7/site","created_at":"2026-12-09 20:15:14","php_version":"8.4","ssl_enabled":1,"vhost_managed":1,"backup_schedule":"weekly","owner_id":4,"hosting_key":null,"hosted_cms":null,"waf_mode":"detect","analytics_site_id":null,"web_dir":"public","origin_domain":"kurse.radverein-elbe.example"},
+  {"id":11,"name":"Projekttafel","domain":"tafel.studio-nord.example","document_root":"/var/lib/sernuvio/site-jails/svs_bb8f9897b56eeabc6b0c/site","created_at":"2026-12-11 20:15:14","php_version":"8.4","ssl_enabled":1,"vhost_managed":1,"backup_schedule":"weekly","owner_id":null,"hosting_key":null,"hosted_cms":null,"waf_mode":"detect","analytics_site_id":null,"origin_domain":"tafel.studio-nord.example"},
+  {"id":12,"name":"Messwerte","domain":"messwerte.studio-nord.example","document_root":"/var/lib/sernuvio/site-jails/svs_291efabc3f493c0041f2/site","created_at":"2026-12-13 20:15:14","php_version":"8.4","ssl_enabled":0,"vhost_managed":1,"backup_schedule":"weekly","owner_id":null,"hosting_key":null,"hosted_cms":null,"waf_mode":"detect","analytics_site_id":null,"origin_domain":"messwerte.studio-nord.example"}
+],
+"access_credentials": [
+  {"id":1,"website_id":4,"type":"ftp","host":"server1.example","port":21,"username":"redaktion@cafe-morgenrot.example","secret_encrypted":{"enc":"Beispiel-Kennwort-7Qm"},"created_at":"2026-11-29 20:15:14","managed":1,"secret_hash":"x"},
+  {"id":2,"website_id":4,"type":"ftp","host":"server1.example","port":21,"username":"bilder@cafe-morgenrot.example","secret_encrypted":{"enc":"Beispiel-Kennwort-7Qm"},"created_at":"2026-11-30 20:15:14","managed":1,"path":"bilder","secret_hash":"x"},
+  {"id":3,"website_id":5,"type":"ftp","host":"server1.example","port":21,"username":"werkstatt@tischlerei-brandt.example","secret_encrypted":{"enc":"Beispiel-Kennwort-4Tk"},"created_at":"2026-12-29 20:15:14","managed":1,"secret_hash":"x"},
+  {"id":4,"website_id":6,"type":"ssh","host":"server1.example","port":22,"username":"studionord","secret_encrypted":{"enc":"Beispiel-Kennwort-9Lx"},"created_at":"2026-12-29 20:15:14"}
+],
+"site_databases": [
+  {"id":1,"website_id":4,"name":"sv_cafe_wp","created_at":"2026-12-29 20:15:14"},
+  {"id":2,"website_id":5,"name":"sv_tischlerei_wp","created_at":"2026-12-29 20:15:14"},
+  {"id":3,"website_id":6,"name":"sv_studio_wp","created_at":"2026-12-29 20:15:14"},
+  {"id":4,"website_id":7,"name":"sv_radverein_wp","created_at":"2026-12-29 20:15:14"},
+  {"id":5,"website_id":8,"name":"sv_leinen_wp","created_at":"2026-12-29 20:15:14"}
+],
+"database_users": [
+  {"id":1,"site_database_id":1,"username":"sv_cafe","secret_encrypted":{"enc":"beispiel"},"created_at":"2026-12-29 20:15:14"},
+  {"id":2,"site_database_id":2,"username":"sv_tischlerei","secret_encrypted":{"enc":"beispiel"},"created_at":"2026-12-29 20:15:14"},
+  {"id":3,"site_database_id":3,"username":"sv_studio","secret_encrypted":{"enc":"beispiel"},"created_at":"2026-12-29 20:15:14"},
+  {"id":4,"site_database_id":4,"username":"sv_radverein","secret_encrypted":{"enc":"beispiel"},"created_at":"2026-12-29 20:15:14"},
+  {"id":5,"site_database_id":5,"username":"sv_leinen","secret_encrypted":{"enc":"beispiel"},"created_at":"2026-12-29 20:15:14"}
+],
+"git_repositories": [
+  {"id":1,"website_id":6,"url":"git@git.example.net:studio-nord/website.git","auth_mode":"key","secret_encrypted":{"enc":"x"},"public_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyOnly0000000000000000 sernuvio@studio-nord.example","cloned_at":"2026-11-29 20:15:14","last_commit":"4f2c9ab17e6d0c35b8a94d21f7e3c6a0b5d8e912","last_deployed_at":"2026-12-29 18:45:14","created_at":"2026-12-29 20:15:14","webhook_secret_encrypted":{"enc":"x"},"composer_after_deploy":1}
+],
+"cron_tasks": [
+  {"id":1,"website_id":4,"name":"Newsletter verschicken","type":"url","target":"https://cafe-morgenrot.example/newsletter.php","schedule":"0 8 * * 1","last_run_at":"2026-12-29 21:00:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1696,"created_at":"2026-12-29 20:15:14"},
+  {"id":2,"website_id":4,"name":"Cache aufräumen","type":"url","target":"https://cafe-morgenrot.example/cron/cache","schedule":"*/15 * * * *","last_run_at":"2026-12-29 20:45:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1821,"created_at":"2026-12-29 20:15:14"},
+  {"id":3,"website_id":4,"name":"Nächtlicher Abgleich","type":"url","target":"https://cafe-morgenrot.example/cron/abgleich","schedule":"30 3 * * *","last_run_at":"2026-12-29 20:30:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1429,"created_at":"2026-12-29 20:15:14"},
+  {"id":4,"website_id":5,"name":"Newsletter verschicken","type":"url","target":"https://tischlerei-brandt.example/newsletter.php","schedule":"0 8 * * 1","last_run_at":"2026-12-29 21:00:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1184,"created_at":"2026-12-29 20:15:14"},
+  {"id":5,"website_id":5,"name":"Cache aufräumen","type":"url","target":"https://tischlerei-brandt.example/cron/cache","schedule":"*/15 * * * *","last_run_at":"2026-12-29 20:45:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1626,"created_at":"2026-12-29 20:15:14"},
+  {"id":6,"website_id":5,"name":"Nächtlicher Abgleich","type":"url","target":"https://tischlerei-brandt.example/cron/abgleich","schedule":"30 3 * * *","last_run_at":"2026-12-29 20:30:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1142,"created_at":"2026-12-29 20:15:14"},
+  {"id":7,"website_id":6,"name":"Newsletter verschicken","type":"url","target":"https://studio-nord.example/newsletter.php","schedule":"0 8 * * 1","last_run_at":"2026-12-29 21:00:14","last_status":"ok","last_exit_code":200,"last_duration_ms":411,"created_at":"2026-12-29 20:15:14"},
+  {"id":8,"website_id":6,"name":"Cache aufräumen","type":"url","target":"https://studio-nord.example/cron/cache","schedule":"*/15 * * * *","last_run_at":"2026-12-29 20:45:14","last_status":"ok","last_exit_code":200,"last_duration_ms":543,"created_at":"2026-12-29 20:15:14"},
+  {"id":9,"website_id":6,"name":"Nächtlicher Abgleich","type":"url","target":"https://studio-nord.example/cron/abgleich","schedule":"30 3 * * *","last_run_at":"2026-12-29 20:30:14","last_status":"ok","last_exit_code":200,"last_duration_ms":875,"created_at":"2026-12-29 20:15:14"},
+  {"id":10,"website_id":7,"name":"Newsletter verschicken","type":"url","target":"https://radverein-elbe.example/newsletter.php","schedule":"0 8 * * 1","last_run_at":"2026-12-29 21:00:14","last_status":"ok","last_exit_code":200,"last_duration_ms":220,"created_at":"2026-12-29 20:15:14"},
+  {"id":11,"website_id":7,"name":"Cache aufräumen","type":"url","target":"https://radverein-elbe.example/cron/cache","schedule":"*/15 * * * *","last_run_at":"2026-12-29 20:45:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1443,"created_at":"2026-12-29 20:15:14"},
+  {"id":12,"website_id":7,"name":"Nächtlicher Abgleich","type":"url","target":"https://radverein-elbe.example/cron/abgleich","schedule":"30 3 * * *","last_run_at":"2026-12-29 20:30:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1187,"created_at":"2026-12-29 20:15:14"},
+  {"id":13,"website_id":8,"name":"Newsletter verschicken","type":"url","target":"https://leinen-garn.example/newsletter.php","schedule":"0 8 * * 1","last_run_at":"2026-12-29 21:00:14","last_status":"ok","last_exit_code":200,"last_duration_ms":831,"created_at":"2026-12-29 20:15:14"},
+  {"id":14,"website_id":8,"name":"Cache aufräumen","type":"url","target":"https://leinen-garn.example/cron/cache","schedule":"*/15 * * * *","last_run_at":"2026-12-29 20:45:14","last_status":"ok","last_exit_code":200,"last_duration_ms":405,"created_at":"2026-12-29 20:15:14"},
+  {"id":15,"website_id":8,"name":"Nächtlicher Abgleich","type":"url","target":"https://leinen-garn.example/cron/abgleich","schedule":"30 3 * * *","last_run_at":"2026-12-29 20:30:14","last_status":"ok","last_exit_code":200,"last_duration_ms":1132,"created_at":"2026-12-29 20:15:14"}
+],
+"backup_jobs": [
+  {"id":1,"website_id":4,"action":"create","scope":"files,databases","status":"ok","source":"schedule","started_at":"2026-12-29 09:08:34","finished_at":"2026-12-29 09:09:24","duration_ms":48000}
+],
+"website_usage": [
+  {"website_id":4,"disk_bytes":1643000000,"disk_files":9447,"db_bytes":197000000,"backup_bytes":6000000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":5,"disk_bytes":873000000,"disk_files":3964,"db_bytes":288000000,"backup_bytes":1000000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":6,"disk_bytes":1599000000,"disk_files":10148,"db_bytes":217000000,"backup_bytes":5000000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":7,"disk_bytes":1469000000,"disk_files":15530,"db_bytes":109000000,"backup_bytes":3000000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":8,"disk_bytes":462000000,"disk_files":6109,"db_bytes":107000000,"backup_bytes":5000000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":9,"disk_bytes":200000000,"disk_files":1914,"db_bytes":23000000,"backup_bytes":200000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":10,"disk_bytes":249000000,"disk_files":1585,"db_bytes":27000000,"backup_bytes":200000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":11,"disk_bytes":398000000,"disk_files":2492,"db_bytes":23000000,"backup_bytes":200000000,"measured_at":"2026-12-29 20:05:14"},
+  {"website_id":12,"disk_bytes":209000000,"disk_files":2230,"db_bytes":38000000,"backup_bytes":300000000,"measured_at":"2026-12-29 20:05:14"}
+],
+"protected_dirs": [
+  {"id":1,"website_id":4,"path":"/intern","realm":"Nur für das Team","created_at":"2026-12-29 20:15:14"},
+  {"id":2,"website_id":4,"path":"/vorschau","realm":"Vorschau","created_at":"2026-12-29 20:15:14"}
+],
+"protected_users": [
+  {"id":1,"dir_id":1,"username":"lea","password_hash":"x","created_at":"2026-12-29 20:15:14"},
+  {"id":2,"dir_id":1,"username":"jonas","password_hash":"x","created_at":"2026-12-29 20:15:14"},
+  {"id":3,"dir_id":2,"username":"kundin","password_hash":"x","created_at":"2026-12-29 20:15:14"}
+],
+"website_php_settings": [
+  {"id":1,"website_id":4,"name":"memory_limit","value":"256M","updated_at":"2026-12-29 20:15:14"},
+  {"id":2,"website_id":4,"name":"upload_max_filesize","value":"64M","updated_at":"2026-12-29 20:15:14"},
+  {"id":3,"website_id":4,"name":"post_max_size","value":"64M","updated_at":"2026-12-29 20:15:14"},
+  {"id":4,"website_id":4,"name":"max_execution_time","value":"120","updated_at":"2026-12-29 20:15:14"}
+],
+"sync_servers": [
+  {"id":1,"name":"Hosting 2","address":"10.80.0.2","port":8443,"host_key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  {"id":2,"name":"Hosting 3","address":"10.80.0.3","port":8443,"host_key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+],
+"website_sync_targets": [
+  {"website_id":4,"server_id":1,"last_attempt":1798575014,"last_success":1798575014,"status":"ok"}
+],
+"website_login_clients": [
+  {"id":1,"website_id":4,"client_id":"sv_4b1f9c27d6a8","secret_hash":"x","redirect_uris":"https://cafe-morgenrot.example/wp-login.php","access":"list","created_at":"2026-12-29 20:15:14"}
+],
+"website_login_members": [
+  {"client_id":1,"user_id":1},
+  {"client_id":1,"user_id":2}
+],
+"plans": [
+  {"id":1,"name":"Start","description":"Einstieg: eine Webseite","sort_order":1,"max_websites":5,"max_databases":10,"max_credentials":5,"max_tasks":20,"max_disk_mb":25000,"max_traffic_mb":100000,"site_disk_mb":5120,"site_db_mb":1024,"site_traffic_mb":51200,"site_databases":2,"site_credentials":2,"site_tasks":5,"created_at":"2026-12-29 20:03:28","price_monthly_cents":590,"price_yearly_cents":5900,"purchasable":1,"max_mailboxes":25,"max_mail_storage_mb":50000},
+  {"id":2,"name":"Business","description":"Mehrere Webseiten, mehr Platz","sort_order":2,"max_websites":5,"max_databases":10,"max_credentials":20,"max_tasks":20,"max_disk_mb":25000,"max_traffic_mb":500000,"site_disk_mb":5120,"site_db_mb":2048,"site_traffic_mb":51200,"site_databases":5,"site_credentials":5,"site_tasks":10,"created_at":"2026-12-29 20:03:28","price_monthly_cents":1490,"price_yearly_cents":14900,"purchasable":1,"max_mailboxes":25},
+  {"id":3,"name":"Agentur","description":"Ohne enge Grenzen","sort_order":3,"max_websites":20,"max_databases":40,"max_credentials":100,"max_tasks":100,"max_disk_mb":100000,"site_disk_mb":10240,"site_db_mb":4096,"site_traffic_mb":102400,"site_databases":10,"site_credentials":10,"site_tasks":20,"created_at":"2026-12-29 20:03:28","price_monthly_cents":3990,"price_yearly_cents":39900,"purchasable":1,"max_mailboxes":100}
+],
+"plan_features": [
+  {"plan_id":1,"feature":"mirror"},
+  {"plan_id":1,"feature":"backups"},
+  {"plan_id":1,"feature":"credentials"},
+  {"plan_id":1,"feature":"tls"},
+  {"plan_id":1,"feature":"php"},
+  {"plan_id":1,"feature":"protection"},
+  {"plan_id":1,"feature":"git"},
+  {"plan_id":1,"feature":"login_server"},
+  {"plan_id":1,"feature":"composer"},
+  {"plan_id":1,"feature":"python"},
+  {"plan_id":1,"feature":"nodejs"},
+  {"plan_id":1,"feature":"phpapp"},
+  {"plan_id":1,"feature":"robots"},
+  {"plan_id":1,"feature":"cache"},
+  {"plan_id":1,"feature":"wordpress"},
+  {"plan_id":1,"feature":"malware"},
+  {"plan_id":1,"feature":"games"},
+  {"plan_id":1,"feature":"dns"},
+  {"plan_id":1,"feature":"mail"},
+  {"plan_id":2,"feature":"mirror"},
+  {"plan_id":2,"feature":"backups"},
+  {"plan_id":2,"feature":"credentials"},
+  {"plan_id":2,"feature":"tls"},
+  {"plan_id":2,"feature":"php"},
+  {"plan_id":2,"feature":"protection"},
+  {"plan_id":2,"feature":"git"},
+  {"plan_id":2,"feature":"login_server"},
+  {"plan_id":2,"feature":"composer"},
+  {"plan_id":2,"feature":"python"},
+  {"plan_id":2,"feature":"nodejs"},
+  {"plan_id":2,"feature":"phpapp"},
+  {"plan_id":2,"feature":"robots"},
+  {"plan_id":2,"feature":"cache"},
+  {"plan_id":2,"feature":"wordpress"},
+  {"plan_id":2,"feature":"malware"},
+  {"plan_id":2,"feature":"games"},
+  {"plan_id":2,"feature":"dns"},
+  {"plan_id":2,"feature":"mail"},
+  {"plan_id":3,"feature":"mirror"},
+  {"plan_id":3,"feature":"backups"},
+  {"plan_id":3,"feature":"credentials"},
+  {"plan_id":3,"feature":"tls"},
+  {"plan_id":3,"feature":"php"},
+  {"plan_id":3,"feature":"protection"},
+  {"plan_id":3,"feature":"git"},
+  {"plan_id":3,"feature":"login_server"},
+  {"plan_id":3,"feature":"terminal"},
+  {"plan_id":3,"feature":"composer"},
+  {"plan_id":3,"feature":"python"},
+  {"plan_id":3,"feature":"nodejs"},
+  {"plan_id":3,"feature":"phpapp"},
+  {"plan_id":3,"feature":"docker"},
+  {"plan_id":3,"feature":"robots"},
+  {"plan_id":3,"feature":"cache"},
+  {"plan_id":3,"feature":"wordpress"},
+  {"plan_id":3,"feature":"malware"},
+  {"plan_id":3,"feature":"games"},
+  {"plan_id":3,"feature":"vms"},
+  {"plan_id":3,"feature":"dns"},
+  {"plan_id":3,"feature":"mail"}
+],
+"user_features": [
+  {"user_id":2,"feature":"vms"},
+  {"user_id":2,"feature":"games"},
+  {"user_id":2,"feature":"docker"},
+  {"user_id":2,"feature":"terminal"}
+],
+"terminal_sessions": [
+  {"id":1,"token":"086c9a08cac07e78","user_id":1,"mode":"admin","account":"sernuvio","ip":"198.51.100.20","opened_at":"2026-12-28 20:15:14","closed_at":"2026-12-28 20:30:14","reason":"closed"},
+  {"id":2,"token":"158045768cd87f2b","user_id":1,"website_id":4,"domain":"cafe-morgenrot.example","account":"shell","ip":"198.51.100.20","opened_at":"2026-12-27 20:15:14","closed_at":"2026-12-27 20:30:14","reason":"closed"},
+  {"id":3,"token":"1ab0b4b0330f7730","user_id":2,"website_id":4,"domain":"cafe-morgenrot.example","account":"shell","ip":"198.51.100.20","opened_at":"2026-12-26 20:15:14","closed_at":"2026-12-26 20:30:14","reason":"closed"}
+],
+"notification_settings": [
+  {"id":1,"enabled":1,"smtp_host":"mail.example.net","smtp_user":"panel@example.net","smtp_password":{"enc":"x"},"from_address":"panel@example.net","to_address":"technik@example.net","cpu_percent":85,"disk_percent":85}
+],
+"game_panel_settings": [
+  {"id":1,"enabled":1,"base_url":"https://spiele.example","api_key":{"enc":"x"},"location_id":1,"client_api_key":{"enc":"x"}}
+],
+"game_servers": [
+  {"id":1,"ptero_server_id":11,"identifier":"a1b2c3d4","name":"Bauwelt","egg_id":1,"egg_name":"Paper","memory_mb":4096,"disk_mb":10240,"cpu_percent":200,"created_by":1,"created_at":"2026-12-04 20:15:14","ptero_uuid":"00000001-1111-4222-8333-444455556666"},
+  {"id":2,"ptero_server_id":12,"identifier":"b2c3d4e5","name":"Vereinsserver","egg_id":2,"egg_name":"Vanilla Minecraft","memory_mb":2048,"disk_mb":5120,"cpu_percent":100,"created_by":1,"created_at":"2026-12-04 20:15:14","owner_id":4,"ptero_uuid":"00000002-1111-4222-8333-444455556666"},
+  {"id":3,"ptero_server_id":13,"identifier":"c3d4e5f6","name":"Sprachserver","egg_id":3,"egg_name":"Teamspeak3 Server","memory_mb":512,"disk_mb":1024,"cpu_percent":50,"created_by":1,"created_at":"2026-12-04 20:15:14","owner_id":2,"ptero_uuid":"00000003-1111-4222-8333-444455556666"}
+],
+"website_redirects": [
+  {"id":1,"website_id":4,"source_path":"/karte","target_url":"https://cafe-morgenrot.example/speisekarte/","created_at":"2026-12-29 20:15:14"},
+  {"id":2,"website_id":4,"source_path":"/tisch","target_url":"https://cafe-morgenrot.example/reservieren/","status_code":302,"created_at":"2026-12-29 20:15:14"}
+],
+"website_hotlink": [
+  {"website_id":4,"enabled":1,"allowed_hosts":"partner.example","updated_at":"2026-12-29 20:15:14"}
+],
+"website_error_pages": [
+  {"website_id":4,"status_code":404,"html":"<h1>Gleich wieder da</h1>","updated_at":"2026-12-29 20:15:14"},
+  {"website_id":4,"status_code":503,"html":"<h1>Gleich wieder da</h1>","updated_at":"2026-12-29 20:15:14"}
+],
+"audit_log": [
+  {"id":1,"created_at":"2026-12-29 18:45:14","action":"website_created","target":"tischlerei-brandt.example","user_id":1,"user_email":"mira@example.test","ip":"198.51.100.20"},
+  {"id":2,"created_at":"2026-12-29 17:15:14","action":"backup_created","target":"cafe-morgenrot.example","user_id":1,"user_email":"mira@example.test","ip":"198.51.100.20"},
+  {"id":3,"created_at":"2026-12-29 15:45:14","action":"certificate_renewed","target":"studio-nord.example","user_id":1,"user_email":"mira@example.test","ip":"198.51.100.20"},
+  {"id":4,"created_at":"2026-12-29 14:15:14","action":"mail_account_changed","target":"reservierung@cafe-morgenrot.example","user_id":1,"user_email":"mira@example.test","ip":"198.51.100.20"},
+  {"id":5,"created_at":"2026-12-29 12:45:14","action":"user_plan_changed","target":"vorstand@radverein-elbe.example","user_id":1,"user_email":"mira@example.test","ip":"198.51.100.20"},
+  {"id":6,"created_at":"2026-12-29 11:15:14","action":"login_ok","target":"mira@example.test","user_id":1,"user_email":"mira@example.test","ip":"198.51.100.20"},
+  {"id":7,"created_at":"2026-12-29 09:45:14","action":"git_connected","target":"studio-nord.example","user_id":1,"user_email":"mira@example.test","ip":"198.51.100.20"}
+],
+"mail_domains": [
+  {"id":1,"domain":"cafe-morgenrot.example","dkim_public":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A","dkim_private":{"enc":"x"},"created_at":"2026-12-29 20:15:14"},
+  {"id":2,"domain":"tischlerei-brandt.example","dkim_public":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A","dkim_private":{"enc":"x"},"created_at":"2026-12-29 20:15:14"}
+],
+"mail_accounts": [
+  {"id":1,"domain_id":1,"local_part":"info","password_hash":"x","created_at":"2026-12-29 20:15:14","quota_mb":2048},
+  {"id":2,"domain_id":1,"local_part":"reservierung","password_hash":"x","created_at":"2026-12-29 20:15:14","vacation_text":"Wir sind im Urlaub.","vacation_subject":"Betriebsferien","quota_mb":2048},
+  {"id":3,"domain_id":1,"local_part":"mira","password_hash":"x","created_at":"2026-12-29 20:15:14","quota_mb":5120},
+  {"id":4,"domain_id":2,"local_part":"werkstatt","password_hash":"x","created_at":"2026-12-29 20:15:14","quota_mb":5120}
+],
+"mail_aliases": [
+  {"id":1,"domain_id":1,"local_part":"kontakt","destination":"info@cafe-morgenrot.example","created_at":"2026-12-29 20:15:14"},
+  {"id":2,"domain_id":1,"local_part":"rechnung","destination":"mira@cafe-morgenrot.example","created_at":"2026-12-29 20:15:14"}
+],
+"dns_zones": [
+  {"zone":"cafe-morgenrot.example.","created_at":"2026-12-29 20:15:14"},
+  {"zone":"tischlerei-brandt.example.","created_at":"2026-12-29 20:15:14"}
+],
+"panel_settings": [
+  {"name":"dns_secondaries","value":"[{\"name\":\"ns2.example.net\",\"ip\":\"198.51.100.53\"}]"},
+  {"name":"require_admin_2fa","value":"1"},
+  {"name":"admin_networks","value":"10.80.0.0/24\n198.51.100.0/24"}
+],
+"api_tokens": [
+  {"id":1,"user_id":1,"name":"Monitoring","lookup":"a1b2c3d4e5f6","token_hash":"x","expires_at":"2027-07-17 20:15:14","last_used_at":"2026-12-29 20:11:14","last_used_ip":"198.51.100.31","created_at":"2026-09-30 20:15:14"},
+  {"id":2,"user_id":1,"name":"iPhone von Mira","lookup":"b1b2c3d4e5f6","token_hash":"y","scope":"write","expires_at":"2027-02-27 20:15:14","last_used_at":"2026-12-29 20:05:14","last_used_ip":"198.51.100.20","created_at":"2026-11-29 20:15:14","kind":"app","device":"iphone","terminal":1}
+],
+"node_apps": [
+  {"website_id":9,"port":31000,"env":{"enc":"{\"APP_NAME\":\"Werkstatt\",\"LOG_LEVEL\":\"info\"}"},"enabled":1,"created_at":"2026-12-09 20:15:14","updated_at":"2026-12-28 20:15:14"}
+],
+"website_blocking": [
+  {"website_id":4,"block_tools":1,"block_ai":1,"ips":"203.0.113.77 # Formularspam\n198.51.100.0/24","updated_at":"2026-12-29 20:15:14"}
+],
+"firewall_rules": [
+  {"id":1,"action":"allow","source":"198.51.100.0/24","ports":"22","service":"ssh","note":"Büro","created_at":"2026-12-21 20:15:14"},
+  {"id":2,"action":"allow","source":"203.0.113.40","ports":"3306","service":"mysql","note":"Auswertung","created_at":"2026-12-21 20:15:14"},
+  {"id":3,"action":"deny","source":"192.0.2.66","service":"all","note":"Dauernde Anmeldeversuche","created_at":"2026-12-21 20:15:14"}
+],
+"website_robots": [
+  {"website_id":4,"mode":"managed","content":"User-agent: *\nDisallow: /wp-admin/\nAllow: /wp-admin/admin-ajax.php\n\nUser-agent: GPTBot\nDisallow: /\n\nSitemap: https://cafe-morgenrot.example/sitemap.xml\n","updated_at":"2026-12-29 20:15:14"}
+],
+"wordpress_sites": [
+  {"website_id":4,"harden":1,"xmlrpc":1,"auto_update":"all","updated_at":"2026-12-29 20:15:14"},
+  {"website_id":5,"updated_at":"2026-12-29 20:15:14"},
+  {"website_id":7,"harden":1,"xmlrpc":1,"auto_update":"all","updated_at":"2026-12-29 20:15:14"},
+  {"website_id":8,"harden":1,"xmlrpc":1,"auto_update":"all","updated_at":"2026-12-29 20:15:14"}
+],
+"website_malware": [
+  {"website_id":4,"schedule":"weekly","last_auto":"2026-12-28 20:15:14","updated_at":"2026-12-29 20:15:14"}
+],
+"website_cache": [
+  {"website_id":4,"enabled":1,"updated_at":"2026-12-29 20:15:14"}
+],
+"website_phpapp": [
+  {"website_id":10,"worker":1,"scheduler":1,"queues":"default,mail","updated_at":"2026-12-29 20:15:14"}
+],
+"docker_apps": [
+  {"website_id":11,"image":"neosmemo/memos:stable","internal_port":5230,"port":31001,"memory":512,"cpus":1,"env":{"enc":"{\"TZ\":\"Europe\\/Berlin\"}"},"enabled":1,"created_at":"2026-12-20 20:15:14","updated_at":"2026-12-28 20:15:14"}
+],
+"website_headers": [
+  {"website_id":4,"preset":"standard","hsts":1,"updated_at":"2026-12-29 20:15:14"}
+],
+"vms": [
+  {"id":1,"name":"build-server","type":"vm","image":"debian-13","cpu":4,"memory_mb":8192,"disk_gb":80,"created_at":"2026-11-29 20:15:14"},
+  {"id":2,"owner_id":3,"name":"nextcloud","type":"container","image":"ubuntu-24.04","cpu":2,"memory_mb":4096,"disk_gb":40,"created_at":"2026-10-30 20:15:14"},
+  {"id":3,"name":"buchhaltung","type":"vm","image":"windows-2025","cpu":4,"memory_mb":8192,"disk_gb":80,"created_at":"2026-09-30 20:15:14"},
+  {"id":4,"owner_id":4,"name":"testumgebung","type":"container","image":"debian-13","cpu":1,"memory_mb":1024,"disk_gb":20,"created_at":"2026-08-31 20:15:14"}
+],
+"steam_servers": [
+  {"id":1,"name":"Midgard","game":"valheim","memory_mb":4096,"settings":{"enc":"{\"auto_update\":true}"},"created_at":"2026-12-09 20:15:14"},
+  {"id":2,"name":"Werk 7","game":"satisfactory","memory_mb":12288,"settings":{"enc":"{\"auto_update\":true}"},"created_at":"2026-12-09 20:15:14"},
+  {"id":3,"name":"Küstenlinie","game":"rust","memory_mb":12288,"settings":{"enc":"{\"auto_update\":true}"},"created_at":"2026-12-09 20:15:14"}
+],
+"account_members": [
+  {"owner_id":2,"member_id":7,"created_at":"2026-12-09 20:15:14"},
+  {"owner_id":1,"member_id":7,"level":"manage","created_at":"2026-12-17 20:15:14"}
+],
+"mail_lists": [
+  {"id":1,"domain_id":1,"local_part":"team","title":"Team Morgenrot","contact":"mira@cafe-morgenrot.example","members":"lea@example.net\njonas@example.net\naylin@example.net"}
+]
+}

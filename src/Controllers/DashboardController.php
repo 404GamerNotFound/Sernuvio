@@ -7,6 +7,8 @@ use Sernuvio\Core\Alerts;
 use Sernuvio\Core\Auth;
 use Sernuvio\Core\MalwareScan;
 use Sernuvio\Core\MonitorManager;
+use Sernuvio\Core\ResourceFlow;
+use Sernuvio\Core\ScreenshotManager;
 use Sernuvio\Core\SecurityAudit;
 use Sernuvio\Core\ServerOverview;
 use Sernuvio\Core\View;
@@ -26,17 +28,29 @@ final class DashboardController
 
         $visibleWebsites = $isAdmin ? $websites->all() : $websites->allForUser($userId);
 
+        $overview = $isAdmin && MonitorManager::isEnabled() ? ServerOverview::current() : null;
+        $recent = $visibleWebsites;
+        usort($recent, static fn (array $a, array $b): int => [$b['created_at'], $b['id']] <=> [$a['created_at'], $a['id']]);
+        $recent = array_slice($recent, 0, 5);
+        $shots = ScreenshotManager::isEnabled() ? new ScreenshotManager() : null;
+        foreach ($recent as &$website) {
+            $website['has_screenshot'] = $shots !== null && $shots->exists((int) $website['id']);
+        }
+        unset($website);
+
         View::render('dashboard', [
             'title' => t('dashboard.title'),
             'breadcrumb' => [],
-            'websites' => $visibleWebsites,
+            'websites' => $recent,
             'websiteCount' => count($visibleWebsites),
             'credentialCount' => $isAdmin ? $credentials->count() : $credentials->countForUser($userId),
             'userCount' => $isAdmin ? (new UserRepository())->count() : null,
             'sslCount' => count(array_filter($visibleWebsites, static fn (array $w): bool => (bool) $w['ssl_enabled'])),
             'alerts' => Alerts::collect($visibleWebsites, $isAdmin, $userId),
             'care' => self::care($visibleWebsites, $isAdmin),
-            'serverOverview' => $isAdmin && MonitorManager::isEnabled() ? ServerOverview::current() : null,
+            'serverOverview' => $overview,
+            'flow' => $isAdmin ? ($overview === null ? [] : ResourceFlow::views($overview['servers'][0]['values']))
+                : ResourceFlow::own(array_values(array_filter($visibleWebsites, static fn (array $w): bool => (int) ($w['owner_id'] ?? 0) === $userId))),
         ]);
     }
 

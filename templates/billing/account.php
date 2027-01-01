@@ -35,8 +35,6 @@ $ton = match ($zustand) {
     </div>
 
     <?php if ($subscription !== null): ?>
-        <?php
-        ?>
         <div class="card-body">
             <?= View::partial('billing/subscription-facts', [
                 'subscription' => $subscription,
@@ -56,7 +54,7 @@ $ton = match ($zustand) {
                     <button type="submit" class="btn btn-sm sv-chip"><?= e(t('billing.cancel')) ?></button>
                 </form>
             <?php endif; ?>
-            <?php if ($netto > 0): ?>
+            <?php if ((int) $subscription['price_cents'] > 0): ?>
                 <form method="post" action="/users/<?= $userId ?>/invoices">
                     <?= csrf_field() ?>
                     <button type="submit" class="btn btn-sm sv-chip"><?= e(t('billing.invoice_now')) ?></button>

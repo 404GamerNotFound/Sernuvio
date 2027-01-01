@@ -14,7 +14,7 @@ $percentText = static fn (?float $value): string => $value === null
     ? '—' : number_format($value, 1, Translator::locale() === 'en' ? '.' : ',', '') . ' %';
 $capacityText = static fn (int|float $value): string => is_int($value) ? bytes_text($value) : '—';
 ?>
-<section class="card mb-4" aria-labelledby="dashboard-server-title">
+<section class="card mb-3" aria-labelledby="dashboard-server-title">
     <div class="card-header bg-transparent d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
         <div>
             <h2 class="h5 mb-1" id="dashboard-server-title"><?= e(t('dashboard.server_title')) ?></h2>

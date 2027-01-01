@@ -73,6 +73,7 @@ final class ServerOverview
                 'local' => $index === 0,
                 'state' => $stale ? 'stale' : ($hasReading ? 'current' : 'pending'),
                 'percent' => $percent,
+                'values' => $values,
                 'free' => [
                     'memory' => $memory === null ? null : $memory['total'] - $memory['used'],
                     'disk' => $disk === null ? null : $disk['total'] - $disk['used'],
