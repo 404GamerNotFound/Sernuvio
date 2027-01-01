@@ -3200,6 +3200,11 @@ pruefe('Web-Einrichtung: Angaben werden geprüft und zu Schaltern', static funct
     gleich(['steps' => [['title' => 'Pakete', 'errors' => 0], ['title' => 'Mail', 'errors' => 1]], 'errors' => ['Postfix startet nicht'], 'notes' => ['Hinweis']],
         \Sernuvio\Core\WebSetup::progress($log));
 });
+pruefe('Panel-Update: Versionstext wird lesbar und bleibt harmlos', static function (): void {
+    gleich('<p><strong>Beta</strong></p><h3 class="h6 mt-3 mb-1">Neu</h3><ul class="mb-2 ps-3"><li><strong>A.</strong> eins <code>x</code></li><li>zwei</li></ul><p>Ende &lt;b&gt;</p>',
+        \Sernuvio\Core\PanelUpdate::notesHtml("**Beta**\r\n\r\n## Neu\n\n- **A.** eins `x`\n- zwei\n\n---\nEnde <b>"));
+    gleich('', \Sernuvio\Core\PanelUpdate::notesHtml(" \n"));
+});
 pruefe('Paket: jede Datei aus deploy/ kommt mit', static function (): void {
     // Bis 0.29.1 fehlte sernuvio-sync-bridge@.service wegen des @ in jedem Paket, auch im Quellarchiv
     $wurzel = dirname(__DIR__);
@@ -3209,6 +3214,13 @@ pruefe('Paket: jede Datei aus deploy/ kommt mit', static function (): void {
     gleich([], $fehlt);
     exec('bash -c ' . escapeshellarg('. "$0"; release_path bin/demo.php || release_path resources/demo/stage/stage.php || release_path resources/demo/demo.js || echo draussen') . ' ' . escapeshellarg($wurzel . '/deploy/release-paths.sh'), $demo);
     gleich(['draussen'], $demo, 'Die Demo gehört nicht auf ein Panel');
+    // 0.39.0 lehnte jedes Panel ab, das 0.38 als Update bekommen hatte: Dessen Liste nennt die Demo noch
+    $frueher = ['bin/demo.php', 'resources/demo/DemoData.php', 'resources/demo/demo.js', 'src/Core/App.php', 'deploy/sernuvio-alt', 'public/assets/alt.svg'];
+    $nie = ['config/app.php', 'storage/sernuvio.sqlite', 'storage/x.php', '../etc/passwd', 'src/../config/app.php', '/etc/passwd', 'bin', 'deploy/', 'src//x.php', 'config/app.local.php', '.env', 'public/.env', 'src/a b.php', 'plugins/x.php'];
+    exec('bash -c ' . escapeshellarg('. "$0"; for f in "$@"; do release_path_before "$f" && echo "$f"; done; true') . ' ' . escapeshellarg($wurzel . '/deploy/release-paths.sh') . ' '
+        . implode(' ', array_map(escapeshellarg(...), [...$frueher, ...$nie])), $erlaubt);
+    gleich($frueher, $erlaubt, 'Dateien früherer Versionen');
+    wahr(str_contains((string) file_get_contents($wurzel . '/deploy/apply-release.sh'), 'release_path_before "$file" || fail'), 'das Update benutzt diese Regel');
 });
 pruefe('Spieleserver: kein Platz bei Pterodactyl wird erklärt, Fehler sind rot', static function (): void {
     $f = \Sernuvio\Core\GameServerManager::deploymentProblem(...);

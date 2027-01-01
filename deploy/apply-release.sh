@@ -119,7 +119,7 @@ if [ -f "$previous" ]; then
     [ "$(realpath -m "$previous")" = "$previous" ] \
         && [ "$(stat -c %u:%a "$previous")" = 0:600 ] || fail 'Unsafe file list of the last update.' 'Unsichere Rollout-Dateiliste.'
     while IFS= read -r file; do
-        release_path "$file" || fail "Invalid path in the last file list: $file" "Ungültiger bisheriger Programmpfad $file"
+        release_path_before "$file" || fail "Invalid path in the last file list: $file" "Ungültiger bisheriger Programmpfad $file"
     done < "$previous"
     LC_ALL=C sort -u "$work/manifest" "$previous" > "$work/touched"
 else

@@ -53,7 +53,7 @@ trait AppPanelScreens
             self::section(t('panel_update.title'), [
                 self::text($p['available'] ? t('panel_update.available', ['version' => $p['latest']]) : t('panel_update.current', ['version' => $p['current']]), $p['available'] ? 'info' : ''),
                 self::text((string) $p['error'], 'warn'),
-                $p['available'] ? self::text((string) $p['notes']) : null,
+                $p['available'] ? self::text((string) preg_replace('/\*\*|^#+ +|`/m', '', (string) $p['notes'])) : null,
                 self::button(self::act(t('panel_update.check'), '/settings/update/panel/check', icon: 'refresh')),
                 $p['available'] && $frei ? self::button(self::act(t('panel_update.install'), '/settings/update/panel',
                     confirm: t('panel_update.confirm', ['version' => $p['latest']]), icon: 'download')) : null,

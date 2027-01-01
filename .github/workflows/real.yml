@@ -29,8 +29,8 @@ jobs:
           composer dump-autoload --quiet
           if [ ${{ matrix.rolle }} = update ]; then
             sudo install -d -o "$USER" /mnt/uebergabe
-            git worktree add -q /mnt/uebergabe/alt "$(git describe --tags --abbrev=0 --match 'v*' HEAD)"
-            (cd /mnt/uebergabe/alt && composer dump-autoload --quiet)
+            git worktree add -q /mnt/uebergabe/alt "$(git tag --merged HEAD --sort=-v:refname 'v*' | sed -n 2p)"
+            (cd /mnt/uebergabe/alt && composer dump-autoload --quiet && ./rollout.sh build /mnt/uebergabe/alt.run)
             ./rollout.sh build /mnt/uebergabe/neu.run
           fi
           sudo systemctl stop docker mysql apache2 nginx 2>/dev/null || true

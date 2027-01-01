@@ -469,6 +469,8 @@ GitHub → sernuvio.de → Panel. Karte oben auf `/settings/update`, dazu ein Hi
 - **Automatik** (`PanelUpdate::autoIfDue()`, `update.panel_auto`, Vorgabe an): spielt eine neue Version zum nächsten Termin ein (`update.panel_auto_hour`, 5 Uhr, Minute je
   Server verschieden), nie während einer Sicherung, höchstens dreimal je Version, und meldet das Ergebnis. Hosting-Server aktualisiert ihr Hauptserver mit. Läuft am Ende von
   `bin/scheduler.php`, weil danach dessen Code ausgetauscht wird. **Folge:** Ein Release erreicht in der nächsten Nacht fast alle Panels. Vorher auf einem Testserver einspielen.
+- **Dateien weglassen:** Die Liste des letzten Updates prüft `release_path_before()`, nicht die heutige Liste. In 0.39.0 war das anders, und kein Panel mit 0.38 als Update kam weiter (01.01.2027).
+  `tests/real.sh update` spielt deshalb erst das Paket der vorletzten Version ein.
 - `apply-release.sh` behält die fünf neuesten Rückrollsicherungen und `storage/vor-update-*.sqlite`.
 - **Unterschrift:** `latest.json` ist mit Ed25519 unterschrieben. Der geheime Schlüssel liegt nur als GitHub-Secret `SERNUVIO_RELEASE_KEY` und beim
   Betreiber (`~/.config/sernuvio/release.key`), **nicht** auf sernuvio.de. Eine übernommene Webseite kann so keinem Panel Code unterschieben. Es

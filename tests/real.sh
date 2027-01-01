@@ -4,7 +4,7 @@
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh erster  /mnt/uebergabe
 #   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh zweiter /mnt/uebergabe    (Ordner vom ersten)
 #   Mit SERNUVIO_REAL_WEB=apache statt nginx.
-#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh update  <ordner>   (darin alt/ = letzte Version, neu.run = Updatepaket)
+#   sudo SERNUVIO_REAL_TEST=wegwerfserver bash tests/real.sh update  <ordner>   (darin alt/ = vorletzte Version, alt.run und neu.run = Updatepakete)
 # .github/workflows/real.yml macht das auf Maschinen von GitHub.
 set -u
 [ "${SERNUVIO_REAL_TEST:-}" = wegwerfserver ] && [ "$(id -u)" = 0 ] || { echo "Nur auf einem Wegwerfserver, siehe Kopf der Datei."; exit 1; }
@@ -80,6 +80,9 @@ if [ "$rolle" = update ]; then
     # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ
     install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
     echo "== Update"
+    # Erst das eigene Paket der alten Version: So kommt ein Panel in der Wirklichkeit dorthin, und nur dann gibt es deren Dateiliste
+    u="$(bash "$ueber/alt.run" --migrate 2>&1)" && ok "Paket von $alte eingespielt" || nein "Paket von $alte" "$u"
+    [ -n "$(find /var/lib/sernuvio-rollouts -name files -type f)" ] && ok "Dateiliste von $alte da" || nein "Dateiliste fehlt"
     u="$(bash "$ueber/neu.run" --migrate 2>&1)"; code=$?
     [ $code = 0 ] && ok "Updatepaket eingespielt" || nein "Update ($code)" "$u"
     install -d -o root "$p/tests"; cp "$hier/tests/real.php" "$p/tests/"

@@ -16,6 +16,7 @@
  * @var int $scheduleHour
  * @var int $scheduleWeekday
  */
+use Sernuvio\Core\PanelUpdate;
 use Sernuvio\Core\UpdateManager;
 
 $ton = [
@@ -103,8 +104,16 @@ $wochentage = ['', 'update.monday', 'update.tuesday', 'update.wednesday',
                 $auto['at'] > 0 => t('panel_update.auto_at', ['time' => date('d.m.Y H:i', $auto['at'])]),
                 default => t($auto['enabled'] ? 'panel_update.auto_on' : 'panel_update.auto_off'),
             }) ?> <a href="/settings/options?group=updates"><?= e(t('panel_update.auto_change')) ?></a></p>
+            <?php // Scheitert das Einspielen, bleibt die Version stehen: Dann gehört der Grund hierher und nicht ans Seitenende
+            $letztes = array_values(array_filter($jobs, static fn (array $j): bool => $j['action'] === UpdateManager::ACTION_PANEL))[0] ?? null; ?>
+            <?php if ($panel['available'] && ($letztes['status'] ?? '') === UpdateManager::JOB_FAILED): ?>
+                <div class="alert alert-danger mt-3 mb-0">
+                    <?= e(t('panel_update.failed', ['time' => date('d.m.Y H:i', (int) strtotime($letztes['created_at']))])) ?>
+                    <?php if ($letztes['log'] !== ''): ?><pre class="small mt-2 mb-0 text-break" style="white-space: pre-wrap"><?= e(implode("\n", array_slice(explode("\n", trim($letztes['log'])), -6))) ?></pre><?php endif; ?>
+                </div>
+            <?php endif; ?>
             <?php if ($panel['available']): ?>
-                <?php if ($panel['notes'] !== ''): ?><div class="mt-3" style="white-space: pre-line"><?= e($panel['notes']) ?></div><?php endif; ?>
+                <?php if ($panel['notes'] !== ''): ?><div class="mt-3"><?= PanelUpdate::notesHtml($panel['notes']) ?></div><?php endif; ?>
                 <p class="small text-secondary mt-3 mb-0"><?= e(t($clusterAvailable ? 'panel_update.hint_cluster' : 'panel_update.hint')) ?></p>
             <?php endif; ?>
         </div>

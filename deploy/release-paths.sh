@@ -13,3 +13,14 @@ release_path() {
     esac
     return 1
 }
+
+# Dateien früherer Versionen: Was heute nicht mehr mitkommt, stand vielleicht im letzten Update und muss dann weg dürfen. Hier zählt
+# deshalb nur ein sicherer Pfad in einem Programmordner, nicht die heutige Liste. Sonst lehnt jedes Update ab, das eine Datei weglässt
+# (0.39.0 auf jedem Panel, das 0.38 als Update bekommen hatte).
+release_path_before() {
+    release_path "$1" && return 0
+    [[ "$1" =~ ^[a-zA-Z0-9._/@-]+$ ]] || return 1
+    case "/$1/" in */../*|*/./*|*//*|*/.git/*|*/.env*/*|*/*.local.php/*) return 1 ;; esac
+    case "$1" in bin/?*|database/migrations/?*|deploy/?*|docs/?*|lang/?*|public/?*|resources/?*|src/?*|templates/?*|vendor/?*) return 0 ;; esac
+    return 1
+}

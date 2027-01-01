@@ -263,4 +263,27 @@ final class PanelUpdate
     {
         @file_put_contents(self::file(), json_encode($s, JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
     }
+
+    /** Versionstext von GitHub als HTML: Überschriften, Listen, Fettes und Code. Alles andere bleibt Text. */
+    public static function notesHtml(string $notes): string
+    {
+        $html = '';
+        $liste = false;
+        foreach (explode("\n", str_replace("\r", '', $notes)) as $zeile) {
+            $zeile = trim($zeile);
+            $punkt = preg_match('/^[-*] +(.+)$/', $zeile, $p) === 1;
+            if ($liste !== $punkt && ($punkt || $zeile !== '')) {
+                $html .= $punkt ? '<ul class="mb-2 ps-3">' : '</ul>';
+                $liste = $punkt;
+            }
+            if ($zeile === '' || preg_match('/^-{3,}$/', $zeile) === 1) {
+                continue;
+            }
+            $titel = preg_match('/^#{1,6} +(.+)$/', $zeile, $u) === 1;
+            $text = (string) preg_replace(['/\*\*(.+?)\*\*/u', '/`([^`]+)`/u'], ['<strong>$1</strong>', '<code>$1</code>'], e($punkt ? $p[1] : ($titel ? $u[1] : $zeile)));
+            $html .= $punkt ? "<li>$text</li>" : ($titel ? '<h3 class="h6 mt-3 mb-1">' . $text . '</h3>' : "<p>$text</p>");
+        }
+
+        return $html . ($liste ? '</ul>' : '');
+    }
 }
