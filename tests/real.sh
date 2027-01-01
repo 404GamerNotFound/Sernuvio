@@ -368,7 +368,7 @@ fi
 if [ "$rolle" = zweiter ]; then
     echo "== Virtuelle Maschinen"
     u="$(sernuvio-vm --setup --size=10 2>&1)" && ok "Virtuelle Maschinen eingerichtet" || nein "Virtuelle Maschinen" "$u"
-    hat "Helfer sieht Incus" '"ok":true' "$(runuser -u sernuvio -- env 'SERNUVIO_VM={"action":"status"}' sudo -n /usr/local/sbin/sernuvio-vm 2>&1)"
+    hat "Helfer sieht Incus" '"responding":true' "$(runuser -u sernuvio -- env 'SERNUVIO_VM={"action":"status"}' sudo -n /usr/local/sbin/sernuvio-vm 2>&1)"
 fi
 echo "== Prüfung des Panels"
 ps -eo rss,comm --sort=-rss | head -n 12
