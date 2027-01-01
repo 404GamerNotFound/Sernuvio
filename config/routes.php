@@ -101,6 +101,8 @@ use Sernuvio\Controllers\WebsiteSyncController;
  */
 
 // Sprache
+// Farben des Themes für das Webmail auf derselben Adresse
+$router->get('/webmail-theme.css', [ThemeController::class, 'webmail'], auth: false);
 $router->get('/language/{locale}', [LanguageController::class, 'change'], auth: false);
 
 // Anmeldung
@@ -258,6 +260,7 @@ $router->get('/websites/{id}/files/edit', [FileController::class, 'edit']);
 $router->get('/websites/{id}/files/zip', [FileController::class, 'zip']);
 $router->post('/websites/{id}/files/unzip', [FileController::class, 'unzip']);
 $router->post('/websites/{id}/files/save', [FileController::class, 'save']);
+$router->post('/websites/{id}/files/repair', [FileController::class, 'repair']);
 $router->post('/websites/{id}/files/upload', [FileController::class, 'upload']);
 $router->post('/websites/{id}/files/create', [FileController::class, 'create']);
 $router->post('/websites/{id}/files/rename', [FileController::class, 'rename']);
@@ -649,6 +652,7 @@ $router->post('/websites/{id}/malware/ignore', [MalwareController::class, 'ignor
 
 // Sicherheitsprüfung über alle Webseiten und den Server (Ampel).
 $router->get('/security-audit', [SecurityAuditController::class, 'show'], admin: true);
+$router->post('/security-audit/install', [SecurityAuditController::class, 'install'], admin: true);
 
 // Hosting-Erweiterungen: Vorschau ohne DNS (serverweit), Seiten-Cache je Webseite.
 $router->get('/settings/system/extras', [HostingExtrasController::class, 'show'], admin: true);

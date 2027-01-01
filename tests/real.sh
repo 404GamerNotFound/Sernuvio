@@ -297,6 +297,19 @@ except Exception: print('offen')"; }
     hat "SFTP" hochgeladen "$l"
     case "$l" in *root:*) nein "SFTP kommt aus dem Ordner heraus" "$l" ;; *) ok "SFTP bleibt im Ordner" ;; esac
 
+    echo "== Hochgeladene Dateien im Dateimanager"
+    printf 'vorher' | runuser -u "$ka" -- tee "$ra/seite.html" >/dev/null; chmod 0644 "$ra/seite.html"; printf 'zu' | runuser -u "$ka" -- tee "$ra/zu.html" >/dev/null; chmod 0600 "$ra/zu.html"
+    u="/websites/$(panel site a.test id)/files"; hat "Editor statt fertiger Seite" "<textarea" "$(curl -ks -b "$k" "https://127.0.0.1:8443$u/edit?path=seite.html")"; form "$u/save" path=seite.html content=nachher >/dev/null
+    gleich "HTML-Datei aus SFTP bearbeitet" nachher "$(cat "$ra/seite.html")"
+    hat "und wird ausgeliefert" nachher "$(seite a.test /seite.html)"
+    install -d -o "$ka" -g "$ka" -m 0755 "$ra/fest"; printf 'vorher' | runuser -u "$ka" -- tee "$ra/fest/x.html" >/dev/null; chmod 0755 "$ra/fest"
+    form "$u/repair" path= >/dev/null; case "$(stat -c %A "$ra/fest")" in d???rw*) ok "Schreibrechte setzen" ;; *) nein "Schreibrechte setzen" "$(ls -la "$ra/fest"; meldung "$u")" ;; esac
+    gleich "Private Datei bleibt zu" 600 "$(stat -c %a "$ra/zu.html")"
+
+    echo "== Webmail im Aussehen des Panels"
+    hat "Farben im Webmail" 'var(--sv-brand)' "$(curl -ks "https://127.0.0.1:8443/webmail/static.php/skins/elastic/styles/styles.min.css" | head -c 200000)"
+    gleich "Farben des Themes" 200 "$(curl -ks -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/webmail-theme.css)"
+
     echo "== Domain ändern"
     anlegen alt.test; inhalt alt.test drei; ko="$(panel site alt.test konto)"
     u="$(panel umbenennen alt.test neu.test)"
@@ -352,7 +365,13 @@ else
     gleich "PHP als eigenes Konto" "$(id -u "$(panel site umzug.test konto)")" "$(seite umzug.test /wer.php | awk '{print $NF}')"
     gleich "Datenbank" 'Größe vier' "$(mysql --default-character-set=utf8mb4 -N -e 'SELECT w FROM sv_vier.t' 2>&1)"
 fi
+if [ "$rolle" = zweiter ]; then
+    echo "== Virtuelle Maschinen"
+    u="$(sernuvio-vm --setup --size=10 2>&1)" && ok "Virtuelle Maschinen eingerichtet" || nein "Virtuelle Maschinen" "$u"
+    hat "Helfer sieht Incus" '"ok":true' "$(runuser -u sernuvio -- env 'SERNUVIO_VM={"action":"status"}' sudo -n /usr/local/sbin/sernuvio-vm 2>&1)"
+fi
 echo "== Prüfung des Panels"
+ps -eo rss,comm --sort=-rss | head -n 12
 php bin/doctor.php || true
 journalctl --since '-60 min' --no-pager 2>/dev/null | grep -iE 'PHP (Warning|Fatal|Notice|Deprecated)' | sort | uniq -c | sort -rn | head -n 10
 rm -f "$k"

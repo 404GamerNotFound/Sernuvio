@@ -25,7 +25,8 @@ final class View
             AppBridge::view($template, $data);
         }
         $content = self::capture(self::path($template), $data);
-        echo self::capture(self::path($layout), $data + ['content' => $content]);
+        // Die fertige Seite gewinnt immer. Andersherum erschien der Inhalt einer bearbeiteten Datei ungefiltert an ihrer Stelle
+        echo self::capture(self::path($layout), ['content' => $content] + $data);
     }
 
     /**

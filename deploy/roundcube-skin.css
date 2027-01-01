@@ -1,0 +1,54 @@
+/* Sernuvio: Webmail im Aussehen des Panels. Angehängt an das CSS von Elastic (roundcube-skin.php). Ein Theme des Panels
+   überschreibt die Werte über /webmail-theme.css, deshalb stehen sie hier mit niedrigem Gewicht an „html“. */
+html {
+    --sv-brand: #3b5bdb; --sv-brand-rgb: 59, 91, 219; --sv-brand-dark: #2f49af; --sv-brand-light: #6b8afd; --sv-on-brand: #fff; --sv-link: #3b5bdb;
+    --sv-bg: #f4f5f9; --sv-surface: #fff; --sv-raised: #fff; --sv-hover: #eef0f6; --sv-selected: #e6ebfc; --sv-border: #dee2e6; --sv-text: #212529;
+    --sv-sidebar-bg: #161d2d; --sv-sidebar-fg: #aeb7c7; --sv-sidebar-active: #22304a; --sv-sidebar-strong: #fff; --sv-sidebar-accent: #8aa2ff;
+    --sv-radius: 10px; --sv-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+html.dark-mode {
+    --sv-link: #8aa2ff; --sv-bg: #0d1118; --sv-surface: #161d29; --sv-raised: #1b2433; --sv-hover: #222d3f; --sv-selected: #1f2b49; --sv-border: #2c3646;
+    --sv-text: #dee2e6; --sv-sidebar-bg: #090d14; --sv-sidebar-active: #1c2740;
+}
+body, button, input, select, textarea, .btn, .popover, .ui-dialog, .ui-widget { font-family: var(--sv-font); }
+body { color: var(--sv-text); background: var(--sv-bg); }
+
+/* Leiste links wie die Seitenleiste des Panels */
+#layout-menu, html.dark-mode #layout-menu { background: var(--sv-sidebar-bg); border-right: 0; }
+#taskmenu a, html.dark-mode #taskmenu a { color: var(--sv-sidebar-fg); border-radius: calc(var(--sv-radius) * .8); margin: .15rem .2rem; width: auto !important; }
+#taskmenu a:not(.disabled):hover, #taskmenu a:focus { color: var(--sv-sidebar-strong); background: var(--sv-sidebar-active); }
+#taskmenu a.selected, html.dark-mode #taskmenu a.selected { color: var(--sv-sidebar-strong); background: var(--sv-sidebar-active); }
+#taskmenu a.selected::before, #taskmenu .action-buttons a::before { color: var(--sv-sidebar-accent); }
+#taskmenu .special-buttons, html.dark-mode #taskmenu .special-buttons { background: transparent; }
+@media screen and (min-width: 481px) { #taskmenu .special-buttons { width: 42px; } }
+@media screen and (min-width: 1025px) { #taskmenu .special-buttons { width: 78px; } }
+#taskmenu .special-buttons a, html.dark-mode #layout-menu .special-buttons a:not(:focus):not(:hover) { background: transparent; }
+#layout-menu .popover-header { background: transparent; }
+
+/* Spalten */
+#layout > div > .header, .popover .popover-header { background: var(--sv-surface); border-color: var(--sv-border); }
+#layout-sidebar, #layout-list, #layout-content, html.dark-mode #layout-sidebar, html.dark-mode #layout-list, html.dark-mode #layout-content { background: var(--sv-surface); border-color: var(--sv-border); }
+#layout > div > .footer { background: var(--sv-surface); border-color: var(--sv-border); }
+.searchbar { background: var(--sv-surface); border-color: var(--sv-border); }
+.listing li.selected, .listing tr.selected td, .messagelist tr.selected td { background: var(--sv-selected); }
+
+/* Formulare und Knöpfe */
+.btn, .form-control, .custom-select, .input-group-text, .ui-dialog .ui-dialog-buttonpane button { border-radius: calc(var(--sv-radius) * .6); }
+.input-group > .input-group-prepend > .input-group-text { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.input-group > .form-control:not(:first-child), .input-group > .custom-select:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.btn-primary, .btn-primary:hover, .btn-primary:focus { color: var(--sv-on-brand); }
+.popover, .ui-dialog, .toolbarmenu { border-radius: var(--sv-radius); overflow: hidden; }
+
+/* Zeichen: weiße Ebenen auf der Hauptfarbe, wie im Panel */
+#logo { box-sizing: border-box; background: var(--sv-brand); border-radius: calc(var(--sv-radius) * .9); padding: 7px; opacity: 1; }
+#layout-menu .popover-header #logo { width: 38px; height: 38px; margin: 6px auto; }
+
+/* Anmeldung: dieselbe Karte wie im Panel */
+.task-login #layout { background: var(--sv-bg); align-items: center; justify-content: center; }
+.task-login #layout-content { flex: 0 1 25rem; max-width: calc(100% - 2rem); height: auto !important; min-height: 0; margin: auto; padding: 2rem 1.5rem 1.5rem; display: block;
+    background: var(--sv-surface); border: 1px solid var(--sv-border); border-radius: calc(var(--sv-radius) * 1.25); }
+.task-login #logo { position: static; display: block; width: 48px; height: 48px; margin: 0 auto 1.5rem; padding: 9px; }
+.task-login #layout-content #login-form { position: static; width: 100%; max-width: none; margin: 0; padding: 0; }
+.task-login #login-form table { margin-bottom: 1rem; }
+.task-login #login-form .btn { width: 100%; text-transform: none; }
+.task-login #login-footer { margin: 1rem 0 0; position: static; }

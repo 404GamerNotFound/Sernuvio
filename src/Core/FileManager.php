@@ -278,7 +278,36 @@ final class FileManager
     {
         $path = $this->resolve($relative);
         $this->assertNotManaged($path);
-        SafeFiles::at(dirname($path), $this->root, static fn () => SafeFiles::overwrite(basename($path), $content));
+        SafeFiles::at(dirname($path), $this->root, static function () use ($path, $content): void {
+            $name = basename($path);
+            if (is_writable('./' . $name)) {
+                SafeFiles::overwrite($name, $content);
+
+                return;
+            }
+            // Hochgeladen über SFTP oder als root angelegt: Die Datei gehört jemand anderem, der Ordner ist aber beschreibbar.
+            // Dann daneben schreiben und umbenennen. Die Rechte bleiben, dazu darf die Gruppe schreiben.
+            $rechte = @fileperms('./' . $name);
+            if ($rechte === false || !self::replaceable('.')) {
+                throw new RuntimeException(t('msg.schreiben_nicht_moeglich_fehlen_die_rechte'));
+            }
+            SafeFiles::put($name, $content, ($rechte & 0777) | 0660);
+        });
+    }
+
+    /** Lässt sich der Inhalt ändern, direkt oder durch Ersetzen? */
+    public function canWrite(string $relative): bool
+    {
+        $path = $this->resolve($relative);
+
+        return !(dirname($path) === $this->root && in_array(basename($path), self::managedNames(), true))
+            && is_file($path) && (is_writable($path) || self::replaceable(dirname($path)));
+    }
+
+    /** In Ordnern mit Sticky-Bit darf nur der Besitzer einer Datei sie ersetzen. */
+    private static function replaceable(string $directory): bool
+    {
+        return is_writable($directory) && ((int) @fileperms($directory) & 01000) === 0;
     }
 
     public function createDirectory(string $parentRelative, string $name): void

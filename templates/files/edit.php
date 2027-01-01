@@ -5,6 +5,7 @@
  * @var string $parent
  * @var string $content
  * @var bool $writable
+ * @var bool $canRepair
  */
 $id = (int) $website['id'];
 $back = '/websites/' . $id . '/files' . ($parent === '' ? '' : '?path=' . rawurlencode($parent));
@@ -28,7 +29,16 @@ $back = '/websites/' . $id . '/files' . ($parent === '' ? '' : '?path=' . rawurl
 <?php if (!$writable): ?>
     <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
         <?= icon('warn', 'mt-1 flex-shrink-0') ?>
-        <div><?= e(t('files.file_readonly')) ?></div>
+        <div><?= e(t('files.file_readonly')) ?>
+            <?php if ($canRepair): ?>
+                <form method="post" action="/websites/<?= $id ?>/files/repair" class="mt-2">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="path" value="<?= e($path) ?>">
+                    <input type="hidden" name="file" value="1">
+                    <button type="submit" class="btn btn-sm sv-chip"><?= e(t('files.repair')) ?></button>
+                </form>
+            <?php endif; ?>
+        </div>
     </div>
 <?php endif; ?>
 

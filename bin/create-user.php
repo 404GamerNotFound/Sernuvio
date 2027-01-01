@@ -9,8 +9,8 @@ use Sernuvio\Core\Role;
 use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Core\Translator;
 
-if ($argc < 4 || $argc > 5) {
-    fwrite(STDERR, Translator::cli('Usage: php bin/create-user.php <email> <name> <password|-> [admin|user|cluster_admin]', 'Verwendung: php bin/create-user.php <email> <name> <passwort|-> [admin|user|cluster_admin]') . "\n");
+if ($argc < 4 || $argc > 6) {
+    fwrite(STDERR, Translator::cli('Usage: php bin/create-user.php <email> <name> <password|-> [admin|user|cluster_admin] [username]', 'Verwendung: php bin/create-user.php <email> <name> <passwort|-> [admin|user|cluster_admin] [benutzername]') . "\n");
     exit(1);
 }
 
@@ -23,6 +23,12 @@ $role = $argv[4] ?? Role::ADMIN;
 
 if (!Role::isValid($role)) {
     fwrite(STDERR, Translator::cli('Unknown role: ', 'Unbekannte Rolle: ') . $role . " (admin, user, cluster_admin)\n");
+    exit(1);
+}
+
+$username = strtolower($argv[5] ?? '');
+if ($username !== '' && UserRepository::usernameProblem($username) !== '') {
+    fwrite(STDERR, Translator::cli('The username needs 3 to 32 characters: letters, digits, dot, hyphen and underscore.', 'Der Benutzername braucht 3 bis 32 Zeichen: Buchstaben, Ziffern, Punkt, Binde- und Unterstrich.') . "\n");
     exit(1);
 }
 
@@ -49,5 +55,8 @@ try {
 } catch (DomainException) {
     fwrite(STDERR, Translator::cli('This e-mail address is already in use.', 'Diese E-Mail-Adresse ist bereits vergeben.') . "\n");
     exit(1);
+}
+if ($username !== '' && !(new UserRepository())->updateUsername($id, $username)) {
+    fwrite(STDERR, Translator::cli('This username is already in use; the account was created without it.', 'Dieser Benutzername ist schon vergeben; das Konto entstand ohne ihn.') . "\n");
 }
 echo Translator::cli("User #$id ($role) has been created.", "Benutzer #$id ($role) wurde angelegt."), "\n";

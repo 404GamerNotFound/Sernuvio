@@ -46,6 +46,13 @@
                                required maxlength="80" value="<?= e((string) $user['name']) ?>">
                     </div>
 
+                    <div class="col-12">
+                        <label class="form-label" for="sv-account-username"><?= e(t('account.username')) ?></label>
+                        <input type="text" class="form-control" id="sv-account-username" name="username" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,31}"
+                               autocapitalize="none" spellcheck="false" autocomplete="username" value="<?= e((string) ($user['username'] ?? '')) ?>">
+                        <div class="form-text"><?= e(t('account.username_hint')) ?></div>
+                    </div>
+
                     <?php if (!\Sernuvio\Core\Role::isAdmin((string) $user['role'])): ?>
                         <div class="col-12">
                             <input type="hidden" name="notices_form" value="1">
@@ -148,6 +155,8 @@
                         </div>
                     </form>
                 <?php elseif ($totpSetup !== null): ?>
+                    <p class="mb-2"><?= e(t('account.twofa_scan')) ?></p>
+                    <div class="mb-3" style="width: 200px; max-width: 100%"><?= \Sernuvio\Core\QrCode::svg($totpUri, t('account.twofa_qr')) ?></div>
                     <p class="small text-secondary mb-2"><?= e(t('account.twofa_secret_hint')) ?></p>
                     <p class="sv-mono fw-semibold mb-3"><?= e($totpSetup) ?></p>
                     <form method="post" action="/account/2fa/enable" class="row g-3">

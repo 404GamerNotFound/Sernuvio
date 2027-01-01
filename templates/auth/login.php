@@ -23,8 +23,8 @@ use Sernuvio\Core\PasswordReset;
         <form method="post" action="/login" novalidate>
             <?= csrf_field() ?>
             <div class="mb-3">
-                <label for="email" class="form-label"><?= e(t('auth.email')) ?></label>
-                <input type="email" class="form-control" id="email" name="email"
+                <label for="email" class="form-label"><?= e(t('auth.login')) ?></label>
+                <input type="text" class="form-control" id="email" name="email" maxlength="190" autocapitalize="none" spellcheck="false"
                        value="<?= e($email) ?>" required autofocus autocomplete="username">
             </div>
             <div class="mb-4">

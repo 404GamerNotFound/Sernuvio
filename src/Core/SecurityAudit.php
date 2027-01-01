@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Sernuvio\Core;
 
+use RuntimeException;
 use Sernuvio\Repositories\TwoFactorRepository;
 use Sernuvio\Repositories\UserRepository;
 use Sernuvio\Repositories\WebsiteRepository;
@@ -63,6 +64,32 @@ final class SecurityAudit
         return in_array('high', $stufen, true) ? 'red' : (in_array('medium', $stufen, true) ? 'yellow' : 'green');
     }
 
+    /** Hinweise, die ein Knopf behebt: Schlüssel => Werkzeug in sernuvio-update */
+    public const TOOLS = ['clamav_missing' => 'clamav', 'wpcli_missing' => 'wpcli', 'redis_no_password' => 'redis'];
+
+    /** Ein fehlendes Werkzeug nachrüsten. */
+    public static function install(string $tool): void
+    {
+        if (!in_array($tool, self::TOOLS, true)) {
+            throw new RuntimeException(t('hosting.invalid_request'));
+        }
+        $updates = new UpdateManager();
+        $updates->startWorker($updates->createJob(UpdateManager::ACTION_TOOLS, ['tool' => $tool]));
+        AuditLog::record('tool_installed', $tool);
+    }
+
+    /** @return array<string, mixed>|null der letzte Lauf, solange er neu ist */
+    public static function toolJob(): ?array
+    {
+        foreach ((new UpdateManager())->jobs(10) as $job) {
+            if ($job['action'] === UpdateManager::ACTION_TOOLS) {
+                return time() - (int) strtotime((string) $job['created_at']) < 86400 ? $job : null;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * @param list<array<string, mixed>> $webseiten
      * @return list<array{key: string, level: string, params: array<string, string>, url: string}>
@@ -83,7 +110,10 @@ final class SecurityAudit
             }
         }
         if ($ohne !== []) {
-            $add('high', 'admin_no_2fa', '/users', ['count' => count($ohne), 'names' => implode(', ', array_slice($ohne, 0, 5))]);
+            $selbst = Auth::real();
+            // Das eigene Konto zuerst: Nur dort lässt sich der zweite Faktor einrichten
+            $ziel = isset($selbst['id']) && !$zweiFaktor->enabled((int) $selbst['id']) ? '/account#sv-2fa' : '/users';
+            $add('high', 'admin_no_2fa', $ziel, ['count' => count($ohne), 'names' => implode(', ', array_slice($ohne, 0, 5))]);
         }
         if (SecuritySettings::get(SecuritySettings::REQUIRE_ADMIN_2FA) !== '1') {
             $add('medium', 'admin_2fa_optional', '/settings/system/security');
@@ -120,7 +150,7 @@ final class SecurityAudit
         if (!WordPress::available()) {
             $add('low', 'wpcli_missing');
         }
-        if (MalwareScan::installed() && !MalwareScan::clamAvailable()) {
+        if (MalwareScan::installed() && !MalwareScan::clamAvailable() && MalwareScan::clamFits()) {
             $add('low', 'clamav_missing');
         }
 

@@ -117,6 +117,63 @@ pruefe('Dateimanager folgt keiner Verknüpfung nach außen', static function () 
     @unlink($root . '/datei.txt');
 });
 
+pruefe('Dateimanager: fremde Datei in beschreibbarem Ordner', static function () use ($root): void {
+    $files = new FileManager($root);
+    file_put_contents($root . '/nurlesen.html', 'alt');
+    chmod($root . '/nurlesen.html', 0444);
+    wahr($files->canWrite('nurlesen.html'), 'ersetzbar');
+    $files->write('nurlesen.html', 'neu');
+    clearstatcache();
+    gleich('neu', file_get_contents($root . '/nurlesen.html'));
+    gleich(0664, fileperms($root . '/nurlesen.html') & 0777, 'Rechte bleiben, dazu die Gruppe');
+    mkdir($root . '/zu');
+    file_put_contents($root . '/zu/a.html', 'alt');
+    chmod($root . '/zu/a.html', 0444);
+    chmod($root . '/zu', 0555);
+    gleich(false, $files->canWrite('zu/a.html'), 'Ordner zu');
+    wirft(static fn () => $files->write('zu/a.html', 'neu'), 'Ordner zu');
+    gleich('alt', file_get_contents($root . '/zu/a.html'));
+    chmod($root . '/zu', 0755);
+    $files->delete('zu');
+    $files->delete('nurlesen.html');
+});
+
+pruefe('Schreibrechte setzen lässt Privates in Ruhe', static function () use ($projekt, $tmp, $geheim): void {
+    $ort = $tmp . '/rechte';
+    mkdir($ort . '/bilder', 0755, true);
+    mkdir($ort . '/keys', 0700);
+    foreach (['bilder/a.html' => 0644, 'privat.key' => 0600, 'keys/id' => 0644] as $name => $rechte) {
+        file_put_contents($ort . '/' . $name, 'x');
+        chmod($ort . '/' . $name, $rechte);
+    }
+    symlink($geheim, $ort . '/link');
+    $vorher = fileperms($geheim);
+    file_put_contents($tmp . '/rechte.php', '<?php umask(0); define("SERNUVIO_SITETOOL_TEST", true); require ' . var_export($projekt . '/deploy/sernuvio-sitetool', true)
+        . '; chdir($argv[1]); echo json_encode(openForGroup("."));');
+    $aus = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmp . '/rechte.php') . ' ' . escapeshellarg($ort));
+    clearstatcache();
+    $ist = static fn (string $n): string => decoct(fileperms($ort . '/' . $n) & 0777);
+    gleich(['775', '664', '600', '700'], [$ist('bilder'), $ist('bilder/a.html'), $ist('privat.key'), $ist('keys')], $aus);
+    gleich($vorher, fileperms($geheim), 'Verknüpfung nicht verfolgt');
+    gleich(['changed' => 3, 'left' => 0, 'example' => ''], \Sernuvio\Core\FileAccess::parse(0, 'x' . "\n" . '@@SERNUVIO-RESULT@@ {"access":' . substr($aus, (int) strpos($aus, '{')) . "}\n"));
+});
+
+pruefe('Anmeldung mit Benutzername', static function (): void {
+    $users = new UserRepository();
+    $a = $users->create('name-a@example.com', 'A', 'x', 'user');
+    $b = $users->create('name-b@example.com', 'B', 'x', 'user');
+    wahr($users->updateUsername($a, 'tony.b'), 'setzen');
+    gleich(false, $users->updateUsername($b, 'tony.b'), 'doppelt');
+    gleich([$a, $a, $b], array_map(static fn (string $l): int => (int) ($users->findByLogin($l)['id'] ?? 0), ['Tony.B', 'name-a@example.com', 'NAME-B@example.com']));
+    gleich([null, null], [$users->findByLogin(''), $users->findByLogin('niemand')]);
+    gleich(['', 'account.username_invalid', 'account.username_invalid'], array_map(UserRepository::usernameProblem(...), ['ab1', 'a@b.de', 'ab']));
+    $users->updateUsername($a, '');
+    gleich(null, $users->findByLogin('tony.b'), 'weg');
+    wahr($users->updateUsername($b, 'tony.b'), 'wieder frei');
+    $users->delete($a);
+    $users->delete($b);
+});
+
 pruefe('ZIP: packen und entpacken bleiben in der Webseite', static function () use ($root, $panel, $geheim, $tmp): void {
     $files = new FileManager($root);
     mkdir($root . '/shop/leer', 0755, true);

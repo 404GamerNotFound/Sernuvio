@@ -12,7 +12,7 @@ final class UserRepository extends Repository
 {
     private const PUBLIC_COLUMNS = 'id, email, name, role, created_at, session_version, plan_id, hosting_server_id,
         reseller, reseller_id, member_only, notices, locale, suspended_at, suspend_reason, max_games, max_game_memory_mb, max_game_disk_mb, max_game_cpu_percent, max_vms, max_vm_cpu, max_vm_memory_mb, max_vm_disk_gb,
-        max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb, email_unproven';
+        max_mail_domains, max_mailboxes, max_mail_aliases, max_mail_storage_mb, mailbox_quota_mb, email_unproven, username';
 
     /** @param array<string, ?int> $limits NULL übernimmt den Wert aus dem Paket */
     public function setMailLimits(int $id, array $limits): void
@@ -110,6 +110,34 @@ final class UserRepository extends Repository
         $matches = $this->fetchAll('SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 2', [$email]);
 
         return count($matches) === 1 ? $matches[0] : null;
+    }
+
+    /** Für die Anmeldung: E-Mail-Adresse oder Benutzername. Ein Benutzername enthält nie ein @. */
+    public function findByLogin(string $login): ?array
+    {
+        $login = trim($login);
+
+        return str_contains($login, '@') ? $this->findByEmail($login)
+            : ($login === '' ? null : $this->fetchOne('SELECT * FROM users WHERE username = ?', [strtolower($login)]) ?? $this->findByEmail($login));
+    }
+
+    /** '' oder der Schlüssel der Meldung. Ohne @, sonst ließe sich die Adresse eines anderen belegen. */
+    public static function usernameProblem(string $username): string
+    {
+        return preg_match('/^[a-z0-9][a-z0-9._-]{2,31}$/D', $username) === 1 ? '' : 'account.username_invalid';
+    }
+
+    /** Leer nimmt den Namen weg. false: schon vergeben. */
+    public function updateUsername(int $id, string $username): bool
+    {
+        if ($username === '') {
+            $this->execute('UPDATE users SET username = NULL WHERE id = ?', [$id]);
+
+            return true;
+        }
+
+        return $this->execute('UPDATE users SET username = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users o WHERE o.username = ? AND o.id <> ?)',
+            [$username, $id, $username, $id]) > 0;
     }
 
     public function create(string $email, string $name, string $passwordHash, string $role): int

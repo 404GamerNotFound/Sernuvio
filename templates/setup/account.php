@@ -16,6 +16,7 @@ $pflicht = !$facts['installed'];
 <p class="text-secondary"><?= e(t($facts['installed'] ? 'setup.account_intro_installed' : 'setup.account_intro')) ?></p>
 <form method="post" action="/step" novalidate>
     <?= $feld(['name' => 'admin_name', 'label' => 'setup.account_name', 'value' => $a['admin_name'], 'required' => $pflicht, 'attributes' => 'maxlength="100" autocomplete="name"']) ?>
+    <?= $feld(['name' => 'admin_username', 'label' => 'account.username', 'value' => $a['admin_username'] ?? '', 'hint' => 'setup.username_hint', 'attributes' => 'maxlength="32" autocapitalize="none" spellcheck="false" autocomplete="off"']) ?>
     <?= $feld(['name' => 'admin_email', 'label' => 'auth.email', 'value' => $a['admin_email'], 'type' => 'email', 'required' => $pflicht, 'attributes' => 'maxlength="190" autocomplete="username"']) ?>
     <?= $feld(['name' => 'admin_password', 'label' => 'auth.password', 'value' => '', 'type' => 'password', 'required' => $pflicht && !$gesetzt,
         'hint' => isset($errors['admin_password']) ? '' : ($gesetzt ? 'setup.password_kept' : 'setup.password_hint'), 'attributes' => 'maxlength="200" autocomplete="new-password"']) ?>

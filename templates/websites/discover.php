@@ -6,6 +6,7 @@
  * @var string $error
  * @var int $found
  * @var list<array<string, mixed>> $sites
+ * @var list<array{name: string, root: string, reason: string}> $skipped
  * @var bool $helper
  */
 ?>
@@ -133,6 +134,24 @@
             </div>
         </div>
     </form>
+<?php endif; ?>
+
+<?php if ($skipped !== []): ?>
+    <section class="card mt-3">
+        <div class="card-header bg-transparent">
+            <h2 class="h6 mb-1"><?= e(t('discovery.skipped_title')) ?></h2>
+            <p class="small text-secondary mb-0"><?= e(t('discovery.skipped_intro')) ?></p>
+        </div>
+        <ul class="list-group list-group-flush">
+            <?php foreach ($skipped as $s): ?>
+                <li class="list-group-item">
+                    <div class="fw-medium text-break"><?= e($s['name'] !== '' ? $s['name'] : t('discovery.skipped_default')) ?></div>
+                    <?php if ($s['root'] !== ''): ?><code class="sv-mono small text-break"><?= e($s['root']) ?></code><?php endif; ?>
+                    <div class="small text-secondary"><?= e(t('discovery.skip_' . $s['reason'])) ?></div>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    </section>
 <?php endif; ?>
 
 <p class="small text-secondary mt-3 mb-0"><?= e(t('discovery.source_hint')) ?></p>

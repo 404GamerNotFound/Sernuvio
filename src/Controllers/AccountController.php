@@ -43,6 +43,8 @@ final class AccountController
             'sessions' => isset($user['id']) ? (new SessionRepository())->forUser((int) $user['id']) : [],
             'currentHash' => Auth::sessionHash(),
             'twoFactorEnabled' => isset($user['id']) && (new TwoFactorRepository())->enabled((int) $user['id']),
+            'totpUri' => is_string($_SESSION['totp_setup'] ?? null)
+                ? Totp::uri((string) App::config('name', 'Sernuvio'), (string) $user['email'], $_SESSION['totp_setup']) : '',
             'totpSetup' => self::groupedSecret($_SESSION['totp_setup'] ?? null),
             // Die Wiederherstellungscodes gibt es nur einmal zu sehen.
             'recoveryCodes' => $this->pullRecoveryCodes(),
@@ -132,7 +134,7 @@ final class AccountController
             $_SESSION['totp_setup'] = Totp::generateSecret();
         }
 
-        Response::redirect('/account');
+        Response::redirect('/account#sv-2fa');
     }
 
     /** Den ersten Code aus der App prüfen; erst dann ist die Anmeldung mit Code aktiv. */
@@ -141,14 +143,14 @@ final class AccountController
         $user = self::ownAccount();
         $geheimnis = $_SESSION['totp_setup'] ?? null;
         if (!is_string($geheimnis) || $geheimnis === '') {
-            Response::redirect('/account');
+            Response::redirect('/account#sv-2fa');
         }
 
         $code = (string) preg_replace('/\s/', '', Input::text('code'));
         $schritt = Totp::match($geheimnis, $code, 0);
         if ($schritt === null) {
             Flash::set('error', t('flash.twofa_code_wrong'));
-            Response::redirect('/account');
+            Response::redirect('/account#sv-2fa');
         }
 
         $repository = new TwoFactorRepository();
@@ -166,7 +168,7 @@ final class AccountController
         unset($_SESSION['totp_setup']);
         $_SESSION['totp_codes'] = $codes;
         Flash::set('success', t('flash.twofa_enabled'));
-        Response::redirect('/account');
+        Response::redirect('/account#sv-2fa');
     }
 
     /** Ausschalten. Dafür braucht es das aktuelle Passwort. */
@@ -177,17 +179,17 @@ final class AccountController
         $voll = (new UserRepository())->findWithHash((int) $user['id']);
         if ($voll === null || !password_verify(Input::raw('current_password'), (string) $voll['password_hash'])) {
             Flash::set('error', t('flash.account_current_wrong'));
-            Response::redirect('/account');
+            Response::redirect('/account#sv-2fa');
         }
 
         if (SecuritySettings::requireAdmin2fa() && Role::isAdmin((string) $user['role'])) {
             Flash::set('error', t('security.2fa_cannot_disable'));
-            Response::redirect('/account');
+            Response::redirect('/account#sv-2fa');
         }
 
         (new TwoFactorRepository())->disable((int) $user['id']);
         Flash::set('success', t('flash.twofa_disabled'));
-        Response::redirect('/account');
+        Response::redirect('/account#sv-2fa');
     }
 
     /** @return list<string> */
@@ -313,6 +315,15 @@ final class AccountController
             Response::redirect('/account');
         }
 
+        // Ältere Fassungen der App schicken das Feld nicht mit. Im Konto eines anderen bleibt dessen Benutzername, wie er ist.
+        if (isset($_POST['username']) && Auth::acting() === null) {
+            $benutzer = strtolower(Input::text('username'));
+            $problem = $benutzer === '' ? '' : UserRepository::usernameProblem($benutzer);
+            if ($problem !== '' || !(new UserRepository())->updateUsername((int) $user['id'], $benutzer)) {
+                Flash::set('error', t($problem !== '' ? $problem : 'account.username_taken'));
+                Response::redirect('/account');
+            }
+        }
         (new UserRepository())->updateName((int) $user['id'], $name);
         if (Input::bool('notices_form')) {
             (new UserRepository())->setNotices((int) $user['id'], Input::bool('notices'));

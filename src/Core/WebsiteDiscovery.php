@@ -42,7 +42,7 @@ final class WebsiteDiscovery
                 if (preg_match('/^\h*<\/VirtualHost\s*>/i', $lines[$index])) {
                     break;
                 }
-                if (!preg_match('/^\h*(ServerName|ServerAlias|DocumentRoot|SSLEngine|SetHandler|ProxyPassMatch)\h+(.+)$/i', $lines[$index], $match)) {
+                if (!preg_match('/^\h*(ServerName|ServerAlias|DocumentRoot|SSLEngine|SetHandler|ProxyPassMatch|ProxyPass|Redirect(?:Permanent|Match)?)\h+(.+)$/i', $lines[$index], $match)) {
                     continue;
                 }
 
@@ -62,6 +62,14 @@ final class WebsiteDiscovery
                         break;
                     case 'sslengine':
                         $site['ssl'] = strcasecmp($value, 'on') === 0;
+                        break;
+                    case 'proxypass':
+                        $site['kind'] ??= 'proxy';
+                        break;
+                    case 'redirect':
+                    case 'redirectpermanent':
+                    case 'redirectmatch':
+                        $site['kind'] ??= 'redirect';
                         break;
                     default:
                         if (preg_match('~php(\d+\.\d+)-fpm\.sock~i', $value, $version)) {
@@ -94,6 +102,8 @@ REGEX, $contents, $matches);
             $directive = [];
             $site = null;
             $serverDepth = 0;
+            $werte = [];
+            $hauptpfad = false;
             foreach ($matches[0] as $token) {
                 if (str_starts_with($token, '#')) {
                     continue;
@@ -101,13 +111,19 @@ REGEX, $contents, $matches);
 
                 if ($token === '{') {
                     $context[] = $directive[0] ?? '';
+                    if ($site !== null && count($context) === $serverDepth + 1) {
+                        $hauptpfad = in_array($directive, [['location', '/'], ['location', '^~', '/']], true);
+                    }
                     if ($site === null && end($context) === 'server'
                         && !in_array('stream', $context, true) && !in_array('mail', $context, true)) {
                         $site = ['ssl' => false];
                         $serverDepth = count($context);
+                        $werte = [];
                     }
                 } elseif ($token === '}') {
                     if ($site !== null && count($context) === $serverDepth) {
+                        $site['root'] ??= $site['location_root'] ?? '';
+                        unset($site['location_root']);
                         $sites[] = $site;
                         $site = null;
                     }
@@ -117,15 +133,41 @@ REGEX, $contents, $matches);
                         switch ($directive[0] ?? '') {
                             case 'server_name':
                                 $names = array_slice($directive, 1);
-                                $site['domain'] ??= array_shift($names);
+                                // „_“, Platzhalter und reguläre Ausdrücke sind keine Domain; steht eine echte daneben, zählt die
+                                $echt = array_values(array_filter($names, static fn (string $n): bool => Hosting::isValidHostname(strtolower(rtrim($n, '.')))));
+                                if (!Hosting::isValidHostname((string) ($site['domain'] ?? ''))) {
+                                    $site['domain'] = $echt[0] ?? $names[0] ?? '';
+                                    $names = array_values(array_diff($names, [$site['domain']]));
+                                }
                                 $site['aliases'] = array_merge($site['aliases'] ?? [], $names);
                                 break;
                             case 'root':
-                                $site['root'] = $directive[1] ?? '';
+                                $site['root'] = strtr($directive[1] ?? '', $werte);
+                                break;
+                            case 'set':
+                                // set $base /var/www/beispiel; root $base/public;
+                                if (preg_match('/^\$(\w+)$/D', $directive[1] ?? '', $name) === 1) {
+                                    $wert = strtr($directive[2] ?? '', $werte);
+                                    $werte['$' . $name[1]] = $wert;
+                                    $werte['${' . $name[1] . '}'] = $wert;
+                                }
+                                break;
+                            case 'return':
+                                $site['kind'] ??= 'redirect';
                                 break;
                             case 'listen':
                                 $site['ssl'] = $site['ssl'] || in_array('ssl', $directive, true);
                                 break;
+                        }
+                    }
+                    if ($site !== null && count($context) === $serverDepth + 1 && $hauptpfad) {
+                        // Der Ordner steht oft nur in „location / { … }“
+                        if (($directive[0] ?? '') === 'root') {
+                            $site['location_root'] = strtr($directive[1] ?? '', $werte);
+                        } elseif (($directive[0] ?? '') === 'proxy_pass') {
+                            $site['kind'] = 'proxy';
+                        } elseif (($directive[0] ?? '') === 'return') {
+                            $site['kind'] ??= 'redirect';
                         }
                     }
                     if ($site !== null && ($directive[0] ?? '') === 'fastcgi_pass'
@@ -141,6 +183,43 @@ REGEX, $contents, $matches);
         }
 
         return $sites;
+    }
+
+    /**
+     * Was der Webserver ausliefert, sich aber nicht übernehmen lässt, und warum. Ohne das stünde auf der Seite nur
+     * „nichts gefunden“, obwohl dort etwas läuft.
+     *
+     * @param array<string, mixed> $sites Ergebnis von websites()
+     * @return list<array{name: string, root: string, reason: string}> reason: unnamed, panel, proxy, redirect, path, no_root
+     */
+    public static function skipped(array $blocks, array $sites, string $panelRoot, string $panelHost): array
+    {
+        $aus = [];
+        $panelRealRoot = realpath($panelRoot);
+        foreach ($blocks as $block) {
+            $domain = strtolower(rtrim((string) ($block['domain'] ?? ''), '.'));
+            $root = rtrim((string) ($block['root'] ?? ''), '/');
+            $benannt = Hosting::isValidHostname($domain);
+            if (isset($sites[$domain])) {
+                continue;
+            }
+            $grund = match (true) {
+                $domain !== '' && $domain === $panelHost, $root !== '' && ($root === $panelRoot || ($panelRealRoot !== false && realpath($root) === $panelRealRoot)) => 'panel',
+                ($block['kind'] ?? '') === 'proxy' => 'proxy',
+                // Ohne Namen und ohne Ordner liefert der Block nichts aus, etwa der Auffang-Server
+                !$benannt && $root === '' => '',
+                !$benannt => 'unnamed',
+                ($block['kind'] ?? '') === 'redirect' => 'redirect',
+                $root === '' => 'no_root',
+                default => 'path',
+            };
+            if ($grund !== '') {
+                $name = $benannt ? $domain : '';
+                $aus[$name . "\n" . $grund . "\n" . $root] ??= ['name' => $name, 'root' => $root, 'reason' => $grund];
+            }
+        }
+
+        return array_values($aus);
     }
 
     /**

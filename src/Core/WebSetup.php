@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Sernuvio\Core;
 
+use Sernuvio\Repositories\UserRepository;
+
 /**
  * Die Fragen der Web-Einrichtung (`sudo ./install.sh --web`) und ihre Übersetzung
  * in Schalter von install.sh. Ohne Seiteneffekte; Ablauf und Netz stehen in SetupServer.
@@ -31,7 +33,7 @@ final class WebSetup
         $basis = $voll ? implode('.', count($teile) > 2 ? array_slice($teile, 1) : $teile) : '';
 
         $vorgabe = [
-            'admin_name' => 'Administrator', 'admin_email' => '', 'admin_password' => '',
+            'admin_name' => 'Administrator', 'admin_username' => '', 'admin_email' => '', 'admin_password' => '',
             'server_name' => $voll ? $name : '', 'webserver' => (string) ($facts['webserver'] ?? 'nginx'),
             'panel_mode' => 'port', 'panel_port' => '8443', 'panel_host' => '', 'import' => true,
             'database' => 'local', 'db_host' => '127.0.0.1', 'db_port' => '3306', 'db_user' => 'sernuvio', 'db_password' => '',
@@ -69,6 +71,7 @@ final class WebSetup
 
         if ($step === 'account') {
             $answers['admin_name'] = $text('admin_name');
+            $answers['admin_username'] = strtolower($text('admin_username'));
             $answers['admin_email'] = $text('admin_email');
             // Auf einem eingerichteten Server gibt es schon ein Konto; leer heißt dann: keines anlegen
             if ($answers['admin_email'] === '' && !empty($facts['installed'])) {
@@ -78,6 +81,9 @@ final class WebSetup
             }
             if ($answers['admin_name'] === '' || preg_match('/^[^\p{Cc}]{1,100}$/uD', $answers['admin_name']) !== 1) {
                 $fehler['admin_name'] = 'setup.error_name';
+            }
+            if ($answers['admin_username'] !== '' && UserRepository::usernameProblem($answers['admin_username']) !== '') {
+                $fehler['admin_username'] = 'account.username_invalid';
             }
             if (!self::email($answers['admin_email'])) {
                 $fehler['admin_email'] = 'setup.error_email';
@@ -321,6 +327,9 @@ final class WebSetup
             $aus[] = '--no-admin';
         } else {
             array_push($aus, '--admin-email=' . $a['admin_email'], '--admin-name=' . $a['admin_name']);
+            if (($a['admin_username'] ?? '') !== '') {
+                $aus[] = '--admin-username=' . $a['admin_username'];
+            }
         }
         if ($a['server_name'] !== '') {
             $aus[] = '--server-name=' . $a['server_name'];

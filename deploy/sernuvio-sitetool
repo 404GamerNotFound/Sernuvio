@@ -51,7 +51,7 @@ const ACTIONS = [
     'wp-search-replace', 'wp-rollback', 'wp-plugin-install', 'wp-plugin-delete', 'wp-theme-install',
     'wp-theme-activate', 'wp-theme-delete', 'wp-debug-off', 'wp-index-on', 'wp-index-off', 'wp-login', 'wp-fix',
     'malware-scan', 'malware-quarantine', 'malware-restore', 'malware-purge',
-    'cron-script',
+    'cron-script', 'files-access',
 ];
 
 /** Wo das PHP einer Version liegt: Debian und Ubuntu, Remi, RHEL. */
@@ -1188,6 +1188,44 @@ function cronScript(Lauf $lauf, array $auftrag): int
         dirname($skript), ['SERNUVIO_CRON' => '1'])['code'];
 }
 
+/**
+ * Der Gruppe Schreibrecht geben, damit das Panel Dateien bearbeiten kann. Nur eigene Einträge und nur, was die Gruppe schon
+ * lesen darf: 0600 und 0700 bleiben. Verknüpfungen werden nicht verfolgt.
+ *
+ * @return array{changed: int, left: int, example: string} left: gehört einem anderen Konto
+ */
+function openForGroup(string $ordner): array
+{
+    $stand = ['changed' => 0, 'left' => 0, 'example' => ''];
+    $offen = [$ordner];
+    for ($n = 0; $offen !== [] && $n < 300000;) {
+        $hier = array_pop($offen);
+        foreach (@scandir($hier) ?: [] as $name) {
+            $pfad = $hier . '/' . $name;
+            if ($name === '.' || $name === '..' || is_link($pfad) || ($stat = @lstat($pfad)) === false) {
+                continue;
+            }
+            $n++;
+            $istOrdner = is_dir($pfad);
+            $rechte = $stat['mode'] & 07777;
+            $soll = $rechte | ($istOrdner ? 0070 : 0060);
+            if (($rechte & 0040) !== 0 && $soll !== $rechte) {
+                if ($stat['uid'] === posix_geteuid() && @chmod($pfad, $soll)) {
+                    $stand['changed']++;
+                } else {
+                    $stand['left']++;
+                    $stand['example'] = $stand['example'] ?: substr($pfad, 2);
+                }
+            }
+            if ($istOrdner) {
+                $offen[] = $pfad;
+            }
+        }
+    }
+
+    return $stand;
+}
+
 // --- Rahmen -----------------------------------------------------------------
 
 /** Rechte abgeben und die Arbeit tun. Kehrt nie zurück. */
@@ -1220,7 +1258,10 @@ function arbeite(Lauf $lauf, string $aktion, array $auftrag, string $user, int $
         exit(cronScript($lauf, $auftrag));
     }
 
-    if ($aktion === 'malware-scan') {
+    if ($aktion === 'files-access') {
+        $lauf->ergebnis['access'] = openForGroup('.');
+        $code = 0;
+    } elseif ($aktion === 'malware-scan') {
         $lauf->ergebnis['malware'] = malwareScan($lauf);
         $lauf->ergebnis['quarantine'] = quarantineList($lauf);
         $code = 0;
@@ -1342,7 +1383,7 @@ try {
             }
         }
         $php = phpFor(is_string($request['version'] ?? null) ? $request['version'] : '', $php);
-    } elseif (!str_starts_with($action, 'malware-') && $wp === null) {
+    } elseif (!str_starts_with($action, 'malware-') && $action !== 'files-access' && $wp === null) {
         throw new RuntimeException('WP-CLI is missing, or not owned by root.');
     }
 

@@ -1121,6 +1121,7 @@ RCCONF
         plugins="'password', 'managesieve'"
     fi
     install -o root -g root -m 0644 "$PROJEKT/deploy/roundcube-password.php" "$release/plugins/password/drivers/sernuvio.php"
+    php "$PROJEKT/deploy/roundcube-skin.php" "$release" || hinweis "Webmail keeps its own colours (roundcube-skin.php)." "Das Webmail behält seine eigenen Farben (roundcube-skin.php)."
     cat > "$RC_CONF/sernuvio.inc.php" <<RCEXTRA
 <?php
 // Von Sernuvio geschrieben (install.sh), wird bei jedem Lauf ersetzt.

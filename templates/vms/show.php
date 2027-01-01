@@ -27,6 +27,8 @@ foreach ($m['ports'] ?? [] as $p) {
     $ssh ??= $p['target'] === $zugang && $p['protocol'] === 'tcp' ? $p['listen'] : null;
 }
 $ssh = ($m['address'] ?? '') !== '' ? $zugang : $ssh;
+// Scheiterte das Anlegen, gibt es nichts, womit man sich verbinden könnte
+$erreichbar = $m !== null && $m['created'];
 $gescheitert = $m !== null && ($m['job']['state'] ?? '') === 'failed';
 $tabs = ['overview' => 'info', ...($istWindows ? ['screen' => 'dashboard'] : ['console' => 'ssh']), 'network' => 'link', 'snapshots' => 'clock', 'settings' => 'settings'];
 $knopf = static fn (string $aktion, string $klasse, string $symbol, string $frage = ''): string => '<form method="post" action="' . e($base) . '/power"' . ($frage === '' ? '' : ' data-sv-confirm="' . e($frage) . '"') . '>' . csrf_field()
@@ -79,7 +81,7 @@ $knopf = static fn (string $aktion, string $klasse, string $symbol, string $frag
         <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body"><div class="small text-secondary"><?= e(t($text)) ?></div><div class="fs-5 fw-medium"><?= e($wert) ?></div><div class="small text-secondary"><?= e($dazu) ?></div></div></div></div>
     <?php endforeach; ?>
 </div>
-<?php if ($m !== null): ?>
+<?php if ($erreichbar): ?>
 <section class="card mb-4">
     <div class="card-header bg-transparent"><h2 class="h5 mb-0"><?= e(t('vms.reach')) ?></h2></div>
     <div class="card-body">

@@ -379,21 +379,23 @@ final class ApiController
         $password = is_string($body['password'] ?? null) ? $body['password'] : '';
         $scope = in_array($body['scope'] ?? 'write', ApiTokens::SCOPES, true) ? (string) ($body['scope'] ?? 'write') : 'write';
 
-        $gesperrt = LoginGuard::lockedFor($email);
+        // Auch ein Benutzername gilt. Gezählt wird immer auf die Adresse des Kontos, siehe AuthController
+        $users = new UserRepository();
+        $user = $email === '' ? null : $users->findByLogin($email);
+        $konto = (string) ($user['email'] ?? $email);
+        $gesperrt = LoginGuard::lockedFor($konto);
         if ($gesperrt !== null) {
             header('Retry-After: ' . $gesperrt);
             throw new ApiError(429, 'locked', t('auth.locked', ['minutes' => (int) ceil($gesperrt / 60)]));
         }
 
-        $users = new UserRepository();
-        $user = $email === '' ? null : $users->findByEmail($email);
         if (!Auth::passwordMatches($user, $password)) {
-            LoginGuard::recordFailure($email);
+            LoginGuard::recordFailure($konto);
             AuditLog::record('login_failed', $email, 'app');
             throw new ApiError(401, 'invalid_credentials', t('auth.invalid'));
         }
         if (!Auth::networkAllows($user)) {
-            LoginGuard::recordFailure($email);
+            LoginGuard::recordFailure($konto);
             AuditLog::record('login_blocked_network', $email, 'app');
             throw new ApiError(403, 'network_blocked', t('auth.admin_network'));
         }
@@ -405,14 +407,14 @@ final class ApiController
                 throw new ApiError(401, 'second_factor_required', t('login.twofa_title'));
             }
             if (!SecondFactor::verify($userId, $code)) {
-                LoginGuard::recordFailure($email);
+                LoginGuard::recordFailure($konto);
                 throw new ApiError(401, 'second_factor_invalid', t('auth.second_factor_invalid'));
             }
         }
         if (Router::lacksSecondFactor($user)) {
             throw new ApiError(403, 'second_factor_required_for_admins', t('security.2fa_required_flash'));
         }
-        LoginGuard::clear($email);
+        LoginGuard::clear($konto);
 
         $device = (string) preg_replace('/[^A-Za-z0-9-]/', '', $text('device_id', 64));
         $geraet = $text('device_name', 60);

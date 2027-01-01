@@ -29,6 +29,7 @@ final class UpdateManager
     /** Virtuelle Maschinen einrichten (VmManager), aus demselben Grund nicht in ACTIONS. */
     public const ACTION_VMS = 'vms';
     public const ACTION_STEAM = 'steam';
+    public const ACTION_TOOLS = 'tools';
     /** Eggs in Pterodactyl importieren oder löschen (GameEggs), aus demselben Grund nicht in ACTIONS. */
     public const ACTION_EGGS = 'eggs';
     public const ACTIONS = [self::ACTION_CHECK, self::ACTION_UPGRADE, self::ACTION_PANEL];
@@ -283,7 +284,7 @@ final class UpdateManager
      */
     public function createJob(string $action, array $data = []): string
     {
-        if (!in_array($action, self::ACTIONS, true) && !(in_array($action, [self::ACTION_GAMES, self::ACTION_VMS, self::ACTION_EGGS, self::ACTION_STEAM], true) && $data !== [])) {
+        if (!in_array($action, self::ACTIONS, true) && !(in_array($action, [self::ACTION_GAMES, self::ACTION_VMS, self::ACTION_EGGS, self::ACTION_STEAM, self::ACTION_TOOLS], true) && $data !== [])) {
             throw new RuntimeException(t('msg.unbekannte_aktion', ['v1' => $action]));
         }
 

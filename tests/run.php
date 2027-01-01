@@ -2266,6 +2266,76 @@ pruefe('WordPress: Zusammenfassung, Prüfpunkte und Erkennung', static function 
     wahr(!\Sernuvio\Core\WordPress::validPackage('--path=/etc') && !\Sernuvio\Core\WordPress::validPackage('a/b')
         && !\Sernuvio\Core\WordPress::validPackage('A b'), 'keine Optionen, keine Pfade');
 });
+pruefe('Webseiten finden: Übergangenes mit Grund', static function (): void {
+    $w = \Sernuvio\Core\WebsiteDiscovery::class;
+    $bloecke = $w::nginx("# configuration file /etc/nginx/nginx.conf:\n" . '
+        server { listen 80 default_server; root /var/www/html; server_name _; }
+        server { server_name _ a.test www.a.test; set $base /var/www/a; root $base/public; }
+        server { server_name b.test; listen 443 ssl; location / { root /srv/b; } location /x { root /nix; } }
+        server { server_name p.test; location / { proxy_pass http://127.0.0.1:3000; } }
+        server { server_name r.test; return 301 https://x.test; }
+        server { server_name u.test; return 301 https://u.test; }
+        server { server_name u.test; listen 443 ssl; root /srv/u; }
+        server { listen 443 ssl default_server; return 444; }
+        server { listen 8443 ssl; server_name _; root /opt/s/public; }');
+    $gefunden = $w::websites($bloecke, '/opt/s/public', '');
+    gleich(['a.test' => '/var/www/a/public', 'b.test' => '/srv/b', 'u.test' => '/srv/u'], array_map(static fn (array $s): string => $s['root'], $gefunden));
+    gleich(['www.a.test'], $gefunden['a.test']['aliases']);
+    gleich([['', 'unnamed'], ['p.test', 'proxy'], ['r.test', 'redirect'], ['', 'panel']],
+        array_map(static fn (array $s): array => [$s['name'], $s['reason']], $w::skipped($bloecke, $gefunden, '/opt/s/public', '')));
+});
+
+pruefe('Ansicht: ein Wert namens content verdrängt die Seite nicht', static function (): void {
+    $alt = (new ReflectionProperty(\Sernuvio\Core\View::class, 'root'))->getValue();
+    $ordner = sys_get_temp_dir() . '/sernuvio-view-' . bin2hex(random_bytes(4));
+    mkdir($ordner . '/templates', 0700, true);
+    file_put_contents($ordner . '/templates/seite.php', '<textarea><?= htmlspecialchars($content) ?></textarea>');
+    file_put_contents($ordner . '/templates/rahmen.php', '[<?= $content ?>]');
+    \Sernuvio\Core\View::configure($ordner);
+    ob_start();
+    try {
+        \Sernuvio\Core\View::render('seite', ['content' => '<h1>x</h1>'], 'rahmen');
+    } finally {
+        $aus = ob_get_clean();
+        \Sernuvio\Core\View::configure($alt);
+        array_map(unlink(...), glob($ordner . '/templates/*.php'));
+        rmdir($ordner . '/templates');
+        rmdir($ordner);
+    }
+    gleich('[<textarea>&lt;h1&gt;x&lt;/h1&gt;</textarea>]', $aus);
+});
+
+pruefe('Webmail: Farben des Panels', static function (): void {
+    if (!defined('SERNUVIO_SKIN_TEST')) {
+        define('SERNUVIO_SKIN_TEST', true);
+    }
+    require_once __DIR__ . '/../deploy/roundcube-skin.php';
+    $css = webmailCss('@charset "utf-8";a{color:#2c363a}#abcdef{background:#2c363a;box-shadow:0 0 1px rgba(55,190,255,.25)}b{background:#37BEFF;color:#37beff}', 'ENDE');
+    gleich('@import url("/webmail-theme.css");a{color:var(--sv-text)}#abcdef{background:var(--sv-raised);box-shadow:0 0 1px rgba(var(--sv-brand-rgb),.25)}'
+        . "b{background:var(--sv-brand);color:var(--sv-link)}\nENDE", $css);
+    gleich('', \Sernuvio\Core\Themes::webmail(null));
+    $theme = \Sernuvio\Core\Themes::parse((string) file_get_contents(__DIR__ . '/../resources/themes/example.json'));
+    $farben = \Sernuvio\Core\Themes::webmail($theme);
+    preg_match_all('/var\((--sv-[a-z-]+)/', file_get_contents(__DIR__ . '/../deploy/roundcube-skin.css') . implode('', WEBMAIL_COLORS + WEBMAIL_TEXT + WEBMAIL_AREAS), $benutzt);
+    foreach (array_unique($benutzt[1]) as $name) {
+        wahr(str_contains($farben, $name . ':'), 'Theme liefert ' . $name);
+    }
+});
+
+pruefe('ClamAV: nur bei genug Arbeitsspeicher', static function (): void {
+    $m = \Sernuvio\Core\MalwareScan::class;
+    gleich([false, true, false], [$m::clamFits("MemTotal:  2000000 kB\nSwapTotal: 0 kB"), $m::clamFits("MemTotal:  2000000 kB\nSwapTotal: 1000000 kB"), $m::clamFits('')]);
+    wahr(str_contains((string) file_get_contents(__DIR__ . '/../deploy/clamav.sh'), '-lt ' . $m::CLAM_MEMORY_MB . ' '), 'gleiche Grenze im Skript');
+    preg_match("/const TOOLS = \[(.*?)\];/", (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-update'), $t);
+    preg_match_all("/'([a-z]+)' => '([a-z-]+\.sh)'/", $t[1], $n);
+    $hier = array_values(\Sernuvio\Core\SecurityAudit::TOOLS);
+    sort($hier);
+    gleich($hier, $n[1], 'Panel und Helfer');
+    foreach ($n[2] as $skript) {
+        wahr(is_file(__DIR__ . '/../deploy/' . $skript), $skript);
+    }
+});
+
 pruefe('sernuvio-sitetool: Prüfungen und Schadcode-Muster', static function (): void {
     $dir = sys_get_temp_dir() . '/sv-mal-' . bin2hex(random_bytes(4));
     mkdir($dir . '/site/wp-content/uploads/2024', 0700, true);
@@ -2449,13 +2519,13 @@ pruefe('WordPress und Schadcode-Suche: Einrichtung vollständig', static functio
     $pfade = (string) file_get_contents(__DIR__ . '/../deploy/release-paths.sh');
     $worker = (string) file_get_contents(__DIR__ . '/../bin/package-worker.php');
     wahr(str_contains($sudo, '/usr/local/sbin/sernuvio-sitetool ""') && str_contains($sudo, 'env_keep += "SERNUVIO_SITETOOL"'), 'sudoers');
-    wahr(str_contains($install, 'sernuvio-sitetool') && str_contains($install, '/etc/sernuvio/sitetool.ini') && str_contains($install, 'sha512sum'), 'install.sh');
+    wahr(str_contains($install, 'sernuvio-sitetool') && str_contains($install, '/etc/sernuvio/sitetool.ini') && str_contains((string) file_get_contents(__DIR__ . '/../deploy/wp-cli.sh'), 'sha512sum'), 'install.sh');
     wahr(str_contains($pfade, 'deploy/sernuvio-sitetool'), 'Release');
     wahr(str_contains($worker, "'wordpress' => WordPress::class") && str_contains($worker, "'malware' => MalwareScan::class"), 'Arbeiter');
     wahr(is_file(__DIR__ . '/../database/migrations/056_wordpress.sql') && is_file(__DIR__ . '/../deploy/sitetool.ini.example'), 'Migration und ini');
     gleich(\Sernuvio\Core\WordPress::actions(), array_values(array_diff(
         (function (): array { preg_match("/const ACTIONS = \[(.*?)\];/s", (string) file_get_contents(__DIR__ . '/../deploy/sernuvio-sitetool'), $m);
-            preg_match_all("/'([a-z-]+)'/", $m[1], $n); return $n[1]; })(), [...\Sernuvio\Core\MalwareScan::actions(), 'cron-script'])), 'Vorgänge im Panel = im Helfer');
+            preg_match_all("/'([a-z-]+)'/", $m[1], $n); return $n[1]; })(), [...\Sernuvio\Core\MalwareScan::actions(), 'cron-script', 'files-access'])), 'Vorgänge im Panel = im Helfer');
     wahr(is_file(__DIR__ . '/../database/migrations/057_malware_schedule.sql'), 'Migration Zeitplan');
 });
 pruefe('Seitenvorschau: Hostname stabil, eindeutig, gültig', static function (): void {

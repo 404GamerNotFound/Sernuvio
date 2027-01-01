@@ -1057,6 +1057,11 @@ h1{font-size:clamp(1.9rem,6.5vw,4.5rem);line-height:1.08;overflow-wrap:anywhere}
 </style></head><body><main><p class="status">Webseite eingerichtet</p><h1>$domain</h1>
 <p>Hier entsteht eine neue Webseite. Schau später wieder vorbei.</p></main></body></html>
 HTML);
+            // Die Oberfläche schreibt über die Gruppe; ohne das ließe sich die Startseite im Dateimanager nur ansehen
+            if ($config['document_root_group'] !== '') {
+                lchgrp('./index.html', (string) $config['document_root_group']);
+            }
+            chmod('./index.html', 0664);
             fclose($file);
             if ($config['document_root_owner'] !== '') {
                 lchown('./index.html', (string) $config['document_root_owner']);

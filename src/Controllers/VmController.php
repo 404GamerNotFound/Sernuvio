@@ -141,7 +141,7 @@ final class VmController
             return '-';
         }
         if (!UpdateManager::isEnabled()) {
-            return t('vms.setup_by_hand');
+            return t('vms.setup_by_hand', ['path' => App::root()]);
         }
 
         return (string) ((new UpdateManager())->readiness()['reason'] ?? '');

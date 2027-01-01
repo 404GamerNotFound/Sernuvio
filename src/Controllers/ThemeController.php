@@ -16,6 +16,18 @@ final class ThemeController
 {
     private const PATH = '/settings/themes';
 
+    /** Farben des Panels für das Webmail. Eine Störung darf dort nicht das Aussehen kosten, deshalb nie ein Fehler. */
+    public function webmail(array $params = []): void
+    {
+        header('Content-Type: text/css; charset=utf-8');
+        header('Cache-Control: public, max-age=300');
+        try {
+            echo Themes::webmail(Themes::current());
+        } catch (\Throwable $fehler) {
+            error_log('Theme: ' . $fehler->getMessage());
+        }
+    }
+
     public function index(array $params = []): void
     {
         View::render('settings/themes', [

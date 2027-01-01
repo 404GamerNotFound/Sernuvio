@@ -34,3 +34,7 @@ allow_vms = 1
 
 ; Darf das Panel SteamCMD für Spieleserver ohne Pterodactyl einrichten?
 allow_steam = 1
+
+; Darf das Panel Werkzeuge nachrüsten, die die Sicherheitsprüfung vermisst
+; (ClamAV, WP-CLI, Kennwort für Redis)?
+allow_tools = 1

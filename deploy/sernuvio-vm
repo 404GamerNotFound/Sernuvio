@@ -1511,6 +1511,11 @@ function setup(int $size): never
     if (file_exists(ROOT . '/run/systemd/container')) {
         $stopp(txt('This server is a container itself. It cannot run machines.', 'Dieser Server ist selbst ein Container. Darin lassen sich keine Maschinen betreiben.'));
     }
+    // Vor den Paketen: Kleine Server scheitern sonst erst nach Minuten, und die Pakete liegen dann umsonst da
+    if (!ok('incus', 'storage', 'show', POOL) && ($frei = freeGb()) < 16) {
+        $stopp(txt('Not enough space: ' . $frei . ' GB are free, at least 16 GB are needed (10 GB for the machines, the rest for packages and reserve).',
+            'Zu wenig Platz: ' . $frei . ' GB sind frei, nötig sind mindestens 16 GB (10 GB für die Maschinen, der Rest für Pakete und Reserve).'));
+    }
     if (command(['incus']) === []) {
         run(['apt-get', 'update', '-q']);
         if (preg_match('/Candidate: \d/', run(['apt-cache', 'policy', 'incus'])[1]) !== 1) {

@@ -275,7 +275,7 @@ final class Themes
     }
 
     /** @return ?array<string, mixed> das benutzte Theme mit den Anpassungen, null für das Aussehen von Sernuvio */
-    private static function current(): ?array
+    public static function current(): ?array
     {
         $key = self::active();
         $eigenes = self::custom();
@@ -359,6 +359,35 @@ final class Themes
         }
 
         return $css . self::styleCss($theme);
+    }
+
+    /**
+     * Die Farben für das Webmail (deploy/roundcube-skin.css), leer ohne Theme. Öffentlich und ohne Sitzung: Es sind dieselben Farben,
+     * die auch die Anmeldeseite zeigt.
+     */
+    public static function webmail(?array $theme): string
+    {
+        $css = '';
+        foreach (['light' => ':root', 'dark' => ':root.dark-mode'] as $modus => $fuer) {
+            if (!isset($theme[$modus])) {
+                continue;
+            }
+            $f = $theme[$modus];
+            $werte = ['brand' => $f['primary'], 'brand-rgb' => self::rgb($f['primary']), 'brand-dark' => $f['primary_hover'], 'brand-light' => $f['primary_2'],
+                'on-brand' => self::contrast('#ffffff', $f['primary']) >= 4.5 ? '#ffffff' : '#000000', 'link' => $f['link'],
+                'bg' => $f['background'], 'surface' => $f['surface'], 'raised' => $f['surface'], 'hover' => self::mix($f['surface'], $f['text'], 7),
+                'selected' => self::mix($f['surface'], $f['primary'], 14), 'border' => $f['border'], 'text' => $f['text'],
+                'sidebar-bg' => $f['sidebar'], 'sidebar-fg' => $f['sidebar_text'], 'sidebar-active' => $f['sidebar_active'],
+                'sidebar-strong' => $f['sidebar_strong'], 'sidebar-accent' => $f['sidebar_accent'],
+                'radius' => $theme['radius'] . 'px', 'font' => self::FONTS[$theme['font']]];
+            $css .= $fuer . '{';
+            foreach ($werte as $name => $wert) {
+                $css .= '--sv-' . $name . ':' . $wert . ';';
+            }
+            $css .= '}';
+        }
+
+        return $css;
     }
 
     /** Regeln für alles, was von der Vorgabe abweicht. @param array<string, mixed> $theme */

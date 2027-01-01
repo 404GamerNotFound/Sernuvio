@@ -113,6 +113,9 @@ rm -f "$T/jobs/eggs-$K.bundle"; ln -s "$T/etc/sernuvio/update.conf" "$T/jobs/egg
 echo 'Virtuelle Maschinen einrichten'
 VMS='{"action":"vms","size":"80"}'; spiel "$VMS"; hat 'Maschinen einrichten' --vms-only "$A"; hat 'mit Speicherplatz' --vm-size=80 "$A"; hat 'Maschinen fertig' "$J.done" "$A"
 STEAM='{"action":"steam","setup":"1"}'; spiel "$STEAM"; hat 'SteamCMD einrichten' --steam-only "$A"; hat 'SteamCMD fertig' "$J.done" "$A"
+echo 'echo clam-laeuft' > "$T/projekt/deploy/clamav.sh"; chmod 644 "$T/projekt/deploy/clamav.sh"
+spiel '{"action":"tools","tool":"clamav"}'; hat 'Werkzeug einrichten' clam-laeuft "$A"; hat 'Werkzeug fertig' "$J.done" "$A"
+spiel '{"action":"tools","tool":"../install"}'; hat 'nur bekannte Werkzeuge' "$J.failed" "$A"
 spiel '{"action":"vms","size":"80; id"}'; hat 'Platz nur als Zahl' "$J.failed" "$A"; hat_nicht 'dann läuft nichts' --vms-only "$A"
 echo 'allow_games = 0' >> "$T/etc/sernuvio/update.conf"; spiel "$GUT"; hat 'abschaltbar' "$J.failed" "$A"; spiel "$IMPORT"; hat 'Eggs auch' abgeschaltet "$A"; spiel "$GUT"; hat_nicht 'dann läuft nichts' --games-only "$A"
 

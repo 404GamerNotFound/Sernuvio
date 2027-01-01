@@ -83,6 +83,7 @@ PANEL_HTTP=0
 OHNE_ADMIN=0
 ADMIN_MAIL=""
 ADMIN_NAME="Administrator"
+ADMIN_BENUTZER=""
 ADMIN_PASSWORT=""
 VHOST_ROOT="/var/www/vhosts"
 WEBUSER=""
@@ -166,7 +167,8 @@ Sernuvio — Einrichtung
   --no-panel               keinen vHost für die Oberfläche anlegen
   --no-admin               kein Administratorkonto anlegen
   --admin-email=…          E-Mail des ersten Kontos
-  --admin-name=…           Name des ersten Kontos
+  --admin-name=…           Name des ersten Kontos (nur zur Anzeige)
+  --admin-username=…       Benutzername, mit dem man sich statt der E-Mail anmelden kann
   --admin-password=…       Passwort des ersten Kontos (sonst: Abfrage)
   --vhost-root=/var/www/vhosts   Basisverzeichnis der Kundenwebseiten
   --web-user=www-data      Benutzer, unter dem PHP läuft (sonst: erkannt)
@@ -261,7 +263,8 @@ Sernuvio setup
   --no-panel               do not create a virtual host for the panel
   --no-admin               do not create an administrator account
   --admin-email=…          E-mail of the first account
-  --admin-name=…           Name of the first account
+  --admin-name=…           Name of the first account (only displayed)
+  --admin-username=…       Username for signing in instead of the e-mail address
   --admin-password=…       Password of the first account (otherwise: you are asked)
   --vhost-root=/var/www/vhosts   Base directory of the customer websites
   --web-user=www-data      User that runs PHP (otherwise: detected)
@@ -356,6 +359,7 @@ for arg in "$@"; do
         --panel-host=*)      PANEL_HOST="${arg#*=}" ;;
         --admin-email=*)     ADMIN_MAIL="${arg#*=}" ;;
         --admin-name=*)      ADMIN_NAME="${arg#*=}" ;;
+        --admin-username=*)  ADMIN_BENUTZER="${arg#*=}" ;;
         --admin-password=*)  ADMIN_PASSWORT="${arg#*=}" ;;
         --vhost-root=*)      VHOST_ROOT="${arg#*=}" ;;
         --web-user=*)        WEBUSER="${arg#*=}" ;;
@@ -690,7 +694,7 @@ vms_einrichten() {
     if /usr/local/sbin/sernuvio-vm --setup ${VM_PLATZ:+"--size=$VM_PLATZ"}; then
         ok "Virtual machines are ready." "Virtuelle Maschinen sind bereit."
     else
-        fehler "Virtual machines could not be set up. Try again with: sudo sernuvio-vm --setup" "Virtuelle Maschinen ließen sich nicht einrichten. Noch einmal versuchen: sudo sernuvio-vm --setup"
+        fehler "Virtual machines could not be set up, the reason is shown above. Once it is fixed, start the setup again in the panel or with: sudo sernuvio-vm --setup" "Virtuelle Maschinen ließen sich nicht einrichten, der Grund steht darüber. Ist er behoben, die Einrichtung im Panel noch einmal starten oder hier: sudo sernuvio-vm --setup"
         return 1
     fi
 }
@@ -1638,28 +1642,11 @@ else
     ok "sitetool.ini already exists and stays unchanged." "sitetool.ini besteht bereits — bleibt unverändert."
 fi
 
-# WP-CLI: das Phar aus dem offiziellen Build-Archiv, geprüft gegen die
-# SHA-512-Summe, die daneben veröffentlicht wird. Schützt gegen eine unterwegs
-# veränderte Datei; ein übernommenes Archiv erkennt es nicht.
-if [ -x /usr/local/bin/wp ]; then
-    ok "Found WP-CLI: /usr/local/bin/wp" "WP-CLI gefunden: /usr/local/bin/wp"
-elif command -v curl >/dev/null 2>&1; then
-    wp_tmp="$(mktemp -d)"
-    wp_url="https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar"
-    if curl -fsSL --max-time 120 -o "$wp_tmp/wp-cli.phar" "$wp_url" \
-        && curl -fsSL --max-time 30 -o "$wp_tmp/wp-cli.phar.sha512" "$wp_url.sha512" \
-        && [ "$(sha512sum "$wp_tmp/wp-cli.phar" | cut -d' ' -f1)" = "$(tr -d '[:space:]' < "$wp_tmp/wp-cli.phar.sha512")" ]; then
-        install -o root -g root -m 0755 "$wp_tmp/wp-cli.phar" /usr/local/bin/wp
-        ok "WP-CLI installed (checksum matches)." "WP-CLI installiert (Prüfsumme stimmt)."
-    else
-        hinweis "WP-CLI could not be downloaded or the checksum does not match. Without WP-CLI the WordPress management stays empty." "WP-CLI ließ sich nicht laden oder die Prüfsumme passt nicht. Ohne WP-CLI bleibt die WordPress-Verwaltung leer."
-    fi
-    rm -rf "$wp_tmp"
-else
-    hinweis "WP-CLI needs curl. Without WP-CLI the WordPress management stays empty." "Für WP-CLI fehlt curl. Ohne WP-CLI bleibt die WordPress-Verwaltung leer."
-fi
+# shellcheck source=deploy/wp-cli.sh
+. "$PROJEKT/deploy/wp-cli.sh"
+wp_cli_einrichten || true
 command -v clamscan >/dev/null 2>&1 && ok "Found ClamAV: the malware scan uses it as well." "ClamAV gefunden: Schadcode-Suche nutzt es mit." \
-    || hinweis "ClamAV is missing (optional, needs about 1 GB of RAM per run): apt-get install clamav && freshclam" "ClamAV fehlt (optional, braucht ~1 GB RAM je Lauf): apt-get install clamav && freshclam"
+    || hinweis "ClamAV is optional and not set up. The button for it is in the panel under “Security”." "ClamAV ist freiwillig und nicht eingerichtet. Den Knopf dafür gibt es im Panel unter „Sicherheit“."
 # Apache reicht an Node.js-Anwendungen über mod_proxy_http und mod_proxy_wstunnel weiter;
 # die Vorschau ohne DNS braucht dazu mod_substitute (Adressen umschreiben) und mod_ssl
 # für die Weitergabe an https.
@@ -2734,7 +2721,7 @@ else
         fi
 
         if sudo -u "$PANELUSER" "$PHPBIN" "$PROJEKT/bin/create-user.php" \
-                "$ADMIN_MAIL" "$ADMIN_NAME" - admin >/dev/null <<<"$ADMIN_PASSWORT"; then
+                "$ADMIN_MAIL" "$ADMIN_NAME" - admin "$ADMIN_BENUTZER" >/dev/null <<<"$ADMIN_PASSWORT"; then
             ok "Account created: $ADMIN_MAIL" "Konto angelegt: $ADMIN_MAIL"
             [ "$ERZEUGT" -eq 1 ] && printf '    %s%s: %s%s  (%s)\n' "$F_FETT" "$(txt Password Passwort)" "$ADMIN_PASSWORT" "$F_AUS" \
                 "$(txt "please write it down, it is not shown again" "bitte notieren, es wird nicht wieder angezeigt")"
@@ -2780,6 +2767,10 @@ if [ "$MIT_DNS" -eq 1 ] || [ "$MIT_MAIL" -eq 1 ]; then
         kalender_einrichten || true
     fi
 fi
+
+# shellcheck source=deploy/memory.sh
+. "$PROJEKT/deploy/memory.sh"
+speicher_sparen || true
 
 # Einmal eingerichtet, bleibt es dabei: neue PHP-Versionen bekommen so die Erweiterung
 if [ "$MIT_POSTGRES" -eq 1 ] || [ -e /etc/sernuvio/postgres.json ]; then

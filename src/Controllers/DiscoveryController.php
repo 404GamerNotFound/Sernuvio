@@ -32,6 +32,7 @@ final class DiscoveryController
             'error' => $ergebnis['error'],
             'found' => $ergebnis['found'],
             'sites' => $ergebnis['sites'],
+            'skipped' => $ergebnis['skipped'],
             'helper' => $manager->helperInstalled(),
         ]);
     }

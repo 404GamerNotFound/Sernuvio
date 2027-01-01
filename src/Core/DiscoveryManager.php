@@ -78,7 +78,7 @@ final class DiscoveryManager
     /**
      * Was der Server ausliefert und Sernuvio noch nicht kennt.
      *
-     * @return array{ok: bool, error: string, found: int, sites: list<array<string, mixed>>}
+     * @return array{ok: bool, error: string, found: int, sites: list<array<string, mixed>>, skipped: list<array{name: string, root: string, reason: string}>}
      */
     public function scan(?string $dump = null): array
     {
@@ -86,7 +86,7 @@ final class DiscoveryManager
             $abzug = $this->dump();
 
             if (!$abzug['ok']) {
-                return ['ok' => false, 'error' => $abzug['error'], 'found' => 0, 'sites' => []];
+                return ['ok' => false, 'error' => $abzug['error'], 'found' => 0, 'sites' => [], 'skipped' => []];
             }
 
             $dump = $abzug['dump'];
@@ -99,7 +99,7 @@ final class DiscoveryManager
                 ? WebsiteDiscovery::apache($dump)
                 : WebsiteDiscovery::nginx($dump);
         } catch (RuntimeException $fehler) {
-            return ['ok' => false, 'error' => $fehler->getMessage(), 'found' => 0, 'sites' => []];
+            return ['ok' => false, 'error' => $fehler->getMessage(), 'found' => 0, 'sites' => [], 'skipped' => []];
         }
 
         $gefunden = WebsiteDiscovery::websites(
@@ -108,7 +108,10 @@ final class DiscoveryManager
             strtolower((string) App::config('discovery.panel_host', ''))
         );
 
+        $uebergangen = WebsiteDiscovery::skipped($blocks, $gefunden, App::root() . '/public', strtolower((string) App::config('discovery.panel_host', '')));
+
         return [
+            'skipped' => $uebergangen,
             'ok' => true,
             'error' => '',
             'found' => count($gefunden),

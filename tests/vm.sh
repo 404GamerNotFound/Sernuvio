@@ -260,5 +260,8 @@ ist 'dann wieder SSH' "$(h '{"action":"status"}' | grep -o '"sv20".*' | cut -c1-
 nicht 'Regel ist weg' "$(cat "$r/desktop")" '3389'
 ist 'ISO löschen' "$(h '{"action":"windows-delete","image":"windows-2025"}')" '"ok":true'
 nicht 'nicht mehr zur Auswahl' "$(h '{"action":"status"}')" 'windows-2025'
+rm -f "$r/eingerichtet"; echo 12884901888 > "$r/frei"; : > "$r/aufrufe"
+ist 'zu wenig Platz' "$(h '' --setup)" '12 GB'
+nicht 'dann keine Pakete' "$(cat "$r/aufrufe")" 'apt-get install'
 printf '%s Prüfungen, %s fehlgeschlagen\n' "$n" "$schlecht"
 [ "$schlecht" -eq 0 ]

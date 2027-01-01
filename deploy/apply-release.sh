@@ -293,6 +293,10 @@ if grep -qs '(Dovecot 2.4)' "$dov" && ! grep -q '^mail_inbox_path' "$dov"; then
 fi
 . "$work/release/deploy/sieve-port.sh"
 sieve_port_schliessen || printf '%s\n' "$(txt 'Note: Dovecot is still listening on port 2000: ss -ltnp "sport = :2000"' 'Hinweis: Dovecot lauscht weiter auf Port 2000: ss -ltnp "sport = :2000"')" >&2
+# Webmail im Aussehen des Panels
+if [ -d /opt/sernuvio-webmail/current/skins/elastic ]; then "$php_bin" "$work/release/deploy/roundcube-skin.php" /opt/sernuvio-webmail/current || true; fi
+. "$work/release/deploy/memory.sh"
+speicher_sparen || true
 # Bis 0.33 konnte OpenDKIM die Schlüssel nicht lesen, und Postfix wies Mails dieser Domains ab
 if id opendkim >/dev/null 2>&1 && [ -d /etc/opendkim/keys ]; then
     find /etc/opendkim/keys -mindepth 1 -maxdepth 1 -type d -exec chgrp opendkim {} + || true

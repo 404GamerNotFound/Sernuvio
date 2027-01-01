@@ -7,7 +7,8 @@
  * @var list<array<string, mixed>> $entries
  * @var string|null $error
  * @var string $root
- * @var bool $rootWritable
+ * @var bool $rootWritable der gezeigte Ordner
+ * @var bool $canRepair
  * @var int $maxUpload
  */
 use Sernuvio\Core\SiteArchive;
@@ -44,7 +45,15 @@ $size = static function (?int $bytes): string {
 <?php if (!$rootWritable): ?>
     <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
         <?= icon('warn', 'mt-1 flex-shrink-0') ?>
-        <div><?= e(t('files.readonly')) ?></div>
+        <div><?= e(t('files.readonly')) ?>
+            <?php if ($canRepair): ?>
+                <form method="post" action="/websites/<?= $id ?>/files/repair" class="mt-2">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="path" value="<?= e($path) ?>">
+                    <button type="submit" class="btn btn-sm sv-chip"><?= e(t('files.repair')) ?></button>
+                </form>
+            <?php endif; ?>
+        </div>
     </div>
 <?php endif; ?>
 

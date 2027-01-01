@@ -10,7 +10,7 @@ declare(strict_types=1);
  * Auftragsordner und seine Vorgaben aus /etc/sernuvio/update.conf, einer
  * Datei, die root gehört.
  *
- * Ein Auftrag enthält 'check', 'upgrade', 'panel', 'games', 'eggs', 'vms' oder 'steam'. Paketnamen und Befehle
+ * Ein Auftrag enthält 'check', 'upgrade', 'panel', 'games', 'eggs', 'vms', 'steam' oder 'tools'. Paketnamen und Befehle
  * stehen nie darin; bei 'games' kommen Hostnamen und eine E-Mail dazu, bei 'eggs' Nummern und ein Name,
  * die hier streng geprüft werden. Selbst eine manipulierte Auftragsdatei kann damit nichts
  * Bestimmtes installieren — sie kann nur auslösen, was der Server ohnehin
@@ -213,6 +213,7 @@ function readConfig(): array
         'allow_games' => (bool) ($values['allow_games'] ?? true),
         'allow_vms' => (bool) ($values['allow_vms'] ?? true),
         'allow_steam' => (bool) ($values['allow_steam'] ?? true),
+        'allow_tools' => (bool) ($values['allow_tools'] ?? true),
         'release_server' => rtrim((string) ($values['release_server'] ?? RELEASE_SERVER), '/'),
     ];
 }
@@ -784,6 +785,28 @@ function installSteam(int $timeout, callable $log, ?callable $live = null): bool
     }
 }
 
+/** Was sich über „Sicherheit“ nachrüsten lässt: Kennung => Skript im Projekt. Der Auftrag nennt nur die Kennung. */
+const TOOLS = ['clamav' => 'clamav.sh', 'redis' => 'redis-secure.sh', 'wpcli' => 'wp-cli.sh'];
+
+/**
+ * @param array<string, mixed> $auftrag
+ * @param callable(string): void $log
+ */
+function installTool(array $auftrag, int $timeout, callable $log, ?callable $live = null): bool
+{
+    try {
+        $skript = TOOLS[is_string($auftrag['tool'] ?? null) ? $auftrag['tool'] : ''] ?? throw new RuntimeException('Unbekanntes Werkzeug.');
+        $ergebnis = run('bash ' . escapeshellarg(trustedProject() . '/deploy/' . $skript), max(1800, $timeout), $live);
+        $log($ergebnis['output']);
+
+        return $ergebnis['code'] === 0;
+    } catch (RuntimeException $fehler) {
+        $log($fehler->getMessage());
+
+        return false;
+    }
+}
+
 // --- Lauf ------------------------------------------------------------------
 
 if (posix_geteuid() !== 0) {
@@ -858,7 +881,7 @@ foreach ($auftraege as $datei) {
     }
 
     $aktion = (string) ($auftrag['action'] ?? '');
-    if (!in_array($aktion, ['check', 'upgrade', 'panel', 'games', 'eggs', 'vms', 'steam'], true)) {
+    if (!in_array($aktion, ['check', 'upgrade', 'panel', 'games', 'eggs', 'vms', 'steam', 'tools'], true)) {
         jobWrite($basis . '.log', "Unbekannte Aktion.\n");
         jobMark($basis . '.failed');
         continue;
@@ -866,8 +889,8 @@ foreach ($auftraege as $datei) {
 
     if (($aktion === 'upgrade' && !$config['allow_upgrade']) || ($aktion === 'panel' && !$config['allow_panel_update'])
         || ($aktion === 'eggs' && !$config['allow_games'])
-        || (in_array($aktion, ['games', 'vms', 'steam'], true) && (!$config['allow_' . $aktion] || $config['profile'] !== 'debian'))) {
-        jobWrite($basis . '.log', $aktion === 'eggs' ? "Spieleserver sind in update.conf abgeschaltet.\n" : (in_array($aktion, ['games', 'vms', 'steam'], true) ? "Das geht nur unter Debian und Ubuntu und nur, wenn allow_$aktion in update.conf an ist.\n"
+        || (in_array($aktion, ['games', 'vms', 'steam', 'tools'], true) && (!$config['allow_' . $aktion] || $config['profile'] !== 'debian'))) {
+        jobWrite($basis . '.log', $aktion === 'eggs' ? "Spieleserver sind in update.conf abgeschaltet.\n" : (in_array($aktion, ['games', 'vms', 'steam', 'tools'], true) ? "Das geht nur unter Debian und Ubuntu und nur, wenn allow_$aktion in update.conf an ist.\n"
             : "Aktualisieren ist in update.conf abgeschaltet.\n"));
         jobMark($basis . '.failed');
         continue;
@@ -891,12 +914,13 @@ foreach ($auftraege as $datei) {
 
     $log('Auftrag ' . $id . ' (' . $aktion . ') gestartet um ' . gmdate('c'));
 
-    if (in_array($aktion, ['panel', 'games', 'eggs', 'vms', 'steam'], true)) {
+    if (in_array($aktion, ['panel', 'games', 'eggs', 'vms', 'steam', 'tools'], true)) {
         $gut = match ($aktion) {
             'games' => installGames($auftrag, (int) $config['timeout'], $log, $live),
             'eggs' => manageEggs($auftrag, $jobsDir, (int) $config['timeout'], $log, $live),
             'vms' => installVms($auftrag, (int) $config['timeout'], $log, $live),
             'steam' => installSteam((int) $config['timeout'], $log, $live),
+            'tools' => installTool($auftrag, (int) $config['timeout'], $log, $live),
             default => updatePanel((string) $config['release_server'], (int) $config['timeout'], $log, $live),
         };
         $log('Beendet um ' . gmdate('c'));

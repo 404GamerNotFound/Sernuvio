@@ -73,6 +73,9 @@ trait AppWebsiteScreens
         } elseif ($auswahl === []) {
             $zeilen[] = self::text(t('discovery.none_found'));
         }
+        foreach ((array) ($d['skipped'] ?? []) as $s) {
+            $zeilen[] = self::item($s['name'] !== '' ? $s['name'] : t('discovery.skipped_default'), trim($s['root'] . ' · ' . t('discovery.skip_' . $s['reason']), ' ·'));
+        }
 
         return self::screen(t('discovery.title'), [
             self::section('', [self::text(t('discovery.intro')), ...$zeilen]),

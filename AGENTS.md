@@ -251,7 +251,7 @@ composer dump-autoload                              # Autoloader erzeugen
 export SERNUVIO_SECRET="…"                          # mind. 32 Zeichen, Pflicht
 php bin/migrate.php                                 # offene Migrationen anwenden (idempotent)
 php bin/migrate.php --status                        # offene Migrationen anzeigen, ohne sie anzuwenden
-php bin/create-user.php <email> <name> <passwort|-> [admin|user]   # ohne Angabe: admin; - liest das Passwort von stdin
+php bin/create-user.php <email> <name> <passwort|-> [admin|user]   # zuletzt ein Benutzername; ohne Angabe: admin; - liest das Passwort von stdin
 php bin/set-role.php <email> <admin|user>           # Rettungsanker ohne Administrator
 php bin/check-translations.php                      # Sprachdateien gegen den Code prüfen
 php bin/git-worker.php                              # offene Git-Aufträge abarbeiten
@@ -1030,6 +1030,8 @@ und übernimmt nur, was dort auch wirklich steht. Sonst ließe sich über ein na
 eine Webseite mit beliebigem Dokumentenverzeichnis anlegen — und damit der Dateimanager auf
 jeden Ordner des Servers richten.
 
+**Nicht Übernehmbares** steht mit Grund darunter (`WebsiteDiscovery::skipped()`: ohne Domain, Weiterleitung, Proxy, ohne Ordner). Vorher blieb die Seite leer, wenn nur die Standardseite lief.
+
 ### Der vierte Helfer
 
 `apachectl -S` und `nginx -T` lesen die gesamte Konfiguration samt eingebundener Dateien; als
@@ -1070,6 +1072,9 @@ von Groß- und Kleinschreibung. Bei mehreren historischen Varianten bleibt nur d
 Schreibweise gültig. Beim Anlegen verhindert das Repository weitere Varianten derselben Adresse
 in derselben SQL-Anweisung, auch bei Anlage über die Kommandozeile. Konten und Sitzungen bleiben
 auf dem Hauptserver. `hosting_server_id` bestimmt nur den Ablageort neuer Webseiten.
+
+**Benutzername** (`users.username`, Migration 081, freiwillig): Anmelden geht mit E-Mail oder Benutzername (`findByLogin()`), auch in API und App. Fehlversuche zählen immer auf die E-Mail des Kontos, sonst hätte jedes Konto zwei
+Zähler. Ein `@` ist nicht erlaubt, damit er nie wie eine Adresse aussieht.
 
 **Rate-Limit** (`Core\LoginGuard`): gezählt werden nur Fehlversuche, in `login_attempts`, getrennt
 nach Absenderadresse **und** nach eingegebenem Konto. Beides ist nötig:
@@ -1758,6 +1763,12 @@ Gearbeitet wird mit den Rechten des **Webserver-Benutzers**. Gehört ihm das Dok
 nicht, kann er nur lesen; die Oberfläche weist darauf hin und blendet die ändernden Aktionen aus.
 Wer Schreibzugriff bei getrennten Systembenutzern je Webseite braucht, müsste die Dateioperationen
 über einen dritten Helfer führen — das ist bewusst nicht umgesetzt.
+
+**Falle:** Im Layout heißt die fertige Seite `$content`. Bis 0.39.1 gewann dort ein gleichnamiger Wert der Seite: Der Editor zeigte Dateien dargestellt statt zum Bearbeiten, ungefiltert im Panel (`View::render()`).
+
+**Per SFTP oder als root Hochgeladenes** darf das Panel oft nur lesen (0644 macht aus der ACL `rwx` ein `r--`). Deshalb ersetzt `write()` eine nicht beschreibbare Datei durch eine neue, wenn der Ordner
+beschreibbar ist (`canWrite()`). Sonst hilft der Knopf „Schreibrechte setzen“ (`Core\FileAccess`, Vorgang `files-access` in `sernuvio-sitetool`, läuft als Konto der Webseite). Er öffnet nur die Gruppe und lässt aus, was
+andere nicht lesen dürfen (0600, 0700). Dateien fremder Konten nennt er nur.
 
 Der Dateimanager ist für alle erreichbar, die die Webseite sehen dürfen: Wer einen FTP-Zugang
 dazu hat, käme ohnehin an dieselben Dateien.
@@ -3979,6 +3990,14 @@ nimmt alle sechs Varianten an und lehnt eine fremde Regeldatei ab.
   vHost-Vorlagen und in der Positivliste), dazu SRV-Einträge aus den DNS-Vorlagen. Für iPhone und Mac gibt es ein Profil je Postfach zum Herunterladen. Nie mit Kennwort.
 - Outlook verlangt dafür HTTPS mit gültigem Zertifikat. Nicht mit echten Mailprogrammen geprüft.
 
+### Aussehen des Webmail
+
+`deploy/roundcube-skin.php` ersetzt im CSS des Skins Elastic die festen Farben durch Variablen und hängt `roundcube-skin.css` an; das Original bleibt als `*.orig` liegen, also beliebig oft. Läuft beim Einrichten und bei jedem Update.
+
+- Die Farben des gewählten Themes kommen aus `/webmail-theme.css` (ohne Anmeldung, `Themes::webmail()`). Ein Test prüft, dass jede benutzte Variable geliefert wird.
+- Elastic nimmt denselben Grauton als Schrift (hell) und als Fläche (dunkel). Deshalb wird nach Eigenschaft ersetzt, nicht blind.
+- Hell oder dunkel wählt jeder im Webmail selbst. Geprüft mit Roundcube 1.6.12 und nachgebautem IMAP, im Betrieb läuft 1.7.
+
 ### Kennwort und Filter im Webmail
 
 Wer nur ein Postfach hat, kommt nicht ins Panel. In Roundcube ändert er unter „Einstellungen“ Kennwort, Filter und Abwesenheit selbst.
@@ -4703,6 +4722,11 @@ Verwaltung aus jedem Netz, Firewall (fehlt / unbekannt / aus), WP-CLI und ClamAV
 Kennwort, Summen ohne
 HTTPS / ohne Isolation / PHP ohne Pflege. API `GET /security-audit`, MCP `security_audit`.
 
+**Fehlende Werkzeuge per Knopf** (ClamAV, WP-CLI, Kennwort für Redis): Auftrag `tools` an `sernuvio-update`, der nur die Skripte aus `TOOLS` startet (`deploy/clamav.sh`, `wp-cli.sh`, `redis-secure.sh`; abschaltbar mit `allow_tools = 0`).
+`ACTION_TOOLS` steht wie `games` nicht in `UpdateManager::ACTIONS`. ClamAV wird unter 2400 MB Arbeitsspeicher samt Auslagerung nicht angeboten (`MalwareScan::clamFits()`): Ein Lauf lädt rund 1 GB.
+
+**Arbeitsspeicher** (`deploy/memory.sh`, beim Einrichten und bei jedem Update): Rspamd ohne den zweiten Prüfprozess, wenn der Proxy selbst prüft, und der PHP-Pool `www` startet Prozesse erst bei Bedarf. Von Hand geänderte Pools bleiben.
+
 ## Unterdomains
 
 Eine Unterdomain ist eine **eigene Webseite** mit eigenem Verzeichnis (Aliase = weitere Namen für
@@ -4876,6 +4900,7 @@ voreingestellt), Kontingent am Paket und am Konto. Dahinter steht **Incus**, bed
 
 - **Unterstützung** prüft `VmSupport` sofort und ohne root; der Hinweis steht oben auf der Seite, auch vor der Einrichtung. Ohne KVM bleiben Container, im
   Container oder auf altem System nichts. Incus gibt es erst ab Debian 13 und Ubuntu 24.04.
+- **Platz** prüft `--setup` vor den Paketen (mindestens 16 GB frei). Auf einem vServer fehlt meist KVM; dann gibt es nur Container, und ist er selbst ein Container, gar nichts.
 - **Einrichten:** Knopf (Auftrag `vms` an `sernuvio-update`, startet `install.sh --vms-only`), `--with-vms`, Web-Einrichtung (Vorgabe aus). Wie bei den Spieleservern
   steht `ACTION_VMS` mit Absicht nicht in `UpdateManager::ACTIONS`; abschaltbar mit `allow_vms = 0` in `update.conf`.
 - **Wem was gehört, steht im Panel; Adresse, Ports und Zustand beim Helfer.** Er fasst nur an, was er angelegt hat (Name `sv<id>` und Kennzeichen `user.sernuvio`). Eine Nummer

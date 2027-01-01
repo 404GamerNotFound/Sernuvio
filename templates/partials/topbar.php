@@ -53,6 +53,9 @@ $konten = isset($user['id']) ? (new \Sernuvio\Repositories\MemberRepository())->
                         <span><?= e(t('account.title')) ?></span>
                     </a>
                 </li>
+                <?php if (isset($user['id'])): ?>
+                    <li><a class="dropdown-item d-flex align-items-center gap-2" href="/account#sv-2fa"><?= icon('shield') ?><span><?= e(t('account.twofa_card')) ?></span></a></li>
+                <?php endif; ?>
                 <?php if (($user['role'] ?? '') === 'user' && (int) ($user['member_only'] ?? 0) === 0 && Auth::acting() === null): ?>
                     <li><a class="dropdown-item d-flex align-items-center gap-2" href="/team"><?= icon('users') ?><span><?= e(t('team.title')) ?></span></a></li>
                 <?php endif; ?>

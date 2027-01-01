@@ -32,8 +32,12 @@ final class AuthController
         $email = Input::text('email');
         $password = Input::raw('password');
 
+        // Gezählt wird immer auf die E-Mail-Adresse des Kontos. Sonst gäbe es mit Adresse und Benutzername doppelt so viele Versuche.
+        $user = (new UserRepository())->findByLogin($email);
+        $konto = (string) ($user['email'] ?? $email);
+
         // Zuerst die Sperre: ohne das ließe sich das Passwort beliebig oft raten.
-        $gesperrt = LoginGuard::lockedFor($email);
+        $gesperrt = LoginGuard::lockedFor($konto);
         if ($gesperrt !== null) {
             http_response_code(429);
             $this->renderLogin($email, t('auth.locked', ['minutes' => (int) ceil($gesperrt / 60)]));
@@ -41,9 +45,8 @@ final class AuthController
             return;
         }
 
-        $user = (new UserRepository())->findByEmail($email);
         if (!Auth::passwordMatches($user, $password)) {
-            LoginGuard::recordFailure($email);
+            LoginGuard::recordFailure($konto);
             AuditLog::record('login_failed', $email);
 
             // Gleiche Meldung für falsche E-Mail und falsches Passwort, damit sich
@@ -57,7 +60,7 @@ final class AuthController
         // Administratoren nur aus den erlaubten Netzen. Gezählt wird wie ein
         // Fehlversuch, damit Fail2ban auch hier greift.
         if (!Auth::networkAllows($user)) {
-            LoginGuard::recordFailure($email);
+            LoginGuard::recordFailure($konto);
             AuditLog::record('login_blocked_network', $email);
             http_response_code(403);
             $this->renderLogin($email, t('auth.admin_network'));
@@ -75,11 +78,11 @@ final class AuthController
         // Mit Zwei-Faktor-Anmeldung folgt erst die Abfrage des Codes. Angemeldet
         // ist das Konto erst danach.
         if (SecondFactor::required((int) $user['id'])) {
-            $_SESSION[self::PENDING] = ['user_id' => (int) $user['id'], 'email' => $email, 'at' => time()];
+            $_SESSION[self::PENDING] = ['user_id' => (int) $user['id'], 'email' => $konto, 'at' => time()];
             Response::redirect('/login/2fa');
         }
 
-        LoginGuard::clear($email);
+        LoginGuard::clear($konto);
         $this->finishLogin((int) $user['id']);
     }
 

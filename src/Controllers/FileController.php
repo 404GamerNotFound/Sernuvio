@@ -4,7 +4,9 @@ declare(strict_types=1);
 namespace Sernuvio\Controllers;
 
 use RuntimeException;
+use Sernuvio\Core\AuditLog;
 use Sernuvio\Core\Auth;
+use Sernuvio\Core\FileAccess;
 use Sernuvio\Core\FileManager;
 use Sernuvio\Core\Flash;
 use Sernuvio\Core\Input;
@@ -52,7 +54,8 @@ final class FileController
             'entries' => $entries,
             'error' => $error,
             'root' => $manager->root(),
-            'rootWritable' => is_writable($manager->root()),
+            'rootWritable' => $error === null && is_writable($manager->resolve($path)),
+            'canRepair' => FileAccess::available(),
             'maxUpload' => (int) \Sernuvio\Core\App::config('files.max_upload_bytes', 0),
         ]);
     }
@@ -153,7 +156,8 @@ final class FileController
             'path' => $path,
             'parent' => $manager->parentOf($path),
             'content' => $content,
-            'writable' => is_writable($manager->resolve($path)),
+            'writable' => $manager->canWrite($path),
+            'canRepair' => FileAccess::available(),
         ]);
     }
 
@@ -174,6 +178,30 @@ final class FileController
         }
 
         Response::redirect('/websites/' . (int) $website['id'] . '/files/edit?path=' . rawurlencode($path));
+    }
+
+    /** Hochgeladene Dateien und Ordner für das Panel beschreibbar machen. */
+    public function repair(array $params = []): void
+    {
+        [$website] = $this->open($params);
+        if ($website === null) {
+            return;
+        }
+        try {
+            $stand = FileAccess::repair($website);
+            if ($stand['left'] > 0) {
+                Flash::set('error', t('files.repair_left', ['count' => $stand['left'], 'example' => $stand['example']])
+                    . (Auth::isAdmin() ? ' ' . t('files.repair_left_admin', ['path' => (string) $website['document_root']]) : ''));
+            }
+            if ($stand['changed'] > 0 || $stand['left'] === 0) {
+                Flash::set('success', t('files.repaired', ['count' => $stand['changed']]));
+            }
+            AuditLog::record('files_repaired', (string) $website['domain'], (string) $stand['changed']);
+        } catch (RuntimeException $fehler) {
+            Flash::set('error', $fehler->getMessage());
+        }
+        $pfad = Input::text('path');
+        Response::redirect(Input::text('file') === '1' ? '/websites/' . (int) $website['id'] . '/files/edit?path=' . rawurlencode($pfad) : $this->back($website, $pfad));
     }
 
     public function upload(array $params = []): void

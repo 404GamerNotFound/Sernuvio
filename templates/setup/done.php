@@ -33,7 +33,7 @@ $knopf = static function (string $ziel, string $text, string $art) use ($csrf): 
     <dl class="sv-setup-list">
         <div><dt><?= e(t('setup.panel_address')) ?></dt><dd><a href="<?= e($panelUrl) ?>" target="_blank" rel="noopener"><?= e($panelUrl) ?></a></dd></div>
         <?php if ($a['admin_email'] !== ''): ?>
-            <div><dt><?= e(t('setup.sign_in_as')) ?></dt><dd><?= e($a['admin_email']) ?></dd></div>
+            <div><dt><?= e(t('setup.sign_in_as')) ?></dt><dd><?= e($a['admin_email'] . (($a['admin_username'] ?? '') === '' ? '' : ' / ' . $a['admin_username'])) ?></dd></div>
         <?php endif; ?>
         <?php if ($a['game_panel']): ?>
             <div><dt><?= e(t('setup.game_panel')) ?></dt><dd><?= e(t('setup.game_login')) ?></dd></div>

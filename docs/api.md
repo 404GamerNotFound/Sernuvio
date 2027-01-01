@@ -26,6 +26,8 @@ POST /api/v1/auth/login
 DELETE /api/v1/auth/token              → Schlüssel der Anfrage löschen (Abmelden)
 ```
 
+`email` nimmt auch den Benutzernamen an.
+
 | Status | Code | Bedeutung |
 |---|---|---|
 | 401 | `invalid_credentials` | E-Mail oder Passwort falsch (gleiche Antwort für beides) |

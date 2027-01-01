@@ -4,7 +4,13 @@
  * als Ampel: rot = etwas Wichtiges ist offen, gelb = Empfehlungen, grün = nichts.
  *
  * @var array{server: list<array<string, mixed>>, sites: list<array<string, mixed>>, counts: array<string, int>} $audit
+ * @var array<string, mixed>|null $job letzter Lauf eines Werkzeugs
+ * @var bool $canInstall
  */
+use Sernuvio\Core\SecurityAudit;
+use Sernuvio\Core\UpdateManager;
+
+$laeuft = $job !== null && in_array($job['status'], [UpdateManager::JOB_PENDING, UpdateManager::JOB_RUNNING], true);
 $farbe = ['high' => 'danger', 'medium' => 'warning', 'low' => 'secondary'];
 $ampel = ['red' => 'danger', 'yellow' => 'warning', 'green' => 'success'];
 $zaehler = $audit['counts'];
@@ -32,6 +38,14 @@ $serverAmpel = \Sernuvio\Core\SecurityAudit::light($audit['server']);
     <?php endforeach; ?>
 </div>
 
+<?php if ($job !== null && ($laeuft || $job['status'] === UpdateManager::JOB_FAILED)): ?>
+<section class="alert alert-<?= $laeuft ? 'info' : 'danger' ?>"<?= $laeuft ? ' data-sv-poll="8"' : '' ?>>
+    <p class="d-flex gap-2 mb-2"><?php if ($laeuft): ?><span class="spinner-border spinner-border-sm mt-1 flex-shrink-0" aria-hidden="true"></span><?php endif; ?>
+        <span><?= e(t($laeuft ? 'secaudit.tool_running' : 'secaudit.tool_failed')) ?></span></p>
+    <?php if ($job['log'] !== ''): ?><pre class="sv-job-log mb-0"><?= e(implode("\n", array_slice(explode("\n", rtrim($job['log'])), -12))) ?></pre><?php endif; ?>
+</section>
+<?php endif; ?>
+
 <section class="card mb-3">
     <div class="card-header bg-transparent d-flex align-items-center gap-2">
         <span class="sv-light bg-<?= $ampel[$serverAmpel] ?>" aria-hidden="true"></span>
@@ -51,6 +65,11 @@ $serverAmpel = \Sernuvio\Core\SecurityAudit::light($audit['server']);
                     </div>
                     <?php if ($punkt['url'] !== ''): ?>
                         <a class="btn btn-sm sv-chip" href="<?= e($punkt['url']) ?>"><?= e(t('websec.fix')) ?></a>
+                    <?php elseif ($canInstall && isset(SecurityAudit::TOOLS[$punkt['key']])): ?>
+                        <form method="post" action="/security-audit/install">
+                            <?= csrf_field() ?>
+                            <button class="btn btn-sm btn-primary" type="submit" name="tool" value="<?= e(SecurityAudit::TOOLS[$punkt['key']]) ?>"<?= $laeuft ? ' disabled' : '' ?>><?= e(t('secaudit.tool_' . SecurityAudit::TOOLS[$punkt['key']])) ?></button>
+                        </form>
                     <?php endif; ?>
                 </li>
             <?php endforeach; ?>
