@@ -65,7 +65,7 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                         <?= e((string) $wert['used']) ?> / <?= $wert['limit'] > 0 ? e((string) $wert['limit']) : '∞' ?><?= str_ends_with($feld, '_mb') ? ' MB' : '' ?>
                     </div>
                     <?php if ($wert['percent'] !== null): ?>
-                        <div class="progress mt-1" style="height: .4rem" role="progressbar" aria-valuenow="<?= e((string) min(100, $wert['percent'])) ?>" aria-valuemin="0" aria-valuemax="100">
+                        <div class="progress mt-1" style="height: .4rem" role="progressbar" aria-label="<?= e(t('mail.quota_' . $feld)) ?>" aria-valuenow="<?= e((string) min(100, $wert['percent'])) ?>" aria-valuemin="0" aria-valuemax="100">
                             <div class="progress-bar<?= $wert['over'] ? ' bg-danger' : ($wert['warn'] ? ' bg-warning' : '') ?>" style="width: <?= e((string) min(100, $wert['percent'])) ?>%"></div>
                         </div>
                     <?php endif; ?>
@@ -238,7 +238,7 @@ $mb = static fn (int $kb): string => $kb < 1024 ? $kb . ' KB' : number_format($k
                                 <?php if ($grenzeMb > 0): ?>
                                     <?php $prozent = $belegt === null ? 0 : min(100, (int) round($belegt['used_kb'] / ($grenzeMb * 1024) * 100)); ?>
                                     <?= e(t('mail.usage_of', ['used' => $mb($belegt['used_kb'] ?? 0), 'limit' => $mb($grenzeMb * 1024), 'percent' => $prozent])) ?>
-                                    <div class="progress mt-1" style="height: .35rem" role="progressbar" aria-valuenow="<?= $prozent ?>" aria-valuemin="0" aria-valuemax="100">
+                                    <div class="progress mt-1" style="height: .35rem" role="progressbar" aria-label="<?= e(t('mail.usage_of', ['used' => $mb($belegt['used_kb'] ?? 0), 'limit' => $mb($grenzeMb * 1024), 'percent' => $prozent])) ?>" aria-valuenow="<?= $prozent ?>" aria-valuemin="0" aria-valuemax="100">
                                         <div class="progress-bar<?= $prozent >= 90 ? ' bg-danger' : ($prozent >= 75 ? ' bg-warning' : '') ?>" style="width: <?= $prozent ?>%"></div>
                                     </div>
                                 <?php else: ?>

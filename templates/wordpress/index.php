@@ -86,7 +86,7 @@ $knopf = static function (string $aktion, string $text, string $klasse = 'sv-chi
          data-sv-text-done="<?= e(t('wordpress.done')) ?>"
          data-sv-text-failed="<?= e(t('wordpress.failed')) ?>">
     <div class="card-header bg-transparent d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <span class="d-flex align-items-center gap-2">
+        <span class="d-flex flex-wrap align-items-center gap-2">
             <?= icon('wordpress', 'text-secondary') ?>
             <span class="fw-medium">WordPress <?= e((string) $info['version']) ?></span>
             <?php if ($summary['core'] !== ''): ?>

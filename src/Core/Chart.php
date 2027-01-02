@@ -64,7 +64,7 @@ final class Chart
         };
 
         $svg = '<svg class="sv-chart" viewBox="0 0 ' . self::BREITE . ' ' . $hoehe . '" '
-            . 'role="img">';
+            . 'role="img" aria-label="' . e(implode(', ', array_column($reihen, 'label'))) . '">';
 
         // Gitter und Achsenbeschriftung
         for ($i = 0; $i <= 4; $i++) {
@@ -185,7 +185,7 @@ final class Chart
         $balken = max(1.0, min($schritt * 0.7, 48.0));
 
         $svg = '<svg class="sv-chart" viewBox="0 0 ' . self::BREITE . ' ' . $hoehe . '" '
-            . 'role="img">';
+            . 'role="img" aria-label="' . e((string) ($optionen['label'] ?? implode(', ', array_column($werte, 'label')))) . '">';
 
         for ($i = 0; $i <= 2; $i++) {
             $wert = $max - $max * $i / 2;
@@ -287,7 +287,7 @@ final class Chart
     public static function columns(array $werte, int $hoehe = 120, string $farbe = 'var(--sv-brand)', string $teilFarbe = '#e03131'): string
     {
         $max = max(1.0, ...array_map(static fn (array $w): float => (float) $w['value'], $werte ?: [['value' => 0]]));
-        $svg = '<svg class="sv-columns" style="height:' . $hoehe . 'px" viewBox="0 0 ' . (count($werte) * 10) . ' 100" preserveAspectRatio="none" role="img">';
+        $svg = '<svg class="sv-columns" style="height:' . $hoehe . 'px" viewBox="0 0 ' . (count($werte) * 10) . ' 100" preserveAspectRatio="none" aria-hidden="true">';
         foreach (array_values($werte) as $i => $w) {
             $h = (float) $w['value'] <= 0 ? 1.5 : max(3.0, (float) $w['value'] / $max * 100);
             $teil = min($h, max(0.0, (float) ($w['part'] ?? 0)) / $max * 100);
@@ -313,7 +313,7 @@ final class Chart
     {
         $summe = array_sum(array_map(static fn (array $t): float => max(0.0, (float) $t['value']), $teile));
         $ganz = max($ganz ?? $summe, $summe);
-        $svg = '<svg class="sv-ring" viewBox="0 0 100 100" role="img"><circle class="sv-ring-track" cx="50" cy="50" r="42" />';
+        $svg = '<svg class="sv-ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="sv-ring-track" cx="50" cy="50" r="42" />';
         $start = 0.0;
         foreach ($teile as $t) {
             $anteil = $ganz > 0 ? max(0.0, (float) $t['value']) / $ganz * 100 : 0.0;

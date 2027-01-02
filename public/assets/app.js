@@ -609,6 +609,31 @@
 })();
 
 // Seitenleiste: Wechselt der Bereich der Webseite, klappt seine Gruppe auf.
+// Nach dem Speichern führt das Panel zurück auf /websites/4#sv-cron: den Bereich öffnen, in dem das Ziel liegt
+(function () {
+    var oeffnen = function () {
+        var ziel = /^#[\w-]+$/.test(window.location.hash) ? document.querySelector(window.location.hash) : null;
+        var bereich = ziel && ziel.closest('.tab-pane');
+        if (!bereich) { return; }
+        var reiter = document.querySelector('[data-bs-toggle="tab"][data-bs-target="#' + bereich.id + '"]');
+        if (reiter && !bereich.classList.contains('active')) { window.bootstrap.Tab.getOrCreateInstance(reiter).show(); }
+        if (ziel !== bereich) { ziel.scrollIntoView(); } else { window.scrollTo(0, 0); }
+    };
+    document.addEventListener('DOMContentLoaded', oeffnen);
+    window.addEventListener('hashchange', oeffnen);
+}());
+
+// Was seitlich oder nach unten scrollt, muss auch mit der Tastatur erreichbar sein
+(function () {
+    var pruefen = function () {
+        document.querySelectorAll('pre, .table-responsive').forEach(function (e) {
+            if ((e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight) && !e.hasAttribute('tabindex')) { e.setAttribute('tabindex', '0'); }
+        });
+    };
+    window.addEventListener('load', pruefen);
+    window.addEventListener('resize', pruefen);
+}());
+
 document.addEventListener('shown.bs.tab', function (ereignis) {
     var gruppe = ereignis.target.closest('.sv-subnav-group');
     if (gruppe) { gruppe.open = true; }

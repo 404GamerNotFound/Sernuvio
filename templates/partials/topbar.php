@@ -36,7 +36,7 @@ $konten = isset($user['id']) ? (new \Sernuvio\Repositories\MemberRepository())->
 
         <div class="dropdown">
             <button class="btn btn-sm sv-chip d-inline-flex align-items-center gap-2" type="button"
-                    data-bs-toggle="dropdown" aria-expanded="false">
+                    data-bs-toggle="dropdown" aria-expanded="false" aria-label="<?= e(t('account.title') . ': ' . ($user['name'] ?? '')) ?>">
                 <?= icon('user') ?>
                 <span class="d-none d-md-inline text-truncate" style="max-width: 11rem"><?= e($user['name'] ?? '') ?></span>
             </button>

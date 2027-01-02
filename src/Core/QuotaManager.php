@@ -394,8 +394,12 @@ final class QuotaManager
 
         $summe = 0;
 
-        foreach ((new DatabaseRepository())->forWebsite($websiteId) as $zeile) {
-            $summe += (int) ($mysql->size((string) $zeile['name']) ?? 0);
+        try {
+            foreach ((new DatabaseRepository())->forWebsite($websiteId) as $zeile) {
+                $summe += (int) ($mysql->size((string) $zeile['name']) ?? 0);
+            }
+        } catch (RuntimeException) {
+            // Der Server ist gerade weggebrochen: lieber messen, was geht
         }
 
         return $summe;

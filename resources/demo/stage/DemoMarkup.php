@@ -132,7 +132,7 @@ final class DemoMarkup
                 throw new RuntimeException('Unknown image on ' . $this->path . ': ' . $src);
             }
         }
-        if ($tag === 'link') {
+        if ($tag === 'link' && !(($a['rel'] ?? '') === 'icon' && str_starts_with((string) ($a['href'] ?? ''), 'data:image/svg+xml,'))) {
             if (preg_match('~^/assets/([A-Za-z0-9./_-]+\.css)~', (string) ($a['href'] ?? ''), $m) !== 1) {
                 throw new RuntimeException('Unknown style sheet on ' . $this->path);
             }

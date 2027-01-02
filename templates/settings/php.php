@@ -84,7 +84,7 @@ foreach ($jobs as $job) {
                         <?php if ($row['installed']): ?>
                             <span class="badge text-bg-success-subtle text-success-emphasis"><?= e(t('settings.installed')) ?></span>
                         <?php else: ?>
-                            <span class="badge text-bg-light border text-secondary"><?= e(t('settings.not_installed')) ?></span>
+                            <span class="badge bg-body-tertiary border text-secondary"><?= e(t('settings.not_installed')) ?></span>
                         <?php endif; ?>
                     </td>
                     <td>

@@ -117,7 +117,7 @@ final class ServerBackup
     {
         $r = self::call(['action' => 'scan', 'host' => $host, 'port' => $port]);
 
-        return ['hostkey' => (string) $r['hostkey'], 'fingerprint' => (string) $r['fingerprint']];
+        return ['hostkey' => (string) ($r['hostkey'] ?? ''), 'fingerprint' => (string) ($r['fingerprint'] ?? '')];
     }
 
     public static function createKey(): void

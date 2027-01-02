@@ -56,7 +56,7 @@ $spalten = 4 + ($showWebsite ? 1 : 0) + ($isAdmin ? 1 : 0);
                         <?php if ($isAdmin): ?>
                             <td>
                                 <?php if ((int) $credential['user_count'] === 0): ?>
-                                    <span class="badge text-bg-light border text-secondary"><?= e(t('credentials.unassigned')) ?></span>
+                                    <span class="badge bg-body-tertiary border text-secondary"><?= e(t('credentials.unassigned')) ?></span>
                                 <?php else: ?>
                                     <span class="badge text-bg-light border"><?= (int) $credential['user_count'] ?></span>
                                 <?php endif; ?>

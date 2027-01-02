@@ -346,7 +346,7 @@ final class Themes
                 '--bs-primary-border-subtle' => self::mix($f['surface'], $f['primary'], 38),
                 '--bs-body-color' => $f['text'], '--bs-body-color-rgb' => self::rgb($f['text']), '--bs-emphasis-color' => $f['text'],
                 '--bs-emphasis-color-rgb' => self::rgb($f['text']), '--bs-body-bg-rgb' => self::rgb($f['background']),
-                '--bs-secondary-color' => $f['muted'], '--bs-secondary-color-rgb' => self::rgb($f['muted']), '--bs-secondary-rgb' => self::rgb($f['muted']),
+                '--bs-secondary-color' => $f['muted'], '--bs-secondary-color-rgb' => self::rgb($f['muted']),
                 '--bs-tertiary-bg' => self::mix($f['surface'], $f['text'], 5), '--bs-tertiary-bg-rgb' => self::rgb(self::mix($f['surface'], $f['text'], 5)),
                 '--bs-secondary-bg' => self::mix($f['surface'], $f['text'], 10), '--bs-secondary-bg-rgb' => self::rgb(self::mix($f['surface'], $f['text'], 10)),
                 '--bs-border-color' => $f['border'], '--bs-border-color-translucent' => $f['border'],

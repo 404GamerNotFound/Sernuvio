@@ -203,7 +203,7 @@ final class ContainerController
     /** @return array<string, mixed> */
     private static function form(): array
     {
-        $aus = ['memory' => Input::int('memory'), 'autostart' => Input::bool('autostart')];
+        $aus = ['memory' => max(0, min(1048576, Input::int('memory'))), 'autostart' => Input::bool('autostart')];
         foreach (['env', 'ports', 'volumes'] as $feld) {
             $aus[$feld] = Input::raw($feld);
         }

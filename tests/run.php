@@ -2315,6 +2315,19 @@ pruefe('Eigene Container: Formular und Stand', static function (): void {
     gleich(['running', 'belegt', true], [$z['state'], $z['error'], $z['kept']], 'alte Fassung läuft, der Fehler bleibt sichtbar');
 });
 
+pruefe('Weiterleitungen mit Sprungziel treffen etwas', static function (): void {
+    $vorlagen = '';
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__) . '/templates', FilesystemIterator::SKIP_DOTS)) as $datei) {
+        $vorlagen .= file_get_contents((string) $datei);
+    }
+    foreach (glob(dirname(__DIR__) . '/src/Controllers/*.php') as $datei) {
+        preg_match_all("~'[^'\\s]*#([a-z][a-z0-9-]{3,}[a-z0-9])'~", (string) file_get_contents($datei), $ziele);
+        foreach (array_unique($ziele[1]) as $ziel) {
+            wahr(str_contains($vorlagen, 'id="' . $ziel . '"'), basename($datei) . ': #' . $ziel);
+        }
+    }
+});
+
 pruefe('Suche in den Einstellungen', static function (): void {
     $s = \Sernuvio\Core\SettingsSearch::class;
     $alles = $s::all();

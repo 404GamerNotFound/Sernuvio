@@ -72,9 +72,28 @@ final class DemoBuild
         }
     }
 
+    /** Für tests/ui: nur die Bühne in einer Sprache aufbauen und stehen lassen. Aufräumen muss der Aufrufer. */
+    public function stand(string $lang = 'de'): string
+    {
+        $this->prepare([$lang]);
+
+        return $this->stage;
+    }
+
+    /** @return list<string> Aufruf von PHP, abgeschottet auf die Bühne */
+    public static function php(string $stage): array
+    {
+        $tmp = $stage . '/app/storage/tmp';
+
+        return [PHP_BINARY, '-d', 'open_basedir=' . $stage, '-d', 'disable_functions=' . self::DISABLED, '-d', 'allow_url_fopen=0', '-d', 'display_errors=stderr', '-d', 'log_errors=0',
+            '-d', 'memory_limit=512M', '-d', 'xdebug.mode=off', '-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=off',
+            '-d', 'opcache.file_cache=' . $tmp . '/opcache', '-d', 'opcache.file_cache_only=1', '-d', 'opcache.validate_timestamps=0', '-d', 'sys_temp_dir=' . $tmp, '-d', 'auto_prepend_file=', '-d', 'date.timezone=Europe/Berlin'];
+    }
+
     // --- Bühne ------------------------------------------------------------------------------------------------
 
-    private function prepare(): void
+    /** @param list<string> $languages */
+    private function prepare(array $languages = self::LANGUAGES): void
     {
         mkdir($this->stage, 0700);
         mkdir($this->app, 0700);
@@ -93,7 +112,7 @@ final class DemoBuild
         $this->rewrite($this->app . '/config/app.original.php');
         $this->patch();
         $this->server();
-        foreach (self::LANGUAGES as $lang) {
+        foreach ($languages as $lang) {
             [$code, $out, $err] = $this->start('prepare', $lang, '');
             $code === 0 || throw new RuntimeException('Demo data (' . $lang . '): ' . trim($out . ' ' . $err));
         }
@@ -209,10 +228,7 @@ final class DemoBuild
     /** @return list<string> */
     private function command(string $mode, string $lang): array
     {
-        return [PHP_BINARY, '-d', 'open_basedir=' . $this->stage, '-d', 'disable_functions=' . self::DISABLED, '-d', 'allow_url_fopen=0', '-d', 'display_errors=stderr', '-d', 'log_errors=0',
-            '-d', 'memory_limit=512M', '-d', 'xdebug.mode=off', '-d', 'opcache.enable=1', '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=off',
-            '-d', 'opcache.file_cache=' . $this->app . '/storage/tmp/opcache', '-d', 'opcache.file_cache_only=1', '-d', 'opcache.validate_timestamps=0', '-d', 'sys_temp_dir=' . $this->app . '/storage/tmp', '-d', 'auto_prepend_file=', '-d', 'date.timezone=Europe/Berlin',
-            $this->app . '/resources/demo/stage/stage.php', $mode, $lang];
+        return [...self::php($this->stage), $this->app . '/resources/demo/stage/stage.php', $mode, $lang];
     }
 
     /** @return array{0: resource, 1: array<int, resource>} */

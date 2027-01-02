@@ -60,7 +60,7 @@
                     <td class="text-end">
                         <div class="d-inline-flex gap-1">
                             <a class="btn btn-sm sv-chip d-inline-flex align-items-center gap-1"
-                               href="/users/<?= (int) $user['id'] ?>">
+                               href="/users/<?= (int) $user['id'] ?>" aria-label="<?= e(t('users.manage_access') . ': ' . $user['name']) ?>">
                                 <?= icon('assign') ?>
                                 <span class="d-none d-xl-inline"><?= e(t('users.manage_access')) ?></span>
                             </a>

@@ -158,6 +158,12 @@ storage/moves/            Umzüge zwischen eigenen Servern: Stand je Webseite, P
 
 ## Gemeinsame Bausteine
 
+**Oberflächentests** (`tests/ui`, Playwright, `docs/ui-tests.md`, läuft bei jedem Push): das echte Panel auf der Bühne der Demo (`resources/demo/stage/world.php`), im Browser. Nach jeder Änderung an Vorlagen, Controllern, `app.css` oder
+`app.js` laufen lassen. Node braucht nur dieser Test, das Panel weiterhin nicht. `formulare` schickt jedes Formular ab; neue Formulare, die die eigene Sitzung beenden, gehören dort in `NICHT`.
+
+- Schrift in Signalfarben kommt aus `--sv-danger`, `--sv-success`, `--sv-warning`, `--sv-info`, Grau aus `--bs-secondary-color`. Nie Bootstraps Flächenfarben für Schrift.
+- Weiterleitungen auf `/websites/4#sv-cron` öffnen den Bereich über `app.js`. Das Ziel muss in den Vorlagen als `id` stehen.
+
 **Öffentliche Demo:** `php bin/demo.php build NEUES_VERZEICHNIS` startet das **echte Panel** einmal in einem Wegwerfordner (`resources/demo/stage/`, erfundene Datenbank,
 ohne Netz und Programme), folgt allen Links und speichert die Seiten als fertiges HTML: Administrator, Kunde und Anmeldung in vier Sprachen. Siehe `docs/demo.md`.
 
@@ -271,6 +277,7 @@ bash tests/ssh.sh                                    # Helfer für SSH prüfen (
 bash tests/vpn.sh                                    # Helfer für das Admin-VPN prüfen (ändert nichts)
 bash tests/php-versions.sh                           # Helfer für PHP-Versionen prüfen (ändert nichts)
 sudo -u sernuvio php bin/php-source.php              # Paketquelle mit mehreren PHP-Versionen einrichten
+cd tests/ui && npx playwright test                   # Oberfläche im Browser, siehe docs/ui-tests.md
 php tests/security.php                               # Verknüpfungen, Rechte, Zahlungen, gegen eine Kopie mit eigener Datenbank (ändert nichts)
 bash tests/update.sh                                 # Helfer für Paketupdates prüfen (ändert nichts)
 bash tests/protect.sh                                # Helfer für Fail2ban und Updates prüfen (ändert nichts)

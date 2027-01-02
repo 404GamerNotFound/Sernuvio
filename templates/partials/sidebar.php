@@ -47,7 +47,7 @@ $siteNav = WebsiteNav::forPath($currentPath);
                     <ul class="nav flex-column"<?= $umschalten ? ' role="tablist"' : '' ?> aria-label="<?= e(t('website.nav_label')) ?>">
                         <?php foreach (WebsiteNav::sections($site['groups']) as $abschnitt): ?>
                             <?php if ($abschnitt['title'] !== null): ?>
-                                <li role="presentation">
+                                <li<?= $umschalten ? ' role="presentation"' : '' ?>>
                                     <details class="sv-subnav-group" name="sv-subnav<?= $offcanvas ? '-menu' : '' ?>"<?= $abschnitt['open'] ? ' open' : '' ?>>
                                         <summary>
                                             <span class="flex-grow-1"><?= e($abschnitt['title']) ?></span>
@@ -56,11 +56,11 @@ $siteNav = WebsiteNav::forPath($currentPath);
                                             <?php endif; ?>
                                             <?= icon('chevron') ?>
                                         </summary>
-                                        <ul class="list-unstyled mb-1" role="presentation">
+                                        <ul class="list-unstyled mb-1"<?= $umschalten ? ' role="presentation"' : '' ?>>
                             <?php endif; ?>
                             <?php foreach ($abschnitt['items'] as $eintrag): ?>
                                 <?php $ziel = $umschalten ? ($eintrag['target'] ?? null) : null; ?>
-                                <li role="presentation">
+                                <li<?= $umschalten ? ' role="presentation"' : '' ?>>
                                     <a class="sv-nav-link sv-subnav-link<?= !empty($eintrag['active']) ? ' active' : '' ?>"
                                        href="<?= e($eintrag['href'] ?? '#' . $ziel) ?>"
                                        <?php if ($ziel !== null): ?>

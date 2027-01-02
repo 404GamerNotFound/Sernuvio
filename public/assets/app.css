@@ -13,7 +13,7 @@
     --sv-sidebar-fg: #aeb7c7;
     --sv-sidebar-active: #22304a;
     --sv-sidebar-strong: #fff;
-    --sv-sidebar-muted: #6b7689;
+    --sv-sidebar-muted: #8b96aa;
     --sv-sidebar-accent: #8aa2ff;
     --sv-brand-light: #6b8afd;
     --sv-on-brand: #fff;
@@ -22,7 +22,16 @@
 
     --bs-primary: var(--sv-brand);
     --bs-primary-rgb: 59, 91, 219;
+    --bs-link-color: #3b5bdb;
     --bs-link-color-rgb: 59, 91, 219;
+    --bs-link-hover-color: #2f49af;
+    --bs-link-hover-color-rgb: 47, 73, 175;
+    --bs-code-color: #b02a6b;
+    /* Schrift in Signalfarben, lesbar auf Seite und Karten (WCAG 4,5:1). Flächen behalten die von Bootstrap. */
+    --sv-danger: #c02437;
+    --sv-success: #146c43;
+    --sv-warning: #8a5a00;
+    --sv-info: #0a6278;
     --bs-border-radius: .625rem;
     --bs-border-radius-sm: .375rem;
     --bs-body-bg: var(--sv-bg);
@@ -34,10 +43,47 @@
     --sv-surface: #161d29;
     --sv-sidebar-bg: #090d14;
     --sv-sidebar-active: #1c2740;
+    --bs-link-color: #8aa2ff;
     --bs-link-color-rgb: 138, 162, 255;
+    --bs-link-hover-color: #b0c0ff;
+    --bs-link-hover-color-rgb: 176, 192, 255;
+    --bs-code-color: #e685b5;
+    --sv-danger: #f28b95;
+    --sv-success: #57c98e;
+    --sv-warning: #ffc107;
+    --sv-info: #56d4ee;
 }
 
+/* Bootstrap nimmt für Schrift dieselben Farben wie für Flächen, und die sind auf Hell oder Dunkel zu schwach */
+.text-secondary, .link-secondary { color: var(--bs-secondary-color) !important; }
+.sv-sidebar-panel .link-secondary { color: inherit !important; }
+.text-primary { color: var(--bs-link-color) !important; }
+.text-danger { color: var(--sv-danger) !important; }
+.text-success { color: var(--sv-success) !important; }
+.text-warning { color: var(--sv-warning) !important; }
+.text-info { color: var(--sv-info) !important; }
+.btn-outline-secondary { --bs-btn-color: var(--bs-secondary-color); }
+.btn-outline-danger { --bs-btn-color: var(--sv-danger); --bs-btn-border-color: var(--sv-danger); }
+.btn-outline-warning { --bs-btn-color: var(--sv-warning); --bs-btn-border-color: var(--sv-warning); }
+.btn-outline-success { --bs-btn-color: var(--sv-success); --bs-btn-border-color: var(--sv-success); }
+.nav-pills { --bs-nav-pills-link-active-bg: var(--sv-brand); --bs-nav-pills-link-active-color: var(--sv-on-brand); }
+
+/* Fehlt bei Bootstrap: Ohne sie kürzt sich in einer Flex-Zeile nichts */
+.min-w-0 { min-width: 0 !important; }
+.justify-self-start { justify-self: start !important; }
+
+/* Ruhige Abzeichen: text-bg-success-subtle und Verwandte kennt Bootstrap nicht */
+.text-bg-success-subtle { background-color: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+.text-bg-warning-subtle { background-color: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); }
+.text-bg-danger-subtle { background-color: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); }
+.text-bg-info-subtle { background-color: var(--bs-info-bg-subtle); color: var(--bs-info-text-emphasis); }
+.text-bg-primary-subtle { background-color: var(--bs-primary-bg-subtle); color: var(--bs-primary-text-emphasis); }
+.text-bg-light-subtle, .text-bg-secondary-subtle { background-color: var(--bs-tertiary-bg); color: var(--bs-secondary-color); }
+
 .text-bg-primary { color: var(--sv-on-brand) !important; }
+
+/* Sonst ragen unsichtbare Beschriftungen in breiten Tabellen aus der Seite heraus */
+.table-responsive { position: relative; }
 
 /* Karten, Tabellen und Listen liegen auf der helleren Ebene */
 .card {
@@ -81,8 +127,8 @@
 .btn-outline-primary {
     --bs-btn-hover-color: var(--sv-on-brand);
     --bs-btn-active-color: var(--sv-on-brand);
-    --bs-btn-color: var(--sv-brand);
-    --bs-btn-border-color: var(--sv-brand);
+    --bs-btn-color: var(--bs-link-color);
+    --bs-btn-border-color: var(--bs-link-color);
     --bs-btn-hover-bg: var(--sv-brand);
     --bs-btn-hover-border-color: var(--sv-brand);
     --bs-btn-active-bg: var(--sv-brand);

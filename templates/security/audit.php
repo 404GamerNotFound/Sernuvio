@@ -27,7 +27,7 @@ $serverAmpel = \Sernuvio\Core\SecurityAudit::light($audit['server']);
 <div class="row g-3 mb-3">
     <?php foreach (['red', 'yellow', 'green'] as $licht): ?>
         <div class="col-4">
-            <div class="card h-100"><div class="card-body d-flex align-items-center gap-3">
+            <div class="card h-100"><div class="card-body d-flex flex-column flex-sm-row align-items-center text-center text-sm-start gap-2 gap-sm-3 px-2 px-sm-3">
                 <span class="sv-light sv-light-<?= $licht ?> bg-<?= $ampel[$licht] ?>" aria-hidden="true"></span>
                 <div>
                     <div class="h3 mb-0"><?= (int) $zaehler[$licht] ?></div>

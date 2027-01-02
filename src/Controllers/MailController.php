@@ -274,6 +274,9 @@ final class MailController
         $domain = $konto === null ? '' : $this->domainName($repo, (int) $konto['domain_id']);
         $this->erlaubt($domain);
         $this->attempt(static function () use ($konto, $domain): string {
+            if ($konto === null) {
+                throw new RuntimeException(t('mail.not_found'));
+            }
             $adresse = $konto['local_part'] . '@' . $domain;
             MailManager::fetch($adresse, Input::text('server'), Input::text('user'), Input::raw('password'), (int) $konto['quota_mb']);
             AuditLog::record('mail_account_changed', $adresse, t('mail_fetch.title'));

@@ -75,7 +75,7 @@
                         <td class="text-end">
                             <div class="d-inline-flex gap-1">
                                 <a class="btn btn-sm sv-chip d-inline-flex align-items-center gap-1"
-                                   href="/plans/<?= $pid ?>">
+                                   href="/plans/<?= $pid ?>" aria-label="<?= e(t('common.edit') . ': ' . $plan['name']) ?>">
                                     <?= icon('edit') ?>
                                     <span class="d-none d-xl-inline"><?= e(t('common.edit')) ?></span>
                                 </a>

@@ -51,7 +51,7 @@ foreach ($server['relationships']['allocations']['data'] ?? [] as $allocation) {
         </div>
         <div class="card-body">
             <?php if (!empty($data['socket_ready'])): ?>
-                <pre class="bg-body-tertiary border rounded p-3 mb-2 small text-body" style="height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;" aria-label="<?= e(t('games.console_output')) ?>" tabindex="0" data-game-output></pre>
+                <pre class="bg-body-tertiary border rounded p-3 mb-2 small text-body" style="height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;" role="log" aria-label="<?= e(t('games.console_output')) ?>" tabindex="0" data-game-output></pre>
                 <div class="small text-secondary mb-3" data-game-socket-message role="status"><?= e(t('games.console_ready')) ?></div>
             <?php endif; ?>
             <form method="post" action="<?= e($base) ?>/command" data-game-command>

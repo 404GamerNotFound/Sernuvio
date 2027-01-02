@@ -70,7 +70,7 @@ $groesse = static function (int $bytes): string {
                        href="<?= e($base) ?>?file=<?= e($datei['key']) ?>">
                         <?= e(t('logs.file_' . $datei['key'])) ?>
                         <?php if ($datei['exists']): ?>
-                            <span class="small opacity-75">· <?= e($groesse($datei['size'])) ?></span>
+                            <span class="small">· <?= e($groesse($datei['size'])) ?></span>
                         <?php endif; ?>
                     </a>
                 </li>
@@ -100,7 +100,7 @@ $groesse = static function (int $bytes): string {
     </div>
 
     <div class="card-body p-0">
-        <pre class="sv-log mb-0" id="sv-log-out"
+        <pre class="sv-log mb-0" id="sv-log-out" tabindex="0"
              data-sv-log="<?= e($base) ?>/tail?file=<?= e($current) ?>"
              data-sv-log-poll="<?= (int) $poll ?>"
              data-sv-log-max="<?= (int) $maxLines ?>"
