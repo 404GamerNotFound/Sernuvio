@@ -2517,6 +2517,7 @@ else
                 # shellcheck source=deploy/panel-ipv6.sh
                 . "$PROJEKT/deploy/panel-ipv6.sh"
                 panel_ipv6_tls "$ZIEL" && ok "The panel now also uses TLS over IPv6 (backup: $(basename "$ZIEL").vor-ipv6-tls)" "Die Oberfläche läuft jetzt auch über IPv6 mit TLS (Sicherung: $(basename "$ZIEL").vor-ipv6-tls)"
+                panel_http_host "$ZIEL" && ok "The panel now knows its port behind nginx (backup: $(basename "$ZIEL").vor-http-host)" "Die Oberfläche kennt hinter nginx jetzt ihren Port (Sicherung: $(basename "$ZIEL").vor-http-host)"
             else
                 if [ "$PANEL_TLS" -eq 1 ]; then
                     TLS_ZEILEN="    ssl_certificate $PANEL_CERT;
@@ -2575,6 +2576,8 @@ $TLS_ZEILEN
         fastcgi_pass unix:$FPM_SOCKET;
         fastcgi_split_path_info ^(.+\.php)(/.*)\$;
         include fastcgi_params;
+        # Mit Port; neuere nginx-Pakete lassen ihn sonst weg
+        fastcgi_param HTTP_HOST \$http_host;
         fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
         fastcgi_param DOCUMENT_ROOT \$document_root;
         fastcgi_read_timeout 120;

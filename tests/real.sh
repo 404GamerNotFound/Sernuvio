@@ -77,20 +77,21 @@ if [ "$rolle" = update ]; then
     warte 10 "seite a.test | grep -q a.test"
     hat "Webseite in $alte" "a.test" "$(seite a.test)"
     echo "Status: $(panel site a.test status)"; ls -la "$p/storage/vhosts" /etc/nginx/sites-enabled /etc/apache2/sites-enabled 2>&1 /etc/nginx/conf.d
-    # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ
-    install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
     echo "== Update"
     # Erst das eigene Paket der alten Version: So kommt ein Panel in der Wirklichkeit dorthin, und nur dann gibt es deren Dateiliste
     u="$(bash "$ueber/alt.run" --migrate 2>&1)" && ok "Paket von $alte eingespielt" || nein "Paket von $alte" "$u"
     [ -n "$(find /var/lib/sernuvio-rollouts -name files -type f)" ] && ok "Dateiliste von $alte da" || nein "Dateiliste fehlt"
+    # DKIM-Schlüssel, wie ihn die alte Fassung hinterließ. Erst jetzt: Der Abgleich räumt Schlüssel unbekannter Domains weg
+    install -d -m 0750 /etc/opendkim/keys/a.test; install -m 0600 /dev/null /etc/opendkim/keys/a.test/sernuvio.private
     u="$(bash "$ueber/neu.run" --migrate 2>&1)"; code=$?
+    dkim="$(stat -c %U /etc/opendkim/keys/a.test/sernuvio.private)"
     [ $code = 0 ] && ok "Updatepaket eingespielt" || nein "Update ($code)" "$u"
     install -d -o root "$p/tests"; cp "$hier/tests/real.php" "$p/tests/"
     gleich "Keine offene Migration" 0 "$(cd "$p" && runuser -u sernuvio -- php bin/migrate.php --status 2>&1 | grep -c '\.sql')"
     rm -f "$k"; anmelden "$kw"
     hat "Alte Webseite läuft weiter" "a.test" "$(seite a.test)"
     [ -x /usr/local/bin/sernuvio-sendmail ] && [ -x /usr/local/sbin/sernuvio-mail-guard ] && runuser -u sernuvio -- sudo -n /usr/local/sbin/sernuvio-usage | grep -q . && ok "Neue Helfer da" || nein "Neue Helfer fehlen"
-    gleich "OpenDKIM darf den Schlüssel lesen" opendkim "$(stat -c %U /etc/opendkim/keys/a.test/sernuvio.private)"
+    gleich "OpenDKIM darf den Schlüssel lesen" opendkim "$dkim"
     for s in / /websites "/websites/$(panel site a.test id)" /mail /mail/queue /mail/log /users /import/plesk /settings/options /settings/system; do
         gleich "Seite $s" 200 "$(curl -ks -b "$k" -o /dev/null -w '%{http_code}' "https://127.0.0.1:8443$s")"
     done

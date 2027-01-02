@@ -279,6 +279,9 @@ for vhost in /etc/nginx/sites-available/sernuvio.conf /etc/nginx/conf.d/sernuvio
     if panel_ipv6_tls "$vhost"; then
         if nginx -t >/dev/null 2>&1; then "$systemctl_path" reload nginx || true; else cp -p "$vhost.vor-ipv6-tls" "$vhost"; fi
     fi
+    if panel_http_host "$vhost"; then
+        if nginx -t >/dev/null 2>&1; then "$systemctl_path" reload nginx || true; else cp -p "$vhost.vor-http-host" "$vhost"; fi
+    fi
 done
 . "$work/release/deploy/nginx-single.sh"
 nginx_einer || printf '%s\n' "$(txt 'Note: nginx is running twice and could not be restarted: systemctl restart nginx' 'Hinweis: nginx läuft doppelt und ließ sich nicht neu starten: systemctl restart nginx')" >&2

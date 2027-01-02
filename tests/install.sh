@@ -26,6 +26,13 @@ hat 'Firewall: Port der Oberfläche, auch wenn er gerade nicht lauscht' '8443/tc
 hat 'Firewall: Apache' '8444/tcp' "$(echo 'Listen 8444' > "$T/web/a.conf"; fw 8444)"
 hat_nicht 'Firewall: kein Port, den niemand benutzt' '844/tcp' "$(fw 844)"
 
+# Der vHost gibt PHP den Namen mit Port, auch ein bestehender
+printf 'server {\n    location ~ x {\n        include fastcgi_params;\n        fastcgi_read_timeout 120;\n    }\n}\n' > "$T/web/h.conf"
+( . "$PROJEKT/deploy/panel-ipv6.sh"; panel_http_host "$T/web/h.conf"; panel_http_host "$T/web/h.conf" && echo zweimal >> "$T/web/h.conf" )
+hat 'vHost: Name mit Port nachgetragen' '        fastcgi_param HTTP_HOST $http_host;' "$(cat "$T/web/h.conf")"
+hat_nicht 'vHost: nur einmal' zweimal "$(cat "$T/web/h.conf")"
+hat 'vHost: neue Server' 'fastcgi_param HTTP_HOST \$http_host;' "$(cat "$PROJEKT/install.sh")"
+
 mkdir "$T/bin"
 # crond gibt es auf Debian nicht: systemctl endet dann mit 1
 cat > "$T/bin/systemctl" <<'S'

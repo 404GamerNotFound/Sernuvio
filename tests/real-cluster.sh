@@ -51,6 +51,7 @@ echo "== Code anlegen"
 a="$(form /servers/add /servers/add "name=Zweiter" "endpoint=$h")"
 code="$(grep -o -- '--join=[A-Za-z0-9_-]*' <<<"$a" | head -n 1 | cut -d= -f2)"
 [ -n "$code" ] && ok "Befehl mit Code" || { nein "kein Code" "$(meldung "$a"; docker exec haupt journalctl -n 30 --no-pager)"; exit 1; }
+hat "der Code nennt Adresse und Port" "$url" "$(php -r 'echo json_decode(base64_decode(strtr($argv[1], "-_", "+/")), true)["u"];' "$code")"
 hat "privates Netz auf dem Hauptserver" '10.213.78.1' "$(in_ haupt 'ip -4 addr show wg-sernuvio')"
 [ "$(in_ haupt 'ufw status' | grep -c '51872/udp')" -gt 0 ] && ok "Firewall lässt das VPN herein" || nein "Firewall" "$(in_ haupt 'ufw status verbose')"
 
