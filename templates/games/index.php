@@ -53,20 +53,29 @@ $liste = $inventory ?? $servers;
             <?php foreach ($liste as $server): ?>
                 <?php
                 $local = $inventory === null ? $server : ($known[$server['internal_id'] ?? 0] ?? []);
-                $tag = $inventory === null ? 'div' : 'a';
+                $offen = $inventory !== null;
+                $ziel = $offen ? '/games/' . $server['identifier'] : '';
                 $zeile = implode(' · ', array_filter([(string) ($local['egg_name'] ?? ''), (string) ($admin ? ($server['node'] ?? '') : ($server['address'] ?? ''))]));
                 ?>
-                <<?= $tag ?> class="list-group-item d-flex align-items-center gap-3 py-3<?= $tag === 'a' ? ' list-group-item-action' : '' ?>"<?= $tag === 'a' ? ' href="/games/' . e($server['identifier']) . '"' : '' ?>>
+                <div class="list-group-item d-flex align-items-center gap-3 py-3 position-relative<?= $offen ? ' list-group-item-action' : '' ?>">
                     <span class="min-w-0 flex-grow-1">
-                        <span class="fw-medium d-block text-truncate"><?= e($server['name']) ?></span>
+                        <?php if ($offen): ?>
+                            <a class="fw-medium d-block text-truncate text-body text-decoration-none stretched-link" href="<?= e($ziel) ?>"><?= e($server['name']) ?></a>
+                        <?php else: ?>
+                            <span class="fw-medium d-block text-truncate"><?= e($server['name']) ?></span>
+                        <?php endif; ?>
                         <span class="small text-secondary d-block text-break"><?= e($zeile) ?></span>
                     </span>
                     <span class="small text-secondary text-end d-none d-sm-block" title="<?= e(t('games.limits')) ?>">
                         <?= e(bytes_text((int) ($server['limits']['memory'] ?? $local['memory_mb'] ?? 0) * 1048576)) ?> RAM<br>
                         <?= e(bytes_text((int) ($server['limits']['disk'] ?? $local['disk_mb'] ?? 0) * 1048576)) ?> · <?= (int) ($server['limits']['cpu'] ?? $local['cpu_percent'] ?? 0) ?> % CPU
                     </span>
-                    <?php if ($tag === 'a'): ?><?= icon('chevron', 'text-secondary flex-shrink-0') ?><?php endif; ?>
-                </<?= $tag ?>>
+                    <?php if ($offen): ?>
+                        <?php // Liegt über dem Verweis der ganzen Zeile ?>
+                        <a class="btn btn-sm sv-chip position-relative z-2 flex-shrink-0" href="<?= e($ziel) ?>?tab=settings" title="<?= e(t('games.configuration')) ?>" aria-label="<?= e(t('games.configuration') . ': ' . $server['name']) ?>"><?= icon('settings') ?></a>
+                        <?= icon('chevron', 'text-secondary flex-shrink-0') ?>
+                    <?php endif; ?>
+                </div>
             <?php endforeach; ?>
         </div>
     <?php endif; ?>
@@ -84,4 +93,19 @@ $liste = $inventory ?? $servers;
             <?php endforeach; ?>
         </dl>
     </section>
+<?php endif; ?>
+
+<?php if ($admin): ?>
+<section class="card mb-4">
+    <div class="card-header bg-transparent"><h2 class="h5 mb-0"><?= e(t('games.setup_links')) ?></h2></div>
+    <div class="list-group list-group-flush">
+        <?php foreach (['/games/connection' => ['link', 'games.connection', 'games.connection_hint'], '/games/eggs' => ['package', 'nav.eggs', 'games.eggs_hint']] as $url => [$symbol, $titel, $hinweis]): ?>
+            <a class="list-group-item list-group-item-action d-flex align-items-center gap-3 py-3" href="<?= e($url) ?>">
+                <?= icon($symbol, 'text-secondary flex-shrink-0') ?>
+                <span class="min-w-0 flex-grow-1"><span class="fw-medium d-block"><?= e(t($titel)) ?></span><span class="small text-secondary d-block"><?= e(t($hinweis)) ?></span></span>
+                <?= icon('chevron', 'text-secondary flex-shrink-0') ?>
+            </a>
+        <?php endforeach; ?>
+    </div>
+</section>
 <?php endif; ?>

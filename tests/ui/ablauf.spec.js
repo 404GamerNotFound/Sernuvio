@@ -190,7 +190,10 @@ test('Spieleserver: Betrieb und Technik sind getrennt', async ({ page }) => {
     await anmelden(page);
     await page.goto('/games');
     await expect(page.locator('input[type=password], form[action="/games/settings"]'), 'keine Schlüssel in der Serverliste').toHaveCount(0);
-    await page.locator('a.list-group-item').first().click();
+    await page.locator('.sv-main a[href$="?tab=settings"]').first().click();
+    await expect(page.locator('#game-settings-name'), 'das Zahnrad führt direkt in die Konfiguration').toBeVisible();
+    await page.goto('/games');
+    await page.locator('.sv-main a.stretched-link').first().click();
     await expect(page.locator('.nav-tabs .nav-link.active')).toHaveText('Konsole');
     await page.locator('.nav-tabs').getByText('Konfiguration').click();
     await expect(page.locator('.nav-pills .nav-link.active')).toHaveText('Einstellungen');
@@ -201,7 +204,7 @@ test('Spieleserver: Betrieb und Technik sind getrennt', async ({ page }) => {
     await page.locator('[data-game] a').first().click();
     await expect(page.locator('form[action="/games/create"]')).toBeVisible();
     await page.goto('/games');
-    await page.locator('.sv-area-tabs').getByText('Verbindung').click();
+    await page.locator('.sv-main a.list-group-item[href="/games/connection"]').click();
     await expect(page.locator('#base_url')).toBeVisible();
 });
 

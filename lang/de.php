@@ -6377,4 +6377,7 @@ return [
     'games.configuration' => 'Konfiguration',
     'games.choose_intro' => 'Welches Spiel soll laufen?',
     'games.choose_filter' => 'Spiel suchen',
+    'games.setup_links' => 'Einrichtung',
+    'games.connection_hint' => 'Pterodactyl-Panel, Schlüssel, Standort und Ports',
+    'games.eggs_hint' => 'Welche Spiele zur Auswahl stehen',
 ];

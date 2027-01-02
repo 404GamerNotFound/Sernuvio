@@ -6179,4 +6179,7 @@ return [
     'games.configuration' => 'Configuration',
     'games.choose_intro' => 'Quel jeu voulez-vous lancer ?',
     'games.choose_filter' => 'Rechercher un jeu',
+    'games.setup_links' => 'Configuration',
+    'games.connection_hint' => 'Panneau Pterodactyl, clés, emplacement et ports',
+    'games.eggs_hint' => 'Les jeux proposés',
 ];

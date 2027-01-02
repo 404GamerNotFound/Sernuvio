@@ -2146,7 +2146,7 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
 
 **Betrieb und Technik sind getrennt** (Wunsch des Betreibers, 02.01.2027): `/games` zeigt nur Server und den Knopf zum Anlegen (`/games/new` wählt erst das Spiel). Verbindung, Schlüssel, Standort und Einrichtung stehen auf
 `/games/connection`, Eggs daneben; beide tragen in `MainNav` `setup` und stehen in der Reiterleiste abgesetzt rechts. Beim einzelnen Server liegen Einstellungen, Startparameter und Netzwerk unter „Konfiguration“
-(`GameOperationController::CONFIG`). Ohne Anbindung und ohne Server führt `/games` Administratoren zur Verbindung. Nichts davon wieder mischen.
+(`GameOperationController::CONFIG`). Ohne Anbindung und ohne Server führt `/games` Administratoren zur Verbindung. Verlinkt wird dorthin trotzdem: Karte „Einrichtung“ unter der Liste, Zahnrad je Server. Nichts davon wieder mischen.
 
 ## Spieleserver mit einem Klick
 
