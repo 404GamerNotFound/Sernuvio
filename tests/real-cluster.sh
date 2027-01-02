@@ -15,7 +15,7 @@ warte() { local i; for ((i = 0; i < $1; i++)); do eval "$2" >/dev/null 2>&1 && r
 in_() { local s="$1"; shift; docker exec -e SERNUVIO_LANG=de "$s" bash -c "$*" 2>&1; }
 
 docker network create verbund >/dev/null
-for s in haupt zweit; do
+for s in haupt zweit browser; do
     docker run -d --name $s --network verbund --hostname $s --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec -v "$hier:/quelle:ro" debian-server >/dev/null
 done
 sleep 5
@@ -30,7 +30,9 @@ echo "== Hauptserver einrichten"
 docker exec -e SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" haupt bash -c "cd $p && bash ./install.sh --yes --webserver=nginx --server-name=haupt.sernuvio.test --mysql-local --admin-email=admin@sernuvio.test --admin-name=Test --without-dns --without-mail --without-webmail --without-analytics --without-usage-report" > /tmp/haupt.log 2>&1 \
     && ok "install.sh auf dem Hauptserver" || { nein "install.sh auf dem Hauptserver" "$(cat /tmp/haupt.log)"; exit 1; }
 
-k="$(mktemp)"; url="https://$h:8443"
+# Aufgerufen wird das Panel von einem dritten Rechner im selben Netz, also durch die Firewall hindurch
+curl() { docker exec browser curl "$@"; }
+k=/root/cookies; url="https://$h:8443"
 seite() { curl -ks --max-time 60 -b "$k" -c "$k" "$url$1"; }
 form() { # Seite mit dem Formular, Ziel, Felder …
     local csrf a f; csrf="$(seite "$1" | grep -o 'name="_token" value="[^"]*"' | head -n 1 | cut -d'"' -f4)"; local ziel="$2"; shift 2
@@ -39,7 +41,7 @@ form() { # Seite mit dem Formular, Ziel, Felder …
 }
 meldung() { sed -n 's/.*class="alert[^>]*>//p' <<<"$1" | sed 's/<[^>]*>//g'; }
 form /login /login email=admin@sernuvio.test "password=$kw" >/dev/null
-hat "Angemeldet" '/servers' "$(seite /)"
+a="$(seite /)"; case "$a" in *'href="/servers"'*) ok "Angemeldet" ;; *) nein "Angemeldet" "$(curl -ksv --max-time 10 "$url/login" 2>&1 | grep '^[*<]'; in_ haupt 'ufw status numbered; ss -Hltn; ls /etc/nginx/sites-enabled; tail -n 5 /var/log/nginx/error.log'; tail -n 30 /tmp/haupt.log)"; exit 1 ;; esac
 
 echo "== Code anlegen"
 a="$(form /servers/add /servers/add "name=Zweiter" "endpoint=$h")"

@@ -107,6 +107,8 @@ $warte = $fertig = 0;
 while (true) {
     $c = @stream_socket_accept($s, 60);
     if (!$c) { continue; }
+    // Bricht der andere beim falschen Zertifikat ab, wartet PHP unter Linux sonst eine Minute auf ihn
+    stream_set_timeout($c, 2);
     $kopf = ''; while (($z = fgets($c)) !== false && trim($z) !== '') { $kopf .= $z; }
     if (!preg_match('/Content-Length: (\d+)/i', $kopf, $m)) { fclose($c); continue; }
     $roh = ''; while (strlen($roh) < (int) $m[1] && ($z = fread($c, 8192)) !== false && $z !== '') { $roh .= $z; }

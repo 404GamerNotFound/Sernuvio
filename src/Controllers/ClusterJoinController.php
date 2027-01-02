@@ -141,7 +141,6 @@ final class ClusterJoinController
     /** Der neue Server meldet sich. Ohne Sitzung; er weist sich mit dem Code aus. */
     public function receive(): void
     {
-        $sprache = substr((string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''), 0, 2);
         $roh = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && Security::isHttps() ? file_get_contents('php://input', false, null, 0, 16385) : false;
         $nachricht = is_string($roh) && strlen($roh) <= 16384 ? json_decode($roh, true, 6) : null;
         if (!is_array($nachricht)) {
