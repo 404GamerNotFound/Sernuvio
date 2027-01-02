@@ -989,6 +989,9 @@ details[open] > .sv-row .sv-row-arrow {
 /* Reiter eines Bereichs über dem Inhalt */
 .sv-area-tabs { flex-wrap: nowrap; overflow-x: auto; border-bottom: 1px solid var(--bs-border-color); scrollbar-width: thin; }
 .sv-area-tabs .nav-link { white-space: nowrap; color: var(--bs-secondary-color); }
+/* Auswahlfelder mit langen Einträgen ragen sonst auf dem Handy aus der Karte */
+.form-select.w-auto { max-width: 100%; }
+
 /* Ab hier Einrichtung statt Betrieb */
 .sv-area-tabs .sv-area-tabs-setup { margin-left: auto; }
 .sv-area-tabs .nav-link:hover { color: var(--bs-body-color); }

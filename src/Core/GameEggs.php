@@ -466,7 +466,8 @@ final class GameEggs
     /** @param array<array-key, mixed> $daten */
     private static function write(string $datei, array $daten): void
     {
-        $neu = $datei . '.neu';
+        // Eigener Name je Aufruf: Zwei Seiten zugleich nähmen sich die Datei sonst gegenseitig weg
+        $neu = $datei . '.' . bin2hex(random_bytes(4)) . '.neu';
         if (file_put_contents($neu, json_encode($daten, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX) === false
             || !chmod($neu, 0600) || !rename($neu, $datei)) {
             throw new RuntimeException(t('msg.auftrag_konnte_nicht_geschrieben_werden', ['v1' => $datei]));
