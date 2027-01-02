@@ -33,15 +33,19 @@ docker exec -e SERNUVIO_SETUP_ADMIN_PASSWORD="$kw" haupt bash -c "cd $p && bash 
 # Aufgerufen wird das Panel von einem dritten Rechner im selben Netz, also durch die Firewall hindurch
 curl() { docker exec browser curl "$@"; }
 k=/root/cookies; url="https://$h:8443"
-seite() { curl -ks --max-time 60 -b "$k" -c "$k" "$url$1"; }
+seite() { curl -ks --connect-timeout 10 --max-time 60 -b "$k" -c "$k" "$url$1"; }
 form() { # Seite mit dem Formular, Ziel, Felder …
     local csrf a f; csrf="$(seite "$1" | grep -o 'name="_token" value="[^"]*"' | head -n 1 | cut -d'"' -f4)"; local ziel="$2"; shift 2
     a=(--data-urlencode "_token=$csrf"); for f in "$@"; do a+=(--data-urlencode "$f"); done
-    curl -ks --max-time 300 -L -b "$k" -c "$k" "${a[@]}" "$url$ziel"
+    curl -ks --connect-timeout 10 --max-time 300 -L -b "$k" -c "$k" "${a[@]}" "$url$ziel"
 }
 meldung() { sed -n 's/.*class="alert[^>]*>//p' <<<"$1" | sed 's/<[^>]*>//g'; }
 form /login /login email=admin@sernuvio.test "password=$kw" >/dev/null
-a="$(seite /)"; case "$a" in *'href="/servers"'*) ok "Angemeldet" ;; *) nein "Angemeldet" "$(curl -ksv --max-time 10 "$url/login" 2>&1 | grep '^[*<]'; in_ haupt 'ufw status numbered; ss -Hltn; ls /etc/nginx/sites-enabled; tail -n 5 /var/log/nginx/error.log'; tail -n 30 /tmp/haupt.log)"; exit 1 ;; esac
+a="$(seite /)"; case "$a" in *'href="/servers"'*) ok "Angemeldet" ;; *)
+    nein "Angemeldet" "$(meldung "$a")"
+    curl -ksv --max-time 10 "$url/login" 2>&1 | grep '^[*<]' | head -n 30
+    in_ haupt 'ufw status verbose; iptables -vnL | grep -v " 0     0 \|^$" | head -n 60; curl -ks --max-time 10 -o /dev/null -w "von innen %{http_code}\n" https://127.0.0.1:8443/login; journalctl -k -n 10 --no-pager'
+    grep -i 'firewall\|open:\|ufw' /tmp/haupt.log; exit 1 ;; esac
 
 echo "== Code anlegen"
 a="$(form /servers/add /servers/add "name=Zweiter" "endpoint=$h")"
