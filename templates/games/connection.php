@@ -18,6 +18,9 @@ $neu = $setup['mode'] === \Sernuvio\Core\GameSetup::NEW;
     <div class="alert alert-warning" role="alert"><?= e(t('games.panel_unreachable', ['error' => $error])) ?></div>
 <?php endif; ?>
 
+<?php if (!$settings['enabled']): ?>
+    <p class="d-flex gap-2"><?= icon('info', 'text-secondary flex-shrink-0 mt-1') ?><span><?= e(t('steam.hub')) ?> <a href="/steam"><?= e(t('steam.title')) ?></a></span></p>
+<?php endif; ?>
 <?= \Sernuvio\Core\View::partial('games/setup', $setup) ?>
 
 <?php if ($neu): ?><details class="mb-4"><summary class="mb-3"><?= e(t('games.setup_existing')) ?></summary><?php endif; ?>

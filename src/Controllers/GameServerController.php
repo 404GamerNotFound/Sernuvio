@@ -17,8 +17,10 @@ use Sernuvio\Core\Input;
 use Sernuvio\Core\Response;
 use Sernuvio\Core\SetupServer;
 use Sernuvio\Core\UpdateManager;
+use Sernuvio\Core\SteamManager;
 use Sernuvio\Core\View;
 use Sernuvio\Repositories\GameServerRepository;
+use Sernuvio\Repositories\SteamRepository;
 
 final class GameServerController
 {
@@ -78,6 +80,7 @@ final class GameServerController
             'error' => $error,
             'admin' => $admin,
             'canCreate' => $canCreate,
+            'steam' => $admin ? ['ready' => SteamManager::ready(), 'servers' => (new SteamRepository())->all(), 'states' => SteamManager::lastStates()] : null,
             'quota' => $admin ? [] : GameQuota::state($user),
             'pending' => !$admin && $repo->pending((int) $user['id']) !== null,
         ]);

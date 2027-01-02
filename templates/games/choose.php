@@ -9,6 +9,13 @@ foreach ($eggs as $egg) {
     <h1 class="h4 mb-1"><?= e(t('games.create_heading')) ?></h1>
     <p class="text-secondary mb-0"><?= e(t('games.choose_intro')) ?></p>
 </div>
+<?php if ($admin): ?>
+    <a class="sv-steam-game h-auto d-flex align-items-center gap-3 mb-4" href="/steam">
+        <?= icon('play', 'text-secondary flex-shrink-0') ?>
+        <span class="min-w-0 flex-grow-1"><span class="fw-medium d-block"><?= e(t('steam.title')) ?></span><span class="small text-secondary d-block"><?= e(t('steam.hub')) ?></span></span>
+        <?= icon('chevron', 'text-secondary flex-shrink-0') ?>
+    </a>
+<?php endif; ?>
 <?php if ($eggs === []): ?>
     <div class="alert alert-info"><?= e(t('games.no_eggs')) ?><?php if ($admin): ?> <a class="alert-link" href="/games/eggs"><?= e(t('eggs.manage')) ?></a><?php endif; ?></div>
 <?php else: ?>

@@ -200,6 +200,8 @@ test('Spieleserver: Betrieb und Technik sind getrennt', async ({ page }) => {
     await page.locator('.nav-pills').getByText('Netzwerk').click();
     await expect(page.locator('form[action$="/network"]').first()).toBeVisible();
     await page.goto('/games');
+    await expect(page.locator('.sv-area-tabs').getByText('SteamCMD')).toBeVisible();
+    await expect(page.locator('#steam a[href="/steam"]'), 'SteamCMD steht auf der Seite').toBeVisible();
     await page.getByRole('link', { name: 'Spieleserver anlegen' }).click();
     await page.locator('[data-game] a').first().click();
     await expect(page.locator('form[action="/games/create"]')).toBeVisible();

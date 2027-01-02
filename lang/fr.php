@@ -5343,7 +5343,7 @@ return [
     'update.action_eggs' => 'Eggs importés ou supprimés',
     'audit.action.eggs_imported' => 'Importer des eggs',
     'audit.action.eggs_deleted' => 'Supprimer des eggs',
-    'nav.steam' => 'Steam',
+    'nav.steam' => 'SteamCMD',
     'nav.customers' => 'Mes clients',
     'steam.title' => 'Serveurs de jeux Steam',
     'steam.hub' => 'Installer des jeux avec SteamCMD, sans Pterodactyl.',
@@ -6182,4 +6182,5 @@ return [
     'games.setup_links' => 'Configuration',
     'games.connection_hint' => 'Panneau Pterodactyl, clés, emplacement et ports',
     'games.eggs_hint' => 'Les jeux proposés',
+    'steam.open' => 'Tous les serveurs Steam',
 ];

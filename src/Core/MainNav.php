@@ -133,7 +133,8 @@ final class MainNav
             : ($konto !== null && ($darf('games') || (new GameServerRepository())->hasOwned((int) $konto['id'])))) {
             $seiten[] = $seite('games', '/games', 'nav.games', 'stack');
         }
-        $steam = $admin && SteamManager::ready();
+        // Neben Pterodactyl immer sichtbar: Dort wird SteamCMD auch eingerichtet
+        $steam = $admin && ($spiele || SteamManager::ready());
         if ($steam) {
             $seiten[] = $seite('games', '/steam', 'nav.steam', 'play');
         }

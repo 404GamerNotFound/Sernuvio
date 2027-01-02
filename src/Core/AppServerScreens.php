@@ -509,6 +509,7 @@ trait AppServerScreens
             ($d['pending'] ?? false) ? self::section('', [self::text(t('games.provision_pending'), 'warn'),
                 self::button(self::act(t('games.provision_retry'), '/games/retry'))]) : null,
             ($d['canCreate'] ?? false) && !($d['pending'] ?? false) && $spiele !== [] ? self::section('', [self::link(t('games.create_heading'), '/games/new', 'add')]) : null,
+            $admin ? self::section('', [self::link(t('steam.title'), '/steam', 'game', t('steam.hub'))]) : null,
             $admin && $spiele !== [] ? self::section('', [self::link(t('nav.eggs'), '/games/eggs', 'package', t('eggs.count', ['count' => (string) count($spiele)]))]) : null,
         ]);
     }

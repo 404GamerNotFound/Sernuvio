@@ -9,6 +9,7 @@
  * @var ?string $error
  * @var bool $admin @var bool $canCreate @var bool $pending
  * @var array<string, array{used: int, limit: int}> $quota
+ * @var ?array{ready: bool, servers: list<array<string, mixed>>, states: array<int, string>} $steam nur für Administratoren
  */
 $bereit = $settings['enabled'] && $settings['key_set'];
 $fits = \Sernuvio\Core\GameQuota::form($quota, $admin)['fits'];
@@ -80,6 +81,8 @@ $liste = $inventory ?? $servers;
         </div>
     <?php endif; ?>
 </section>
+
+<?php if ($steam !== null): ?><?= \Sernuvio\Core\View::partial('games/steam', $steam) ?><?php endif; ?>
 
 <?php if (!$admin): ?>
     <section class="card mb-4">
