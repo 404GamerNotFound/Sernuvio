@@ -44,6 +44,11 @@ return [
     'Core/Dnssec.php' => ['state' => "return \$hier === [] ? 'off' : 'ok';"],
     'Core/DnsSecondary.php' => ['check' => "return array_map(static fn (array \$e): array => \$e + ['state' => 'ok'], self::all());"],
     'Core/ClusterOverview.php' => ['servers' => 'return \demo_servers();'],
+    'Core/ClusterJoin.php' => [
+        'shownPin' => "return 'sha256//' . str_repeat('A', 43) . '=';",
+        'check' => "return [['step' => 'vpn', 'state' => 'ok', 'text' => t('cluster_join.vpn_ok', ['address' => '10.80.0.' . (\$id + 1)])], ['step' => 'panel', 'state' => 'ok', 'text' => t('cluster_join.panel_ok')],
+            ['step' => 'orders', 'state' => 'ok', 'text' => t('cluster_join.orders_ok', ['version' => Version::NUMBER])], ['step' => 'sync', 'state' => 'ok', 'text' => t('cluster_join.sync_ok')]];",
+    ],
     'Core/Analytics.php' => ['available' => 'return true;', 'ssoAvailable' => 'return true;'],
     'Core/GitManager.php' => ['behind' => 'return 0;'],
 ];

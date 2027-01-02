@@ -195,7 +195,7 @@ final class DemoBuild
             is_dir(dirname($this->stage . $path)) || mkdir(dirname($this->stage . $path), 0755, true);
             file_put_contents($this->stage . $path, $content);
         }
-        foreach (['composer', 'docker', 'firewall', 'ftp', 'mail', 'node', 'phpapp', 'protect', 'python', 'site-isolation', 'sitetool', 'steam', 'terminal', 'vm', 'vpn', 'ssh', 'serverbackup',
+        foreach (['cluster', 'composer', 'docker', 'firewall', 'ftp', 'mail', 'node', 'phpapp', 'protect', 'python', 'site-isolation', 'sitetool', 'steam', 'terminal', 'vm', 'vpn', 'ssh', 'serverbackup',
             'apply', 'cert', 'php', 'update', 'discover', 'fpm-pool'] as $name) {
             $this->program('/usr/local/sbin/sernuvio-' . $name);
         }

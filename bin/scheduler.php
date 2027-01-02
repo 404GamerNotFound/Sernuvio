@@ -230,6 +230,7 @@ if (MonitorManager::isEnabled() && !$dryRun) {
             \Sernuvio\Core\AuditLog::prune($tage);
             (new \Sernuvio\Repositories\TerminalRepository())->forget($tage);
             (new InvoiceRepository())->pruneEvents();
+            (new \Sernuvio\Repositories\ClusterJoinRepository())->prune(time() - 86400);
         }
     } catch (Throwable $fehler) {
         fwrite(STDERR, 'Leistungsanzeige: ' . $fehler->getMessage() . "\n");

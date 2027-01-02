@@ -273,3 +273,28 @@ for (const rolle of ['admin', 'kunde']) {
         expect(bericht(funde).join('\n')).toBe('');
     });
 }
+
+test('Server hinzufügen, umbenennen, Entfernen nur mit Namen', async ({ page }) => {
+    await anmelden(page);
+    await page.goto('/servers');
+    await page.locator('a[href="/servers/add"]').click();
+    await page.locator('#join-name').fill('Serverprobe');
+    await page.locator('#join-endpoint').fill('panel.example');
+    await page.locator('form[action="/servers/add"] button').click();
+    const karte = page.locator('section', { hasText: 'Serverprobe' });
+    await expect(karte.locator('pre')).toContainText('--join=');
+    await expect(page.locator('#join-name'), 'beim Warten lädt die Seite neu, deshalb kein Formular').toHaveCount(0);
+    await karte.locator('form[action$="/cancel"] button').click();
+    await expect(page.locator('section', { hasText: 'Serverprobe' })).toHaveCount(0);
+    await page.goto('/servers/2/connection');
+    await page.locator('#server-name').fill('Hosting 3b');
+    await page.locator('#server-name').press('Enter');
+    await erfolg(page);
+    await expect(page.locator('h1')).toHaveText('Hosting 3b');
+    if (await page.locator('#remove-name').count()) {
+        await page.locator('#remove-name').fill('falsch');
+        await page.locator('#remove-password').fill(KENNWORT);
+        await page.locator('#remove-password').press('Enter');
+        await fehler(page);
+    }
+});

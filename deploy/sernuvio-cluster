@@ -1,0 +1,794 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+
+/**
+ * Verbindet Server zu einem Verbund: privates Netz (WireGuard), Anmeldung, Datenaustausch, Hosting-Eintrag.
+ *
+ * Auf dem Hauptserver ruft ihn das Panel auf (JSON über stdin, keine Argumente, siehe sudo-Regel):
+ *   {"action":"status"} {"action":"prepare","nets":[…]} {"action":"add",…} {"action":"remove","address":"…"}
+ *   {"action":"public","address":"…","public_ip":"…"} {"action":"repair"}
+ * Auf einem Hosting-Server nimmt er vom Panel nur {"action":"leave"} an.
+ *
+ * Als root im Terminal:
+ *   sernuvio-cluster --join=CODE        diesen Server aufnehmen; der Code kommt aus dem Hauptpanel
+ *   sernuvio-cluster --repair[=ADRESSE] Verbindung neu aufbauen, auf Wunsch mit neuer Adresse des Hauptservers
+ *   sernuvio-cluster --leave | --status
+ *
+ * AUFBAU: ein Stern mit dem Hauptserver in der Mitte, eigene Schnittstelle wg-sernuvio. Ein VPN, das es schon gibt,
+ * wird nur gelesen (Adressbereiche) und nie geändert. Hosting-Server sehen einander nicht. Der private Schlüssel
+ * verlässt den Server nie.
+ */
+
+const DEV = 'wg-sernuvio';
+const MARK = 'sernuvio-cluster';
+const PORT = 51872;
+const SYNC_PORT = 2222;
+const MAX_NODES = 100;
+const SUBNETS = ['10.213.78.0/24', '172.29.214.0/24', '192.168.214.0/24', '10.87.214.0/24'];
+const STATE = '/etc/sernuvio/cluster-vpn.json';
+const KEY = '/etc/wireguard/wg-sernuvio.key';
+const CONF = '/etc/wireguard/wg-sernuvio.conf';
+const SERVICE = 'wg-quick@' . DEV;
+const LOGIN = '/etc/sernuvio/cluster-login.json';
+const HOSTING = '/etc/sernuvio/cluster-hosting.json';
+
+$basis = getenv('SERNUVIO_CLUSTER_TEST') ?: '';
+define('ROOT', function_exists('posix_geteuid') && posix_geteuid() === 0 ? '' : $basis);
+
+final class Problem extends RuntimeException
+{
+    public function __construct(public readonly string $kennung, string $detail = '')
+    {
+        parent::__construct($detail);
+    }
+}
+
+function txt(string $en, string $de): string
+{
+    return str_starts_with(getenv('SERNUVIO_LANG') ?: (string) @file_get_contents(ROOT . '/etc/sernuvio/language'), 'de') ? $de : $en;
+}
+
+/** @param list<string> $args @return array{0: int, 1: string} */
+function run(array $args, string $eingabe = '', bool $fehler = false): array
+{
+    foreach (ROOT !== '' ? [ROOT . '/bin/'] : ['/usr/local/sbin/', '/usr/sbin/', '/usr/bin/', '/sbin/', '/bin/'] as $ordner) {
+        if ($args[0][0] !== '/' && is_executable($ordner . $args[0])) {
+            $args[0] = $ordner . $args[0];
+        }
+    }
+    if ($args[0][0] !== '/') {
+        return [127, ''];
+    }
+    $prozess = @proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => $fehler ? ['redirect', 1] : ['file', '/dev/null', 'w']], $pipes, '/',
+        ['PATH' => (ROOT !== '' ? ROOT . '/bin:' : '') . '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root',
+            'DEBIAN_FRONTEND' => 'noninteractive', 'NEEDRESTART_MODE' => 'l']);
+    if (!is_resource($prozess)) {
+        return [127, ''];
+    }
+    @fwrite($pipes[0], $eingabe);
+    fclose($pipes[0]);
+    $ausgabe = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+
+    return [proc_close($prozess), $ausgabe];
+}
+
+function ok(string ...$args): bool
+{
+    return run(array_values($args))[0] === 0;
+}
+
+function put(string $datei, string $inhalt, int $rechte): void
+{
+    $neu = ROOT . $datei . '.neu';
+    @unlink($neu);
+    // Rechte vor dem Inhalt: der Schlüssel darf nie kurz lesbar sein
+    if (!@touch($neu) || !chmod($neu, $rechte) || @file_put_contents($neu, $inhalt) !== strlen($inhalt) || !rename($neu, ROOT . $datei)) {
+        @unlink($neu);
+        throw new Problem('write', $datei);
+    }
+}
+
+/** @return ?array{0: int, 1: int} erste und letzte Adresse */
+function range4(string $netz): ?array
+{
+    if (preg_match('#^(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,2}))?$#D', $netz, $m) !== 1 || ($ip = ip2long($m[1])) === false || (int) ($m[2] ?? 32) > 32) {
+        return null;
+    }
+    $groesse = 2 ** (32 - (int) ($m[2] ?? 32));
+    $erste = intdiv($ip, $groesse) * $groesse;
+
+    return [$erste, $erste + $groesse - 1];
+}
+
+function overlaps(string $a, string $b): bool
+{
+    [$x, $y] = [range4($a), range4($b)];
+
+    return $x !== null && $y !== null && $x[0] <= $y[1] && $y[0] <= $x[1];
+}
+
+/** Netze, in die dieser Server schon Wege hat, ohne das eigene. @return list<string> */
+function routes(): array
+{
+    preg_match_all('#^(?:\w+ )?(\d[\d.]+(?:/\d+)?)\b(.*)$#m', run(['ip', '-4', 'route', 'show', 'table', 'all'])[1], $m, PREG_SET_ORDER);
+
+    return array_values(array_unique(array_column(array_filter($m, static fn (array $z): bool => !str_contains($z[2], 'dev ' . DEV)), 1)));
+}
+
+function validKey(mixed $wert): bool
+{
+    return is_string($wert) && preg_match('~^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$~D', $wert) === 1;
+}
+
+function validSsh(mixed $wert): bool
+{
+    return is_string($wert) && preg_match('~^ssh-ed25519 [A-Za-z0-9+/]{68}$~D', $wert) === 1;
+}
+
+function validHost(mixed $wert): bool
+{
+    return is_string($wert) && strlen($wert) <= 253 && (filter_var($wert, FILTER_VALIDATE_IP) !== false
+        || preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/D', $wert) === 1);
+}
+
+function validOrigin(mixed $wert): bool
+{
+    return is_string($wert) && preg_match('~^https://(?:[a-z0-9.-]{1,253}|\[[a-f0-9:]+\])(?::[0-9]{1,5})?$~D', $wert) === 1;
+}
+
+/** Wie ClusterLogin::origin() es speichert: 443 steht nicht dabei. */
+function nodeOrigin(string $ip, int $port): string
+{
+    return 'https://' . $ip . ($port === 443 ? '' : ':' . $port);
+}
+
+function validPin(mixed $wert): bool
+{
+    return is_string($wert) && preg_match('~^sha256//[A-Za-z0-9+/]{43}=$~D', $wert) === 1;
+}
+
+/** Adresse aus dem Netz dieses Verbunds. */
+function inside(mixed $ip, string $netz): bool
+{
+    return is_string($ip) && !str_contains($ip, '/') && range4($ip) !== null && overlaps($ip, $netz);
+}
+
+/** @return array<string, mixed> leer, solange nichts eingerichtet ist */
+function state(): array
+{
+    if (!is_file(ROOT . STATE)) {
+        return [];
+    }
+    $daten = json_decode((string) file_get_contents(ROOT . STATE), true);
+    if (!is_array($daten) || !in_array($daten['role'] ?? '', ['hub', 'node'], true) || range4((string) ($daten['subnet'] ?? '')) === null) {
+        throw new Problem('state');
+    }
+
+    return $daten;
+}
+
+/** @param array<string, mixed> $stand */
+function save(array $stand): void
+{
+    put(STATE, json_encode($stand, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n", 0644);
+}
+
+/** WireGuard da? Sonst holen: nur das kleine Paket mit wg und wg-quick, es startet keinen Dienst neu. */
+function tools(): void
+{
+    if (!ok('wg', '--version')) {
+        if (ok('apt-get', '--version')) {
+            run(['apt-get', 'update', '-q', '-o', 'DPkg::Lock::Timeout=120']);
+            $text = run(['apt-get', 'install', '-y', '-q', '-o', 'DPkg::Lock::Timeout=300', '--no-install-recommends', 'wireguard-tools'], '', true)[1];
+        } else {
+            $text = run(['dnf', 'install', '-y', '-q', 'wireguard-tools'], '', true)[1];
+        }
+        ok('wg', '--version') || throw new Problem('no_tools', substr(trim($text), -400));
+    }
+    is_dir(ROOT . '/etc/wireguard') || mkdir(ROOT . '/etc/wireguard', 0700, true);
+    // Manche vServer (Container) haben kein WireGuard im Kernel. Besser jetzt als mitten in der Einrichtung
+    if (!ok('ip', 'link', 'show', 'dev', DEV)) {
+        $da = ok('ip', 'link', 'add', 'dev', DEV, 'type', 'wireguard');
+        ok('ip', 'link', 'del', 'dev', DEV);
+        $da || throw new Problem('no_kernel');
+    }
+}
+
+/** @return array{0: string, 1: string} privater und öffentlicher Schlüssel dieses Servers */
+function keys(): array
+{
+    if (!is_file(ROOT . KEY)) {
+        $neu = trim(run(['wg', 'genkey'])[1]);
+        validKey($neu) || throw new Problem('no_tools');
+        put(KEY, $neu . "\n", 0600);
+    }
+    $privat = trim((string) file_get_contents(ROOT . KEY));
+    $offen = trim(run(['wg', 'pubkey'], $privat . "\n")[1]);
+    validKey($offen) || throw new Problem('state');
+
+    return [$privat, $offen];
+}
+
+/** @param array<string, mixed> $stand */
+function configuration(array $stand): string
+{
+    $text = "# Von Sernuvio geschrieben (sernuvio-cluster). Änderungen von Hand gehen verloren.\n[Interface]\n"
+        . 'Address = ' . $stand['address'] . '/' . explode('/', $stand['subnet'])[1] . "\n"
+        . ($stand['role'] === 'hub' ? 'ListenPort = ' . $stand['port'] . "\n" : '') . 'PrivateKey = ' . keys()[0] . "\n";
+    if ($stand['role'] === 'node') {
+        $host = $stand['hub']['endpoint'];
+
+        // Der Hosting-Server baut die Verbindung auf und hält sie offen: So geht es auch hinter einem Router
+        return $text . "\n[Peer]\nPublicKey = " . $stand['hub']['key'] . "\nAllowedIPs = " . $stand['hub']['address'] . "/32\nEndpoint = "
+            . (str_contains($host, ':') ? '[' . $host . ']' : $host) . ':' . $stand['hub']['port'] . "\nPersistentKeepalive = 25\n";
+    }
+    foreach ($stand['nodes'] as $ip => $knoten) {
+        $text .= "\n[Peer]\nPublicKey = " . $knoten['key'] . "\nAllowedIPs = " . $ip . "/32\n";
+    }
+
+    return $text;
+}
+
+/** @param array<string, mixed> $stand */
+function apply(array $stand, bool $neustart = false): void
+{
+    save($stand);
+    put(CONF, configuration($stand), 0600);
+    firewall($stand);
+    if (!$neustart && ok('systemctl', 'is-active', '--quiet', SERVICE)) {
+        // Ohne Neustart: verbundene Server bleiben verbunden
+        [$code, $kurz] = run(['wg-quick', 'strip', DEV]);
+        if ($code === 0 && run(['wg', 'syncconf', DEV, '/dev/stdin'], $kurz)[0] === 0) {
+            return;
+        }
+    }
+    if (!ok('systemctl', 'enable', SERVICE) || !ok('systemctl', 'restart', SERVICE)) {
+        throw new Problem('apply', substr(trim(run(['journalctl', '--unit=' . SERVICE, '--lines=8', '--no-pager', '--output=cat'])[1]), -500));
+    }
+}
+
+/**
+ * Nur was nötig ist: der Port des VPN von außen, und über das VPN allein die Dienste des Verbunds.
+ *
+ * @param array<string, mixed> $stand leer: alle eigenen Regeln entfernen
+ */
+function firewall(array $stand): void
+{
+    $regeln = match ($stand['role'] ?? '') {
+        'hub' => [['allow', $stand['port'] . '/udp'], ['allow', 'in', 'on', DEV, 'to', 'any', 'port', (string) $stand['panel_port'], 'proto', 'tcp']],
+        'node' => array_map(static fn (int $p): array => ['allow', 'in', 'on', DEV, 'from', $stand['hub']['address'], 'to', 'any', 'port', (string) $p, 'proto', 'tcp'],
+            [SYNC_PORT, $stand['panel_port']]),
+        default => [],
+    };
+    $ufw = run(['ufw', 'status', 'numbered'])[1];
+    if (str_contains($ufw, 'Status: active')) {
+        preg_match_all('/^\[ *(\d+)\].*# ' . MARK . ' *$/m', $ufw, $m);
+        foreach (array_reverse($m[1]) as $nummer) {
+            ok('ufw', '--force', 'delete', $nummer);
+        }
+        foreach ($regeln as $regel) {
+            // Regeln je Schnittstelle nach vorn: Davor könnte eine Sperre für alle Adressen stehen
+            ok('ufw', ...($regel[1] === 'in' ? ['prepend'] : []), ...[...$regel, 'comment', MARK]) || throw new Problem('firewall');
+        }
+    } elseif (ok('systemctl', 'is-active', '--quiet', 'firewalld')) {
+        if ($regeln === []) {
+            ok('firewall-cmd', '--permanent', '--remove-port=' . PORT . '/udp');
+            ok('firewall-cmd', '--permanent', '--delete-zone=' . MARK);
+        } else {
+            if ($stand['role'] === 'hub') {
+                ok('firewall-cmd', '--permanent', '--add-port=' . $stand['port'] . '/udp') || throw new Problem('firewall');
+            }
+            ok('firewall-cmd', '--permanent', '--new-zone=' . MARK);
+            ok('firewall-cmd', '--permanent', '--zone=' . MARK, '--change-interface=' . DEV);
+            foreach ($stand['role'] === 'hub' ? [$stand['panel_port']] : [SYNC_PORT, $stand['panel_port']] as $p) {
+                ok('firewall-cmd', '--permanent', '--zone=' . MARK, '--add-port=' . $p . '/tcp') || throw new Problem('firewall');
+            }
+        }
+        ok('firewall-cmd', '--reload');
+    }
+}
+
+/** Der Projektordner. Ausgeführt wird daraus nur, was bis zur Wurzel hinauf niemand außer root ändern kann. */
+function project(): string
+{
+    static $projekt = null;
+    if ($projekt !== null) {
+        return $projekt;
+    }
+    preg_match('/^Projekt: (\/\S+)$/m', (string) @file_get_contents(ROOT . '/etc/sernuvio/installed'), $m);
+    $pfad = realpath($m[1] ?? '') ?: throw new Problem('not_installed');
+    $alle = ['/etc/sernuvio/installed', ...array_map(static fn (string $d): string => $pfad . $d, ['/bin/cluster-login.php', '/bin/cluster-hosting.php', '/bin/cluster-node.php', '/deploy/sernuvio-sync', '/vendor', '/vendor/autoload.php', '/bin', '/deploy', '/src', '/src/Core'])];
+    for ($ordner = $pfad; ROOT === '' && $ordner !== '/'; $ordner = dirname($ordner)) {
+        $alle[] = $ordner;
+    }
+    foreach (ROOT === '' ? $alle : [] as $eintrag) {
+        $stat = @lstat($eintrag);
+        if ($stat === false || $stat['uid'] !== 0 || ($stat['mode'] & 0022) !== 0) {
+            throw new Problem('project', $eintrag);
+        }
+    }
+
+    return $projekt = $pfad;
+}
+
+/** Ein Werkzeug des Projekts als root. */
+function tool(string $kennung, string ...$args): string
+{
+    $befehl = str_ends_with($args[0], '.php') ? [PHP_BINARY, project() . '/' . $args[0]] : ['bash', project() . '/' . $args[0]];
+    [$code, $text] = run([...$befehl, ...array_slice($args, 1)], '', true);
+    $code === 0 || throw new Problem($kennung, substr(trim($text), -400));
+
+    return $text;
+}
+
+/** @return array<string, mixed> */
+function json(string $datei): array
+{
+    $daten = is_file(ROOT . $datei) ? json_decode((string) file_get_contents(ROOT . $datei), true) : [];
+
+    return is_array($daten) ? $daten : [];
+}
+
+/** Den Hosting-Eintrag eines Servers entfernen; cluster-hosting.php kennt nur das Anlegen. */
+function dropHosting(string $ip): void
+{
+    $alt = json(HOSTING);
+    if (!isset($alt['nodes'][$ip])) {
+        return;
+    }
+    $origin = (string) ($alt['nodes'][$ip]['origin'] ?? '');
+    unset($alt['nodes'][$ip]);
+    $stat = stat(ROOT . HOSTING);
+    $alt['nodes'] = (object) $alt['nodes'];
+    put(HOSTING, json_encode($alt, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", 0640);
+    ROOT !== '' || chgrp(HOSTING, $stat['gid']);
+    if (in_array($origin, (array) (json(LOGIN)['targets'] ?? []), true)) {
+        tool('login', 'bin/cluster-login.php', 'deny', $origin);
+    }
+}
+
+// --- Hauptserver -----------------------------------------------------------------------------------------------------
+
+/** @param array<string, mixed> $a @return array<string, mixed> */
+function hub(array $a): array
+{
+    $stand = state();
+    if (($stand['role'] ?? '') === 'node' || (json(LOGIN)['mode'] ?? '') === 'target') {
+        if (($a['action'] ?? '') === 'leave') {
+            // Die Verbindung, über die der Auftrag kam, endet damit: erst antworten, dann abbauen
+            return ok('systemd-run', '--quiet', '--collect', '--on-active=3', '/usr/local/sbin/sernuvio-cluster', '--leave') ? ['leaving' => true] : throw new Problem('apply');
+        }
+        throw new Problem('is_node');
+    }
+    switch ($a['action'] ?? '') {
+        case 'status':
+            break;
+
+        case 'prepare':
+            $port = $a['panel_port'] ?? null;
+            validOrigin($a['origin'] ?? null) && is_int($port) && $port > 0 && $port < 65536 || throw new Problem('request');
+            tools();
+            keys();
+            if ($stand === []) {
+                $stand = ['role' => 'hub', 'subnet' => subnet([]), 'port' => PORT, 'panel_port' => $port, 'nodes' => []];
+                $stand['address'] = long2ip(range4($stand['subnet'])[0] + 1);
+            }
+            $stand['panel_port'] = $port;
+            apply($stand);
+            if (!is_file(ROOT . LOGIN)) {
+                tool('login', 'bin/cluster-login.php', 'init', $a['origin']);
+            }
+            tool('sync', 'deploy/sernuvio-sync', 'identity');
+            break;
+
+        case 'add':
+            $stand !== [] || throw new Problem('request');
+            $name = $a['name'] ?? null;
+            $port = $a['panel_port'] ?? null;
+            if (!is_string($name) || preg_match('/^[^\p{C}]{1,120}$/Du', $name) !== 1 || !validKey($a['key'] ?? null) || !validPin($a['pin'] ?? null)
+                || filter_var($a['public_ip'] ?? '', FILTER_VALIDATE_IP) === false || !is_int($port) || $port < 1 || $port > 65535) {
+                throw new Problem('request');
+            }
+            $ip = '';
+            foreach ($stand['nodes'] as $adresse => $knoten) {
+                $ip = $knoten['key'] === $a['key'] ? $adresse : $ip;
+            }
+            // Noch ohne Server lässt sich das Netz wechseln, wenn es beim neuen schon belegt ist
+            $fremd = array_values(array_filter((array) ($a['routes'] ?? []), static fn (mixed $n): bool => is_string($n) && range4($n) !== null));
+            if ($ip === '' && array_filter($fremd, static fn (string $n): bool => overlaps($n, $stand['subnet'])) !== []) {
+                $stand['nodes'] === [] || throw new Problem('overlap', $stand['subnet']);
+                $stand['subnet'] = subnet($fremd);
+                $stand['address'] = long2ip(range4($stand['subnet'])[0] + 1);
+                apply($stand, true);
+            }
+            count($stand['nodes']) < MAX_NODES || throw new Problem('full');
+            for ($i = 2; $i < 254 && $ip === ''; $i++) {
+                $kandidat = long2ip(range4($stand['subnet'])[0] + $i);
+                $ip = isset($stand['nodes'][$kandidat]) ? '' : $kandidat;
+            }
+            $vorher = $stand;
+            $stand['nodes'][$ip] = ['key' => $a['key'], 'name' => $name];
+            $origin = nodeOrigin($ip, $port);
+            try {
+                apply($stand);
+                if (!in_array($origin, (array) (json(LOGIN)['targets'] ?? []), true)) {
+                    tool('login', 'bin/cluster-login.php', 'allow', $origin);
+                }
+                tool('hosting', 'bin/cluster-hosting.php', $ip, $origin, $a['public_ip'], $a['pin'], (string) $port);
+            } catch (Problem $e) {
+                dropHosting($ip);
+                apply($vorher);
+                throw $e;
+            }
+
+            return ['new' => ['address' => $ip, 'origin' => $origin, 'subnet' => $stand['subnet'], 'hub_address' => $stand['address'], 'hub_key' => keys()[1], 'hub_port' => $stand['port'],
+                'sync_key' => trim((string) @file_get_contents(ROOT . '/etc/sernuvio/sync.key.pub'))]] + status($stand);
+
+        case 'public':
+            $eintrag = json(HOSTING)['nodes'][(string) ($a['address'] ?? '')] ?? null;
+            is_array($eintrag) && filter_var($a['public_ip'] ?? '', FILTER_VALIDATE_IP) !== false || throw new Problem('request');
+            tool('hosting', 'bin/cluster-hosting.php', $a['address'], (string) $eintrag['origin'], $a['public_ip'], (string) $eintrag['pin'], (string) ($eintrag['port'] ?? 8443));
+            break;
+
+        case 'remove':
+            $ip = $a['address'] ?? null;
+            is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP) !== false || throw new Problem('request');
+            dropHosting($ip);
+            if (isset($stand['nodes'][$ip])) {
+                unset($stand['nodes'][$ip]);
+                apply($stand);
+            }
+            break;
+
+        case 'repair':
+            $stand !== [] || throw new Problem('request');
+            tools();
+            apply($stand, true);
+            break;
+
+        default:
+            throw new Problem('request');
+    }
+
+    return status($stand);
+}
+
+/** @param list<string> $fremd Netze des anderen Servers */
+function subnet(array $fremd): string
+{
+    $belegt = [...routes(), ...$fremd];
+    foreach (SUBNETS as $netz) {
+        if (array_filter($belegt, static fn (string $b): bool => overlaps($b, $netz)) === []) {
+            return $netz;
+        }
+    }
+    throw new Problem('no_subnet');
+}
+
+/** @param array<string, mixed> $stand @return array<string, mixed> */
+function status(array $stand): array
+{
+    $laeuft = $stand !== [] && ok('systemctl', 'is-active', '--quiet', SERVICE);
+    $gesehen = [];
+    foreach (explode("\n", $laeuft ? run(['wg', 'show', DEV, 'dump'])[1] : '') as $zeile) {
+        $f = explode("\t", $zeile);
+        if (count($f) >= 8) {
+            $gesehen[$f[0]] = (int) $f[4];
+        }
+    }
+    $knoten = [];
+    foreach ($stand['nodes'] ?? [] as $ip => $k) {
+        $knoten[] = ['address' => $ip, 'name' => $k['name'], 'seen' => $gesehen[$k['key']] ?? 0];
+    }
+
+    return ['role' => $stand['role'] ?? '', 'active' => $laeuft, 'address' => $stand['address'] ?? '', 'subnet' => $stand['subnet'] ?? '', 'port' => $stand['port'] ?? PORT,
+        'nodes' => $knoten, 'seen' => isset($stand['hub']) ? ($gesehen[$stand['hub']['key']] ?? 0) : 0];
+}
+
+// --- Neuer Server ----------------------------------------------------------------------------------------------------
+
+function say(string $en, string $de): void
+{
+    fwrite(STDOUT, '  ' . txt($en, $de) . "\n");
+}
+
+/** @return array{url: string, pin: string, id: string, secret: string} */
+function code(string $code): array
+{
+    $daten = json_decode((string) base64_decode(strtr(trim($code), '-_', '+/'), true), true);
+    if (!is_array($daten) || !validOrigin($daten['u'] ?? null) || !validPin($daten['p'] ?? null) || preg_match('/^[a-f0-9]{16}$/D', (string) ($daten['i'] ?? '')) !== 1
+        || preg_match('/^[a-f0-9]{40}$/D', (string) ($daten['s'] ?? '')) !== 1) {
+        throw new Problem('code');
+    }
+
+    return ['url' => $daten['u'], 'pin' => $daten['p'], 'id' => $daten['i'], 'secret' => $daten['s']];
+}
+
+/**
+ * Anfrage an das Hauptpanel. Vertraut wird nur dem Schlüssel aus dem Code, nicht irgendeiner Zertifizierungsstelle.
+ *
+ * @param array<string, string> $code @param array<string, mixed> $daten @return array<string, mixed>
+ */
+function ask(array $code, string $schritt, array $daten = [], int $sekunden = 20): array
+{
+    $c = curl_init($code['url'] . '/_sernuvio/join');
+    curl_setopt_array($c, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => $sekunden, CURLOPT_PROXY => '',
+        CURLOPT_POSTFIELDS => json_encode(['id' => $code['id'], 'secret' => $code['secret'], 'step' => $schritt, 'data' => (object) $daten], JSON_THROW_ON_ERROR),
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept-Language: ' . txt('en', 'de')],
+        CURLOPT_PINNEDPUBLICKEY => $code['pin'], CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0]);
+    $antwort = curl_exec($c);
+    $fehler = curl_errno($c);
+    $text = curl_error($c);
+    curl_close($c);
+    if ($antwort === false) {
+        throw new Problem($fehler === 90 ? 'hub_certificate' : 'hub_unreachable', $code['url'] . ': ' . $text);
+    }
+    $antwort = json_decode($antwort, true);
+    if (!is_array($antwort)) {
+        throw new Problem('hub_unreachable', $code['url']);
+    }
+    if (isset($antwort['error'])) {
+        throw new Problem('hub', mb_substr(mb_scrub((string) $antwort['error']), 0, 500));
+    }
+
+    return $antwort;
+}
+
+/** Welchen Schlüssel das Panel dieses Servers zeigt. @return array{0: string, 1: string} Pin und Fingerabdruck */
+function ownCertificate(int $port): array
+{
+    $s = @stream_socket_client('ssl://127.0.0.1:' . $port, $nr, $text, 8, STREAM_CLIENT_CONNECT,
+        stream_context_create(['ssl' => ['capture_peer_cert' => true, 'verify_peer' => false, 'verify_peer_name' => false]]));
+    $zertifikat = $s === false ? null : (stream_context_get_params($s)['options']['ssl']['peer_certificate'] ?? null);
+    $pem = $zertifikat === null ? '' : (string) (openssl_pkey_get_details(openssl_pkey_get_public($zertifikat))['key'] ?? '');
+    $pem !== '' || throw new Problem('own_panel', 'https://127.0.0.1:' . $port);
+
+    return ['sha256//' . base64_encode(hash('sha256', (string) base64_decode((string) preg_replace('/-----[^-]+-----|\s+/', '', $pem)), true)),
+        strtoupper(implode(':', str_split((string) openssl_x509_fingerprint($zertifikat, 'sha256'), 2)))];
+}
+
+/** Dieselbe Rechnung wie ClusterJoin::words() im Panel: kurz genug zum Vergleichen. */
+function compareCode(string $id, string $key, string $pin, string $ssh): string
+{
+    return implode('-', str_split(strtoupper(substr(hash('sha256', implode("\n", [$id, $key, $pin, $ssh])), 0, 12)), 4));
+}
+
+function joinCluster(string $eingabe, int $port): void
+{
+    $code = code($eingabe);
+    $projekt = project();
+    $stand = state();
+    $login = json(LOGIN);
+    if (($stand['role'] ?? '') === 'hub' && $stand['nodes'] !== [] || ($login['mode'] ?? '') === 'issuer' && ($login['targets'] ?? []) !== []) {
+        throw new Problem('is_hub');
+    }
+    if (($login['mode'] ?? '') === 'target' && ($stand['role'] ?? '') !== 'node') {
+        throw new Problem('other_cluster');
+    }
+    // Als Hosting-Server hat dieses Panel keine eigene Anmeldung mehr: Webseiten hier wären nicht mehr zu bedienen
+    $seiten = trim(tool('database', 'bin/cluster-node.php', '--sites'));
+    if (($stand['role'] ?? '') !== 'node' && $seiten !== '0') {
+        throw new Problem('has_sites', $seiten);
+    }
+    say('Preparing the private network …', 'Das private Netz wird vorbereitet …');
+    tools();
+    [, $schluessel] = keys();
+    [$pin, $fingerabdruck] = ownCertificate($port);
+    $ssh = implode(' ', array_slice(explode(' ', trim((string) @file_get_contents(ROOT . '/etc/ssh/ssh_host_ed25519_key.pub'))), 0, 2));
+    if (!validSsh($ssh)) {
+        ok('ssh-keygen', '-A');
+        $ssh = implode(' ', array_slice(explode(' ', trim((string) @file_get_contents(ROOT . '/etc/ssh/ssh_host_ed25519_key.pub'))), 0, 2));
+        validSsh($ssh) || throw new Problem('no_ssh');
+    }
+    $antwort = ask($code, 'hello', ['name' => gethostname() ?: 'server', 'key' => $schluessel, 'pin' => $pin, 'fingerprint' => $fingerabdruck, 'ssh' => $ssh,
+        'panel_port' => $port, 'version' => trim(tool('database', 'bin/cluster-node.php', '--version')), 'routes' => array_slice(routes(), 0, 60)]);
+
+    fwrite(STDOUT, "\n");
+    say('Reported to ' . $code['url'] . '. Please confirm there under “Servers”.', 'Gemeldet bei ' . $code['url'] . '. Bitte dort unter „Server“ bestätigen.');
+    say('Both sides must show this code: ' . compareCode($code['id'], $schluessel, $pin, $ssh), 'Auf beiden Seiten muss dieser Code stehen: ' . compareCode($code['id'], $schluessel, $pin, $ssh));
+    fwrite(STDOUT, "\n");
+    for ($ende = time() + 3600, $aussetzer = 0; ($antwort['state'] ?? '') !== 'approved'; ) {
+        time() < $ende || throw new Problem('timeout');
+        sleep(ROOT !== '' ? 0 : 3);
+        try {
+            $antwort = ask($code, 'wait', ['key' => $schluessel]);
+            $aussetzer = 0;
+        } catch (Problem $e) {
+            // Das Hauptpanel startet seinen Webserver vielleicht gerade neu
+            if ($e->kennung !== 'hub_unreachable' || ++$aussetzer > 20) {
+                throw $e;
+            }
+        }
+    }
+
+    $n = $antwort['config'] ?? [];
+    if (!is_string($n['subnet'] ?? null) || !in_array($n['subnet'], SUBNETS, true) || !inside($n['address'] ?? null, $n['subnet']) || !inside($n['hub_address'] ?? null, $n['subnet'])
+        || !validKey($n['hub_key'] ?? null) || !validHost($n['hub_endpoint'] ?? null) || !is_int($n['hub_port'] ?? null) || !validOrigin($n['issuer'] ?? null)
+        || ($n['origin'] ?? '') !== nodeOrigin($n['address'], $port) || preg_match('/^[A-Za-z0-9_-]{43}$/D', (string) ($n['public_key'] ?? '')) !== 1 || !validSsh($n['sync_key'] ?? null)) {
+        throw new Problem('answer');
+    }
+    if (array_filter(routes(), static fn (string $r): bool => overlaps($r, $n['subnet'])) !== []) {
+        throw new Problem('overlap', $n['subnet']);
+    }
+    say('Confirmed. Setting up the connection …', 'Bestätigt. Die Verbindung wird eingerichtet …');
+    apply(['role' => 'node', 'subnet' => $n['subnet'], 'address' => $n['address'], 'panel_port' => $port,
+        'hub' => ['address' => $n['hub_address'], 'key' => $n['hub_key'], 'endpoint' => $n['hub_endpoint'], 'port' => $n['hub_port'], 'issuer' => $n['issuer']]], true);
+    handshake($n['hub_key']) || throw new Problem('no_handshake', $n['hub_endpoint'] . ':' . $n['hub_port'] . '/udp');
+    say('Private network is up: ' . $n['address'], 'Das private Netz steht: ' . $n['address']);
+
+    $login = json(LOGIN);
+    if (($login['issuer'] ?? '') !== $n['issuer'] || ($login['origin'] ?? '') !== $n['origin'] || ($login['public_key'] ?? '') !== $n['public_key']) {
+        // Ein unbenutzter Aussteller ohne Ziele entsteht beim Vorbereiten eines Codes; er steht hier im Weg
+        @unlink(ROOT . LOGIN);
+        tool('login', 'bin/cluster-login.php', 'trust', $n['origin'], $n['issuer'], $n['public_key']);
+    }
+    tool('sync', 'deploy/sernuvio-sync', 'receive', $n['address'], $n['hub_address'], $n['sync_key']);
+    say('Sign-in and data exchange are set up.', 'Anmeldung und Datenaustausch sind eingerichtet.');
+
+    for ($versuch = 1; ; $versuch++) {
+        try {
+            $antwort = ask($code, 'ready', ['key' => $schluessel], 60);
+            break;
+        } catch (Problem $e) {
+            if ($versuch >= 4 || !in_array($e->kennung, ['hub', 'hub_unreachable'], true)) {
+                throw $e;
+            }
+            sleep(ROOT !== '' ? 0 : 4);
+        }
+    }
+    fwrite(STDOUT, "\n");
+    say('Done. This server now belongs to ' . $n['issuer'] . ' and is managed there.', 'Fertig. Dieser Server gehört jetzt zu ' . $n['issuer'] . ' und wird dort verwaltet.');
+}
+
+/** Wartet auf den ersten Handschlag; WireGuard meldet sonst nicht, dass niemand antwortet. */
+function handshake(string $key): bool
+{
+    for ($i = 0; $i < (ROOT !== '' ? 2 : 30); $i++) {
+        foreach (explode("\n", run(['wg', 'show', DEV, 'latest-handshakes'])[1]) as $zeile) {
+            [$k, $zeit] = [...explode("\t", $zeile), '0'];
+            if ($k === $key && (int) $zeit > time() - 180) {
+                return true;
+            }
+        }
+        sleep(ROOT !== '' ? 0 : 1);
+    }
+
+    return false;
+}
+
+function leave(): void
+{
+    $stand = state();
+    ($stand['role'] ?? '') === 'node' || throw new Problem('not_joined');
+    firewall([]);
+    ok('systemctl', 'disable', '--now', SERVICE);
+    foreach (['sernuvio-sync-catalog.timer', 'sernuvio-sync-bridge.socket', 'sernuvio-sync-receiver.service'] as $dienst) {
+        ok('systemctl', 'disable', '--now', $dienst);
+    }
+    foreach ([CONF, KEY, STATE, LOGIN, '/etc/sernuvio/sync-receiver.conf', '/etc/sernuvio/sync-receiver.keys', '/etc/systemd/system/sernuvio-sync-receiver.service',
+        '/etc/systemd/system/sernuvio-sync-bridge.socket', '/etc/systemd/system/sernuvio-sync-bridge@.service', '/etc/systemd/system/sernuvio-sync-catalog.timer',
+        '/etc/systemd/system/sernuvio-sync-catalog.service'] as $datei) {
+        @unlink(ROOT . $datei);
+    }
+    ok('userdel', 'sernuvio-sync');
+    // Empfangene Kopien von Webseiten nie stillschweigend löschen
+    if (is_dir(ROOT . '/var/lib/sernuvio-sync')) {
+        rename(ROOT . '/var/lib/sernuvio-sync', ROOT . '/var/lib/sernuvio-sync.' . date('Ymd-His'));
+    }
+    ok('systemctl', 'daemon-reload');
+}
+
+function repairNode(string $adresse): void
+{
+    $stand = state();
+    ($stand['role'] ?? '') === 'node' || throw new Problem('not_joined');
+    if ($adresse !== '') {
+        validHost($adresse) || throw new Problem('request');
+        $stand['hub']['endpoint'] = $adresse;
+    }
+    tools();
+    apply($stand, true);
+    ok('systemctl', 'restart', 'sernuvio-sync-receiver.service');
+    handshake($stand['hub']['key']) || throw new Problem('no_handshake', $stand['hub']['endpoint'] . ':' . $stand['hub']['port'] . '/udp');
+}
+
+/** Port der Oberfläche: 8443, sonst aus der Konfiguration des Webservers. */
+function panelPort(): int
+{
+    foreach ([...(glob(ROOT . '/etc/nginx/sites-enabled/*') ?: []), ...(glob(ROOT . '/etc/nginx/conf.d/*.conf') ?: []), ...(glob(ROOT . '/etc/apache2/sites-enabled/*') ?: []), ...(glob(ROOT . '/etc/httpd/conf.d/*.conf') ?: [])] as $datei) {
+        $text = (string) @file_get_contents($datei);
+        if (str_contains($text, project() . '/public') && preg_match('/^\s*(?:listen\s+(\d+)\s+ssl|<VirtualHost\s+\S*:(\d+)>)/mi', $text, $m) === 1) {
+            return (int) ($m[1] ?: $m[2]);
+        }
+    }
+
+    return 8443;
+}
+
+/** Was im Terminal steht. Dieselben Kennungen übersetzt das Panel selbst (cluster_join.error.*). */
+function explain(Problem $e): string
+{
+    $d = $e->getMessage();
+
+    return match ($e->kennung) {
+        'code' => txt('This code is not valid. Please copy the whole command from the panel.', 'Dieser Code ist ungültig. Bitte den ganzen Befehl aus dem Panel kopieren.'),
+        'not_installed' => txt('Sernuvio is not set up on this server yet.', 'Sernuvio ist auf diesem Server noch nicht eingerichtet.'),
+        'is_hub' => txt('This server is itself the main server of a cluster.', 'Dieser Server ist selbst Hauptserver eines Verbunds.'),
+        'other_cluster' => txt('This server already belongs to another cluster (/etc/sernuvio/cluster-login.json).', 'Dieser Server gehört schon zu einem anderen Verbund (/etc/sernuvio/cluster-login.json).'),
+        'has_sites' => txt("There are already $d website(s) in this panel. As part of a cluster they could no longer be managed here. Please use an empty server.", "In diesem Panel liegen schon $d Webseite(n). Im Verbund ließen sie sich hier nicht mehr verwalten. Bitte einen leeren Server nehmen."),
+        'no_tools' => txt('WireGuard could not be installed: ', 'WireGuard ließ sich nicht installieren: ') . $d,
+        'no_kernel' => txt('This server cannot use WireGuard. With a small vServer (container) the provider has to enable it.', 'Dieser Server kann kein WireGuard. Bei kleinen vServern (Containern) muss es der Anbieter freischalten.'),
+        'own_panel' => txt('The panel of this server does not answer over HTTPS: ', 'Das Panel dieses Servers antwortet nicht über HTTPS: ') . $d,
+        'hub_unreachable' => txt('The main server cannot be reached: ', 'Der Hauptserver ist nicht erreichbar: ') . $d,
+        'hub_certificate' => txt('A different server answers than the one the code is for. Nothing was changed.', 'Es antwortet ein anderer Server als der, von dem der Code stammt. Es wurde nichts geändert.'),
+        'hub' => txt('The main server replies: ', 'Der Hauptserver antwortet: ') . $d,
+        'timeout' => txt('Nobody confirmed the server within an hour. Please start again with a new code.', 'Niemand hat den Server innerhalb einer Stunde bestätigt. Bitte mit einem neuen Code noch einmal beginnen.'),
+        'overlap' => txt("The network $d is already in use here. Please create a new code; Sernuvio then picks another one, as long as the cluster has no other server.", "Das Netz $d ist hier schon belegt. Bitte einen neuen Code anlegen; solange der Verbund noch keinen anderen Server hat, nimmt Sernuvio dann ein anderes."),
+        'no_handshake' => txt("The main server does not answer in the private network. Is this port open at its provider: $d?", "Der Hauptserver antwortet im privaten Netz nicht. Ist bei dessen Anbieter dieser Port offen: $d?"),
+        'sync' => txt('The data exchange could not be set up: ', 'Der Datenaustausch ließ sich nicht einrichten: ') . $d,
+        'not_joined' => txt('This server was not added with a code.', 'Dieser Server wurde nicht mit einem Code aufgenommen.'),
+        default => txt('That did not work', 'Das hat nicht geklappt') . ' (' . $e->kennung . ')' . ($d === '' ? '' : ': ' . $d),
+    };
+}
+
+if (ROOT === '' && (!function_exists('posix_geteuid') || posix_geteuid() !== 0)) {
+    fwrite(STDERR, txt("Please run this as root.\n", "Bitte als root ausführen.\n"));
+    exit(1);
+}
+umask(0022);
+$sperre = @fopen(ROOT . '/run/sernuvio-cluster.lock', 'c');
+$imTerminal = $argc > 1;
+try {
+    if ($sperre === false || !flock($sperre, LOCK_EX | ($imTerminal ? LOCK_NB : 0))) {
+        throw new Problem('busy');
+    }
+    if (!$imTerminal) {
+        $auftrag = json_decode((string) stream_get_contents(STDIN, 65536), true);
+        fwrite(STDOUT, json_encode(hub(is_array($auftrag) ? $auftrag : []), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+        exit(0);
+    }
+    $port = 0;
+    $befehl = $wert = '';
+    foreach (array_slice($argv, 1) as $arg) {
+        if (preg_match('/^--panel-port=(\d{1,5})$/D', $arg, $m) === 1) {
+            $port = (int) $m[1];
+        } elseif (preg_match('/^(--join|--leave|--repair|--status)(?:=(\S+))?$/D', $arg, $m) === 1 && $befehl === '') {
+            [$befehl, $wert] = [$m[1], $m[2] ?? ''];
+        } else {
+            $befehl = '?';
+        }
+    }
+    switch ($befehl) {
+        case '--join':
+            joinCluster($wert, $port > 0 ? $port : panelPort());
+            break;
+        case '--leave':
+            leave();
+            say('This server no longer belongs to the cluster. Create an account for its own panel with: ', 'Dieser Server gehört nicht mehr zum Verbund. Ein Konto für sein eigenes Panel anlegen:');
+            say('sudo -u sernuvio php ' . project() . '/bin/create-user.php you@example.com Name - admin', 'sudo -u sernuvio php ' . project() . '/bin/create-user.php du@example.de Name - admin');
+            break;
+        case '--repair':
+            if ((state()['role'] ?? '') === 'hub') {
+                hub(['action' => 'repair']);
+            } else {
+                repairNode($wert);
+            }
+            say('The private network is running.', 'Das private Netz läuft.');
+            break;
+        case '--status':
+            fwrite(STDOUT, json_encode(status(state()), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+            break;
+        default:
+            fwrite(STDERR, "sernuvio-cluster --join=CODE | --repair[=ADDRESS] | --leave | --status\n");
+            exit(1);
+    }
+} catch (Problem $e) {
+    if ($imTerminal) {
+        fwrite(STDERR, "\n  " . explain($e) . "\n");
+    } else {
+        fwrite(STDOUT, json_encode(['error' => $e->kennung, 'detail' => mb_scrub($e->getMessage())], JSON_UNESCAPED_UNICODE) . "\n");
+    }
+    exit(1);
+}

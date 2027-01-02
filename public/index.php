@@ -5,10 +5,12 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 use Sernuvio\Core\App;
 use Sernuvio\Core\ClusterHosting;
+use Sernuvio\Core\ClusterJoin;
 use Sernuvio\Core\PhpMyAdmin;
 use Sernuvio\Core\Security;
 use Sernuvio\Core\View;
 use Sernuvio\Controllers\ApiController;
+use Sernuvio\Controllers\ClusterJoinController;
 use Sernuvio\Controllers\HostingNodeController;
 
 $uri = $_SERVER['REQUEST_URI'] ?? '/';
@@ -25,6 +27,12 @@ if (ClusterHosting::isWorker()) {
     } else {
         http_response_code(403);
     }
+    return;
+}
+// Ein neuer Server meldet sich: Er weist sich mit dem Code aus, nicht mit einer Anmeldung
+if ($path === ClusterJoin::PATH) {
+    Security::sendHeaders();
+    (new ClusterJoinController())->receive();
     return;
 }
 // REST-API: ohne Sitzung, ohne Cookies, ohne den Router der Oberfläche

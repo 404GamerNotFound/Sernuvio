@@ -89,8 +89,8 @@
   {"id":4,"website_id":4,"name":"max_execution_time","value":"120","updated_at":"2026-12-29 20:15:14"}
 ],
 "sync_servers": [
-  {"id":1,"name":"Hosting 2","address":"10.80.0.2","port":8443,"host_key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-  {"id":2,"name":"Hosting 3","address":"10.80.0.3","port":8443,"host_key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  {"id":1,"name":"Hosting 2","address":"10.80.0.2","port":8443,"joined":1,"host_key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  {"id":2,"name":"Hosting 3","address":"10.80.0.3","port":8443,"joined":1,"host_key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 ],
 "website_sync_targets": [
   {"website_id":4,"server_id":1,"last_attempt":1798575014,"last_success":1798575014,"status":"ok"}

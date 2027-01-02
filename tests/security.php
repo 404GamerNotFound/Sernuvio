@@ -1007,6 +1007,74 @@ pruefe('Zwei-Faktor-Pflicht und unbewiesene Adressen', static function (): void 
     gleich(0, (int) $konten->find($id)['email_unproven']);
 });
 
+pruefe('Neuer Server: Code, Bestätigung, Verbindung, Entfernen', static function () use ($panel): void {
+    // Helfer, Netz und Anmeldung nachgebaut; alles andere ist der echte Code
+    $GLOBALS['verbund'] = ['auftraege' => [], 'probe' => true, 'antwort' => true];
+    eval('function cluster_helper(string $h, array $a): array { $GLOBALS["verbund"]["auftraege"][] = $a; return $a["action"] === "add" ? ["new" => ["address" => "10.213.78.2", "origin" => "https://10.213.78.2:8443",
+        "subnet" => "10.213.78.0/24", "hub_address" => "10.213.78.1", "hub_key" => "k", "hub_port" => 51872, "sync_key" => "s"]] : ["active" => true, "port" => 51872, "nodes" => [["address" => "10.213.78.2", "seen" => time()]]]; }
+        function cluster_request(): array { if (!$GLOBALS["verbund"]["antwort"]) { throw new RuntimeException("stumm"); } return ["version" => "1.0"]; }
+        function cluster_probe(): bool { return $GLOBALS["verbund"]["probe"]; }
+        function cluster_login(): array { return ["mode" => "issuer", "origin" => "https://panel.test:8443"]; }');
+    $datei = $panel . '/src/Core/ClusterJoin.php';
+    $code = strtr((string) file_get_contents($datei), ['RootHelper::call(' => '\cluster_helper(', 'ClusterHosting::request(' => '\cluster_request(', 'WebsiteSync::probe(' => '\cluster_probe(',
+        'ClusterLogin::settings()' => '\cluster_login()', 'ClusterLogin::publicKey($login)' => "'oeffentlich'", 'is_executable(self::HELPER)' => 'is_executable(PHP_BINARY)',
+        'self::shownPin($url)' => "'sha256//' . str_repeat('A', 43) . '='", 'ClusterLogin::origin(App::baseUrl())' => "'https://panel.test:8443'"]);
+    file_put_contents($datei, $code);
+    $j = Sernuvio\Core\ClusterJoin::class;
+    $repo = new Sernuvio\Repositories\ClusterJoinRepository();
+    $id = $j::create('Zwei', 'panel.test');
+    $zeile = $j::open()[0];
+    wahr(str_starts_with($zeile['command'], 'curl -fsSL https://sernuvio.de/get.sh | sudo bash -s -- --join='), 'Befehl');
+    $code = substr((string) strrchr($zeile['command'], '='), 1);
+    wahr(preg_match('/^[A-Za-z0-9_-]{80,800}$/D', $code) === 1, 'Form des Codes, wie install.sh sie prüft');
+    $c = json_decode((string) base64_decode(strtr($code, '-_', '+/')), true);
+    wahr(!str_contains(json_encode($repo->find($id)), $c['s']), 'das Geheimnis steht nicht offen in der Datenbank');
+
+    $key = str_repeat('L', 42) . 'A=';
+    $daten = ['name' => 'host<b>', 'key' => $key, 'pin' => 'sha256//' . str_repeat('B', 43) . '=', 'fingerprint' => implode(':', array_fill(0, 32, 'AB')),
+        'ssh' => 'ssh-ed25519 ' . base64_encode(pack('N', 11) . 'ssh-ed25519' . pack('N', 32) . str_repeat('x', 32)), 'panel_port' => 8443, 'version' => '1.0', 'routes' => ['192.0.2.0/24', 'x; id']];
+    $ruf = static fn (string $schritt, array $d, ?string $s = null): array => $j::receive(['id' => $id, 'secret' => $s ?? $c['s'], 'step' => $schritt, 'data' => $d], '203.0.113.9');
+    wirft(static fn () => $ruf('hello', $daten, str_repeat('0', 40)), 'falsches Geheimnis');
+    wirft(static fn () => $j::receive(['id' => str_repeat('f', 16), 'secret' => '', 'step' => 'hello'], ''), 'unbekannte Kennung');
+    wirft(static fn () => $ruf('wait', ['key' => $key]), 'Warten ohne Meldung');
+    foreach (['key' => "x\nPostUp = id", 'pin' => 'x', 'ssh' => 'x', 'panel_port' => '8443', 'fingerprint' => 'x'] as $feld => $schlecht) {
+        wirft(static fn () => $ruf('hello', [$feld => $schlecht] + $daten), $feld);
+    }
+    gleich('waiting', $ruf('hello', $daten)['state']);
+    $zeile = $j::open()[0];
+    gleich(['hostb', ['192.0.2.0/24'], '203.0.113.9', ''], [$zeile['data']['host'], $zeile['data']['routes'], $zeile['data']['from'], $zeile['command']]);
+    wirft(static fn () => $ruf('hello', ['key' => str_repeat('M', 42) . 'A='] + $daten), 'der Code gehört dem ersten Server');
+    gleich(['state' => 'waiting'], $ruf('wait', ['key' => $key]), 'ohne Bestätigung keine Zugangsdaten');
+    gleich(['state' => 'waiting'], $ruf('ready', ['key' => $key]), 'ready vor der Bestätigung');
+    wirft(static fn () => $j::approve($id, 'x'), 'Adresse');
+    gleich(1, count($GLOBALS['verbund']['auftraege']), 'bis hier nur vorbereitet');
+    $j::approve($id, '203.0.113.9');
+    wirft(static fn () => $j::approve($id, '203.0.113.9'), 'zweimal bestätigen');
+    wirft(static fn () => $ruf('hello', ['pin' => 'sha256//' . str_repeat('C', 43) . '='] + $daten), 'Zertifikat nach der Bestätigung getauscht');
+    $antwort = $ruf('wait', ['key' => $key]);
+    gleich(['approved', '10.213.78.2', 'panel.test', 'https://panel.test:8443', 'oeffentlich'], [$antwort['state'], $antwort['config']['address'], $antwort['config']['hub_endpoint'], $antwort['config']['issuer'], $antwort['config']['public_key']]);
+    $GLOBALS['verbund']['antwort'] = false;
+    wirft(static fn () => $ruf('ready', ['key' => $key]), 'Panel antwortet nicht');
+    gleich(null, $repo->serverIdAt('10.213.78.2'), 'halb aufgenommen gibt es nicht');
+    gleich('stumm', $j::open()[0]['error']);
+    $GLOBALS['verbund']['antwort'] = true;
+    gleich('done', $ruf('ready', ['key' => $key])['state']);
+    $nr = (int) $repo->serverIdAt('10.213.78.2');
+    gleich(2222, (int) $repo->server($nr)['port']);
+    gleich('ok', $j::check($nr)[0]['state']);
+    Database::connection()->exec("UPDATE users SET hosting_server_id = $nr WHERE id = (SELECT MIN(id) FROM users)");
+    wirft(static fn () => $j::remove($nr), 'Server mit Benutzern');
+    Database::connection()->exec('UPDATE users SET hosting_server_id = NULL');
+    $GLOBALS['verbund']['antwort'] = false;
+    gleich(false, $j::remove($nr), 'auch ein toter Server lässt sich entfernen');
+    gleich([null, 'remove'], [$repo->server($nr), end($GLOBALS['verbund']['auftraege'])['action']]);
+
+    $alt = $j::create('Drei', 'panel.test');
+    Database::connection()->exec("UPDATE cluster_joins SET expires_at = 1 WHERE id = '$alt'");
+    gleich('expired', array_column($j::open(), 'state', 'id')[$alt]);
+    wirft(static fn () => $j::receive(['id' => $alt, 'secret' => 'x', 'step' => 'hello'], ''), 'abgelaufen');
+});
+
 foreach ($fehler as $zeile) {
     echo '  FEHLER ' . $zeile . "\n";
 }

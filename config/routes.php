@@ -20,6 +20,7 @@ use Sernuvio\Controllers\MailController;
 use Sernuvio\Controllers\MailListController;
 use Sernuvio\Controllers\MailboxPasswordController;
 use Sernuvio\Controllers\CertController;
+use Sernuvio\Controllers\ClusterJoinController;
 use Sernuvio\Controllers\ClusterLoginController;
 use Sernuvio\Controllers\ClusterSetupController;
 use Sernuvio\Controllers\CredentialController;
@@ -386,6 +387,13 @@ $router->post('/credentials/{id}/delete', [CredentialController::class, 'destroy
 
 // Leistung des Servers
 $router->get('/servers', [ServerController::class, 'index'], admin: true);
+$router->get('/servers/add', [ClusterJoinController::class, 'show'], admin: true);
+$router->post('/servers/add', [ClusterJoinController::class, 'create'], admin: true);
+$router->post('/servers/add/{join}/confirm', [ClusterJoinController::class, 'confirm'], admin: true);
+$router->post('/servers/add/{join}/cancel', [ClusterJoinController::class, 'cancel'], admin: true);
+$router->get('/servers/{id}/connection', [ClusterJoinController::class, 'connection'], admin: true);
+$router->post('/servers/{id}/connection', [ClusterJoinController::class, 'update'], admin: true);
+$router->post('/servers/{id}/remove', [ClusterJoinController::class, 'remove'], admin: true);
 $router->post('/servers/{id}/certificate', [ServerController::class, 'certificate'], admin: true);
 $router->get('/monitor', [MonitorController::class, 'index'], admin: true);
 $router->post('/monitor/sample', [MonitorController::class, 'sample'], admin: true);

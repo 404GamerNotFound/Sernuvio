@@ -72,6 +72,7 @@ platz_hinweis() {
 # --- Schalter --------------------------------------------------------------
 
 JA=0
+BEITRITT=""
 OHNE_PAKETE=0
 OHNE_MYSQL=0
 OHNE_IMPORT=0
@@ -227,6 +228,8 @@ Sernuvio — Einrichtung
                            Beide SSH-Schalter gelten 10 Minuten auf Probe, wenn die
                            laufende Sitzung nicht beweist, dass man noch hereinkommt.
                            Ohne Schalter fragt der Installer danach.
+  --join=CODE              diesen Server in einen Verbund aufnehmen; den Code gibt es im
+                           Hauptpanel unter Server → Server hinzufügen
   --without-usage-report   ohne stündliche Meldung an sernuvio.de (zufällige Kennung, Version,
                            Betriebssystem, PHP, Webserver; keine Domains, keine Kundendaten)
   --without-dns            ohne eigenen DNS-Server (PowerDNS, API nur auf 127.0.0.1)
@@ -320,6 +323,8 @@ Sernuvio setup
                            Both SSH options are on trial for 10 minutes if the current
                            session does not prove that you can still get in.
                            Without these options the installer asks.
+  --join=CODE              add this server to a cluster; the code comes from the main panel
+                           under Servers → Add server
   --without-usage-report   no hourly report to sernuvio.de (random ID, version, operating
                            system, PHP, web server; no domains, no customer data)
   --without-dns            no DNS server of its own (PowerDNS, API only on 127.0.0.1)
@@ -342,6 +347,7 @@ for arg in "$@"; do
         --lang=*)            abbruch "--lang: please use en or de." "--lang: bitte en oder de angeben." ;;
         --yes|-y)            JA=1 ;;
         --web)               WEB=1; JA=1 ;;
+        --join=*)            BEITRITT="${arg#*=}" ;;
         --web-port=*)        WEB_PORT="${arg#*=}" ;;
         --web-minutes=*)     WEB_MINUTEN="${arg#*=}" ;;
         --server-name=*)     SERVERNAME_NEU="${arg#*=}" ;;
@@ -406,6 +412,14 @@ for arg in "$@"; do
         *)                   abbruch "Unknown option: $arg (--help lists them all)" "Unbekannter Schalter: $arg (--help zeigt alle)" ;;
     esac
 done
+
+# Als Hosting-Server in einen Verbund: ohne Fragen und ohne eigenes Konto. DNS, Mail und Statistik laufen auf dem Hauptserver.
+# --web kommt von get.sh mit und gilt dann nicht.
+if [ -n "$BEITRITT" ]; then
+    [[ "$BEITRITT" =~ ^[A-Za-z0-9_-]{80,800}$ ]] || abbruch "--join: this code is not valid. Please copy the whole command from the panel." "--join: Dieser Code ist ungültig. Bitte den ganzen Befehl aus dem Panel kopieren."
+    WEB=0; JA=1; OHNE_ADMIN=1; OHNE_MELDUNG=1; MYSQL_LOKAL=1
+    MIT_DNS=0; MIT_MAIL=0; MIT_WEBMAIL=0; MIT_KALENDER=0; MIT_ANALYTICS=0
+fi
 
 frage_ja() {
     # Frage, englisch und deutsch. Mit --yes immer ja.
@@ -1323,7 +1337,7 @@ if [ -n "$WEBUSER" ]; then
     chmod 0644 /etc/sernuvio/web-user
 fi
 
-HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-usage)
+HELFER=(sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-terminal sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-usage sernuvio-cluster)
 # Diese ruft nie das Panel auf, sondern ein anderer Helfer oder Postfix: ohne sudo-Regel
 HELFER_INTERN=(sernuvio-mail-fetch sernuvio-mail-list)
 for helfer in "${HELFER[@]}" "${HELFER_INTERN[@]}"; do
@@ -2897,3 +2911,11 @@ if [ -n "$PANEL_URL" ]; then
 fi
 
 printf '  %s: sudo -u %s php %s/bin/doctor.php\n' "$(txt "You can check this at any time with" "Prüfen lässt sich das jederzeit mit")" "$PANELUSER" "$PROJEKT"
+
+if [ -n "$BEITRITT" ]; then
+    schritt "Joining the cluster" "Aufnahme in den Verbund"
+    /usr/local/sbin/sernuvio-cluster --join="$BEITRITT" --panel-port="$PANEL_PORT" || {
+        printf '\n  %s\n  sudo sernuvio-cluster --join=%s\n' "$(txt "Sernuvio is installed. Only joining failed; once the cause is fixed, this is enough:" "Sernuvio ist installiert, nur die Aufnahme hat nicht geklappt. Ist die Ursache behoben, genügt:")" "$BEITRITT"
+        exit 1
+    }
+fi

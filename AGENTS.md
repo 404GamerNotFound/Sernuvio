@@ -48,6 +48,7 @@ bin/                      CLI: migrate.php, create-user.php, set-role.php, docto
                           share-files.php, cms-install.php, website-sync.php,
                           website-mirror.php, website-sqlite.php, sync-status.php,
                           settings.php (Betriebseinstellungen), license.php (Lizenz), cluster.php, cluster-setup.php, cluster-login.php, cluster-hosting.php,
+                          cluster-node.php (für sernuvio-cluster),
                           package-worker.php (composer|python|nodejs|wordpress|malware|phpapp),
                           plesk-import.php, vulndb.php (Schwachstellen-Feed holen),
                           server-restore.php (letzter Schritt der Wiederherstellung, vom Helfer aufgerufen),
@@ -59,7 +60,7 @@ lang/                     Übersetzungen: de.php, en.php, es.php, fr.php
 public/                   Webroot: index.php, .htaccess, assets/ (app.css, app.js, vendor/)
 deploy/                   Helfer sernuvio-apply, sernuvio-php, sernuvio-cert,
                           sernuvio-update, sernuvio-panel-cert (Zertifikat der Oberfläche,
-                          täglich über /etc/cron.daily), sernuvio-ssh (SSH absichern), sernuvio-vpn (Admin-Geräte im VPN),
+                          täglich über /etc/cron.daily), sernuvio-ssh (SSH absichern), sernuvio-vpn (Admin-Geräte im VPN), sernuvio-cluster (Server aufnehmen),
                           sernuvio-discover und sernuvio-sync, dazu sernuvio-cert-hook,
                           apply.conf.example, php.conf.example, cert.conf.example,
                           discover.conf.example, sernuvio.sudoers, sernuvio.logrotate,
@@ -92,7 +93,7 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
                           CMS: CmsCatalog, CmsInstaller, CmsFastCgi
                           Verbund: ClusterServers, ClusterSetup, ClusterSetupPreflight,
                           ClusterPlan, ClusterRuntime, ClusterLogin, HaproxyConfig,
-                          ServerOverview, NodeError
+                          ServerOverview, NodeError, ClusterJoin (Server aufnehmen)
                           Synchronisierung: WebsiteSync, WebsiteMirrorManager,
                           MirrorSnapshot, WebsiteSqlite, SyncStatus
                           Anmeldedienst je Webseite: WebsiteLogin
@@ -120,7 +121,7 @@ src/Core/                 App, Router, View, Database, Migrator, Auth, Role, Csr
 src/Controllers/          Auth, Account, Dashboard, Website, Credential, Database, File, Cert,
                           Git, Cron, Screenshot, Log, Backup, Monitor, Quota,
                           Protection, PhpSetting, Discovery, User, Settings, Language,
-                          WebsiteSync, ClusterLogin, ClusterSetup, OpenId, WebsiteLogin,
+                          WebsiteSync, ClusterLogin, ClusterSetup, ClusterJoin, OpenId, WebsiteLogin,
                           Update, HostingNode, HostedWebsite, HostedCert, HostedBackup,
                           HostedCron, HostedLog, HostedRules, HostedGit, GitWebhook,
                           Api (+ ApiError), PleskImport, NodeApp, DnsDiagnosis, Blocking, Firewall, Robots,
@@ -275,6 +276,8 @@ php bin/monitor.php --traffic|--prune               # nur zählen / alte Messwer
 sudo sernuvio-ssh --keys-only|--close|--open|--confirm|--undo|--status   # SSH absichern (auf dem Server)
 bash tests/ssh.sh                                    # Helfer für SSH prüfen (ändert nichts)
 bash tests/vpn.sh                                    # Helfer für das Admin-VPN prüfen (ändert nichts)
+bash tests/cluster.sh                                # Aufnahme neuer Server prüfen (ändert nichts)
+sudo sernuvio-cluster --join=CODE|--repair[=ADRESSE]|--leave|--status   # Verbund (auf dem jeweiligen Server)
 bash tests/php-versions.sh                           # Helfer für PHP-Versionen prüfen (ändert nichts)
 sudo -u sernuvio php bin/php-source.php              # Paketquelle mit mehreren PHP-Versionen einrichten
 cd tests/ui && npx playwright test                   # Oberfläche im Browser, siehe docs/ui-tests.md
@@ -886,6 +889,22 @@ oder Passwortänderung an der Quelle greift bei neuen Anmeldungen sofort. Bereit
 Zielsitzungen enden spätestens nach Ablauf der 15 Minuten. Seit der zentralen Hosting-Verwaltung
 läuft die Anmeldung im Browser ausschließlich am Hauptpanel. Die Zielserver bleiben über ihre
 Kommandozeile administrierbar.
+
+### Server mit einem Befehl aufnehmen
+
+`/servers/add` (nur Administratoren, `Core\ClusterJoin`, `ClusterJoinController`, root-Helfer `deploy/sernuvio-cluster`, Migration 083). Das Panel zeigt `get.sh … --join=CODE`; auf dem neuen Server installiert das Sernuvio, richtet
+WireGuard ein und tauscht alle Schlüssel. Ersetzt für neue Server die Handarbeit mit `cluster-login.php`, `cluster-hosting.php` und `sernuvio-sync`; die geht weiter.
+
+- **Der Code allein nimmt nichts auf.** Er gilt eine Stunde und gehört dem ersten Server, der sich meldet (an dessen WireGuard-Schlüssel gebunden). Auf beiden Seiten steht ein Vergleichscode (`words()` hier, `compareCode()` im Helfer, ein Test
+  vergleicht sie). Erst nach Bestätigung mit Kennwort bekommt der neue Server seine Adresse und die Schlüssel. Zertifikat oder SSH-Schlüssel danach zu tauschen lehnt das Panel ab.
+- Der Code nennt dem neuen Server Adresse und Zertifikatsschlüssel des Hauptservers; ohne den passenden Schlüssel spricht er nicht mit ihm.
+- **Eigenes Netz `wg-sernuvio`** (UDP 51872, Stand `/etc/sernuvio/cluster-vpn.json`), Stern um den Hauptserver, die Verbindung geht vom neuen Server aus. Vorhandene VPNs werden nur gelesen. Firewall-Regeln tragen `sernuvio-cluster`.
+- **Abgelehnt** werden Server mit Webseiten, Server eines anderen Verbunds und der HA-Verbund. Auf dem neuen Server laufen kein DNS, keine Mail und keine Statistik.
+- Aufgenommen gilt er erst, wenn Dateiübertragung und ein signierter Auftrag über das VPN gingen (`ready()`). Scheitert das, steht der Grund auf der Seite, und derselbe Befehl macht dort weiter.
+- **`/servers/{id}/connection`** prüft Schritt für Schritt (VPN, Zertifikat, Aufträge, Dateien), repariert, ändert Name und öffentliche Adresse und entfernt den Server. Hat der Hauptserver eine neue Adresse: auf dem anderen
+  `sudo sernuvio-cluster --repair=ADRESSE`. Entfernen geht nur ohne Webseiten, Kunden und Spiegel; war er nicht erreichbar, dort `--leave`.
+- `sync_servers.joined` unterscheidet so aufgenommene Server von Hand verbundenen. Nicht in der App.
+- Geprüft: `tests/cluster.sh`, `tests/security.php`, `tests/real-cluster.sh` (zwei Server mit echtem WireGuard, in `real.yml`). **Nicht geprüft:** zwei Server bei verschiedenen Anbietern, firewalld.
 
 ### Alle Server auf einen Blick
 

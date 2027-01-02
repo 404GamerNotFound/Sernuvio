@@ -11,10 +11,12 @@ fi
 dry_run=false
 migrate=false
 health_url=
+join_code=
 for option in "$@"; do
     case "$option" in
         --dry-run) dry_run=true ;;
         --migrate) migrate=true ;;
+        --join=*) join_code="${option#*=}" ;;
         --health-url=*) health_url="${option#*=}" ;;
         *) fail "Unknown option $option" "Unbekannte Option $option" ;;
     esac
@@ -136,7 +138,7 @@ while IFS= read -r file; do check_target "$app/$file"; done < "$work/touched"
 
 # Binaries copied out of the repository during installation also need updating.
 declare -A system_sources=()
-for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-mail-fetch sernuvio-mail-list sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-usage sernuvio-mail-policy sernuvio-mail-guard sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
+for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuvio-update sernuvio-site-isolation sernuvio-composer sernuvio-python sernuvio-node sernuvio-firewall sernuvio-mail sernuvio-mail-fetch sernuvio-mail-list sernuvio-fpm-pool sernuvio-sitetool sernuvio-phpapp sernuvio-docker sernuvio-terminal sernuvio-ssh sernuvio-protect sernuvio-vpn sernuvio-vm sernuvio-steam sernuvio-serverbackup sernuvio-ftp sernuvio-usage sernuvio-cluster sernuvio-mail-policy sernuvio-mail-guard sernuvio-panel-cert sernuvio-mail-tls sernuvio-analytics-update sernuvio-sync sernuvio-sync-bridge.php sernuvio-sync-catalog.php; do
     target="/usr/local/sbin/$helper"
     if [ -f "$target" ]; then
         [ -f "$work/release/deploy/$helper" ] || fail "The package lacks the installed helper $helper" "Im Paket fehlt der installierte Helfer $helper"
@@ -145,7 +147,7 @@ for helper in sernuvio-apply sernuvio-php sernuvio-cert sernuvio-discover sernuv
 done
 # Neue Helfer, die ohne install.sh auskommen: Sie holen sich beim Einrichten selbst, was ihnen fehlt.
 # Bei einem Rückrollen verschwinden sie wieder, weil es keine vorige Fassung gibt.
-for helper in sernuvio-serverbackup sernuvio-ftp sernuvio-usage sernuvio-mail-policy sernuvio-mail-guard sernuvio-mail-fetch sernuvio-mail-list; do
+for helper in sernuvio-serverbackup sernuvio-ftp sernuvio-usage sernuvio-cluster sernuvio-mail-policy sernuvio-mail-guard sernuvio-mail-fetch sernuvio-mail-list; do
     if [ -f "$work/release/deploy/$helper" ] && [ ! -e "/usr/local/sbin/$helper" ]; then
         system_sources["/usr/local/sbin/$helper"]="$work/release/deploy/$helper"
     fi
@@ -307,4 +309,6 @@ aeltere() { find "$1" -mindepth 1 -maxdepth 1 -type "$2" -name "$3" -printf '%T@
 aeltere "$state" d 'before.*' | while IFS= read -r alt; do rm -rf -- "$alt"; done || true
 aeltere "$app/storage" f 'vor-update-*.sqlite' | while IFS= read -r alt; do sudo -u "$panel" -- rm -f -- "$alt" </dev/null; done || true
 printf 'ROLLOUT OK %s · Panel HTTP %s · %s %s\n' "$(hostname)" "$after" "$(txt Backup Sicherung)" "$backup"
+# In einen Verbund aufnehmen: derselbe Befehl wie auf einem neuen Server
+if [ -n "$join_code" ]; then /usr/local/sbin/sernuvio-cluster "--join=$join_code" || exit 1; fi
 exit 0

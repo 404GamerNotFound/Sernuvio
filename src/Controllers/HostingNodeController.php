@@ -7,6 +7,7 @@ use Sernuvio\Core\Analytics;
 
 use RuntimeException;
 use Sernuvio\Core\ClusterHosting;
+use Sernuvio\Core\ClusterJoin;
 use Sernuvio\Core\ComposerManager;
 use Sernuvio\Core\MalwareScan;
 use Sernuvio\Core\NodeApps;
@@ -139,6 +140,11 @@ final class HostingNodeController
         // Messwerte für die Übersicht des Hauptservers, wenn der Austausch über Sync keine liefert
         if ($operation === 'server-status') {
             return SyncStatus::reading();
+        }
+
+        // Der Hauptserver entfernt diesen Server: eigene Schlüssel und das private Netz abbauen
+        if ($operation === 'cluster-leave') {
+            return ClusterJoin::helper(['action' => 'leave']);
         }
 
         // Statistik: der Hauptserver gibt den Importschlüssel. Die Adresse baut der Knoten aus

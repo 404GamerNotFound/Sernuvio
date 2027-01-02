@@ -76,3 +76,18 @@ jobs:
           sleep 5; docker exec server systemctl is-system-running --wait || docker exec server systemctl --failed
       - name: Prüfen
         run: docker exec -e SERNUVIO_REAL_TEST -e SERNUVIO_REAL_WEB=${{ matrix.web }} server bash -c 'cp -a /quelle /root/quelle && cd /root/quelle && bash tests/real.sh erster /mnt/uebergabe'
+
+  # Zwei Server im Verbund mit echtem WireGuard (tests/real-cluster.sh)
+  verbund:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          composer dump-autoload --quiet
+          sudo modprobe wireguard
+          printf '%s\n' 'FROM debian:13' 'RUN rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update -q && apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus libpam-systemd sudo ca-certificates curl iproute2 iptables procps openssh-server cron' 'CMD ["/sbin/init"]' > /tmp/Dockerfile
+          docker build -q --network=host -t debian-server - < /tmp/Dockerfile
+          bash tests/real-cluster.sh

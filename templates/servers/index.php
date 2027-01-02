@@ -29,8 +29,8 @@ $ton = ['current' => 'success', 'stale' => 'warning', 'pending' => 'secondary'];
         <h1 class="h4 mb-1"><?= e(t('nav.servers')) ?></h1>
         <p class="text-secondary mb-0"><?= e(t('servers.intro')) ?></p>
     </div>
-    <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/settings/system/sync">
-        <?= icon('add') ?><?= e(t('servers.connect')) ?>
+    <a class="btn sv-chip d-inline-flex align-items-center gap-2" href="/servers/add">
+        <?= icon('add') ?><?= e(t('cluster_join.title')) ?>
     </a>
 </div>
 
@@ -125,6 +125,9 @@ $ton = ['current' => 'success', 'stale' => 'warning', 'pending' => 'secondary'];
                         <div class="d-flex flex-wrap gap-2 mt-auto">
                             <a class="btn btn-sm sv-chip" href="/terminal<?= $s['local'] ? '' : '?server=' . (int) $s['id'] ?>"><?= e(t('nav.terminal')) ?></a>
                             <a class="btn btn-sm sv-chip" href="/settings/update"><?= e(t('update.title')) ?></a>
+                            <?php if (!$s['local']): ?>
+                                <a class="btn btn-sm sv-chip" href="/servers/<?= (int) $s['id'] ?>/connection"><?= e(t('cluster_join.connection')) ?></a>
+                            <?php endif; ?>
                             <?php if ($s['local']): ?>
                                 <a class="btn btn-sm sv-chip" href="/monitor"><?= e(t('monitor.title')) ?></a>
                             <?php endif; ?>
