@@ -6442,7 +6442,7 @@ return [
     'cluster_join.repair' => 'Hier reparieren',
     'cluster_join.repair_hint' => 'Schreibt das private Netz und seine Firewall-Regeln auf diesem Server neu und startet es. Andere Server verbinden sich danach von selbst wieder.',
     'cluster_join.repair_there' => 'Hilft das nicht, auf dem anderen Server ausführen:',
-    'cluster_join.repaired' => 'Das private Netz läuft neu. Die Verbindung steht nach wenigen Sekunden wieder.',
+    'cluster_join.repaired' => 'Das private Netz läuft neu. Die Verbindung steht nach höchstens drei Minuten wieder.',
     'cluster_join.details' => 'Angaben',
     'cluster_join.saved' => 'Gespeichert. Die DNS-Einträge vorhandener Webseiten ändern sich dadurch nicht.',
     'cluster_join.remove' => 'Server entfernen',

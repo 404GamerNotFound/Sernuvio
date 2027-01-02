@@ -89,7 +89,8 @@ echo "== Stören und reparieren"
 in_ haupt 'systemctl stop wg-quick@wg-sernuvio'
 hat "Ausfall wird erkannt" 'sernuvio-cluster --repair' "$(geprueft)"
 form "/servers/$nr/connection" "/servers/$nr/connection" action=repair >/dev/null
-warte 60 alles_gut && ok "Reparieren im Panel" || nein "Reparieren im Panel" "$(in_ haupt 'wg show; journalctl -u wg-quick@wg-sernuvio -n 20 --no-pager')"
+# Der andere Server bemerkt erst nach gut zwei Minuten, dass seine alte Verbindung nicht mehr gilt
+warte 200 alles_gut && ok "Reparieren im Panel" || nein "Reparieren im Panel" "$(in_ haupt 'wg show; journalctl -u wg-quick@wg-sernuvio -n 20 --no-pager')"
 # Der Hauptserver ist umgezogen: Die alte Adresse führt ins Leere
 in_ zweit 'sernuvio-cluster --repair=192.0.2.99' >/dev/null
 v="$(in_ zweit "sernuvio-cluster --repair=$h")"
@@ -106,6 +107,8 @@ b="$(form "/servers/$nr/connection" "/servers/$nr/remove" confirm=Zweiter "curre
 hat "entfernt" 'gehört nicht mehr zum Verbund' "$b"; [ -n "$(grep 'gehört nicht mehr' <<<"$b")" ] || meldung "$a"
 fehlt "Hauptserver hat ihn aus dem VPN genommen" '[Peer]' "$(in_ haupt 'cat /etc/wireguard/wg-sernuvio.conf')"
 warte 30 "! docker exec zweit ip link show wg-sernuvio" && ok "VPN auf dem anderen Server weg" || nein "VPN noch da" "$(in_ zweit 'wg show; journalctl -n 20 --no-pager')"
+# Das Netz geht als Erstes, die Dateien ein paar Sekunden später
+warte 60 "! docker exec zweit ls /etc/sernuvio | grep -q cluster"
 fehlt "keine Reste der Anmeldung" cluster "$(in_ zweit 'ls /etc/sernuvio')"
 fehlt "keine Reste in der Firewall" sernuvio-cluster "$(in_ zweit 'ufw status numbered')"
 hat "sein eigenes Panel ist wieder da" 'name="password"' "$(in_ zweit 'curl -ksL https://127.0.0.1:8443/login')"

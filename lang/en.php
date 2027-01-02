@@ -6432,7 +6432,7 @@ return [
     'cluster_join.repair' => 'Repair here',
     'cluster_join.repair_hint' => 'Rewrites the private network and its firewall rules on this server and restarts it. Other servers reconnect on their own.',
     'cluster_join.repair_there' => 'If that does not help, run this on the other server:',
-    'cluster_join.repaired' => 'The private network was restarted. The connection is back within a few seconds.',
+    'cluster_join.repaired' => 'The private network was restarted. The connection is back within three minutes at most.',
     'cluster_join.details' => 'Details',
     'cluster_join.saved' => 'Saved. DNS records of existing websites are not changed.',
     'cluster_join.remove' => 'Remove server',

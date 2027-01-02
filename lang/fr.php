@@ -6244,7 +6244,7 @@ return [
     'cluster_join.repair' => 'Réparer ici',
     'cluster_join.repair_hint' => 'Réécrit le réseau privé et ses règles de pare-feu sur ce serveur, puis le redémarre. Les autres serveurs se reconnectent d’eux-mêmes.',
     'cluster_join.repair_there' => 'Si cela n’aide pas, exécutez ceci sur l’autre serveur :',
-    'cluster_join.repaired' => 'Le réseau privé a redémarré. La connexion revient en quelques secondes.',
+    'cluster_join.repaired' => 'Le réseau privé a redémarré. La connexion revient en trois minutes au plus.',
     'cluster_join.details' => 'Informations',
     'cluster_join.saved' => 'Enregistré. Les enregistrements DNS des sites existants ne changent pas.',
     'cluster_join.remove' => 'Retirer le serveur',

@@ -6432,7 +6432,7 @@ return [
     'cluster_join.repair' => 'Reparar aquí',
     'cluster_join.repair_hint' => 'Reescribe la red privada y sus reglas de cortafuegos en este servidor y la reinicia. Los demás servidores se reconectan solos.',
     'cluster_join.repair_there' => 'Si no ayuda, ejecuta esto en el otro servidor:',
-    'cluster_join.repaired' => 'La red privada se ha reiniciado. La conexión vuelve en unos segundos.',
+    'cluster_join.repaired' => 'La red privada se ha reiniciado. La conexión vuelve en tres minutos como máximo.',
     'cluster_join.details' => 'Datos',
     'cluster_join.saved' => 'Guardado. Los registros DNS de los sitios existentes no cambian.',
     'cluster_join.remove' => 'Quitar servidor',
