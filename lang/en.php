@@ -6371,4 +6371,5 @@ return [
     'games.connection_hint' => 'Pterodactyl panel, keys, location and ports',
     'games.eggs_hint' => 'Which games are available',
     'steam.open' => 'All Steam servers',
+    'steam.hub_ready' => 'Is set up. Create new servers with games straight from Steam.',
 ];

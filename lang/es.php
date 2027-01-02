@@ -6371,4 +6371,5 @@ return [
     'games.connection_hint' => 'Panel Pterodactyl, claves, ubicación y puertos',
     'games.eggs_hint' => 'Qué juegos están disponibles',
     'steam.open' => 'Todos los servidores de Steam',
+    'steam.hub_ready' => 'Está configurado. Crear servidores nuevos con juegos directamente de Steam.',
 ];

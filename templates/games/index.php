@@ -102,7 +102,8 @@ $liste = $inventory ?? $servers;
 <section class="card mb-4">
     <div class="card-header bg-transparent"><h2 class="h5 mb-0"><?= e(t('games.setup_links')) ?></h2></div>
     <div class="list-group list-group-flush">
-        <?php foreach (['/games/connection' => ['link', 'games.connection', 'games.connection_hint'], '/games/eggs' => ['package', 'nav.eggs', 'games.eggs_hint']] as $url => [$symbol, $titel, $hinweis]): ?>
+        <?php foreach (['/games/connection' => ['link', 'games.connection', 'games.connection_hint'], '/games/eggs' => ['package', 'nav.eggs', 'games.eggs_hint'],
+            '/steam' => ['play', 'nav.steam', $steam['ready'] ?? false ? 'steam.hub_ready' : 'steam.hub']] as $url => [$symbol, $titel, $hinweis]): ?>
             <a class="list-group-item list-group-item-action d-flex align-items-center gap-3 py-3" href="<?= e($url) ?>">
                 <?= icon($symbol, 'text-secondary flex-shrink-0') ?>
                 <span class="min-w-0 flex-grow-1"><span class="fw-medium d-block"><?= e(t($titel)) ?></span><span class="small text-secondary d-block"><?= e(t($hinweis)) ?></span></span>
