@@ -186,6 +186,25 @@ test('Container: Vorlage, Eingaben bleiben nach einem Fehler', async ({ page }) 
     await expect(page.locator('h1')).toContainText('nginx');
 });
 
+test('Spieleserver: Betrieb und Technik sind getrennt', async ({ page }) => {
+    await anmelden(page);
+    await page.goto('/games');
+    await expect(page.locator('input[type=password], form[action="/games/settings"]'), 'keine Schlüssel in der Serverliste').toHaveCount(0);
+    await page.locator('a.list-group-item').first().click();
+    await expect(page.locator('.nav-tabs .nav-link.active')).toHaveText('Konsole');
+    await page.locator('.nav-tabs').getByText('Konfiguration').click();
+    await expect(page.locator('.nav-pills .nav-link.active')).toHaveText('Einstellungen');
+    await page.locator('.nav-pills').getByText('Netzwerk').click();
+    await expect(page.locator('form[action$="/network"]').first()).toBeVisible();
+    await page.goto('/games');
+    await page.getByRole('link', { name: 'Spieleserver anlegen' }).click();
+    await page.locator('[data-game] a').first().click();
+    await expect(page.locator('form[action="/games/create"]')).toBeVisible();
+    await page.goto('/games');
+    await page.locator('.sv-area-tabs').getByText('Verbindung').click();
+    await expect(page.locator('#base_url')).toBeVisible();
+});
+
 test('Einstellungen: suchen, ändern, zurücksetzen', async ({ page }) => {
     await anmelden(page);
     await page.goto('/settings');

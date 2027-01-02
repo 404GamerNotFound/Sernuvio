@@ -989,6 +989,8 @@ details[open] > .sv-row .sv-row-arrow {
 /* Reiter eines Bereichs über dem Inhalt */
 .sv-area-tabs { flex-wrap: nowrap; overflow-x: auto; border-bottom: 1px solid var(--bs-border-color); scrollbar-width: thin; }
 .sv-area-tabs .nav-link { white-space: nowrap; color: var(--bs-secondary-color); }
+/* Ab hier Einrichtung statt Betrieb */
+.sv-area-tabs .sv-area-tabs-setup { margin-left: auto; }
 .sv-area-tabs .nav-link:hover { color: var(--bs-body-color); }
 .sv-area-tabs .nav-link.active { color: var(--bs-body-color); border-bottom-color: var(--sv-brand); }
 

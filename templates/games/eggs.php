@@ -32,7 +32,7 @@ $zahlen = $preview === null ? [] : array_count_values(array_column($preview['ite
 </div>
 
 <?php if (!$connected): ?>
-    <div class="alert alert-info"><?= e(t('eggs.not_connected')) ?> <a class="alert-link" href="/games"><?= e(t('games.title')) ?></a></div>
+    <div class="alert alert-info"><?= e(t('eggs.not_connected')) ?> <a class="alert-link" href="/games/connection"><?= e(t('games.connection')) ?></a></div>
 <?php endif; ?>
 <?php if ($error !== ''): ?><div class="alert alert-warning" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if ($problem === 'remote'): ?>

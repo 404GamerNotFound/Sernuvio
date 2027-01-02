@@ -459,6 +459,7 @@ $router->post('/games/settings', [GameServerController::class, 'saveSettings'], 
 $router->post('/games/setup', [GameServerController::class, 'setup'], admin: true);
 $router->post('/games/test', [GameServerController::class, 'test'], admin: true);
 // Vor /games/{id}
+$router->get('/games/connection', [GameServerController::class, 'connection'], admin: true);
 $router->get('/games/new', [GameServerController::class, 'create']);
 $router->post('/games/create', [GameServerController::class, 'store']);
 $router->post('/games/retry', [GameServerController::class, 'retry']);

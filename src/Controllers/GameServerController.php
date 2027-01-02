@@ -23,6 +23,7 @@ use Sernuvio\Repositories\GameServerRepository;
 final class GameServerController
 {
     public const PATH = '/games';
+    private const CONNECTION = '/games/connection';
 
     public function index(array $params = []): void
     {
@@ -38,15 +39,17 @@ final class GameServerController
         }
         $manager = new GameServerManager();
         $settings = $manager->settings();
-        $locations = [];
+        // Ohne Anbindung und ohne Server gibt es hier noch nichts zu verwalten
+        if ($admin && !$settings['enabled'] && $servers === [] && !AppBridge::active()) {
+            Response::redirect(self::CONNECTION);
+        }
         $eggs = [];
         $error = null;
 
-        // Standorte und Eggs nur laden, wenn die Verbindung eingerichtet ist.
+        // Eggs nur laden, wenn die Verbindung eingerichtet ist.
         // Ein Fehler des Panels soll die Seite nicht unbenutzbar machen.
         if ($canCreate && $settings['enabled'] && $settings['key_set']) {
             try {
-                $locations = $admin ? $manager->locations() : [];
                 $eggs = $manager->eggs();
             } catch (RuntimeException $fehler) {
                 $error = $fehler->getMessage();
@@ -68,7 +71,6 @@ final class GameServerController
             'title' => t('games.title'),
             'breadcrumb' => [['label' => t('games.title')]],
             'settings' => $settings,
-            'locations' => $locations,
             'eggs' => $eggs,
             'servers' => $servers,
             'inventory' => $inventory,
@@ -77,8 +79,32 @@ final class GameServerController
             'admin' => $admin,
             'canCreate' => $canCreate,
             'quota' => $admin ? [] : GameQuota::state($user),
-            'setup' => $admin ? $this->setupState($settings) : null,
             'pending' => !$admin && $repo->pending((int) $user['id']) !== null,
+        ]);
+    }
+
+    /** Die Technik dahinter: Pterodactyl einrichten, verbinden und die Verbindung testen. Nur für Administratoren. */
+    public function connection(array $params = []): void
+    {
+        $manager = new GameServerManager();
+        $settings = $manager->settings();
+        $locations = [];
+        $error = null;
+        if ($settings['enabled'] && $settings['key_set']) {
+            try {
+                $locations = $manager->locations();
+            } catch (RuntimeException $fehler) {
+                $error = $fehler->getMessage();
+            }
+        }
+
+        View::render('games/connection', [
+            'title' => t('games.connection'),
+            'breadcrumb' => [['label' => t('games.title'), 'url' => self::PATH], ['label' => t('games.connection')]],
+            'settings' => $settings,
+            'locations' => $locations,
+            'error' => $error,
+            'setup' => $this->setupState($settings),
         ]);
     }
 
@@ -105,7 +131,7 @@ final class GameServerController
         $settings = (new GameServerManager())->settings();
         $mode = GameSetup::mode($settings);
         if ($mode === GameSetup::NONE) {
-            Response::redirect(self::PATH);
+            Response::redirect(self::CONNECTION);
         }
         $eingabe = [];
         foreach (['game_host', 'game_email', 'game_node', 'node_host', 'dns_anyway'] as $feld) {
@@ -116,7 +142,7 @@ final class GameServerController
         $offen = in_array('fail', array_column($punkte, 'state'), true) && !$antworten['dns_anyway'];
         if ($fehler !== [] || $offen || Input::text('check') === '1') {
             $_SESSION['game_setup'] = $stand;
-            Response::redirect(self::PATH . '#game-setup');
+            Response::redirect(self::CONNECTION . '#game-setup');
         }
         try {
             GameSetup::start($antworten);
@@ -125,7 +151,7 @@ final class GameServerController
         } catch (RuntimeException $failure) {
             Flash::set('error', $failure->getMessage());
         }
-        Response::redirect(self::PATH . '#game-setup');
+        Response::redirect(self::CONNECTION . '#game-setup');
     }
 
     public function saveSettings(array $params = []): void
@@ -154,7 +180,7 @@ final class GameServerController
 
         if ($fehler !== null) {
             Flash::set('error', t($fehler));
-            Response::redirect(self::PATH);
+            Response::redirect(self::CONNECTION);
         }
 
         try {
@@ -171,7 +197,7 @@ final class GameServerController
         } catch (RuntimeException $failure) {
             Flash::set('error', $failure->getMessage());
         }
-        Response::redirect(self::PATH);
+        Response::redirect(self::CONNECTION);
     }
 
     public function test(array $params = []): void
@@ -189,10 +215,10 @@ final class GameServerController
             Flash::set('error', t('games.test_failed', ['error' => $fehler->getMessage()]));
         }
 
-        Response::redirect(self::PATH);
+        Response::redirect(self::CONNECTION);
     }
 
-    /** Zweiter Schritt der Anlage: Name, Größe und die Variablen des gewählten Spiels. Ohne Auswahl wählt die App hier das Spiel. */
+    /** Anlage: erst das Spiel wählen, dann Name, Größe und dessen Variablen. */
     public function create(array $params = []): void
     {
         $user = Auth::user();
@@ -202,7 +228,7 @@ final class GameServerController
         $eggId = (int) Input::query('egg');
         $bereit = ($admin || FeatureAccess::allows($user, 'games')) && $settings['enabled'] && $settings['key_set']
             && ($admin || (new GameServerRepository())->pending((int) $user['id']) === null);
-        if (!$bereit || ($eggId < 1 && !AppBridge::active())) {
+        if (!$bereit) {
             Response::redirect(self::PATH);
         }
         $egg = null;
@@ -223,7 +249,8 @@ final class GameServerController
         $alt = $_SESSION['game_create'] ?? null;
         unset($_SESSION['game_create']);
 
-        View::render('games/new', [
+        // Die App zeigt beide Schritte mit demselben Bildschirm
+        View::render($egg === null && !AppBridge::active() ? 'games/choose' : 'games/new', [
             'title' => t('games.create_heading'),
             'breadcrumb' => [['label' => t('games.title'), 'url' => self::PATH], ['label' => t('games.create_heading')]],
             'egg' => $egg,

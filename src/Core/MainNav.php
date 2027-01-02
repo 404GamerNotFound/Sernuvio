@@ -132,13 +132,15 @@ final class MainNav
         if ($admin ? $spiele
             : ($konto !== null && ($darf('games') || (new GameServerRepository())->hasOwned((int) $konto['id'])))) {
             $seiten[] = $seite('games', '/games', 'nav.games', 'stack');
-            if ($admin) {
-                $seiten[] = $seite('games', '/games/eggs', 'nav.eggs', 'package');
-            }
         }
         $steam = $admin && SteamManager::ready();
         if ($steam) {
             $seiten[] = $seite('games', '/steam', 'nav.steam', 'play');
+        }
+        // „setup“: Technik dahinter, steht in der Reiterleiste abgesetzt rechts
+        if ($spiele) {
+            $seiten[] = $seite('games', '/games/eggs', 'nav.eggs', 'package', ['setup' => true]);
+            $seiten[] = $seite('games', '/games/connection', 'games.connection', 'settings', ['setup' => true]);
         }
         $maschinen = $admin && VmManager::ready();
         if ($maschinen || (!$admin && $konto !== null && VmManager::ready() && ($darf('vms') || (new VmRepository())->hasOwned((int) $konto['id'])))) {

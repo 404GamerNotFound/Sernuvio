@@ -12,7 +12,7 @@ final class DemoBuild
     public const LANGUAGES = ['de', 'en', 'es', 'fr'];
     /** Rolle => Benutzer aus data.json. 0 ist niemand: die Seiten vor der Anmeldung. */
     public const ROLES = ['admin' => 1, 'customer' => 2, 'guest' => 0];
-    private const START = ['admin' => ['/', '/games?neu=1', '/websites/8', '/acting'], 'customer' => ['/'], 'guest' => ['/login', '/password/forgot']];
+    private const START = ['admin' => ['/', '/games/connection?neu=1', '/websites/8', '/acting'], 'customer' => ['/'], 'guest' => ['/login', '/password/forgot']];
     private const MAX_ROUTES = 900;
     private const BATCH = 16;
 

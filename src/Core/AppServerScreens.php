@@ -578,7 +578,7 @@ trait AppServerScreens
         $daten = $d['data'] ?? [];
         $fehler = self::section('', [self::text((string) ($d['error'] ?? ''), 'bad')]);
         if (Input::query('tab') === '') {
-            return self::screen($name, [...self::gameHub((string) $d['id'], $s, $d['tabs'] ?? [], $path)]);
+            return self::screen($name, [...self::gameHub((string) $d['id'], $s, $d['tabs'] ?? [], $d['config'] ?? [], $path)]);
         }
 
         return self::screen(t(match ($d['tab']) { 'settings' => 'games.server_settings', default => 'games.' . $d['tab'] }), [$fehler, ...match ($d['tab']) {
@@ -593,7 +593,7 @@ trait AppServerScreens
     }
 
     /** @return list<array<string, mixed>> */
-    private static function gameHub(string $id, array $s, array $tabs, string $path): array
+    private static function gameHub(string $id, array $s, array $tabs, array $config, string $path): array
     {
         $stand = 'unknown';
         $last = [];
@@ -609,6 +609,8 @@ trait AppServerScreens
             $last = [self::text($fehler->getMessage(), 'warn')];
         }
         $laeuft = $stand === 'running';
+        $eintrag = static fn (string $tab): array => self::link(t($tab === 'settings' ? 'games.server_settings' : 'games.' . $tab), $path . '?tab=' . $tab, match ($tab) {
+            'files' => 'folder', 'backups' => 'archive', 'startup' => 'play', 'network' => 'globe', 'schedules' => 'clock', default => 'settings' });
 
         return [
             self::section('', [
@@ -621,9 +623,8 @@ trait AppServerScreens
                 $stand === 'offline' ? null : self::button(self::act(t('games.kill'), $path . '/power', ['signal' => 'kill'], confirm: t('app.games_kill_confirm'), destructive: true)),
                 $laeuft ? self::button(self::act(t('games.command'), $path . '/command', [], [self::field('command', t('games.command'), 'code', required: true)], icon: 'code')) : null,
             ]),
-            self::section('', array_values(array_filter(array_map(static fn (string $tab): ?array => $tab === 'console' ? null
-                : self::link(t($tab === 'settings' ? 'games.server_settings' : 'games.' . $tab), $path . '?tab=' . $tab, match ($tab) {
-                    'files' => 'folder', 'backups' => 'archive', 'startup' => 'play', 'network' => 'globe', 'schedules' => 'clock', default => 'settings' }), $tabs)))),
+            self::section('', array_map($eintrag, array_values(array_diff($tabs, ['console', ...$config])))),
+            self::section(t('games.configuration'), array_map($eintrag, $config)),
         ];
     }
 

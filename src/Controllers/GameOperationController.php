@@ -15,9 +15,11 @@ use Sernuvio\Repositories\GameServerRepository;
 
 final class GameOperationController
 {
-    private const TABS = ['console', 'files', 'backups', 'startup', 'network', 'schedules', 'settings'];
+    /** Erst der Betrieb, dann die Konfiguration (CONFIG) */
+    private const TABS = ['console', 'files', 'backups', 'schedules', 'settings', 'startup', 'network'];
     /** Kunden verwalten ihre Server ohne Netzwerkänderungen. */
-    private const CUSTOMER_TABS = ['console', 'files', 'backups', 'startup', 'schedules', 'settings'];
+    private const CUSTOMER_TABS = ['console', 'files', 'backups', 'schedules', 'settings', 'startup'];
+    private const CONFIG = ['settings', 'startup', 'network'];
 
     public function show(array $params): void
     {
@@ -78,6 +80,7 @@ final class GameOperationController
             'server' => $server,
             'tab' => $tab,
             'tabs' => $tabs,
+            'config' => array_values(array_intersect($tabs, self::CONFIG)),
             'error' => $error,
             'data' => $data,
         ]);

@@ -38,7 +38,7 @@ final class SettingsSearch
             ['/settings/system/sync', 'copy', 'website_sync.server_setup', 'settings.hub_sync'],
             ['/settings/system/cluster', 'stack', 'cluster_setup.title', 'settings.hub_cluster'],
             ['/vms', 'server', 'nav.vms', 'vms.hub'],
-            ['/games', 'stack', 'nav.games', 'settings.hub_games'],
+            ['/games/connection', 'stack', 'nav.games', 'settings.hub_games'],
             ['/steam', 'play', 'steam.title', 'steam.hub'],
             ['/import/plesk', 'upload', 'plesk.title', 'plesk.subtitle'],
         ],

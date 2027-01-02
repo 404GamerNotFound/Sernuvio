@@ -2101,7 +2101,7 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
   Der API-Schlüssel benötigt für die Auswahl Leserechte auf Knoten und Portzuweisungen. Die lokale
   Sperre `storage/game-create.lock` lässt jeweils nur einen Anlageauftrag aus Sernuvio zu. Die
   Anfrage baut `GameServerManager::payload()`, eine reine Funktion ohne Netzzugriff.
-- **Anlegen in zwei Schritten:** `/games` wählt das Spiel, `/games/new?egg=…` fragt Name, Größe und die Variablen des Eggs ab. Ohne das scheitert jedes Egg mit leerem
+- **Anlegen in zwei Schritten:** `/games/new` wählt das Spiel, `/games/new?egg=…` fragt Name, Größe und die Variablen des Eggs ab. Ohne das scheitert jedes Egg mit leerem
   Pflichtfeld (BeamMP, 27.12.2026: „The Authentication Key variable field is required“). `variables()` liest die Regeln (`required`, `in:`), `environment()` prüft Pflichtfelder;
   alles Weitere prüft Pterodactyl. Kunden sehen und setzen nur Variablen, die das Egg freigibt. Ein offener Auftrag (`game_provisions.payload`) liegt verschlüsselt, weil
   Schlüssel darin stehen. „No allocations/nodes satisfying …“ übersetzt `deploymentProblem()`. In der App dieselben Bildschirme (`gameNew`).
@@ -2144,9 +2144,13 @@ Datenbank und Job-Queue sowie Wings auf den Spielhosts bleiben die Dienste hinte
 - Pterodactyl verwendet für die Integration weiterhin das Dienstkonto aus `owner_user_id`.
   Kundenbesitzer und deren Kontingente werden auf dem Sernuvio-Hauptserver geführt.
 
+**Betrieb und Technik sind getrennt** (Wunsch des Betreibers, 02.01.2027): `/games` zeigt nur Server und den Knopf zum Anlegen (`/games/new` wählt erst das Spiel). Verbindung, Schlüssel, Standort und Einrichtung stehen auf
+`/games/connection`, Eggs daneben; beide tragen in `MainNav` `setup` und stehen in der Reiterleiste abgesetzt rechts. Beim einzelnen Server liegen Einstellungen, Startparameter und Netzwerk unter „Konfiguration“
+(`GameOperationController::CONFIG`). Ohne Anbindung und ohne Server führt `/games` Administratoren zur Verbindung. Nichts davon wieder mischen.
+
 ## Spieleserver mit einem Klick
 
-Karte `#game-setup` auf `/games` (nur Administratoren): Pterodactyl samt Zertifikaten auf diesem Server einrichten, mit Sernuvio verbinden und
+Karte `#game-setup` auf `/games/connection` (nur Administratoren): Pterodactyl samt Zertifikaten auf diesem Server einrichten, mit Sernuvio verbinden und
 auf Wunsch diesen Server als Spielhost eintragen. `Core\GameSetup`, `GameServerController::setup()`, `templates/games/setup.php`.
 
 - **Kein eigener Helfer:** Ein Panel-Update tauscht nur vorhandene Helfer aus. Deshalb Auftrag `games` für `sernuvio-update`, mit `host`, `email`, `node_host`, `origin`. Der
@@ -2221,7 +2225,7 @@ des Servers, Panel und Wings aus den offiziellen GitHub-Releases.
 - Jeder Knoten hat einen eigenen öffentlichen DNS-Namen und freie Ports für Wings, SFTP und die
   Spiele. Knoten desselben Pterodactyl-Standorts können sich einen in Sernuvio konfigurierten
   Portbereich teilen. Pterodactyl wählt bei der Anlage einen verfügbaren Knoten und Port.
-- Application-API-Schlüssel und Client-API-Schlüssel werden in Sernuvio unter `/games` mit
+- Application-API-Schlüssel und Client-API-Schlüssel werden in Sernuvio unter `/games/connection` mit
   Panel-Adresse, Pterodactyl-Besitzer-ID und Standort hinterlegt. Der Client-Schlüssel muss zum
   eingetragenen Besitzerkonto gehören. Beide Schlüssel nach Möglichkeit auf die IP des
   Sernuvio-Hauptservers beschränken.

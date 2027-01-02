@@ -623,6 +623,20 @@
     window.addEventListener('hashchange', oeffnen);
 }());
 
+// Lange Listen beim Tippen kürzen: data-sv-filter nennt die Einträge, leere Gruppen verschwinden mit
+document.addEventListener('input', function (ereignis) {
+    var feld = ereignis.target.closest('[data-sv-filter]');
+    if (!feld) { return; }
+    var worte = feld.value.toLowerCase().split(/\s+/).filter(Boolean);
+    document.querySelectorAll(feld.getAttribute('data-sv-filter')).forEach(function (e) {
+        var text = e.textContent.toLowerCase();
+        e.classList.toggle('d-none', !worte.every(function (w) { return text.indexOf(w) !== -1; }));
+    });
+    document.querySelectorAll('[data-sv-filter-group]').forEach(function (g) {
+        g.classList.toggle('d-none', g.querySelector(feld.getAttribute('data-sv-filter') + ':not(.d-none)') === null);
+    });
+});
+
 // Was seitlich oder nach unten scrollt, muss auch mit der Tastatur erreichbar sein
 (function () {
     var pruefen = function () {
