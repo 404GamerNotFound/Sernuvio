@@ -40,6 +40,16 @@ hd_lauschende_ports() {
         | sort -un
 }
 
+# Der Port der Oberfläche, wenn der Webserver ihn in seiner Konfiguration hat. Nur nachzusehen, was gerade lauscht, genügt nicht:
+# nginx wird kurz vorher neu gestartet, und im falschen Augenblick blieb die Oberfläche eines frischen Servers von außen zu.
+HD_WEB_KONF="/etc/nginx/sites-enabled /etc/nginx/conf.d /etc/apache2/sites-enabled /etc/httpd/conf.d"
+hd_panel_port() {
+    local port="${PANEL_PORT:-}"
+    [[ "$port" =~ ^[0-9]+$ ]] || return 0
+    # shellcheck disable=SC2086 # mehrere Ordner
+    if grep -RqsiE "^[[:space:]]*listen[[:space:]]+([^;[:space:]]*:)?$port([[:space:];]|\$)" $HD_WEB_KONF; then echo "$port"; fi
+}
+
 # SSH-Ports aus der tatsächlichen Konfiguration, Standard 22 als Rückfall
 hd_ssh_ports() {
     local ports
@@ -103,7 +113,7 @@ hd_firewall() {
 
     ssh_ports="$(hd_ssh_ports)"
     ssh_offen="$ssh_ports"
-    listen="$(hd_lauschende_ports)"
+    listen="$(hd_lauschende_ports; hd_panel_port)"
     # mode=sftp: der Port bleibt für das SFTP der Webseiten offen, sshd filtert
     if grep -qsx 'mode=full' "$HD_SSH_VPN_MARKE"; then
         geschlossen="$geschlossen $ssh_ports"

@@ -18,6 +18,14 @@ hat_nicht() {
 }
 teil() { sed -n "/$1/,/$2/p" "$PROJEKT/install.sh"; }
 
+# Lauscht das Panel gerade nicht (nginx startet neu), muss sein Port trotzdem offen sein
+mkdir "$T/web"; printf 'server {\n    listen 8443 ssl;\n    listen [::]:8443 ssl;\n}\n' > "$T/web/sernuvio.conf"
+fw() { bash -c 'PM=apt; MIT_GAMENODE=0; HD_SSH_VPN_MARKE=/gibtesnicht; . "$1/deploy/hardening.sh" 2>/dev/null; HD_WEB_KONF="$2"; PANEL_PORT="$3"
+    ss() { echo "LISTEN 0 1 0.0.0.0:80 0.0.0.0:*"; }; systemctl() { return 1; }; sshd() { echo "port 22"; }; install() { :; }; wireguard_ports() { :; }; hinweis() { :; }; hd_firewall_ufw() { echo "Ports: $1"; }; hd_firewall' _ "$PROJEKT" "$T/web" "$1" 2>&1; }
+hat 'Firewall: Port der Oberfläche, auch wenn er gerade nicht lauscht' '8443/tcp' "$(fw 8443)"
+hat 'Firewall: Apache' '8444/tcp' "$(echo 'Listen 8444' > "$T/web/a.conf"; fw 8444)"
+hat_nicht 'Firewall: kein Port, den niemand benutzt' '844/tcp' "$(fw 844)"
+
 mkdir "$T/bin"
 # crond gibt es auf Debian nicht: systemctl endet dann mit 1
 cat > "$T/bin/systemctl" <<'S'
